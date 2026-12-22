@@ -76,6 +76,8 @@ import {
   mcpToken,
   setOptions,
   StreamBlocks,
+  noOpenCall,
+  toolArguments,
   urlCitation,
   wireLocation,
 } from "./shared.js";
@@ -884,7 +886,7 @@ class ResponsesOutput {
     }
     const id = callId(item);
     const name = asString(item["name"]) ?? "";
-    const argsStr = asString(item["arguments"]) ?? "";
+    const argsStr = toolArguments(item["arguments"]);
     const input = toolArgsObject(argsStr);
     if (asString(item["status"]) === "incomplete" || input === undefined) {
       this.sawCutCall = true;
@@ -1008,9 +1010,22 @@ function partKey(event: Record<string, unknown>): string {
   return `${index("output_index")}/${index("content_index")}`;
 }
 
+/** The start of a `function_call` item's tool call. */
+function functionCallStart(item: Record<string, unknown>): StreamingChunk {
+  const namespace = asNonEmptyString(item["namespace"]);
+  return {
+    kind: "tool_use_start",
+    id: callId(item),
+    name: asString(item["name"]) ?? "",
+    ...(namespace !== undefined ? { namespace } : {}),
+  };
+}
+
 class ResponsesStreamTranslator {
   readonly #model: string;
   readonly #openItems = new Map<number, { kind: string; args: string }>();
+  /** The output indexes of the open items whose text or summary came in deltas. */
+  readonly #streamed = new Set<number>();
   #sawRefusal = false;
   #sawToolCall = false;
   readonly #blocks = new StreamBlocks();
@@ -1056,6 +1071,9 @@ class ResponsesStreamTranslator {
       case "response.function_call_arguments.delta":
         this.#argumentsDelta(root, chunks);
         break;
+      case "response.function_call_arguments.done":
+        this.#argumentsDone(root, chunks);
+        break;
       // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
       case "response.reasoning_summary_part.added":
         if ((nonNegIntField(root, "summary_index") ?? 0) > 0) {
@@ -1098,45 +1116,83 @@ class ResponsesStreamTranslator {
     }
     const ty = asString(item["type"]) ?? "";
     if (ty === "function_call") {
-      const id = callId(item);
-      const name = asString(item["name"]) ?? "";
-      const namespace = asNonEmptyString(item["namespace"]);
-      chunks.push({
-        kind: "tool_use_start",
-        id,
-        name,
-        ...(namespace !== undefined ? { namespace } : {}),
-      });
+      toolArguments(item["arguments"]);
+      chunks.push(functionCallStart(item));
     }
     this.#openItems.set(idx, { kind: ty, args: "" });
   }
 
   /**
-   * `response.output_item.done`: ends the open item at its index: a function call, a computer call
-   * (sent whole here), a reasoning item's encrypted value, or a provider's tool item.
+   * `response.output_item.done`: an output item ends, whole, by its type. What no delta brought is read
+   * from it, also when no `added` came before it (spec §7).
    */
   #outputItemDone(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const idx = nonNegIntField(root, "output_index") ?? 0;
     const open = this.#openItems.get(idx);
     this.#openItems.delete(idx);
+    const isStreamed = this.#streamed.delete(idx);
     const item = asRecord(root["item"]);
-    const itemStatus = asString(item?.["status"]);
-    if (open?.kind === "function_call") {
-      // An incomplete or cut-off call stays open: the aggregator discards it under max_tokens
-      // or filtered and fails closed otherwise (spec §7).
-      if (itemStatus !== "incomplete" && toolArgsObject(open.args) !== undefined) {
-        this.#sawToolCall = true;
-        chunks.push({ kind: "tool_use_stop" });
-      }
-    } else if (open?.kind === OPENAI_COMPUTER_CALL && item !== undefined) {
+    const kind = asNonEmptyString(open?.kind) ?? asString(item?.["type"]) ?? "";
+    if (kind === "function_call") {
+      this.#functionCallDone(item ?? {}, open?.args, chunks);
+    } else if (item === undefined) {
+      return;
+    } else if (kind === OPENAI_COMPUTER_CALL) {
       this.#computerCallDone(item, chunks);
-    } else if (open?.kind === "reasoning") {
-      const enc = asNonEmptyString(item?.["encrypted_content"]);
-      if (enc !== undefined) {
-        chunks.push({ kind: "thinking_encrypted", encrypted: enc });
-      }
-    } else if (item !== undefined && PROVIDER_TOOL_ITEMS.has(item["type"])) {
+    } else if (PROVIDER_TOOL_ITEMS.has(kind)) {
       chunks.push(providerToolBlock("openai", item));
+    } else {
+      this.#contentDone(idx, { ...item, type: kind }, isStreamed, chunks);
+    }
+  }
+
+  /**
+   * A finished function call, with the arguments of its item when no delta brought any. An incomplete or
+   * cut-off call stays open: the aggregator discards it under max_tokens or filtered and fails closed
+   * otherwise (spec §7).
+   */
+  #functionCallDone(
+    item: Record<string, unknown>,
+    streamed: string | undefined,
+    chunks: StreamingChunk[],
+  ): void {
+    const whole = toolArguments(item["arguments"]);
+    if (streamed === undefined) {
+      chunks.push(functionCallStart(item));
+    }
+    if (!streamed && whole !== "") {
+      chunks.push({ kind: "tool_use_delta", partial_args: whole });
+    }
+    if (item["status"] !== "incomplete" && toolArgsObject(streamed || whole) !== undefined) {
+      this.#sawToolCall = true;
+      chunks.push({ kind: "tool_use_stop" });
+    }
+  }
+
+  /** A finished `message`, `refusal` or `reasoning` item: its text when no delta came, and its encrypted value. */
+  #contentDone(
+    idx: number,
+    item: Record<string, unknown>,
+    isStreamed: boolean,
+    chunks: StreamingChunk[],
+  ): void {
+    const whole = new ResponsesOutput();
+    whole.add(item);
+    this.#sawRefusal ||= whole.sawRefusal;
+    for (const [part, block] of whole.content.entries()) {
+      if (block.kind === "text" && !isStreamed) {
+        this.#blocks.push(chunks, `${idx}:${part}`, block.text);
+        for (const found of block.citations ?? []) {
+          chunks.push({ kind: "citation", citation: found });
+        }
+      } else if (block.kind === "thinking") {
+        if (block.text !== "" && !isStreamed) {
+          chunks.push({ kind: "thinking_delta", text: block.text });
+        }
+        if (block.encrypted !== undefined) {
+          chunks.push({ kind: "thinking_encrypted", encrypted: block.encrypted });
+        }
+      }
     }
   }
 
@@ -1162,6 +1218,7 @@ class ResponsesStreamTranslator {
   #textDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asNonEmptyString(root["delta"]);
     if (delta !== undefined) {
+      this.#streamed.add(nonNegIntField(root, "output_index") ?? 0);
       this.#blocks.push(chunks, partKey(root), delta);
     }
   }
@@ -1178,22 +1235,40 @@ class ResponsesStreamTranslator {
 
   /** `response.function_call_arguments.delta`: a piece of a function call's arguments. */
   #argumentsDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
-    const idx = nonNegIntField(root, "output_index") ?? 0;
-    const delta = asNonEmptyString(root["delta"]);
-    if (delta === undefined) {
+    const delta = toolArguments(root["delta"]);
+    if (delta !== "") {
+      this.#openCall(root).args += delta;
+      chunks.push({ kind: "tool_use_delta", partial_args: delta });
+    }
+  }
+
+  /** `response.function_call_arguments.done`: the whole arguments, sent when no delta was. */
+  #argumentsDone(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const whole = toolArguments(root["arguments"]);
+    if (whole === "") {
       return;
     }
-    const open = this.#openItems.get(idx);
-    if (open?.kind === "function_call") {
-      open.args += delta;
+    const open = this.#openCall(root);
+    if (open.args === "") {
+      open.args = whole;
+      chunks.push({ kind: "tool_use_delta", partial_args: whole });
     }
-    chunks.push({ kind: "tool_use_delta", partial_args: delta });
+  }
+
+  /** The open function call an event is about. */
+  #openCall(root: Record<string, unknown>): { args: string } {
+    const open = this.#openItems.get(nonNegIntField(root, "output_index") ?? 0);
+    if (open?.kind !== "function_call") {
+      throw noOpenCall();
+    }
+    return open;
   }
 
   /** `response.reasoning_summary_text.delta`: a piece of the reasoning summary. */
   #summaryTextDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asNonEmptyString(root["delta"]);
     if (delta !== undefined) {
+      this.#streamed.add(nonNegIntField(root, "output_index") ?? 0);
       chunks.push({ kind: "thinking_delta", text: delta });
     }
   }

@@ -1001,6 +1001,8 @@ public final class AnthropicProvider implements Provider {
         private JsonValue.@Nullable JsonObject providerTool;
 
         private final StringBuilder providerToolInput = new StringBuilder();
+        /** The input a {@code tool_use} block opened with, until a fragment of it comes. */
+        private JsonValue.JsonObject toolInput = JsonValue.emptyObject();
 
         AnthropicStreamTranslator(String requestedModel) {
             this.requestedModel = requestedModel;
@@ -1093,7 +1095,20 @@ public final class AnthropicProvider implements Provider {
         private void blockStart(long idx, JsonValue.JsonObject cb, List<StreamingChunk> chunks) {
             String kind = cb.getString("type").orElse("");
             blockKinds.put(idx, kind);
-            if (TOOL_USE.equals(kind)) {
+            // What the start already has comes before the deltas (spec §7).
+            if ("text".equals(kind)) {
+                citations.addAll(
+                        AdapterSupport.citations(
+                                cb, "citations", AnthropicProvider::parseCitation));
+                AdapterSupport.nonEmpty(cb, "text")
+                        .ifPresent(t -> blocks.push(chunks, idx, t));
+            } else if (THINKING.equals(kind)) {
+                AdapterSupport.nonEmpty(cb, THINKING)
+                        .ifPresent(t -> chunks.add(new StreamingChunk.ThinkingDelta(t)));
+                AdapterSupport.nonEmpty(cb, SIGNATURE)
+                        .ifPresent(s -> chunks.add(new StreamingChunk.ThinkingSignature(s)));
+            } else if (TOOL_USE.equals(kind)) {
+                toolInput = toolUseInput(cb.get(INPUT));
                 chunks.add(
                         new StreamingChunk.ToolUseStart(
                                 cb.getString("id").orElse(""),
@@ -1131,9 +1146,8 @@ public final class AnthropicProvider implements Provider {
                                 .ifPresent(
                                         s -> chunks.add(new StreamingChunk.ThinkingSignature(s)));
                 case "input_json_delta" ->
-                        delta.getString("partial_json")
-                                .filter(p -> !p.isEmpty())
-                                .ifPresent(p -> inputFragment(p, chunks));
+                        inputFragment(
+                                AdapterSupport.toolArguments(delta.get("partial_json")), chunks);
                 default -> {
                     // Another kind of delta adds nothing the stream reports.
                 }
@@ -1144,7 +1158,8 @@ public final class AnthropicProvider implements Provider {
         private void inputFragment(String fragment, List<StreamingChunk> chunks) {
             if (providerTool != null) {
                 providerToolInput.append(fragment);
-            } else {
+            } else if (!fragment.isEmpty()) {
+                toolInput = JsonValue.emptyObject();
                 chunks.add(new StreamingChunk.ToolUseDelta(fragment));
             }
         }
@@ -1152,6 +1167,12 @@ public final class AnthropicProvider implements Provider {
         /** {@code content_block_stop}: a call ends, a text gets its citations, a tool is whole. */
         private void blockStop(long idx, List<StreamingChunk> chunks) {
             if (TOOL_USE.equals(blockKinds.remove(idx))) {
+                if (!toolInput.fields().isEmpty()) {
+                    chunks.add(
+                            new StreamingChunk.ToolUseDelta(
+                                    AdapterSupport.jsonInString(toolInput)));
+                    toolInput = JsonValue.emptyObject();
+                }
                 chunks.add(StreamingChunk.TOOL_USE_STOP);
             }
             if (blocks.isOpen(idx)) {

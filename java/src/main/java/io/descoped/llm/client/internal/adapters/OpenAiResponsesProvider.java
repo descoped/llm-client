@@ -52,12 +52,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -550,6 +552,8 @@ public final class OpenAiResponsesProvider implements Provider {
 
     /** The name of a computer call, which has none on the wire. */
     private static final String COMPUTER = "computer";
+    private static final String FUNCTION_CALL = "function_call";
+    private static final String ARGUMENTS = "arguments";
 
     /** What a {@code computer_call} item asks for, empty when it was cut off. */
     private static Optional<JsonValue.JsonObject> computerInput(JsonValue.JsonObject item) {
@@ -857,6 +861,57 @@ public final class OpenAiResponsesProvider implements Provider {
                 .orElseGet(() -> "openai-call:" + UUID.randomUUID());
     }
 
+    /** Adds a message item's text and refusal parts, and tells whether it has a refusal. */
+    private static boolean addMessage(JsonValue.JsonObject item, List<ContentBlock> content) {
+        boolean refused = false;
+        for (JsonValue value : item.getArray("content").map(JsonValue.JsonArray::elements).orElse(List.of())) {
+            JsonValue.JsonObject part = value.asObject().orElseGet(JsonValue::emptyObject);
+            switch (part.getString("type").orElse("")) {
+                case "output_text" ->
+                        AdapterSupport.nonEmpty(part, "text")
+                                .ifPresent(
+                                        text ->
+                                                content.add(
+                                                        new ContentBlock.Text(
+                                                                text,
+                                                                AdapterSupport.citations(
+                                                                        part,
+                                                                        "annotations",
+                                                                        OpenAiResponsesProvider
+                                                                                ::parseAnnotation))));
+                case "refusal" -> {
+                    refused = true;
+                    addRefusal(part, content);
+                }
+                default -> {
+                    // Another kind of part has no text.
+                }
+            }
+        }
+        return refused;
+    }
+
+    /** Adds the text of a refusal, an item or a message part, when it has one. */
+    private static void addRefusal(JsonValue.JsonObject refusal, List<ContentBlock> content) {
+        AdapterSupport.nonEmpty(refusal, "refusal")
+                .ifPresent(text -> content.add(ContentBlock.text(text)));
+    }
+
+    /**
+     * A reasoning item: its summary parts joined with a line break, and its encrypted value; empty
+     * when it has neither.
+     */
+    private static Optional<ContentBlock.Thinking> reasoning(JsonValue.JsonObject item) {
+        String summary =
+                item.getArray("summary").map(JsonValue.JsonArray::elements).orElse(List.of()).stream()
+                        .flatMap(part -> part.asObject().flatMap(p -> p.getString("text")).stream())
+                        .collect(Collectors.joining("\n"));
+        String encrypted = AdapterSupport.nonEmpty(item, "encrypted_content").orElse(null);
+        return summary.isEmpty() && encrypted == null
+                ? Optional.empty()
+                : Optional.of(new ContentBlock.Thinking(summary, null, encrypted));
+    }
+
     private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
         List<ContentBlock> content = new ArrayList<>();
         boolean sawRefusal = false;
@@ -886,58 +941,8 @@ public final class OpenAiResponsesProvider implements Provider {
             JsonValue.JsonObject item = itemOpt.get();
             String ty = item.getString("type").orElse("");
             switch (ty) {
-                case "message" -> {
-                    Optional<JsonValue.JsonArray> partsOpt = item.getArray("content");
-                    if (partsOpt.isPresent()) {
-                        for (JsonValue pVal : partsOpt.get().elements()) {
-                            Optional<JsonValue.JsonObject> pOpt = pVal.asObject();
-                            if (pOpt.isEmpty()) {
-                                continue;
-                            }
-                            JsonValue.JsonObject p = pOpt.get();
-                            String pty = p.getString("type").orElse("");
-                            if ("output_text".equals(pty)) {
-                                String t = p.getString("text").orElse("");
-                                if (!t.isEmpty()) {
-                                    content.add(
-                                            new ContentBlock.Text(
-                                                    t,
-                                                    AdapterSupport.citations(
-                                                            p,
-                                                            "annotations",
-                                                            OpenAiResponsesProvider
-                                                                    ::parseAnnotation)));
-                                }
-                            } else if ("refusal".equals(pty)) {
-                                sawRefusal = true;
-                                String t = p.getString("refusal").orElse("");
-                                if (!t.isEmpty()) {
-                                    content.add(ContentBlock.text(t));
-                                }
-                            }
-                        }
-                    }
-                }
-                case "reasoning" -> {
-                    List<String> summaryParts = new ArrayList<>();
-                    item.getArray("summary")
-                            .ifPresent(
-                                    arr -> {
-                                        for (JsonValue sVal : arr.elements()) {
-                                            sVal.asObject()
-                                                    .flatMap(s -> s.getString("text"))
-                                                    .ifPresent(summaryParts::add);
-                                        }
-                                    });
-                    String summaryText = String.join("\n", summaryParts);
-                    String encrypted =
-                            item.getString("encrypted_content")
-                                    .filter(s -> !s.isEmpty())
-                                    .orElse(null);
-                    if (!summaryText.isEmpty() || encrypted != null) {
-                        content.add(new ContentBlock.Thinking(summaryText, null, encrypted));
-                    }
-                }
+                case "message" -> sawRefusal |= addMessage(item, content);
+                case "reasoning" -> reasoning(item).ifPresent(content::add);
                 case "function_call" -> {
                     // A cut-off call can only be the last one: the stream fails a later start
                     // as overlapping_tool_use_start (spec §7).
@@ -949,7 +954,7 @@ public final class OpenAiResponsesProvider implements Provider {
                     }
                     String id = callId(item);
                     String name = item.getString("name").orElse("");
-                    String argsStr = item.getString("arguments").orElse("");
+                    String argsStr = AdapterSupport.toolArguments(item.get("arguments"));
                     Optional<JsonValue.JsonObject> parsed = toolArgsObject(argsStr);
                     if ("incomplete".equals(item.getString("status").orElse(null))
                             || parsed.isEmpty()) {
@@ -990,10 +995,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 }
                 case "refusal" -> {
                     sawRefusal = true;
-                    String t = item.getString("refusal").orElse("");
-                    if (!t.isEmpty()) {
-                        content.add(ContentBlock.text(t));
-                    }
+                    addRefusal(item, content);
                 }
                 default -> {
                     if (isProviderToolItem(ty)) {
@@ -1112,6 +1114,8 @@ public final class OpenAiResponsesProvider implements Provider {
         private final Map<Long, String> openItems = new HashMap<>();
         /** The joined argument deltas of each open {@code function_call}, by output index. */
         private final Map<Long, StringBuilder> callArgs = new HashMap<>();
+        /** The output indexes of the open items whose text or summary came in deltas. */
+        private final Set<Long> streamed = new HashSet<>();
         private boolean sawRefusal;
         private boolean sawToolCall;
         private final StreamBlocks<Part> blocks = new StreamBlocks<>();
@@ -1152,82 +1156,15 @@ public final class OpenAiResponsesProvider implements Provider {
                                 .flatMap(r -> r.getString("model"))
                                 .filter(m -> !m.isEmpty())
                                 .ifPresent(m -> chunks.add(new StreamingChunk.ModelId(m)));
-                case "response.output_item.added" -> {
-                    long idx = val.getLong("output_index").orElse(0L);
-                    val.getObject("item")
-                            .ifPresent(
-                                    item -> {
-                                        String ty = item.getString("type").orElse("");
-                                        openItems.put(idx, ty);
-                                        if ("function_call".equals(ty)) {
-                                            String name = item.getString("name").orElse("");
-                                            callArgs.put(idx, new StringBuilder());
-                                            chunks.add(
-                                                    new StreamingChunk.ToolUseStart(
-                                                            callId(item),
-                                                            name,
-                                                            null,
-                                                            AdapterSupport.nonEmpty(
-                                                                            item, "namespace")
-                                                                    .orElse(null)));
-                                        }
-                                    });
-                }
-                case "response.output_item.done" -> {
-                    long idx = val.getLong("output_index").orElse(0L);
-                    String ty = openItems.remove(idx);
-                    Optional<JsonValue.JsonObject> itemOpt = val.getObject("item");
-                    if ("function_call".equals(ty)) {
-                        String itemStatus =
-                                itemOpt.flatMap(i -> i.getString("status")).orElse("");
-                        StringBuilder args = callArgs.remove(idx);
-                        String joined = args == null ? "" : args.toString();
-                        // An incomplete or cut-off call stays open: the aggregator discards it
-                        // under max_tokens or filtered and fails closed otherwise (spec §7).
-                        if (!"incomplete".equals(itemStatus) && toolArgsObject(joined).isPresent()) {
-                            sawToolCall = true;
-                            chunks.add(StreamingChunk.TOOL_USE_STOP);
-                        }
-                    } else if (AdapterSupport.OPENAI_COMPUTER_CALL.equals(ty)
-                            && itemOpt.isPresent()) {
-                        JsonValue.JsonObject item = itemOpt.get();
-                        chunks.add(
-                                new StreamingChunk.ToolUseStart(
-                                        callId(item),
-                                        COMPUTER,
-                                        AdapterSupport.OPENAI_COMPUTER_CALL,
-                                        null));
-                        Optional<JsonValue.JsonObject> input = computerInput(item);
-                        if (input.isPresent()) {
-                            sawToolCall = true;
-                            chunks.add(
-                                    new StreamingChunk.ToolUseDelta(
-                                            AdapterSupport.jsonInString(input.get())));
-                            chunks.add(StreamingChunk.TOOL_USE_STOP);
-                        }
-                    } else if ("reasoning".equals(ty)) {
-                        itemOpt.flatMap(i -> i.getString("encrypted_content"))
-                                .filter(s -> !s.isEmpty())
-                                .ifPresent(
-                                        enc ->
-                                                chunks.add(
-                                                        new StreamingChunk.ThinkingEncrypted(enc)));
-                    } else {
-                        itemOpt.filter(
-                                        item ->
-                                                isProviderToolItem(
-                                                        item.getString("type").orElse("")))
-                                .ifPresent(
-                                        item ->
-                                                chunks.add(
-                                                        new StreamingChunk.ProviderTool(
-                                                                ProviderKind.OPENAI, item)));
-                    }
-                }
-                case "response.output_text.delta" ->
-                        val.getString("delta")
-                                .filter(s -> !s.isEmpty())
-                                .ifPresent(d -> blocks.push(chunks, Part.of(val), d));
+                case "response.output_item.added" ->
+                        val.getObject("item")
+                                .ifPresent(item -> itemAdded(outputIndex(val), item, chunks));
+                case "response.output_item.done" ->
+                        itemDone(
+                                outputIndex(val),
+                                val.getObject("item").orElseGet(JsonValue::emptyObject),
+                                chunks);
+                case "response.output_text.delta" -> textDelta(val, chunks);
                 case "response.output_text.annotation.added" -> {
                     if (blocks.isOpen(Part.of(val))) {
                         val.getObject("annotation")
@@ -1237,23 +1174,10 @@ public final class OpenAiResponsesProvider implements Provider {
                 }
                 case "response.refusal.delta" -> {
                     sawRefusal = true;
-                    val.getString("delta")
-                            .filter(s -> !s.isEmpty())
-                            .ifPresent(d -> blocks.push(chunks, Part.of(val), d));
+                    textDelta(val, chunks);
                 }
-                case "response.function_call_arguments.delta" -> {
-                    long idx = val.getLong("output_index").orElse(0L);
-                    val.getString("delta")
-                            .filter(s -> !s.isEmpty())
-                            .ifPresent(
-                                    d -> {
-                                        StringBuilder args = callArgs.get(idx);
-                                        if (args != null) {
-                                            args.append(d);
-                                        }
-                                        chunks.add(new StreamingChunk.ToolUseDelta(d));
-                                    });
-                }
+                case "response.function_call_arguments.delta" -> argumentsDelta(val, chunks);
+                case "response.function_call_arguments.done" -> argumentsDone(val, chunks);
                 // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
                 case "response.reasoning_summary_part.added" -> {
                     if (val.getLong("summary_index").orElse(0L) > 0) {
@@ -1263,7 +1187,11 @@ public final class OpenAiResponsesProvider implements Provider {
                 case "response.reasoning_summary_text.delta" ->
                         val.getString("delta")
                                 .filter(s -> !s.isEmpty())
-                                .ifPresent(d -> chunks.add(new StreamingChunk.ThinkingDelta(d)));
+                                .ifPresent(
+                                        d -> {
+                                            streamed.add(outputIndex(val));
+                                            chunks.add(new StreamingChunk.ThinkingDelta(d));
+                                        });
                 case "response.completed", "response.incomplete", "response.failed" -> {
                     JsonValue.JsonObject resp = val.getObject("response").orElse(val);
                     String status = resp.getString("status").orElse("");
@@ -1302,8 +1230,181 @@ public final class OpenAiResponsesProvider implements Provider {
                 }
                 default -> {}
             }
-            blocks.after(chunks, val.getLong("output_index").orElse(0L));
+            blocks.after(chunks, outputIndex(val));
             return chunks;
+        }
+
+        private static long outputIndex(JsonValue.JsonObject event) {
+            return event.getLong("output_index").orElse(0L);
+        }
+
+        /** {@code response.output_item.added}: an item opens; a function call starts here. */
+        private void itemAdded(
+                long idx, JsonValue.JsonObject item, List<StreamingChunk> chunks) {
+            String type = item.getString("type").orElse("");
+            openItems.put(idx, type);
+            if (FUNCTION_CALL.equals(type)) {
+                AdapterSupport.toolArguments(item.get(ARGUMENTS));
+                callArgs.put(idx, new StringBuilder());
+                chunks.add(functionCallStart(item));
+            }
+        }
+
+        private static StreamingChunk functionCallStart(JsonValue.JsonObject item) {
+            return new StreamingChunk.ToolUseStart(
+                    callId(item),
+                    item.getString("name").orElse(""),
+                    null,
+                    AdapterSupport.nonEmpty(item, "namespace").orElse(null));
+        }
+
+        /**
+         * {@code response.output_item.done}: an item ends, whole, by its type. What no delta
+         * brought is read from it, also when no {@code added} came before it (spec §7).
+         */
+        private void itemDone(long idx, JsonValue.JsonObject item, List<StreamingChunk> chunks) {
+            String opened = openItems.remove(idx);
+            boolean isStreamed = streamed.remove(idx);
+            String type =
+                    opened == null || opened.isEmpty()
+                            ? item.getString("type").orElse("")
+                            : opened;
+            switch (type) {
+                case FUNCTION_CALL -> functionCallDone(idx, item, chunks);
+                case AdapterSupport.OPENAI_COMPUTER_CALL -> {
+                    if (!item.fields().isEmpty()) {
+                        computerCallDone(item, chunks);
+                    }
+                }
+                case "reasoning" ->
+                        reasoning(item)
+                                .ifPresent(block -> reasoningDone(block, isStreamed, chunks));
+                case "message" -> {
+                    List<ContentBlock> content = new ArrayList<>();
+                    sawRefusal |= addMessage(item, content);
+                    textDone(idx, content, isStreamed, chunks);
+                }
+                case "refusal" -> {
+                    List<ContentBlock> content = new ArrayList<>();
+                    sawRefusal = true;
+                    addRefusal(item, content);
+                    textDone(idx, content, isStreamed, chunks);
+                }
+                default -> {
+                    if (isProviderToolItem(type) && !item.fields().isEmpty()) {
+                        chunks.add(new StreamingChunk.ProviderTool(ProviderKind.OPENAI, item));
+                    }
+                }
+            }
+        }
+
+        /**
+         * A function call ends, with the arguments of its item when no delta brought any. An
+         * incomplete or cut-off call stays open: the aggregator discards it under max_tokens or
+         * filtered and fails closed otherwise (spec §7).
+         */
+        private void functionCallDone(
+                long idx, JsonValue.JsonObject item, List<StreamingChunk> chunks) {
+            String whole = AdapterSupport.toolArguments(item.get(ARGUMENTS));
+            StringBuilder pieces = callArgs.remove(idx);
+            if (pieces == null) {
+                chunks.add(functionCallStart(item));
+            }
+            String args = pieces == null ? "" : pieces.toString();
+            if (args.isEmpty() && !whole.isEmpty()) {
+                args = whole;
+                chunks.add(new StreamingChunk.ToolUseDelta(whole));
+            }
+            if (!"incomplete".equals(item.getString("status").orElse(""))
+                    && toolArgsObject(args).isPresent()) {
+                sawToolCall = true;
+                chunks.add(StreamingChunk.TOOL_USE_STOP);
+            }
+        }
+
+        /** A computer call comes whole: its start, and, unless it was cut off, its input and end. */
+        private void computerCallDone(JsonValue.JsonObject item, List<StreamingChunk> chunks) {
+            chunks.add(
+                    new StreamingChunk.ToolUseStart(
+                            callId(item), COMPUTER, AdapterSupport.OPENAI_COMPUTER_CALL, null));
+            Optional<JsonValue.JsonObject> input = computerInput(item);
+            if (input.isPresent()) {
+                sawToolCall = true;
+                chunks.add(
+                        new StreamingChunk.ToolUseDelta(AdapterSupport.jsonInString(input.get())));
+                chunks.add(StreamingChunk.TOOL_USE_STOP);
+            }
+        }
+
+        /** A reasoning item ends: its summary when no delta came, and its encrypted value. */
+        private static void reasoningDone(
+                ContentBlock.Thinking block, boolean isStreamed, List<StreamingChunk> chunks) {
+            if (!isStreamed && !block.text().isEmpty()) {
+                chunks.add(new StreamingChunk.ThinkingDelta(block.text()));
+            }
+            if (block.encrypted() != null) {
+                chunks.add(new StreamingChunk.ThinkingEncrypted(block.encrypted()));
+            }
+        }
+
+        /** The text blocks of an item for which no delta came, with their citations. */
+        private void textDone(
+                long idx,
+                List<ContentBlock> content,
+                boolean isStreamed,
+                List<StreamingChunk> chunks) {
+            if (isStreamed) {
+                return;
+            }
+            for (int part = 0; part < content.size(); part++) {
+                if (content.get(part) instanceof ContentBlock.Text(var text, var citations)) {
+                    blocks.push(chunks, new Part(idx, part), text);
+                    for (Citation citation : citations) {
+                        chunks.add(new StreamingChunk.CitationChunk(citation));
+                    }
+                }
+            }
+        }
+
+        /** A piece of output text or of a refusal, into the text block of its part. */
+        private void textDelta(JsonValue.JsonObject val, List<StreamingChunk> chunks) {
+            AdapterSupport.nonEmpty(val, "delta")
+                    .ifPresent(
+                            delta -> {
+                                streamed.add(outputIndex(val));
+                                blocks.push(chunks, Part.of(val), delta);
+                            });
+        }
+
+        /** A piece of a function call's arguments. */
+        private void argumentsDelta(JsonValue.JsonObject val, List<StreamingChunk> chunks) {
+            String delta = AdapterSupport.toolArguments(val.get("delta"));
+            if (!delta.isEmpty()) {
+                openCall(val).append(delta);
+                chunks.add(new StreamingChunk.ToolUseDelta(delta));
+            }
+        }
+
+        /** The whole arguments of a function call, sent when no delta was. */
+        private void argumentsDone(JsonValue.JsonObject val, List<StreamingChunk> chunks) {
+            String whole = AdapterSupport.toolArguments(val.get(ARGUMENTS));
+            if (whole.isEmpty()) {
+                return;
+            }
+            StringBuilder pieces = openCall(val);
+            if (pieces.isEmpty()) {
+                pieces.append(whole);
+                chunks.add(new StreamingChunk.ToolUseDelta(whole));
+            }
+        }
+
+        /** The argument pieces of the open function call an event is about. */
+        private StringBuilder openCall(JsonValue.JsonObject val) {
+            StringBuilder pieces = callArgs.get(outputIndex(val));
+            if (pieces == null) {
+                throw AdapterSupport.noOpenCall();
+            }
+            return pieces;
         }
     }
 }

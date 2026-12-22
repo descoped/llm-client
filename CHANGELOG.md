@@ -141,6 +141,16 @@ All notable changes to `descoped/llm-client` are documented here.
   - Gemini's `text` parts that follow each other are one text block in `dispatch` too, and so are its `thought` parts
     up to a signature.
   - An Anthropic thinking block with no text and no signature is left out in `dispatch` too.
+  - Tool arguments that are neither a string, `null` nor absent are `parse`. They became an empty input, in `dispatch`
+    and on a stream.
+  - A piece of tool arguments for a call that has ended, or never started, is `parse` on Chat Completions and
+    Responses. It was dropped or added to another call. A Chat Completions call without a name is no longer a call
+    with an empty name: it is left out, or `parse` when it has arguments.
+  - A Responses stream that brings no delta for a call's arguments, a text, a refusal or a reasoning summary takes them
+    from the event that ends them, and an item that no event announced is read there too. The arguments became an empty
+    input, and the rest was lost.
+  - What an Anthropic stream already has at a block's start, a text, a thinking or a tool's input, is kept. An `input`
+    there that is not an object is `parse`.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 

@@ -1013,17 +1013,26 @@ func parseAnthropicContentBlock(b map[string]any) (ContentBlock, error) {
 	return nil, nil
 }
 
+// anthropicToolInput is the input of a tool_use block: an object, or nothing for an empty one.
+func anthropicToolInput(b map[string]any) (map[string]any, error) {
+	value := b["input"]
+	if value == nil {
+		return map[string]any{}, nil
+	}
+	input, ok := value.(map[string]any)
+	if !ok {
+		return nil, NewParseError("Anthropic tool_use.input must be a JSON object")
+	}
+	return input, nil
+}
+
 // parseAnthropicToolUse reads a call of a caller's tool; a call without input has an empty one.
 func parseAnthropicToolUse(b map[string]any) (ContentBlock, error) {
 	id, _ := jsonString(b, "id")
 	name, _ := jsonString(b, "name")
-	input := map[string]any{}
-	if inpVal, exists := b["input"]; exists && inpVal != nil {
-		m, ok := inpVal.(map[string]any)
-		if !ok {
-			return nil, NewParseError("Anthropic tool_use.input must be a JSON object")
-		}
-		input = m
+	input, err := anthropicToolInput(b)
+	if err != nil {
+		return nil, err
 	}
 	return ToolUseBlock{
 		ID:      id,
@@ -1061,6 +1070,8 @@ type anthropicStreamTranslator struct {
 	// providerTool is the open provider tool block, and providerToolInput the fragments of its input.
 	providerTool      map[string]any
 	providerToolInput strings.Builder
+	// toolInput is the input a tool_use block opened with, until a fragment of it comes.
+	toolInput map[string]any
 }
 
 // addUsage takes over the counts next reports; one that is no token count is unreported.
@@ -1115,9 +1126,9 @@ func (t *anthropicStreamTranslator) translateEvent(ty string, val map[string]any
 	case "message_start":
 		return t.messageStart(val), nil
 	case "content_block_start":
-		return t.contentBlockStart(val), nil
+		return t.contentBlockStart(val)
 	case "content_block_delta":
-		return t.contentBlockDelta(val), nil
+		return t.contentBlockDelta(val)
 	case "content_block_stop":
 		return t.contentBlockStop(val)
 	case "message_delta":
@@ -1146,22 +1157,41 @@ func (t *anthropicStreamTranslator) messageStart(val map[string]any) []Streaming
 
 // contentBlockStart opens a block: a call of a caller's tool starts, redacted thinking comes whole, and a
 // block of a tool Anthropic runs is kept until it closes.
-func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) []StreamingChunk {
+func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(val, "index")
 	cb, ok := jsonMap(val, "content_block")
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	kind, _ := jsonString(cb, "type")
 	t.blockKinds[idx] = kind
+	var chunks []StreamingChunk
 	switch kind {
+	// What the start already has comes before the deltas (spec §7).
+	case "text":
+		t.citations = append(t.citations, citationsIn(cb, "citations", parseAnthropicCitation)...)
+		if text := nonEmptyString(cb, "text"); text != nil {
+			chunks = t.blocks.push(chunks, textBlockKey{idx}, *text)
+		}
+	case "thinking":
+		if text := nonEmptyString(cb, "thinking"); text != nil {
+			chunks = append(chunks, ThinkingDeltaChunk{Text: *text})
+		}
+		if signature := nonEmptyString(cb, "signature"); signature != nil {
+			chunks = append(chunks, ThinkingSignatureChunk{Signature: *signature})
+		}
 	case "tool_use":
+		input, err := anthropicToolInput(cb)
+		if err != nil {
+			return nil, err
+		}
+		t.toolInput = input
 		id, _ := jsonString(cb, "id")
 		name, _ := jsonString(cb, "name")
-		return []StreamingChunk{ToolUseStartChunk{ID: id, Name: name, Toolset: toolsetOf(cb)}}
+		chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name, Toolset: toolsetOf(cb)})
 	case "redacted_thinking":
 		if d, ok := jsonString(cb, "data"); ok {
-			return []StreamingChunk{RedactedThinkingChunk{Data: d}}
+			chunks = append(chunks, RedactedThinkingChunk{Data: d})
 		}
 	default:
 		if isAnthropicProviderTool(kind) {
@@ -1169,22 +1199,22 @@ func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) []Stre
 			t.providerToolInput.Reset()
 		}
 	}
-	return nil
+	return chunks, nil
 }
 
 // contentBlockDelta adds to the open block: text, a citation of it, thinking, its signature, or a fragment
 // of a call's input.
-func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) []StreamingChunk {
+func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) ([]StreamingChunk, error) {
 	delta, ok := jsonMap(val, "delta")
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	dt, _ := jsonString(delta, "type")
 	switch dt {
 	case "text_delta":
 		if text, ok := jsonString(delta, "text"); ok && text != "" {
 			idx, _ := jsonUint64(val, "index")
-			return t.blocks.push(nil, textBlockKey{idx}, text)
+			return t.blocks.push(nil, textBlockKey{idx}, text), nil
 		}
 	case "citations_delta":
 		location, _ := jsonMap(delta, "citation")
@@ -1193,30 +1223,31 @@ func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) []Stre
 		}
 	case "thinking_delta":
 		if text, ok := jsonString(delta, "thinking"); ok && text != "" {
-			return []StreamingChunk{ThinkingDeltaChunk{Text: text}}
+			return []StreamingChunk{ThinkingDeltaChunk{Text: text}}, nil
 		}
 	case "signature_delta":
 		if sig, ok := jsonString(delta, "signature"); ok && sig != "" {
-			return []StreamingChunk{ThinkingSignatureChunk{Signature: sig}}
+			return []StreamingChunk{ThinkingSignatureChunk{Signature: sig}}, nil
 		}
 	case "input_json_delta":
 		return t.inputJSONDelta(delta)
 	}
-	return nil
+	return nil, nil
 }
 
 // inputJSONDelta is a fragment of a call's input: one of a tool Anthropic runs is kept until its block
 // closes.
-func (t *anthropicStreamTranslator) inputJSONDelta(delta map[string]any) []StreamingChunk {
-	partial, ok := jsonString(delta, "partial_json")
-	if !ok || partial == "" {
-		return nil
+func (t *anthropicStreamTranslator) inputJSONDelta(delta map[string]any) ([]StreamingChunk, error) {
+	partial, err := toolArguments(delta, "partial_json")
+	if err != nil || partial == "" {
+		return nil, err
 	}
 	if t.providerTool != nil {
 		t.providerToolInput.WriteString(partial)
-		return nil
+		return nil, nil
 	}
-	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: partial}}
+	t.toolInput = nil
+	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: partial}}, nil
 }
 
 // contentBlockStop closes a block: a call of a caller's tool stops, a text block gives its citations, and a
@@ -1227,6 +1258,14 @@ func (t *anthropicStreamTranslator) contentBlockStop(val map[string]any) ([]Stre
 	if kind, exists := t.blockKinds[idx]; exists {
 		delete(t.blockKinds, idx)
 		if kind == "tool_use" {
+			if len(t.toolInput) > 0 {
+				args, err := jsonInString(t.toolInput)
+				if err != nil {
+					return nil, NewInternalError(fmt.Sprintf("serialize tool input: %v", err))
+				}
+				t.toolInput = nil
+				chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: string(args)})
+			}
 			chunks = append(chunks, ToolUseStopChunk{})
 		}
 	}

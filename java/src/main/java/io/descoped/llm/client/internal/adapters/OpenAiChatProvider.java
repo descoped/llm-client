@@ -1206,6 +1206,14 @@ public final class OpenAiChatProvider implements Provider {
         return "chat-call:" + UUID.randomUUID();
     }
 
+    /** Whether an entry of {@code tool_calls} names a tool: one that does not is no call (spec §7). */
+    private static boolean isNamedCall(JsonValue tc) {
+        return tc.asObject()
+                .flatMap(call -> call.getObject("function"))
+                .flatMap(function -> AdapterSupport.nonEmpty(function, "name"))
+                .isPresent();
+    }
+
     private static LlmResponse parseBody(
             JsonValue.JsonObject obj, String fallbackModel, boolean isOpenRouter) {
         List<ContentBlock> content = new ArrayList<>();
@@ -1256,7 +1264,15 @@ public final class OpenAiChatProvider implements Provider {
                                             .orElseGet(OpenAiChatProvider::mintedCallId);
                             Optional<JsonValue.JsonObject> func = tc.getObject("function");
                             String name = func.flatMap(f -> f.getString("name")).orElse("");
-                            String argsStr = func.flatMap(f -> f.getString("arguments")).orElse("");
+                            String argsStr =
+                                    AdapterSupport.toolArguments(
+                                            func.map(f -> f.get("arguments")).orElse(null));
+                            if (name.isEmpty()) {
+                                if (argsStr.isEmpty()) {
+                                    continue;
+                                }
+                                throw AdapterSupport.noOpenCall();
+                            }
                             JsonValue.JsonObject input;
                             if (argsStr.isEmpty() && !cutOff) {
                                 input = JsonValue.emptyObject();
@@ -1297,7 +1313,9 @@ public final class OpenAiChatProvider implements Provider {
                         // nothing follows it. A tool call ends that block even when it is dropped
                         // as truncated.
                         boolean called =
-                                msg.getArray("tool_calls").filter(a -> !a.isEmpty()).isPresent();
+                                msg.getArray("tool_calls").stream()
+                                        .flatMap(a -> a.elements().stream())
+                                        .anyMatch(OpenAiChatProvider::isNamedCall);
                         if (!called
                                 && !content.isEmpty()
                                 && content.getLast() instanceof ContentBlock.Thinking(var t, _, _)) {
@@ -1624,14 +1642,15 @@ public final class OpenAiChatProvider implements Provider {
                                     && (openToolIndex == null || openToolIndex != idx)) {
                                 earlyIds.put(idx, rawId);
                             }
-                            if (openToolIndex != null && openToolIndex == idx) {
-                                func.flatMap(f -> f.getString("arguments"))
-                                        .filter(a -> !a.isEmpty())
-                                        .ifPresent(
-                                                a -> {
-                                                    openToolArgs.append(a);
-                                                    chunks.add(new StreamingChunk.ToolUseDelta(a));
-                                                });
+                            String args =
+                                    AdapterSupport.toolArguments(
+                                            func.map(f -> f.get("arguments")).orElse(null));
+                            if (!args.isEmpty()) {
+                                if (openToolIndex == null || openToolIndex != idx) {
+                                    throw AdapterSupport.noOpenCall();
+                                }
+                                openToolArgs.append(args);
+                                chunks.add(new StreamingChunk.ToolUseDelta(args));
                             }
                         }
                     }

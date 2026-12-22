@@ -816,6 +816,7 @@
         "wire/anthropic/err-mcp-authorization-closed-before-retry-stream",
         "wire/anthropic/tool-search-unary",
         "wire/anthropic/tool-search-stream",
+        "wire/anthropic/streaming-blocks-whole-at-their-start",
         "wire/anthropic/tool-use-namespace-left-out",
         "wire/anthropic/err-provider-options-before-admission"
       ]
@@ -1180,6 +1181,7 @@
         "wire/openai-responses/streaming-completed-without-status",
         "wire/openai-responses/unary-adjacent-reasoning-items",
         "wire/openai-responses/streaming-adjacent-reasoning-items",
+        "wire/openai-responses/streaming-arguments-without-deltas",
         "wire/openai-responses/streaming-refusal",
         "wire/openai-responses/stream-retry-429-resends-the-request",
         "wire/openai-responses/retry-429-then-ok",

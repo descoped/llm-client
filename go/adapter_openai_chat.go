@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1323,6 +1324,13 @@ func chatFirstChoice(val map[string]any) map[string]any {
 	return choice
 }
 
+// isNamedChatCall reports whether an entry of tool_calls names a tool: one that does not is no call (spec §7).
+func isNamedChatCall(rawTC any) bool {
+	tc, _ := rawTC.(map[string]any)
+	fn, _ := jsonMap(tc, "function")
+	return nonEmptyString(fn, "name") != nil
+}
+
 // parseChatMessage is the content of an answer's message: its reasoning, then a refusal, or else its
 // text and tool calls, then OpenRouter's reasoning_details. refused and called say whether it held a
 // refusal or a tool call that was not cut off.
@@ -1356,7 +1364,7 @@ func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (cont
 		}
 		if ok {
 			toolCalls, _ := jsonSlice(msg, "tool_calls")
-			content = appendEncryptedReasoning(content, encrypted, len(toolCalls) > 0)
+			content = appendEncryptedReasoning(content, encrypted, slices.ContainsFunc(toolCalls, isNamedChatCall))
 		}
 	}
 	return content, refused, called, nil
@@ -1381,7 +1389,16 @@ func parseChatToolCalls(msg map[string]any, frRaw string) ([]ContentBlock, error
 		id, _ := jsonString(tc, "id")
 		fn, _ := jsonMap(tc, "function")
 		name, _ := jsonString(fn, "name")
-		argsStr, _ := jsonString(fn, "arguments")
+		argsStr, err := toolArguments(fn, "arguments")
+		if err != nil {
+			return nil, err
+		}
+		if name == "" {
+			if argsStr != "" {
+				return nil, noOpenCall()
+			}
+			continue
+		}
 		input, kept, err := chatToolCallInput(argsStr, cutOff)
 		if err != nil {
 			return nil, err
@@ -1575,7 +1592,10 @@ func (t *chatStreamTranslator) translateDone() ([]StreamingChunk, error) {
 // translateChoice translates a chunk's first choice: its delta, then its finish reason.
 func (t *chatStreamTranslator) translateChoice(chunks []StreamingChunk, choice map[string]any) ([]StreamingChunk, error) {
 	if delta, ok := jsonMap(choice, "delta"); ok {
-		chunks = t.translateDelta(chunks, delta)
+		var err error
+		if chunks, err = t.translateDelta(chunks, delta); err != nil {
+			return nil, err
+		}
 	}
 	frStr, ok := jsonString(choice, "finish_reason")
 	if !ok || frStr == "" {
@@ -1585,7 +1605,7 @@ func (t *chatStreamTranslator) translateChoice(chunks []StreamingChunk, choice m
 }
 
 // translateDelta translates a choice's delta: reasoning, a refusal, text, citations and tool calls.
-func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map[string]any) []StreamingChunk {
+func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map[string]any) ([]StreamingChunk, error) {
 	if text := chatReasoningText(delta); text != "" {
 		chunks = append(chunks, ThinkingDeltaChunk{Text: text})
 	}
@@ -1605,15 +1625,18 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	tcs, _ := jsonSlice(delta, "tool_calls")
 	for _, rawTC := range tcs {
 		if tc, ok := rawTC.(map[string]any); ok {
-			chunks = t.translateToolCallDelta(chunks, tc)
+			var err error
+			if chunks, err = t.translateToolCallDelta(chunks, tc); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return chunks
+	return chunks, nil
 }
 
 // translateToolCallDelta translates one tool call of a delta: a name with a new index or id starts a
 // call, ending the one still open, with the last id its index had; the open call's arguments go on.
-func (t *chatStreamTranslator) translateToolCallDelta(chunks []StreamingChunk, tc map[string]any) []StreamingChunk {
+func (t *chatStreamTranslator) translateToolCallDelta(chunks []StreamingChunk, tc map[string]any) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(tc, "index")
 	id, _ := jsonString(tc, "id")
 	fn, _ := jsonMap(tc, "function")
@@ -1638,20 +1661,27 @@ func (t *chatStreamTranslator) translateToolCallDelta(chunks []StreamingChunk, t
 		t.openToolArgs.Reset()
 		chunks = append(chunks, ToolUseStartChunk{ID: toolID, Name: name})
 	}
+	args, err := toolArguments(fn, "arguments")
+	if err != nil {
+		return nil, err
+	}
 	if !t.hasOpenTool || t.openToolIndex != idx {
+		if args != "" {
+			return nil, noOpenCall()
+		}
 		if id != "" {
 			if t.earlyIDs == nil {
 				t.earlyIDs = map[uint64]string{}
 			}
 			t.earlyIDs[idx] = id
 		}
-		return chunks
+		return chunks, nil
 	}
-	if args, ok := jsonString(fn, "arguments"); ok && args != "" {
+	if args != "" {
 		t.openToolArgs.WriteString(args)
 		chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: args})
 	}
-	return chunks
+	return chunks, nil
 }
 
 // translateFinish translates a choice's finish reason: it ends the tool call still open, adds the

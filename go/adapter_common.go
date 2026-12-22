@@ -971,6 +971,25 @@ func checkFiniteNumbers(v any) error {
 	return nil
 }
 
+// toolArguments is m[key], tool arguments as a vendor sends them, JSON inside a string: null or nothing is
+// empty, and anything else is a parse error (spec §7).
+func toolArguments(m map[string]any, key string) (string, error) {
+	value := m[key]
+	if value == nil {
+		return "", nil
+	}
+	args, ok := value.(string)
+	if !ok {
+		return "", NewParseError("tool arguments must be a string")
+	}
+	return args, nil
+}
+
+// noOpenCall is the error of a piece of tool arguments for a call that has ended or never started (spec §7).
+func noOpenCall() *LlmProviderError {
+	return NewParseError("a piece of tool arguments for a call that is not open")
+}
+
 func jsonString(m map[string]any, key string) (string, bool) {
 	if m == nil {
 		return "", false

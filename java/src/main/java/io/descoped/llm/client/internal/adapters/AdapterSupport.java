@@ -284,6 +284,26 @@ public final class AdapterSupport {
         }
     }
 
+    /**
+     * Tool arguments as a vendor sends them, JSON inside a string: {@code null} or nothing is
+     * empty, and anything else is {@code parse} (spec §7).
+     */
+    static String toolArguments(@Nullable JsonValue value) {
+        if (value == null || value.isNull()) {
+            return "";
+        }
+        if (value instanceof JsonValue.JsonString(var args)) {
+            return args;
+        }
+        throw new LlmProviderError.Parse("tool arguments must be a string").toException();
+    }
+
+    /** A piece of tool arguments for a call that has ended or never started (spec §7). */
+    static LlmProviderException noOpenCall() {
+        return new LlmProviderError.Parse("a piece of tool arguments for a call that is not open")
+                .toException();
+    }
+
     /** A string field that is there and not empty. */
     static Optional<String> nonEmpty(JsonValue.JsonObject object, String key) {
         return object.getString(key).filter(s -> !s.isEmpty());

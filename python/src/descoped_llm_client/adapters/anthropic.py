@@ -19,6 +19,7 @@ from descoped_llm_client.adapters._common import (
     has_mcp,
     is_well_formed,
     json_body,
+    json_in_string,
     mcp_token,
     no_answer,
     non_empty_str,
@@ -28,6 +29,7 @@ from descoped_llm_client.adapters._common import (
     set_options,
     sum_token_counts,
     text_and_media,
+    tool_arguments,
     wire_domains,
     wire_location,
 )
@@ -893,6 +895,8 @@ class _AnthropicStreamTranslator:
         self._citations: list[Citation] = []
         # The open provider tool block and the fragments of its input.
         self._provider_tool: tuple[dict[str, Any], list[str]] | None = None
+        # The input a tool_use block opened with, until a fragment of it comes.
+        self._tool_input: Mapping[str, Any] = {}
 
     def _add_usage(self, usage: Any) -> None:
         """Take over the counts ``usage`` reports; one that is no token count is unreported."""
@@ -963,17 +967,22 @@ class _AnthropicStreamTranslator:
             return
         raw_kind = cb.get("type")
         kind = raw_kind if isinstance(raw_kind, str) else ""
-        self._block_kinds[as_nonneg_int(val.get("index"))] = kind
-        if kind == "tool_use":
-            raw_id = cb.get("id")
-            raw_name = cb.get("name")
-            chunks.append(
-                ToolUseStartChunk(
-                    id=raw_id if isinstance(raw_id, str) else "",
-                    name=raw_name if isinstance(raw_name, str) else "",
-                    toolset=non_empty_str(cb.get("toolset_name")),
-                )
-            )
+        idx = as_nonneg_int(val.get("index"))
+        self._block_kinds[idx] = kind
+        # What the start already has comes before the deltas (spec §7).
+        if kind == "text":
+            self._citations += citations_in(cb.get("citations"), _parse_citation)
+            if (text := non_empty_str(cb.get("text"))) is not None:
+                self._blocks.push(chunks, idx, text)
+        elif kind == "thinking":
+            if (thinking := non_empty_str(cb.get("thinking"))) is not None:
+                chunks.append(ThinkingDeltaChunk(text=thinking))
+            if (signature := non_empty_str(cb.get("signature"))) is not None:
+                chunks.append(ThinkingSignatureChunk(signature=signature))
+        elif kind == "tool_use":
+            call = _tool_use_block(cb)
+            self._tool_input = call.input
+            chunks.append(ToolUseStartChunk(id=call.id, name=call.name, toolset=call.toolset))
         elif kind == "redacted_thinking":
             d = cb.get("data")
             if isinstance(d, str):
@@ -1003,12 +1012,13 @@ class _AnthropicStreamTranslator:
 
     def _input_fragment(self, partial_json: Any, chunks: list[StreamingChunk]) -> None:
         """A piece of a call's input: the open server tool block keeps it, a call streams it."""
-        fragment = non_empty_str(partial_json)
-        if fragment is None:
+        fragment = tool_arguments(partial_json)
+        if not fragment:
             return
         if self._provider_tool is not None:
             self._provider_tool[1].append(fragment)
         else:
+            self._tool_input = {}
             chunks.append(ToolUseDeltaChunk(partial_args=fragment))
 
     def _block_stop(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
@@ -1016,6 +1026,9 @@ class _AnthropicStreamTranslator:
         whole call."""
         idx = as_nonneg_int(val.get("index"))
         if self._block_kinds.pop(idx, None) == "tool_use":
+            if self._tool_input:
+                chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(self._tool_input)))
+                self._tool_input = {}
             chunks.append(ToolUseStopChunk())
         if self._blocks.is_open(idx):
             chunks.extend(CitationChunk(citation=c) for c in self._citations)

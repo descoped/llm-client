@@ -86,6 +86,8 @@ import {
   urlCitation,
   wireLocation,
   jsonAnswer,
+  noOpenCall,
+  toolArguments,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import {
@@ -1330,7 +1332,11 @@ function chatToolCalls(tcs: unknown, rawFinishReason: string | undefined): Conte
     const id = asNonEmptyString(tc["id"]) ?? mintedCallId();
     const func = asRecord(tc["function"]);
     const name = asString(func?.["name"]) ?? "";
-    const input = toolCallInput(asString(func?.["arguments"]) ?? "", cutOff);
+    const args = toolArguments(func?.["arguments"]);
+    if (name === "" && args !== "") {
+      throw noOpenCall();
+    }
+    const input = name === "" ? undefined : toolCallInput(args, cutOff);
     if (input === undefined) {
       continue;
     }
@@ -1369,6 +1375,11 @@ function toolCallInput(argsStr: string, cutOff: boolean): JsonObject | undefined
   return parsed as JsonObject;
 }
 
+/** Whether an entry of `tool_calls` names a tool: one that does not is no call (spec §7). */
+function isNamedCall(tc: unknown): boolean {
+  return asNonEmptyString(asRecord(asRecord(tc)?.["function"])?.["name"]) !== undefined;
+}
+
 /** Adds an OpenRouter message's `reasoning_details` as the encrypted value of a thinking block. */
 function addReasoningDetails(content: ContentBlock[], msg: Record<string, unknown>): void {
   const encrypted = encodeReasoningDetails(reasoningDetailItems(msg));
@@ -1378,7 +1389,7 @@ function addReasoningDetails(content: ContentBlock[], msg: Record<string, unknow
   // As the stream aggregator does (spec §4.2): the value joins the thinking block it follows,
   // and a tool call ends that block even when it is dropped as truncated.
   const toolCalls = msg["tool_calls"];
-  const called = Array.isArray(toolCalls) && toolCalls.length > 0;
+  const called = Array.isArray(toolCalls) && toolCalls.some(isNamedCall);
   const last = content.at(-1);
   if (last?.kind === "thinking" && !called) {
     content[content.length - 1] = { ...last, encrypted };
@@ -1631,8 +1642,8 @@ class ChatStreamTranslator {
 
   /**
    * One piece of a streamed tool call: a name opens a call (and ends the open one) unless the
-   * piece belongs to the open call, with the last id its index had; arguments extend the open call at the
-   * same index.
+   * piece belongs to the open call, with the last id its index had; arguments extend the open call,
+   * which must have the same index.
    */
   #toolCallDelta(tc: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const idx = nonNegIntField(tc, "index") ?? 0;
@@ -1656,12 +1667,13 @@ class ChatStreamTranslator {
     } else if (rawId !== undefined && this.#openTool?.index !== idx) {
       this.#earlyIds.set(idx, rawId);
     }
-    if (this.#openTool !== undefined && this.#openTool.index === idx) {
-      const args = asNonEmptyString(func?.["arguments"]);
-      if (args !== undefined) {
-        this.#openTool.args += args;
-        chunks.push({ kind: "tool_use_delta", partial_args: args });
+    const args = toolArguments(func?.["arguments"]);
+    if (args !== "") {
+      if (this.#openTool?.index !== idx) {
+        throw noOpenCall();
       }
+      this.#openTool.args += args;
+      chunks.push({ kind: "tool_use_delta", partial_args: args });
     }
   }
 

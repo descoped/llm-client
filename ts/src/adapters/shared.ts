@@ -146,6 +146,25 @@ export function asNonEmptyString(val: unknown): string | undefined {
 }
 
 /**
+ * Tool arguments as a vendor sends them, JSON inside a string: `null` or nothing is empty, and anything
+ * else is `parse` (spec §7).
+ */
+export function toolArguments(val: unknown): string {
+  if (val === undefined || val === null) {
+    return "";
+  }
+  if (typeof val !== "string") {
+    throw LlmClientError.parse("tool arguments must be a string");
+  }
+  return val;
+}
+
+/** A piece of tool arguments for a call that has ended or never started (spec §7). */
+export function noOpenCall(): LlmClientError {
+  return LlmClientError.parse("a piece of tool arguments for a call that is not open");
+}
+
+/**
  * `obj[key]` as a non-negative safe integer, or `undefined` for anything else: a negative or
  * fractional number, or one written with a fraction or an exponent (`12.0`, `1e2`), is not an
  * integer (spec §7).

@@ -452,6 +452,21 @@ pub(crate) fn put<T: Into<Value> + Clone>(
     }
 }
 
+/// Tool arguments as a vendor sends them, JSON inside a string: `null` or nothing is empty, and
+/// anything else is `parse` (spec §7).
+pub(crate) fn tool_arguments(value: Option<&Value>) -> Result<&str, LlmProviderError> {
+    match value {
+        None | Some(Value::Null) => Ok(""),
+        Some(Value::String(args)) => Ok(args),
+        Some(_) => Err(LlmProviderError::parse("tool arguments must be a string")),
+    }
+}
+
+/// A piece of tool arguments for a call that has ended or never started (spec §7).
+pub(crate) fn no_open_call() -> LlmProviderError {
+    LlmProviderError::parse("a piece of tool arguments for a call that is not open")
+}
+
 /// A string field that is present and not empty.
 pub(crate) fn non_empty(obj: &Value, name: &str) -> Option<String> {
     obj.get(name)

@@ -483,6 +483,21 @@ def non_empty_str(val: Any) -> str | None:
     return val if isinstance(val, str) and val else None
 
 
+def tool_arguments(val: Any) -> str:
+    """Tool arguments as a vendor sends them, JSON inside a string: ``null`` or nothing is empty,
+    and anything else is ``parse`` (spec §7)."""
+    if val is None:
+        return ""
+    if not isinstance(val, str):
+        raise LlmProviderError.parse("tool arguments must be a string")
+    return val
+
+
+def no_open_call() -> LlmProviderError:
+    """A piece of tool arguments for a call that has ended or never started (spec §7)."""
+    return LlmProviderError.parse("a piece of tool arguments for a call that is not open")
+
+
 def citation_span(obj: Mapping[str, Any]) -> tuple[int, int] | tuple[None, None]:
     """The part of the text an OpenAI annotation is about, when it names one (spec §7)."""
     start = as_token_count_or_none(obj.get("start_index"))

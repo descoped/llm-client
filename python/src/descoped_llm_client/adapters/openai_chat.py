@@ -27,6 +27,7 @@ from descoped_llm_client.adapters._common import (
     json_in_string,
     media_url,
     no_answer,
+    no_open_call,
     non_empty_str,
     parse_openai_error,
     parse_openai_models_list,
@@ -34,6 +35,7 @@ from descoped_llm_client.adapters._common import (
     read_event,
     require_well_formed,
     set_options,
+    tool_arguments,
     tool_result_output,
     url_citation,
     wire_domains,
@@ -1257,15 +1259,19 @@ def _tool_calls(tcs: Any, *, is_cut_off: bool) -> list[ContentBlock]:
             continue
         func = tc.get("function")
         func_dict = func if isinstance(func, dict) else {}
+        name = _str_or_empty(func_dict.get("name"))
+        args = tool_arguments(func_dict.get("arguments"))
+        if not name:
+            if args:
+                raise no_open_call()
+            continue
         # Only the last call can be cut off (spec §7).
-        inp = _tool_call_input(
-            _str_or_empty(func_dict.get("arguments")), cut_off=is_cut_off and i == len(tcs) - 1
-        )
+        inp = _tool_call_input(args, cut_off=is_cut_off and i == len(tcs) - 1)
         if inp is not None:
             blocks.append(
                 ToolUseBlock(
                     id=non_empty_str(tc.get("id")) or _minted_call_id(),
-                    name=_str_or_empty(func_dict.get("name")),
+                    name=name,
                     input=inp,
                     signature=None,
                 )
@@ -1278,6 +1284,12 @@ def _refusal(msg: dict[str, Any]) -> str | None:
     return refusal if isinstance(refusal, str) and refusal else None
 
 
+def _is_named_call(tc: Any) -> bool:
+    """Whether an entry of ``tool_calls`` names a tool: one that does not is no call (spec §7)."""
+    func = tc.get("function") if isinstance(tc, dict) else None
+    return isinstance(func, dict) and non_empty_str(func.get("name")) is not None
+
+
 def _add_reasoning_details(content: list[ContentBlock], msg: dict[str, Any]) -> None:
     """OpenRouter's ``reasoning_details`` of a message, as the ``encrypted`` value of a thinking
     block."""
@@ -1287,7 +1299,7 @@ def _add_reasoning_details(content: list[ContentBlock], msg: dict[str, Any]) -> 
     # As the aggregator does: the value joins the thinking block it follows, and a
     # tool call ends that block even when it is dropped as truncated.
     tcs = msg.get("tool_calls")
-    called = isinstance(tcs, list) and bool(tcs)
+    called = isinstance(tcs, list) and any(_is_named_call(tc) for tc in tcs)
     last = content[-1] if content and not called else None
     if isinstance(last, ThinkingBlock):
         content[-1] = replace(last, encrypted=encrypted)
@@ -1587,7 +1599,7 @@ class _ChatStreamTranslator:
 
     def _tool_call_delta(self, tc: dict[str, Any]) -> list[StreamingChunk]:
         """A piece of a tool call: its name starts it, with the last id its index had, and its
-        arguments continue the open call."""
+        arguments continue the open call, which must have the same index."""
         chunks: list[StreamingChunk] = []
         idx = as_nonneg_int(tc.get("index"))
         func = tc.get("function")
@@ -1598,11 +1610,12 @@ class _ChatStreamTranslator:
             chunks.extend(self._start_call(idx, explicit_id, raw_name))
         elif explicit_id is not None and (self._open_tool is None or self._open_tool[0] != idx):
             self._early_ids[idx] = explicit_id
-        if self._open_tool is not None and self._open_tool[0] == idx:
-            args = func_dict.get("arguments")
-            if isinstance(args, str) and args:
-                self._open_tool_args.append(args)
-                chunks.append(ToolUseDeltaChunk(partial_args=args))
+        args = tool_arguments(func_dict.get("arguments"))
+        if args:
+            if self._open_tool is None or self._open_tool[0] != idx:
+                raise no_open_call()
+            self._open_tool_args.append(args)
+            chunks.append(ToolUseDeltaChunk(partial_args=args))
         return chunks
 
     def _start_call(self, idx: int, explicit_id: str | None, name: str) -> list[StreamingChunk]:

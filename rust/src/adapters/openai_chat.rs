@@ -3,8 +3,8 @@ use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, canonical_json, embeddings, encode_path_segment,
     encode_query_value, event_object, images, is_openai_quota_code, json_object, media_url,
-    no_answer, parse_openai_error, parse_openai_models_list, put, speech, system_one,
-    tool_result_output, transcription, url_citation, wire_location,
+    no_answer, no_open_call, non_empty, parse_openai_error, parse_openai_models_list, put, speech,
+    system_one, tool_arguments, tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -1338,6 +1338,12 @@ fn minted_call_id() -> String {
     format!("chat-call:{}", uuid::Uuid::now_v7())
 }
 
+/// Whether an entry of `tool_calls` names a tool: one that does not is no call (spec §7).
+fn is_named_call(tc: &Value) -> bool {
+    tc.get("function")
+        .is_some_and(|f| non_empty(f, "name").is_some())
+}
+
 /// A message's `tool_calls` as tool uses (spec §7). Arguments that are not a JSON object fail, except in
 /// the last call when the finish reason cut the answer off: that call is dropped.
 fn message_tool_calls(
@@ -1364,10 +1370,13 @@ fn message_tool_calls(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let args_str = func
-            .and_then(|f| f.get("arguments"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let args_str = tool_arguments(func.and_then(|f| f.get("arguments")))?;
+        if name.is_empty() {
+            if args_str.is_empty() {
+                continue;
+            }
+            return Err(no_open_call());
+        }
         let input = if args_str.is_empty() && !cut_off {
             Map::new()
         } else {
@@ -1454,7 +1463,7 @@ fn parse_chat_body(
         let called = msg
             .get("tool_calls")
             .and_then(Value::as_array)
-            .is_some_and(|calls| !calls.is_empty());
+            .is_some_and(|calls| calls.iter().any(is_named_call));
         if !called && let Some(ContentBlock::Thinking { encrypted, .. }) = content.last_mut() {
             *encrypted = Some(replay);
         } else {
@@ -1621,8 +1630,12 @@ impl ChatStreamTranslator {
     }
 
     /// One entry of a delta's `tool_calls`: a name starts a call unless it continues the open one, with the
-    /// last id its index had, and argument pieces go to the open call.
-    fn tool_call_delta(&mut self, tc: &Value, chunks: &mut Vec<StreamingChunk>) {
+    /// last id its index had, and argument pieces go to the open call, which must be the one they name.
+    fn tool_call_delta(
+        &mut self,
+        tc: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
         let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
         let tc_id = tc
             .get("id")
@@ -1660,18 +1673,17 @@ impl ChatStreamTranslator {
         {
             self.early_ids.insert(idx, id.to_owned());
         }
-        if let Some((open_idx, _, open_args)) = &mut self.open_tool
-            && *open_idx == idx
-            && let Some(args) = func
-                .and_then(|f| f.get("arguments"))
-                .and_then(Value::as_str)
-            && !args.is_empty()
-        {
-            open_args.push_str(args);
+        let args = tool_arguments(func.and_then(|f| f.get("arguments")))?;
+        if !args.is_empty() {
+            match &mut self.open_tool {
+                Some((open_idx, _, open_args)) if *open_idx == idx => open_args.push_str(args),
+                _ => return Err(no_open_call()),
+            }
             chunks.push(StreamingChunk::ToolUseDelta {
                 partial_args: args.to_string(),
             });
         }
+        Ok(())
     }
 
     /// A choice's `finish_reason`: the open call closes unless it was cut off mid-arguments, and the
@@ -1771,7 +1783,7 @@ impl ChatStreamTranslator {
                 .into_iter()
                 .flatten()
             {
-                self.tool_call_delta(tc, &mut chunks);
+                self.tool_call_delta(tc, &mut chunks)?;
             }
         }
 

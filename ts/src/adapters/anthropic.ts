@@ -69,6 +69,8 @@ import {
   StreamBlocks,
   wireLocation,
   textAndMedia,
+  jsonInString,
+  toolArguments,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -895,7 +897,7 @@ function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined
 }
 
 /** A `tool_use` block, whose `input` is an object or absent. */
-function parseToolUse(b: Record<string, unknown>): ContentBlock {
+function parseToolUse(b: Record<string, unknown>): Extract<ContentBlock, { kind: "tool_use" }> {
   const id = asString(b["id"]) ?? "";
   const name = asString(b["name"]) ?? "";
   const rawInput = b["input"];
@@ -985,6 +987,8 @@ class AnthropicStreamTranslator {
   #citations: Citation[] = [];
   /** The open provider tool block and the joined fragments of its input. */
   #providerTool: { readonly data: Record<string, unknown>; input: string } | undefined;
+  /** The input a `tool_use` block opened with, until a fragment of it comes. */
+  #toolInput: JsonObject = {};
   readonly #blockKinds = new Map<number, string>();
 
   constructor(model: string) {
@@ -1049,10 +1053,16 @@ class AnthropicStreamTranslator {
     }
     const kind = asString(cb["type"]) ?? "";
     this.#blockKinds.set(idx, kind);
-    if (kind === "tool_use") {
-      const id = asString(cb["id"]) ?? "";
-      const name = asString(cb["name"]) ?? "";
-      const toolset = asNonEmptyString(cb["toolset_name"]);
+    // What the start already has comes before the deltas (spec §7).
+    if (kind === "text") {
+      this.#citations.push(...citationsIn(cb["citations"], parseCitation));
+      this.#blockDelta(idx, { type: "text_delta", text: cb["text"] }, chunks);
+    } else if (kind === "thinking") {
+      this.#blockDelta(idx, { type: "thinking_delta", thinking: cb["thinking"] }, chunks);
+      this.#blockDelta(idx, { type: "signature_delta", signature: cb["signature"] }, chunks);
+    } else if (kind === "tool_use") {
+      const { id, name, input, toolset } = parseToolUse(cb);
+      this.#toolInput = input;
       chunks.push({
         kind: "tool_use_start",
         id,
@@ -1072,14 +1082,18 @@ class AnthropicStreamTranslator {
   /** `content_block_delta`: a fragment of text, a citation, thinking, a signature or a call's input. */
   #contentBlockDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asRecord(root["delta"]);
-    if (delta === undefined) {
-      return;
+    if (delta !== undefined) {
+      this.#blockDelta(nonNegIntField(root, "index") ?? 0, delta, chunks);
     }
+  }
+
+  /** One delta of the block at `idx`, by its type. */
+  #blockDelta(idx: number, delta: Record<string, unknown>, chunks: StreamingChunk[]): void {
     switch (asString(delta["type"])) {
       case "text_delta": {
         const t = asNonEmptyString(delta["text"]);
         if (t !== undefined) {
-          this.#blocks.push(chunks, String(nonNegIntField(root, "index") ?? 0), t);
+          this.#blocks.push(chunks, String(idx), t);
         }
         break;
       }
@@ -1101,7 +1115,7 @@ class AnthropicStreamTranslator {
         break;
       }
       case "input_json_delta":
-        this.#inputJsonDelta(asNonEmptyString(delta["partial_json"]), chunks);
+        this.#inputJsonDelta(toolArguments(delta["partial_json"]), chunks);
         break;
       default:
         break;
@@ -1109,13 +1123,14 @@ class AnthropicStreamTranslator {
   }
 
   /** A fragment of a call's input: held for the open provider tool block, else sent on as the caller's tool's arguments. */
-  #inputJsonDelta(partial: string | undefined, chunks: StreamingChunk[]): void {
-    if (partial === undefined) {
+  #inputJsonDelta(partial: string, chunks: StreamingChunk[]): void {
+    if (partial === "") {
       return;
     }
     if (this.#providerTool !== undefined) {
       this.#providerTool.input += partial;
     } else {
+      this.#toolInput = {};
       chunks.push({ kind: "tool_use_delta", partial_args: partial });
     }
   }
@@ -1126,6 +1141,10 @@ class AnthropicStreamTranslator {
     const kind = this.#blockKinds.get(idx);
     this.#blockKinds.delete(idx);
     if (kind === "tool_use") {
+      if (Object.keys(this.#toolInput).length > 0) {
+        chunks.push({ kind: "tool_use_delta", partial_args: jsonInString(this.#toolInput) });
+        this.#toolInput = {};
+      }
       chunks.push({ kind: "tool_use_stop" });
     }
     if (this.#blocks.isOpen(String(idx))) {

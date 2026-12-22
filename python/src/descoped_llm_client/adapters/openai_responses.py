@@ -23,12 +23,14 @@ from descoped_llm_client.adapters._common import (
     mcp_token,
     media_url,
     no_answer,
+    no_open_call,
     non_empty_str,
     parse_openai_error,
     parse_openai_models_list,
     read_answer,
     read_event,
     set_options,
+    tool_arguments,
     tool_result_output,
     url_citation,
     wire_domains,
@@ -924,8 +926,7 @@ class _ResponseOutput:
         # overlapping_tool_use_start (spec §7).
         if self.saw_cut_call:
             raise LlmProviderError.parse("OpenAI function_call item after a cut-off function_call")
-        raw_args = item.get("arguments")
-        inp = _tool_args_object(raw_args if isinstance(raw_args, str) else "")
+        inp = _tool_args_object(tool_arguments(item.get("arguments")))
         if item.get("status") == "incomplete" or inp is None:
             self.saw_cut_call = True
             return
@@ -1028,12 +1029,23 @@ def _part_key(event: Mapping[str, Any]) -> tuple[int, int]:
     return as_nonneg_int(event.get("output_index")), as_nonneg_int(event.get("content_index"))
 
 
+def _function_call_start(item: dict[str, Any]) -> ToolUseStartChunk:
+    """The start of a ``function_call`` item's tool call."""
+    return ToolUseStartChunk(
+        id=_call_id(item),
+        name=non_empty_str(item.get("name")) or "",
+        namespace=non_empty_str(item.get("namespace")),
+    )
+
+
 class _ResponsesStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
         self._open_items: dict[int, str] = {}
         # The joined argument deltas of each open function_call, by output index.
         self._call_args: dict[int, list[str]] = {}
+        # The output indexes of the open items whose text or summary came in deltas.
+        self._streamed: set[int] = set()
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
         self._blocks = StreamBlocks()
@@ -1072,6 +1084,8 @@ class _ResponsesStreamTranslator:
                 self._text_delta(val, chunks)
             case "response.function_call_arguments.delta":
                 self._function_call_arguments_delta(val, chunks)
+            case "response.function_call_arguments.done":
+                self._function_call_arguments_done(val, chunks)
             case "response.reasoning_summary_part.added":
                 # Unary joins the parts of a summary with a line break; so does the stream
                 # (spec §7).
@@ -1080,6 +1094,7 @@ class _ResponsesStreamTranslator:
             case "response.reasoning_summary_text.delta":
                 delta = non_empty_str(val.get("delta"))
                 if delta is not None:
+                    self._streamed.add(as_nonneg_int(val.get("output_index")))
                     chunks.append(ThinkingDeltaChunk(text=delta))
             case "response.completed" | "response.incomplete" | "response.failed":
                 self._response_finished(event_name, val, chunks)
@@ -1105,39 +1120,65 @@ class _ResponsesStreamTranslator:
         self._open_items[idx] = ty_str
         if ty_str != "function_call":
             return
-        raw_name = item.get("name")
+        tool_arguments(item.get("arguments"))
         self._call_args[idx] = []
-        chunks.append(
-            ToolUseStartChunk(
-                id=_call_id(item),
-                name=raw_name if isinstance(raw_name, str) else "",
-                namespace=non_empty_str(item.get("namespace")),
-            )
-        )
+        chunks.append(_function_call_start(item))
 
     def _output_item_done(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
+        """An output item ends, whole, by its type. What no delta brought is read from it, also when
+        no ``added`` came before it (spec §7)."""
         idx = as_nonneg_int(val.get("output_index"))
-        ty_str = self._open_items.pop(idx, None)
-        item = val.get("item")
-        if ty_str == "function_call":
-            item_status = item.get("status") if isinstance(item, dict) else None
-            args = "".join(self._call_args.pop(idx, []))
-            # An incomplete or cut-off call stays open: the aggregator discards it under
-            # max_tokens or filtered and fails closed otherwise (spec §7).
-            if item_status != "incomplete" and _tool_args_object(args) is not None:
-                self._saw_tool_call = True
-                chunks.append(ToolUseStopChunk())
+        raw_item = val.get("item")
+        item: dict[str, Any] = raw_item if isinstance(raw_item, dict) else {}
+        kind = self._open_items.pop(idx, None) or item.get("type")
+        is_streamed = idx in self._streamed
+        self._streamed.discard(idx)
+        if kind == "function_call":
+            self._function_call_done(idx, item, chunks)
+        elif not item:
             return
-        if not isinstance(item, dict):
-            return
-        if ty_str == OPENAI_COMPUTER_CALL:
+        elif kind == OPENAI_COMPUTER_CALL:
             self._computer_call_done(item, chunks)
-        elif ty_str == "reasoning":
-            encrypted = non_empty_str(item.get("encrypted_content"))
-            if encrypted is not None:
-                chunks.append(ThinkingEncryptedChunk(encrypted=encrypted))
-        elif item.get("type") in _PROVIDER_TOOL_ITEMS:
+        elif kind in _PROVIDER_TOOL_ITEMS:
             chunks.append(ProviderToolChunk(provider=ProviderKind.OPENAI, data=item))
+        else:
+            self._content_done(idx, {**item, "type": kind}, chunks, is_streamed=is_streamed)
+
+    def _function_call_done(
+        self, idx: int, item: dict[str, Any], chunks: list[StreamingChunk]
+    ) -> None:
+        """A function call ends, with the arguments of its item when no delta brought any."""
+        whole = tool_arguments(item.get("arguments"))
+        fragments = self._call_args.pop(idx, None)
+        if fragments is None:
+            chunks.append(_function_call_start(item))
+        args = "".join(fragments or [])
+        if not args and whole:
+            args = whole
+            chunks.append(ToolUseDeltaChunk(partial_args=whole))
+        # An incomplete or cut-off call stays open: the aggregator discards it under
+        # max_tokens or filtered and fails closed otherwise (spec §7).
+        if item.get("status") != "incomplete" and _tool_args_object(args) is not None:
+            self._saw_tool_call = True
+            chunks.append(ToolUseStopChunk())
+
+    def _content_done(
+        self, idx: int, item: dict[str, Any], chunks: list[StreamingChunk], *, is_streamed: bool
+    ) -> None:
+        """A ``message``, ``refusal`` or ``reasoning`` item ends: its text when no delta came, and
+        its encrypted value."""
+        whole = _ResponseOutput()
+        whole.add(item)
+        self._saw_refusal = self._saw_refusal or whole.saw_refusal
+        for part, block in enumerate(whole.content):
+            if isinstance(block, TextBlock) and not is_streamed:
+                self._blocks.push(chunks, (idx, part), block.text)
+                chunks.extend(CitationChunk(citation=c) for c in block.citations)
+            elif isinstance(block, ThinkingBlock):
+                if block.text and not is_streamed:
+                    chunks.append(ThinkingDeltaChunk(text=block.text))
+                if block.encrypted is not None:
+                    chunks.append(ThinkingEncryptedChunk(encrypted=block.encrypted))
 
     def _computer_call_done(self, item: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A computer call comes whole when its item is done: its start, its input, its stop."""
@@ -1162,18 +1203,35 @@ class _ResponsesStreamTranslator:
         """Text of an answer or of a refusal, in the text block of its part."""
         delta = non_empty_str(val.get("delta"))
         if delta is not None:
+            self._streamed.add(as_nonneg_int(val.get("output_index")))
             self._blocks.push(chunks, _part_key(val), delta)
 
     def _function_call_arguments_delta(
         self, val: dict[str, Any], chunks: list[StreamingChunk]
     ) -> None:
-        delta = non_empty_str(val.get("delta"))
-        if delta is None:
+        delta = tool_arguments(val.get("delta"))
+        if delta:
+            self._open_call(val).append(delta)
+            chunks.append(ToolUseDeltaChunk(partial_args=delta))
+
+    def _function_call_arguments_done(
+        self, val: dict[str, Any], chunks: list[StreamingChunk]
+    ) -> None:
+        """The whole arguments, sent when no delta was."""
+        whole = tool_arguments(val.get("arguments"))
+        if not whole:
             return
-        idx = as_nonneg_int(val.get("output_index"))
-        if idx in self._call_args:
-            self._call_args[idx].append(delta)
-        chunks.append(ToolUseDeltaChunk(partial_args=delta))
+        fragments = self._open_call(val)
+        if not fragments:
+            fragments.append(whole)
+            chunks.append(ToolUseDeltaChunk(partial_args=whole))
+
+    def _open_call(self, val: dict[str, Any]) -> list[str]:
+        """The argument pieces of the open function call an event is about."""
+        fragments = self._call_args.get(as_nonneg_int(val.get("output_index")))
+        if fragments is None:
+            raise no_open_call()
+        return fragments
 
     def _response_finished(
         self, event_name: str, val: dict[str, Any], chunks: list[StreamingChunk]
