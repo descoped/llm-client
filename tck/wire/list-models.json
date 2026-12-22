@@ -4618,6 +4618,93 @@
           }
         ]
       }
+    },
+    {
+      "id": "wire/list-models/err-elapsed-runs-over-all-pages",
+      "description": "max_elapsed counts from the start of the call, not of the page: a failure on the second page comes too late for a retry",
+      "mode": "list_models",
+      "profile": {
+        "id": "anthropic-cap",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-cap"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient",
+          "max_elapsed_ms": 300,
+          "backoff_base_ms": 0
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "data": [
+                {
+                  "id": "m-1",
+                  "display_name": "Model 1"
+                }
+              ],
+              "has_more": true,
+              "last_id": "m-1"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": {
+              "limit": "1000",
+              "after_id": "m-1"
+            },
+            "required_headers": {
+              "x-api-key": "sk-ant-cap",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 529,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "overloaded_error",
+                "message": "Overloaded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 529,
+          "detail": "overloaded_error: Overloaded"
+        }
+      }
     }
   ]
 }

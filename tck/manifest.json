@@ -1377,7 +1377,8 @@
         "wire/list-models/err-body-over-32mib",
         "wire/list-models/scripted-policy-context",
         "wire/list-models/anthropic-twenty-pages",
-        "wire/list-models/gemini-oauth-bearer"
+        "wire/list-models/gemini-oauth-bearer",
+        "wire/list-models/err-elapsed-runs-over-all-pages"
       ]
     },
     {
