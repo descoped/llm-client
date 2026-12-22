@@ -261,6 +261,199 @@
       }
     },
     {
+      "id": "wire/anthropic/retry-429-schema-compilation",
+      "description": "A 429 whose error.details.error_code is schema_compilation_rate_limit_exceeded is a rate limit like any other and is retried",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi Claude"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "rate_limit_error",
+                "message": "Too much time was spent compiling JSON output schemas.",
+                "details": {
+                  "error_code": "schema_compilation_rate_limit_exceeded"
+                }
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_01",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-5-6-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Hello!"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 20,
+                "cache_read_input_tokens": 30,
+                "output_tokens": 5
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hello!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 5,
+            "cached_tokens": 30
+          },
+          "model_id": "claude-opus-5-6-202610"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 2
+          }
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/prompt-caching-top-level-cache-control",
       "description": "Anthropic sends the top-level cache_control ephemeral marker when prompt_caching is true, and reads the cache tokens back",
       "mode": "unary",
@@ -532,6 +725,214 @@
           "finish_reason": { "kind": "max_tokens" },
           "usage": { "input_tokens": 15, "output_tokens": 64, "cached_tokens": 3 },
           "model_id": "claude-sonnet-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-schema-enforcement-failed-open-tool",
+      "description": "A strict tool call that never matches its schema stays open at the end of the stream and is left out",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Think and call tool"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write note",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                }
+              }
+            },
+            "strict": true
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Think and call tool"
+                    }
+                  ]
+                }
+              ],
+              "stream": true,
+              "tools": [
+                {
+                  "name": "write_note",
+                  "description": "Write note",
+                  "input_schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "body"
+                    ],
+                    "properties": {
+                      "body": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "strict": true
+                }
+              ],
+              "tool_choice": {
+                "type": "auto"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s1\",\"model\":\"claude-opus-5-6\",\"usage\":{\"input_tokens\":12,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":3,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Planning...\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"anth-sig-1\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_cut\",\"name\":\"write_note\",\"input\":{}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"body\\\":\\\"half\"}}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"schema_enforcement_failed\"},\"usage\":{\"output_tokens\":64}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-opus-5-6"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-opus-5-6"
+          },
+          {
+            "kind": "thinking_delta",
+            "text": "Planning..."
+          },
+          {
+            "kind": "thinking_signature",
+            "signature": "anth-sig-1"
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "toolu_cut",
+            "name": "write_note"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"body\":\"half"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "filtered",
+              "reason": {
+                "kind": "other",
+                "reason": "schema_enforcement_failed"
+              }
+            },
+            "usage": {
+              "input_tokens": 15,
+              "output_tokens": 64,
+              "cached_tokens": 3
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Planning...",
+              "signature": "anth-sig-1"
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "other",
+              "reason": "schema_enforcement_failed"
+            }
+          },
+          "usage": {
+            "input_tokens": 15,
+            "output_tokens": 64,
+            "cached_tokens": 3
+          },
+          "model_id": "claude-opus-5-6"
         }
       }
     },

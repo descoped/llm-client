@@ -962,9 +962,11 @@
       "cases": [
         "wire/anthropic/unary-api-key-and-three-bucket-usage",
         "wire/anthropic/retry-429-resends-the-request",
+        "wire/anthropic/retry-429-schema-compilation",
         "wire/anthropic/prompt-caching-top-level-cache-control",
         "wire/anthropic/oauth-bearer-beta-and-refusal-category",
         "wire/anthropic/streaming-thinking-and-truncated-tool",
+        "wire/anthropic/streaming-schema-enforcement-failed-open-tool",
         "wire/anthropic/streaming-redacted-thinking",
         "wire/anthropic/unary-truncated-tool",
         "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored",
