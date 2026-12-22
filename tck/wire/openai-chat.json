@@ -259,6 +259,260 @@
       }
     },
     {
+      "id": "wire/openai-chat/streaming-empty-finish-reason",
+      "description": "An empty finish_reason counts as absent: the arguments that follow a chunk with one still belong to the open tool call",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "city"
+              ],
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_e1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\"}}]},\"finish_reason\":\"\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}}]},\"finish_reason\":\"\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":8}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "call_e1",
+            "name": "get_weather"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"city\":\"Oslo\"}"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "tool_use_stop"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "tool_use"
+            }
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 11,
+              "output_tokens": 8,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_e1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 11,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/empty-finish-reason",
+      "description": "An empty finish_reason in a whole answer counts as absent, so it is end_turn",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello local"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.2
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi from local!"
+                  },
+                  "finish_reason": ""
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi from local!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/unary-url-citation",
       "description": "A Chat Completions answer with a url_citation annotation, as OpenAI's search models send it, gives a text block with that source",
       "mode": "unary",

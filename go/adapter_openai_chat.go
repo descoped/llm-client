@@ -1246,11 +1246,10 @@ func endsMidCall(finishReason string) bool {
 	return finishReason == "length" || finishReason == "content_filter"
 }
 
-func mapChatFinishReason(raw string, hasRaw bool) FinishReason {
-	if !hasRaw || raw == "stop" {
-		return FinishReasonEndTurn{}
-	}
+func mapChatFinishReason(raw string) FinishReason {
 	switch raw {
+	case "", "stop":
+		return FinishReasonEndTurn{}
 	case "length":
 		return FinishReasonMaxTokens{}
 	case "tool_calls", "function_call":
@@ -1264,7 +1263,7 @@ func mapChatFinishReason(raw string, hasRaw bool) FinishReason {
 
 func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) (*LlmResponse, error) {
 	firstChoice := chatFirstChoice(val)
-	frRaw, hasFR := jsonString(firstChoice, "finish_reason")
+	frRaw, _ := jsonString(firstChoice, "finish_reason")
 
 	content := []ContentBlock{}
 	sawRefusal := false
@@ -1281,7 +1280,7 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	if sawRefusal {
 		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
 	} else {
-		finishReason = mapChatFinishReason(frRaw, hasFR)
+		finishReason = mapChatFinishReason(frRaw)
 	}
 	// As the stream aggregator does (spec §4.2): only end_turn becomes tool_use.
 	if _, endTurn := finishReason.(FinishReasonEndTurn); endTurn && sawToolCall {
@@ -1640,7 +1639,7 @@ func (t *chatStreamTranslator) translateFinish(chunks []StreamingChunk, frStr st
 		return nil, err
 	}
 	t.finishEmitted = true
-	fr := mapChatFinishReason(frStr, true)
+	fr := mapChatFinishReason(frStr)
 	if t.sawRefusal {
 		fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
 	}
