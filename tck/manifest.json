@@ -676,6 +676,8 @@
         "vectors/schema/openai-strict-conformant-false-pattern-lookahead",
         "vectors/schema/openai-strict-conformant-true-ten-levels",
         "vectors/schema/openai-strict-conformant-false-eleven-levels",
+        "vectors/schema/openai-strict-conformant-false-keyword-of-no-listed-type",
+        "vectors/schema/openai-strict-conformant-false-ref-into-definition",
         "vectors/schema/openai-strict-conformant-false-default",
         "vectors/schema/openai-strict-conformant-false-title",
         "vectors/schema/openai-strict-conformant-false-definitions",

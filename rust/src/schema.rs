@@ -392,6 +392,11 @@ fn is_strict_node(node: &Value, definitions: &Map<String, Value>, level: usize) 
     }
     let is_object = types.contains(&"object");
     let level = level + usize::from(is_object);
+    if is_object && (level > MAX_STRICT_OBJECT_LEVELS || !is_strict_object(obj))
+        || types.contains(&"array") && !obj.contains_key("items")
+    {
+        return false;
+    }
     obj.iter().all(|(key, value)| {
         is_strict_keyword(&types, key)
             && match key.as_str() {
@@ -423,8 +428,7 @@ fn is_strict_node(node: &Value, definitions: &Map<String, Value>, level: usize) 
                     .is_some_and(|defs| defs.values().all(|d| is_strict_node(d, definitions, 0))),
                 _ => true,
             }
-    }) && (!types.contains(&"array") || obj.contains_key("items"))
-        && (!is_object || level <= MAX_STRICT_OBJECT_LEVELS && is_strict_object(obj))
+    })
 }
 
 /// Whether an object is closed and requires exactly the properties it has.

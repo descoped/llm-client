@@ -1674,31 +1674,846 @@
         "strict": false
       }
     },
-    {"id": "vectors/schema/openai-strict-conformant-true-string-length", "description": "minLength and maxLength are allowed on a string", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 40}}}, "expected": {"strict": true}},
-    {"id": "vectors/schema/openai-strict-conformant-true-nullable-properties", "description": "A list of types is strict when the node keeps the rules of each type and uses only their keywords", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["nickname", "age", "unit", "tags", "home"], "properties": {"nickname": {"type": ["string", "null"], "pattern": "^[a-z]+$"}, "age": {"type": ["integer", "null"], "minimum": 0}, "unit": {"type": ["string", "null"], "enum": ["c", "f", null]}, "tags": {"type": ["array", "null"], "items": {"type": "string"}}, "home": {"type": ["object", "null"], "additionalProperties": false, "required": ["city"], "properties": {"city": {"type": "string"}}}}}, "expected": {"strict": true}},
-    {"id": "vectors/schema/openai-strict-conformant-false-nullable-loose-object", "description": "An object or null must be a strict object too", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["extra"], "properties": {"extra": {"type": ["object", "null"]}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-nullable-object-optional-prop", "description": "A property of an object or null must be required", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["home"], "properties": {"home": {"type": ["object", "null"], "additionalProperties": false, "properties": {"city": {"type": "string"}}}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-nullable-array-without-items", "description": "An array or null must have items", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["tags"], "properties": {"tags": {"type": ["array", "null"]}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-array-without-items", "description": "An array must have items", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["tags"], "properties": {"tags": {"type": "array"}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-node-without-type", "description": "A node with a description alone does not say its type", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["note"], "properties": {"note": {"description": "Anything"}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-const-without-type", "description": "const does not stand for a type", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["unit"], "properties": {"unit": {"const": "c"}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-true-enum-without-type", "description": "enum stands for a type", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["unit"], "properties": {"unit": {"enum": ["c", "f"]}}}, "expected": {"strict": true}},
-    {"id": "vectors/schema/openai-strict-conformant-false-unknown-type", "description": "date is not a type", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["day"], "properties": {"day": {"type": "date"}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-empty-type-list", "description": "A list of types must name one", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["day"], "properties": {"day": {"type": []}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-repeated-type", "description": "A list of types names each once", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["day"], "properties": {"day": {"type": ["string", "string"]}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-root-nullable-object", "description": "The root must be an object, not an object or null", "operation": "is_strict_conformant", "schema": {"type": ["object", "null"], "additionalProperties": false, "properties": {}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-object-without-properties", "description": "An object must have properties, if only empty ones", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-required-unknown-property", "description": "required names a property the object does not have", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["city", "zip"], "properties": {"city": {"type": "string"}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-ref-with-description", "description": "A $ref must be the only keyword of its node", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["home"], "properties": {"home": {"$ref": "#/$defs/Address", "description": "Where they live"}}, "$defs": {"Address": {"type": "object", "additionalProperties": false, "required": ["city"], "properties": {"city": {"type": "string"}}}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-true-recursive-ref", "description": "A $ref may be the root itself", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["name", "child"], "properties": {"name": {"type": "string"}, "child": {"anyOf": [{"$ref": "#"}, {"type": "null"}]}}}, "expected": {"strict": true}},
-    {"id": "vectors/schema/openai-strict-conformant-false-ref-missing-definition", "description": "A $ref must name a definition the root has", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["home"], "properties": {"home": {"$ref": "#/$defs/Address"}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-ref-to-property", "description": "A $ref must name a definition, not a property", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["home", "work"], "properties": {"home": {"type": "string"}, "work": {"$ref": "#/properties/home"}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-ref-nested-definition", "description": "A $ref is looked up in the $defs of the root only", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["home"], "properties": {"home": {"type": "object", "additionalProperties": false, "required": ["city"], "properties": {"city": {"$ref": "#/$defs/City"}}, "$defs": {"City": {"type": "string"}}}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-empty-any-of", "description": "anyOf must have a branch", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["home"], "properties": {"home": {"anyOf": []}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-enum-of-objects", "description": "The values of an enum must be scalars", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["home"], "properties": {"home": {"enum": [{"city": "Oslo"}]}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-false-pattern-lookahead", "description": "OpenAI's patterns have no lookaround", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["password"], "properties": {"password": {"type": "string", "pattern": "^(?=.*[0-9]).+$"}}}, "expected": {"strict": false}},
-    {"id": "vectors/schema/openai-strict-conformant-true-ten-levels", "description": "Objects may be nested ten levels deep", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "string"}}}}}}}}}}}}}}}}}}}}}, "expected": {"strict": true}},
-    {"id": "vectors/schema/openai-strict-conformant-false-eleven-levels", "description": "Objects may not be nested eleven levels deep", "operation": "is_strict_conformant", "schema": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "object", "additionalProperties": false, "required": ["next"], "properties": {"next": {"type": "string"}}}}}}}}}}}}}}}}}}}}}}}, "expected": {"strict": false}},
+    {
+      "id": "vectors/schema/openai-strict-conformant-true-string-length",
+      "description": "minLength and maxLength are allowed on a string",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      },
+      "expected": {
+        "strict": true
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-true-nullable-properties",
+      "description": "A list of types is strict when the node keeps the rules of each type and uses only their keywords",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nickname",
+          "age",
+          "unit",
+          "tags",
+          "home"
+        ],
+        "properties": {
+          "nickname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z]+$"
+          },
+          "age": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "c",
+              "f",
+              null
+            ]
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "home": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "city"
+            ],
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "strict": true
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-nullable-loose-object",
+      "description": "An object or null must be a strict object too",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "extra"
+        ],
+        "properties": {
+          "extra": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-nullable-object-optional-prop",
+      "description": "A property of an object or null must be required",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "home"
+        ],
+        "properties": {
+          "home": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-nullable-array-without-items",
+      "description": "An array or null must have items",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tags"
+        ],
+        "properties": {
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-array-without-items",
+      "description": "An array must have items",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tags"
+        ],
+        "properties": {
+          "tags": {
+            "type": "array"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-node-without-type",
+      "description": "A node with a description alone does not say its type",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "description": "Anything"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-const-without-type",
+      "description": "const does not stand for a type",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "unit"
+        ],
+        "properties": {
+          "unit": {
+            "const": "c"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-true-enum-without-type",
+      "description": "enum stands for a type",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "unit"
+        ],
+        "properties": {
+          "unit": {
+            "enum": [
+              "c",
+              "f"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "strict": true
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-unknown-type",
+      "description": "date is not a type",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "day"
+        ],
+        "properties": {
+          "day": {
+            "type": "date"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-empty-type-list",
+      "description": "A list of types must name one",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "day"
+        ],
+        "properties": {
+          "day": {
+            "type": []
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-repeated-type",
+      "description": "A list of types names each once",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "day"
+        ],
+        "properties": {
+          "day": {
+            "type": [
+              "string",
+              "string"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-root-nullable-object",
+      "description": "The root must be an object, not an object or null",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-object-without-properties",
+      "description": "An object must have properties, if only empty ones",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-required-unknown-property",
+      "description": "required names a property the object does not have",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "city",
+          "zip"
+        ],
+        "properties": {
+          "city": {
+            "type": "string"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-ref-with-description",
+      "description": "A $ref must be the only keyword of its node",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "home"
+        ],
+        "properties": {
+          "home": {
+            "$ref": "#/$defs/Address",
+            "description": "Where they live"
+          }
+        },
+        "$defs": {
+          "Address": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "city"
+            ],
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-true-recursive-ref",
+      "description": "A $ref may be the root itself",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "child"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "child": {
+            "anyOf": [
+              {
+                "$ref": "#"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "strict": true
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-ref-missing-definition",
+      "description": "A $ref must name a definition the root has",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "home"
+        ],
+        "properties": {
+          "home": {
+            "$ref": "#/$defs/Address"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-ref-to-property",
+      "description": "A $ref must name a definition, not a property",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "home",
+          "work"
+        ],
+        "properties": {
+          "home": {
+            "type": "string"
+          },
+          "work": {
+            "$ref": "#/properties/home"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-ref-nested-definition",
+      "description": "A $ref is looked up in the $defs of the root only",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "home"
+        ],
+        "properties": {
+          "home": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "city"
+            ],
+            "properties": {
+              "city": {
+                "$ref": "#/$defs/City"
+              }
+            },
+            "$defs": {
+              "City": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-empty-any-of",
+      "description": "anyOf must have a branch",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "home"
+        ],
+        "properties": {
+          "home": {
+            "anyOf": []
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-enum-of-objects",
+      "description": "The values of an enum must be scalars",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "home"
+        ],
+        "properties": {
+          "home": {
+            "enum": [
+              {
+                "city": "Oslo"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-pattern-lookahead",
+      "description": "OpenAI's patterns have no lookaround",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "pattern": "^(?=.*[0-9]).+$"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-true-ten-levels",
+      "description": "Objects may be nested ten levels deep",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "next"
+        ],
+        "properties": {
+          "next": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "next"
+            ],
+            "properties": {
+              "next": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "next"
+                ],
+                "properties": {
+                  "next": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "next"
+                    ],
+                    "properties": {
+                      "next": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "next"
+                        ],
+                        "properties": {
+                          "next": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "next"
+                            ],
+                            "properties": {
+                              "next": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "next"
+                                ],
+                                "properties": {
+                                  "next": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "next"
+                                    ],
+                                    "properties": {
+                                      "next": {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "next"
+                                        ],
+                                        "properties": {
+                                          "next": {
+                                            "type": "object",
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "next"
+                                            ],
+                                            "properties": {
+                                              "next": {
+                                                "type": "string"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "strict": true
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-eleven-levels",
+      "description": "Objects may not be nested eleven levels deep",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "next"
+        ],
+        "properties": {
+          "next": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "next"
+            ],
+            "properties": {
+              "next": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "next"
+                ],
+                "properties": {
+                  "next": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "next"
+                    ],
+                    "properties": {
+                      "next": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "next"
+                        ],
+                        "properties": {
+                          "next": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "next"
+                            ],
+                            "properties": {
+                              "next": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "next"
+                                ],
+                                "properties": {
+                                  "next": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "next"
+                                    ],
+                                    "properties": {
+                                      "next": {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "next"
+                                        ],
+                                        "properties": {
+                                          "next": {
+                                            "type": "object",
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "next"
+                                            ],
+                                            "properties": {
+                                              "next": {
+                                                "type": "object",
+                                                "additionalProperties": false,
+                                                "required": [
+                                                  "next"
+                                                ],
+                                                "properties": {
+                                                  "next": {
+                                                    "type": "string"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-keyword-of-no-listed-type",
+      "description": "OpenAI documents pattern for a string only, so a node that lists no string is not strict with it",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "age"
+        ],
+        "properties": {
+          "age": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "pattern": "^[0-9]+$"
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
+    {
+      "id": "vectors/schema/openai-strict-conformant-false-ref-into-definition",
+      "description": "A $ref names a whole definition, not a part of one",
+      "operation": "is_strict_conformant",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "city"
+        ],
+        "properties": {
+          "city": {
+            "$ref": "#/$defs/Address/properties/city"
+          }
+        },
+        "$defs": {
+          "Address": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "city"
+            ],
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "strict": false
+      }
+    },
     {
       "id": "vectors/schema/openai-strict-conformant-false-default",
       "description": "OpenAI does not document default, so a schema with it is not strict",
