@@ -579,8 +579,11 @@ public final class AdapterSupport {
         } catch (IllegalArgumentException ex) {
             return new OpenAiErrorParse(null, raw);
         }
-        Optional<JsonValue.JsonObject> errObj =
-                parsed.asObject().flatMap(o -> o.getObject("error"));
+        // A body that is not a JSON object has no error message to match (spec §7).
+        if (!(parsed instanceof JsonValue.JsonObject root)) {
+            return new OpenAiErrorParse(null, raw);
+        }
+        Optional<JsonValue.JsonObject> errObj = root.getObject("error");
         // An empty code or type counts as absent (spec §7).
         String code =
                 errObj.flatMap(o -> o.getString("code")).filter(s -> !s.isEmpty()).orElse(null);

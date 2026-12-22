@@ -995,6 +995,7 @@
         "wire/openai-chat/request-required-tool",
         "wire/openai-chat/err-400-vllm-prompt-longer-than-the-context",
         "wire/openai-chat/err-400-text-body-names-the-context",
+        "wire/openai-chat/err-400-json-string-names-the-context",
         "wire/openai-chat/err-400-vllm-prompt-fills-the-context",
         "wire/openai-chat/err-400-vllm-other-bad-request",
         "wire/openai-chat/err-tool-strict-on-loose-schema",

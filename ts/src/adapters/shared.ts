@@ -745,7 +745,7 @@ export function parseOpenAiError(
 
 /**
  * What OpenAI's `error` object says; an empty code or type counts as absent (spec §7), as all do without one.
- * `undefined` for a body that is not JSON: its text is no error message to match a rule against.
+ * `undefined` for a body that is not a JSON object: its text is no error message to match a rule against.
  */
 export function openAiErrorFields(body: Uint8Array):
   | {
@@ -760,7 +760,11 @@ export function openAiErrorFields(body: Uint8Array):
   } catch {
     return undefined;
   }
-  const error = asRecord(asRecord(val)?.["error"]);
+  const root = asRecord(val);
+  if (root === undefined) {
+    return undefined;
+  }
+  const error = asRecord(root["error"]);
   return {
     code: asNonEmptyString(error?.["code"]),
     type: asNonEmptyString(error?.["type"]),

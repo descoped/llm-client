@@ -72,6 +72,9 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Fixed
 
 - **Rust:** `ToolSearch` is re-exported at the crate root, like every other provider tool's options type.
+- **Rust, TypeScript and Java:** a `400` from an OpenAI-compatible server whose body is JSON but not an object, such as
+  a bare string, is `status` with its text, as in Python and Go, also when the text names a context length. It was
+  `context_exceeded`.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 
