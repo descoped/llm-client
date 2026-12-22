@@ -29,7 +29,7 @@ Files under `tck/vectors/` hold deterministic test cases executed in-process by 
 | `limiter-aimd.json` | `AimdParams` validation and deterministic `AimdCore` sequences on a fixed clock: admission, queueing, additive growth on success, one cut per overload epoch, hinted pauses, queue-wait refusals, withdrawal, and key ordering. |
 | `retry-policy.json` | Built-in policy construction and `decide` (budgets, equal-jitter backoff with a fixed `random`, long hints, `max_elapsed`), `retry-after-ms` and `Retry-After` delay hints, and per-provider `429` reason classification. |
 | `safe-headers.json` | `capture_safe_headers` allowlist matching, secret omission, duplicate value joining, and `<non-ascii>` rendering. |
-| `schema-dialect.json` | `validate_dialect` (every rejected keyword, format and `$ref` rule at its JSON pointer), OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
+| `schema-dialect.json` | `validate_dialect` (what each kind of schema node may hold, and the JSON pointer of each violation), OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
 | `sse-parser.json` | LF and CRLF framing, split chunks and UTF-8 characters, multi-line `data:`, comments, BOM handling, EOF flush, `>32 MiB` line refusal (including unterminated lines), and the 32 MiB event cap. |
 | `stream-aggregator.json` | `StreamAggregator` state machine, split deltas, signed thinking, tool-use promotion, and `AggregatorError` variants. |
 

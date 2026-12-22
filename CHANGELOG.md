@@ -4,6 +4,18 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+- **`validate_dialect` refuses what a vendor refuses.** It passed schemas that OpenAI or Claude answers with an error,
+  such as an `enum` beside a list of types, an optional property, an array without `items`, a keyword beside `$ref`, and
+  `allOf`, `not` or `format: "uri"`. The check is now a closed list of what OpenAI, Anthropic and Gemini all take, and
+  any other keyword is refused. The list is in the
+  [structured output guide](docs/guide/structured-output.md#one-schema-for-several-providers). It was compared with live
+  answers of the three vendors.
+- **Tools whose schema OpenAI's strict mode does not take are no longer sent as strict.** `is_strict_conformant` answered
+  true for a `pattern` with a word boundary or a backreference, which OpenAI answers with HTTP `500`, and for an `enum`
+  or `const` value that is not of the node's type. A lookaround written inside a character class or after a backslash is
+  no longer taken for one.
+- **Documentation:** the reasoning page says how to get the text of Claude's thinking.
+
 ## 0.3.1 - 2026-12-22
 
 Published: Rust, TypeScript, Go

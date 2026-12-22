@@ -61,6 +61,11 @@ Reasoning output is represented by dedicated `ContentBlock` variants alongside `
   or `reasoning`. `text` can be empty when a block holds only a signature or encrypted payload.
 - `redacted_thinking` carries an opaque `data` string emitted by Anthropic when safety filters redact a thinking block.
 
+Later Claude models leave the `text` of a `thinking` block empty unless the request asks for it. Ask with
+[`provider_options`](requests.md#provider-options): `{"thinking": {"display": "summarized"}}` when `reasoning` is set,
+or `{"thinking": {"type": "adaptive", "display": "summarized"}}` when it is unset. There is no `thinking` block when
+Claude answers without thinking.
+
 `response.thinking` concatenates all `thinking` block `text` fields in wire order and excludes `redacted_thinking`.
 `response.text` concatenates only `text` blocks. On Gemini, a `tool_use` block and a `text` block can also carry an
 opaque `signature` (`thoughtSignature`). A `text` block that has only a `signature` has empty `text`.

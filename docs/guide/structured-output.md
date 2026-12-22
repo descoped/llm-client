@@ -29,28 +29,50 @@ the provider's message (see [Errors](errors.md)).
 
 `validate_dialect` checks a schema against the JSON Schema subset that OpenAI, Anthropic and Gemini all take (the
 [dialect](../glossary.md#dialect)). A schema that passes does not have to change with the provider. The function never
-changes the schema, and no call runs it. It checks the following rules:
+changes the schema, and no call runs it. A schema passes when it is built from the following and nothing else:
 
-- The root schema and every nested schema node must be a JSON object.
-- `type`, when present, must be `object`, `array`, `string`, `integer`, `number`, `boolean` or `null`, or a list of them
-  without a repeat. Write a value that may be missing as `["string", "null"]`.
-- Every node whose `type` is or lists `object` must set `additionalProperties: false`.
-- `pattern`, when present, must be a string without a lookaround (`(?=`, `(?!`, `(?<=`, `(?<!`).
-- `$ref` must be a string starting with `#/` that resolves to an entry in root `$defs` or `definitions`. External
-  `$ref` targets, unresolved internal `$ref` targets, and recursive `$ref` cycles are refused.
-- String `format`, when present, must be one of `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `uri`,
-  `ipv4`, `ipv6`, or `uuid`.
-- Array `minItems`, when present, must be `0` or `1`.
-- Disallowed keywords anywhere in the schema are `oneOf`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
-  `multipleOf`, `maxItems`, and `uniqueItems`.
+- **Root:** `"type": "object"`. Only the root may have `$defs`, `definitions`, `$schema` and `$id`.
+- **Every node:** a JSON object with a `type`, an `enum`, an `anyOf` or a `$ref`.
+- **`type`:** one of `object`, `array`, `string`, `integer`, `number`, `boolean` and `null`, or a list of them without a
+  repeat. A list does not hold both `object` and `array`.
+- **Object:** `additionalProperties: false`, `properties`, and `required` with every property in it once. Write a value
+  that may be missing as `"type": ["string", "null"]`. An object with no properties may leave `required` out.
+- **Array:** `items`, and `minItems` of `0` or `1`.
+- **String:** `minLength`, `maxLength`, `pattern`, and a `format` of `date-time`, `time`, `date`, `duration`, `email`,
+  `hostname`, `ipv4`, `ipv6` or `uuid`.
+- **`pattern`:** no word boundary (`\b`, `\B`), no backreference (`\1`, `\k`), no Unicode property (`\p`, `\P`), and no
+  group that starts with `(?` other than `(?:`.
+- **`enum`:** a list of strings, numbers, booleans and `null` that is not empty. A `type` beside it is one name, and
+  every value is of that type.
+- **`const`:** one such value, with its `type` beside it.
+- **`anyOf`:** a list of nodes that is not empty, and no other keyword beside it than the annotations.
+- **`$ref`:** `#/$defs/<name>` or `#/definitions/<name>`, with no other keyword beside it. The name has only ASCII
+  letters, digits, `.`, `_` and `-`. A recursive `$ref` is refused.
+- **Annotations:** `title`, `description`, `default` and `examples`, everywhere except beside a `$ref`.
 
-How large a schema may be is left to the vendor, since it differs between the models of one vendor. One that refuses the
-size answers with a `400`, which is a `status` error.
+Every other keyword is refused, such as `minimum`, `maxItems`, `oneOf`, `allOf` and `not`. So is a keyword of a type the
+node does not have, such as `items` on a string.
 
-On failure, `validate_dialect` reports the first depth-first `DialectViolation` containing `path` (an RFC 6901 JSON
-Pointer, or `""` for the root) and `reason`. Properties and root `$defs` entries are walked in code-point order of their
-names, so every language reports the same violation regardless of key insertion order. Function tool schemas follow
-separate strictness rules via `is_strict_conformant`; see [Tool use](tool-use.md).
+An `enum` whose value may be missing is an `anyOf` with a `null` branch, because Claude refuses an `enum` beside a list
+of types:
+
+```json
+{
+  "anyOf": [
+    { "type": "string", "enum": ["low", "high"] },
+    { "type": "null" }
+  ]
+}
+```
+
+The function does not check the size of a schema, because the limit differs between the models of one vendor. It also
+does not check whether a `pattern` is a valid regular expression, or whether any value can meet all the keywords of a
+node. A vendor that refuses such a schema answers with a `status` error.
+
+On failure, `validate_dialect` reports the first depth-first `DialectViolation` with `path` (an RFC 6901 JSON Pointer,
+or `""` for the root) and `reason`. Properties and root `$defs` entries are walked in code-point order of their names,
+so every language reports the same violation regardless of key insertion order. Function tool schemas follow separate
+strictness rules via `is_strict_conformant`; see [Tool use](tool-use.md).
 
 ## Strict JSON parsing
 

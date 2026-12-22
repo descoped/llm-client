@@ -10,6 +10,7 @@ const ALLOWED_TYPES: &[&str] = &[
     "object", "array", "string", "integer", "number", "boolean", "null",
 ];
 
+/// The string formats OpenAI, Anthropic and Gemini all take.
 const ALLOWED_FORMATS: &[&str] = &[
     "date-time",
     "time",
@@ -17,33 +18,9 @@ const ALLOWED_FORMATS: &[&str] = &[
     "duration",
     "email",
     "hostname",
-    "uri",
     "ipv4",
     "ipv6",
     "uuid",
-];
-
-const OPENAI_STRICT_FORMATS: &[&str] = &[
-    "date-time",
-    "time",
-    "date",
-    "duration",
-    "email",
-    "hostname",
-    "ipv4",
-    "ipv6",
-    "uuid",
-];
-
-const DISALLOWED_DIALECT_KEYWORDS: &[&str] = &[
-    "oneOf",
-    "minimum",
-    "maximum",
-    "exclusiveMinimum",
-    "exclusiveMaximum",
-    "multipleOf",
-    "maxItems",
-    "uniqueItems",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,83 +142,190 @@ fn check_ref_cycles(defs: &BTreeMap<String, &Value>) -> Result<(), DialectViolat
     Ok(())
 }
 
+/// Whether every dialect node but one with a `$ref` may have the keyword.
+fn is_annotation(key: &str) -> bool {
+    matches!(key, "title" | "description" | "default" | "examples")
+}
+
+/// Whether a dialect node that has one of `types` may have the keyword (`spec/v0.3.md` §5.2).
+fn is_dialect_keyword(types: &[&str], key: &str) -> bool {
+    is_annotation(key)
+        || matches!(key, "type" | "enum" | "const")
+        || types.iter().any(|ty| match *ty {
+            "object" => matches!(key, "properties" | "required" | "additionalProperties"),
+            "array" => matches!(key, "items" | "minItems"),
+            "string" => matches!(key, "minLength" | "maxLength" | "pattern" | "format"),
+            _ => false,
+        })
+}
+
+/// The values of the keywords that only the root has.
+fn check_dialect_root(root: &Map<String, Value>) -> Result<(), DialectViolation> {
+    let refuse = |reason: String| Err(DialectViolation::new("", reason));
+    for key in ["$defs", "definitions"] {
+        if root.get(key).is_some_and(|value| !value.is_object()) {
+            return refuse(format!("{key} must be a JSON object of schemas"));
+        }
+    }
+    for key in ["$schema", "$id"] {
+        if root.get(key).is_some_and(|value| !value.is_string()) {
+            return refuse(format!("{key} must be a string"));
+        }
+    }
+    Ok(())
+}
+
 /// A node's own keywords, which the traversal checks before it walks the node's children (`spec/v0.3.md` §5.2).
-fn check_dialect_keywords(
+fn check_dialect_node(
     obj: &Map<String, Value>,
     path: &str,
     defs: &BTreeMap<String, &Value>,
 ) -> Result<(), DialectViolation> {
-    for kw in DISALLOWED_DIALECT_KEYWORDS {
-        if obj.contains_key(*kw) {
-            return Err(DialectViolation::new(
-                path,
-                format!("keyword '{kw}' is not allowed in cross-provider dialect"),
-            ));
-        }
+    let refuse = |reason: String| Err(DialectViolation::new(path, reason));
+    let is_root = path.is_empty();
+    if is_root && obj.get("type").and_then(Value::as_str) != Some("object") {
+        return refuse("the root must be an object schema with type 'object'".into());
+    }
+    let keys = || {
+        in_code_point_order(obj).into_keys().filter(move |key| {
+            !(is_root && matches!(*key, "$defs" | "definitions" | "$schema" | "$id"))
+        })
+    };
+
+    if is_root {
+        check_dialect_root(obj)?;
     }
 
-    if let Some(ref_val) = obj.get("$ref") {
-        let r = ref_val
-            .as_str()
-            .ok_or_else(|| DialectViolation::new(path, "$ref must be a string"))?;
-        if !r.starts_with("#/") {
-            return Err(DialectViolation::new(
-                path,
-                format!("external $ref '{r}' is not allowed"),
-            ));
+    if let Some(target) = obj.get("$ref") {
+        if let Some(key) = keys().find(|key| *key != "$ref") {
+            return refuse(format!("keyword '{key}' is not allowed beside $ref"));
         }
-        if !defs.contains_key(r) {
-            return Err(DialectViolation::new(
-                path,
-                format!("unresolved internal $ref '{r}'"),
-            ));
+        return check_dialect_ref(target, path, defs);
+    }
+    for key in ["title", "description"] {
+        if obj.get(key).is_some_and(|value| !value.is_string()) {
+            return refuse(format!("{key} must be a string"));
         }
     }
-
-    if let Some(fmt_val) = obj.get("format") {
-        let fmt = fmt_val
-            .as_str()
-            .ok_or_else(|| DialectViolation::new(path, "format must be a string"))?;
-        if !ALLOWED_FORMATS.contains(&fmt) {
-            return Err(DialectViolation::new(
-                path,
-                format!("unsupported string format '{fmt}'"),
-            ));
-        }
+    if obj.get("examples").is_some_and(|value| !value.is_array()) {
+        return refuse("examples must be a list".into());
     }
 
-    if let Some(min_items) = obj.get("minItems") {
-        match min_items.as_u64() {
-            Some(0 | 1) => {}
-            _ => {
-                return Err(DialectViolation::new(
-                    path,
-                    "minItems must be 0 or 1 in cross-provider dialect",
-                ));
-            }
+    if let Some(branches) = obj.get("anyOf") {
+        if let Some(key) = keys().find(|key| *key != "anyOf" && !is_annotation(key)) {
+            return refuse(format!("keyword '{key}' is not allowed beside anyOf"));
         }
+        if branches.as_array().is_none_or(Vec::is_empty) {
+            return refuse("anyOf must be a non-empty list of schemas".into());
+        }
+        return Ok(());
     }
 
-    if obj.get("pattern").is_some_and(|p| !is_plain_pattern(p)) {
-        return Err(DialectViolation::new(
-            path,
-            "pattern must be a string without a lookaround",
+    let Some(types) = node_types(obj) else {
+        return refuse("type must be a JSON Schema type or a list of them without a repeat".into());
+    };
+    if let Some(key) = keys().find(|key| !is_dialect_keyword(&types, key)) {
+        return refuse(format!(
+            "keyword '{key}' is not allowed here in cross-provider dialect"
         ));
     }
+    if types.is_empty() && !obj.contains_key("enum") {
+        return refuse("a schema node must have a type, an enum, an anyOf or a $ref".into());
+    }
+    if types.contains(&"object") && types.contains(&"array") {
+        return refuse("a type list must not hold both object and array".into());
+    }
+    check_dialect_values(obj, &types, path)?;
+    if types.contains(&"object") && !is_strict_object(obj) {
+        return refuse(
+            "object schema must have additionalProperties: false, properties, and each of them once in required".into(),
+        );
+    }
+    if types.contains(&"array") && !obj.contains_key("items") {
+        return refuse("array schema must have items".into());
+    }
+    if obj
+        .get("minItems")
+        .is_some_and(|n| !matches!(n.as_u64(), Some(0 | 1)))
+    {
+        return refuse("minItems must be 0 or 1 in cross-provider dialect".into());
+    }
+    for key in ["minLength", "maxLength"] {
+        if obj.get(key).is_some_and(|value| !value.is_u64()) {
+            return refuse(format!("{key} must be a whole number of 0 or more"));
+        }
+    }
+    if let Some(format) = obj.get("format")
+        && !format
+            .as_str()
+            .is_some_and(|f| ALLOWED_FORMATS.contains(&f))
+    {
+        return refuse(format!("unsupported string format {format}"));
+    }
+    if obj.get("pattern").is_some_and(|p| !is_dialect_pattern(p)) {
+        return refuse(
+            "pattern must be a string without a word boundary, a backreference, \
+             a Unicode property and any (? but (?:"
+                .into(),
+        );
+    }
+    Ok(())
+}
 
-    let types = node_types(obj).ok_or_else(|| {
-        DialectViolation::new(
-            path,
-            "type must be a JSON Schema type or a list of them without a repeat",
-        )
-    })?;
-    if types.contains(&"object") && obj.get("additionalProperties") != Some(&Value::Bool(false)) {
-        return Err(DialectViolation::new(
-            path,
-            "object schema must specify additionalProperties: false",
+/// The values of `enum` and `const`, and the one type they have beside them.
+fn check_dialect_values(
+    obj: &Map<String, Value>,
+    types: &[&str],
+    path: &str,
+) -> Result<(), DialectViolation> {
+    let refuse = |reason: &str| Err(DialectViolation::new(path, reason));
+    if !obj.contains_key("enum") && !obj.contains_key("const") {
+        return Ok(());
+    }
+    if obj.get("type").is_some_and(Value::is_array) {
+        return refuse(
+            "enum and const take one type beside them, not a list; use anyOf for a value that may be null",
+        );
+    }
+    if !is_strict_enum(obj, types) {
+        return refuse(
+            "enum must be a non-empty list of strings, numbers, booleans and null, each of the node's type",
+        );
+    }
+    if let Some(value) = obj.get("const")
+        && !types.iter().any(|ty| is_of_type(value, ty))
+    {
+        return refuse("const must be a string, number, boolean or null of the type beside it");
+    }
+    Ok(())
+}
+
+/// A `$ref` to a definition of the root, by a name every vendor finds.
+fn check_dialect_ref(
+    target: &Value,
+    path: &str,
+    defs: &BTreeMap<String, &Value>,
+) -> Result<(), DialectViolation> {
+    let refuse = |reason: String| Err(DialectViolation::new(path, reason));
+    let Some(target) = target.as_str() else {
+        return refuse("$ref must be a string".into());
+    };
+    let Some(name) = ["#/$defs/", "#/definitions/"]
+        .iter()
+        .find_map(|container| target.strip_prefix(container))
+    else {
+        return refuse(format!(
+            "$ref '{target}' must name a definition of the root, as #/$defs/<name>"
+        ));
+    };
+    if !is_definition_name(name) {
+        return refuse(format!(
+            "the name in $ref '{target}' must have only ASCII letters, digits, '.', '_' and '-'"
         ));
     }
-
+    if !defs.contains_key(target) {
+        return refuse(format!("unresolved internal $ref '{target}'"));
+    }
     Ok(())
 }
 
@@ -253,9 +337,8 @@ fn walk_dialect(
     let obj = node
         .as_object()
         .ok_or_else(|| DialectViolation::new(path, "schema node must be an object"))?;
-    check_dialect_keywords(obj, path, defs)?;
+    check_dialect_node(obj, path, defs)?;
 
-    // `properties` holds schema nodes whatever the node's `type` (or its absence).
     if let Some(props) = obj.get("properties").and_then(Value::as_object) {
         for (prop_name, prop_schema) in in_code_point_order(props) {
             let prop_path = child_pointer(&child_pointer(path, "properties"), prop_name);
@@ -336,13 +419,96 @@ fn node_types(node: &Map<String, Value>) -> Option<Vec<&str>> {
     (known && distinct).then_some(types)
 }
 
-/// Whether a `pattern` is a string without a lookaround, which no vendor takes.
-fn is_plain_pattern(pattern: &Value) -> bool {
-    pattern.as_str().is_some_and(|pattern| {
-        !["(?=", "(?!", "(?<=", "(?<!"]
-            .iter()
-            .any(|lookaround| pattern.contains(lookaround))
+/// What a `pattern` has that a vendor may refuse.
+#[derive(Default)]
+struct PatternFeatures {
+    /// `\b`, `\B`, `\1` to `\9` or `\k`, which OpenAI and Anthropic refuse.
+    boundary_or_backreference: bool,
+    /// `(?=`, `(?!`, `(?<=` or `(?<!`, which OpenAI and Anthropic refuse.
+    lookaround: bool,
+    /// `\p` or `\P`, or a group that starts with `(?` and is not `(?:`, which Anthropic refuses.
+    property_or_special_group: bool,
+}
+
+/// Reads a `pattern`; `None` when it is not a string.
+fn pattern_features(pattern: &Value) -> Option<PatternFeatures> {
+    let pattern = pattern.as_str()?;
+    let mut found = PatternFeatures::default();
+    let mut in_class = false;
+    let mut chars = pattern.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some((_, 'b' | 'B' | 'k' | '1'..='9')) => found.boundary_or_backreference = true,
+                Some((_, 'p' | 'P')) => found.property_or_special_group = true,
+                _ => {}
+            },
+            '[' => in_class = true,
+            ']' => in_class = false,
+            '(' if !in_class => {
+                let group = &pattern[at..];
+                if ["(?=", "(?!", "(?<=", "(?<!"]
+                    .iter()
+                    .any(|lookaround| group.starts_with(lookaround))
+                {
+                    found.lookaround = true;
+                } else if group.starts_with("(?") && !group.starts_with("(?:") {
+                    found.property_or_special_group = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(found)
+}
+
+/// Whether OpenAI's strict mode takes a `pattern` (`spec/v0.3.md` §5.3).
+fn is_strict_pattern(pattern: &Value) -> bool {
+    pattern_features(pattern).is_some_and(|f| !f.boundary_or_backreference && !f.lookaround)
+}
+
+/// Whether OpenAI, Anthropic and Gemini all take a `pattern` (`spec/v0.3.md` §5.2).
+fn is_dialect_pattern(pattern: &Value) -> bool {
+    is_strict_pattern(pattern)
+        && pattern_features(pattern).is_some_and(|f| !f.property_or_special_group)
+}
+
+/// Whether a value is a string, number, boolean or `null` of the JSON Schema type.
+fn is_of_type(value: &Value, ty: &str) -> bool {
+    match value {
+        Value::String(_) => ty == "string",
+        Value::Bool(_) => ty == "boolean",
+        Value::Null => ty == "null",
+        Value::Number(n) => {
+            ty == "number"
+                || ty == "integer"
+                    && (n.is_i64() || n.is_u64() || n.as_f64().is_some_and(|f| f.fract() == 0.0))
+        }
+        Value::Array(_) | Value::Object(_) => false,
+    }
+}
+
+/// Whether an `enum`, when there is one, is a non-empty list of plain values, each of one of `types` if there are any.
+fn is_strict_enum(obj: &Map<String, Value>, types: &[&str]) -> bool {
+    let Some(values) = obj.get("enum") else {
+        return true;
+    };
+    values.as_array().is_some_and(|values| {
+        !values.is_empty()
+            && values.iter().all(|value| {
+                !value.is_object()
+                    && !value.is_array()
+                    && (types.is_empty() || types.iter().any(|ty| is_of_type(value, ty)))
+            })
     })
+}
+
+/// Whether OpenAI and Anthropic find a definition by the name as a `$ref` writes it.
+fn is_definition_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// Whether a node and all below it are in OpenAI's strict subset; `level` counts the objects around it.
@@ -369,13 +535,16 @@ fn is_strict_node(node: &Value, definitions: &Map<String, Value>, level: usize) 
     obj.iter().all(|(key, value)| {
         is_strict_keyword(&types, key)
             && match key.as_str() {
-                "enum" => value.as_array().is_some_and(|values| {
-                    !values.is_empty() && !values.iter().any(|v| v.is_object() || v.is_array())
-                }),
+                "enum" => is_strict_enum(obj, &types),
+                "const" => {
+                    !value.is_object()
+                        && !value.is_array()
+                        && (types.is_empty() || types.iter().any(|ty| is_of_type(value, ty)))
+                }
                 "format" => value
                     .as_str()
-                    .is_some_and(|name| OPENAI_STRICT_FORMATS.contains(&name)),
-                "pattern" => is_plain_pattern(value),
+                    .is_some_and(|name| ALLOWED_FORMATS.contains(&name)),
+                "pattern" => is_strict_pattern(value),
                 "items" => is_strict_node(value, definitions, level),
                 "properties" => value.as_object().is_some_and(|props| {
                     props
@@ -421,7 +590,7 @@ fn is_strict_ref(target: &Value, definitions: &Map<String, Value>) -> bool {
         target == "#"
             || target
                 .strip_prefix("#/$defs/")
-                .is_some_and(|name| !name.contains(['/', '~']) && definitions.contains_key(name))
+                .is_some_and(|name| is_definition_name(name) && definitions.contains_key(name))
     })
 }
 
