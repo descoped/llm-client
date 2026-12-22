@@ -724,4 +724,21 @@ final class RetryLimiterTest {
                     date);
         }
     }
+
+    /** {@code call_id} counts the calls of one provider from 1; a second one starts at 1 again (spec §6.5). */
+    @Test
+    void callIdsCountFromOneForEachProvider() {
+        Attempts observer = new Attempts();
+        ClientOptions options = ClientOptions.builder().observer(observer).build();
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+        CancellationToken none = CancellationToken.none();
+        for (int i = 0; i < 2; i++) {
+            try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1", options)) {
+                Chat chat = provider.chat().orElseThrow();
+                assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
+                assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
+            }
+        }
+        assertEquals(List.of(1L, 2L, 1L, 2L), observer.events.stream().map(AttemptEndEvent::callId).toList());
+    }
 }

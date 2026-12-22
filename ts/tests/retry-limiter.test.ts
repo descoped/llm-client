@@ -590,3 +590,21 @@ describe("a Retry-After date", () => {
     expect(hint(date)).toBeUndefined();
   });
 });
+
+describe("call ids", () => {
+  it("count the calls of one provider from 1 (spec §6.5)", async () => {
+    const ids: number[] = [];
+    const profile = ProviderProfile.create({
+      id: "loopback",
+      kind: "openai_compatible",
+      base_url: "http://127.0.0.1:1",
+    });
+    const observer = { onAttemptEnd: (e: AttemptEndEvent) => ids.push(e.call_id), onCallEnd: () => {} };
+    for (let i = 0; i < 2; i += 1) {
+      using provider = createProvider(profile, null, { observer });
+      await expect(provider.chat!.dispatch(REQUEST)).rejects.toThrow();
+      await expect(provider.chat!.dispatch(REQUEST)).rejects.toThrow();
+    }
+    expect(ids).toEqual([1, 2, 1, 2]);
+  });
+});

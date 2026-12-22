@@ -148,6 +148,7 @@
           "additionalProperties": false,
           "dependentRequired": { "close_times": ["close_after_ms"] },
           "properties": {
+            "connect_timeout_ms": { "type": "integer", "minimum": 1 },
             "unary_deadline_ms": { "type": "integer", "minimum": 1 },
             "awaiting_response_ms": { "type": "integer", "minimum": 1 },
             "stream_idle_ms": { "type": "integer", "minimum": 1 },
@@ -349,6 +350,7 @@
                       "provider_kind": { "$ref": "provider-profile.schema.json#/$defs/ProviderKind" },
                       "model": { "type": "string" },
                       "attempt": { "type": "integer", "minimum": 1 },
+                      "call_id": { "type": "integer", "minimum": 1, "description": "1 for the first call of a provider (spec §6.5)." },
                       "http_status": { "type": "integer" },
                       "safe_headers": { "type": "object", "additionalProperties": { "type": "string" } },
                       "has_queued_ms": { "type": "boolean", "description": "Whether queued_ms is present (spec §6.5): it is when a Limiter is set." },

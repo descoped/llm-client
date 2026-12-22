@@ -1684,6 +1684,7 @@ impl ScenarioClient {
         };
         let opts = &mut client.options;
         for (key, duration) in [
+            ("connect_timeout_ms", &mut opts.connect_timeout),
             ("unary_deadline_ms", &mut opts.unary_deadline),
             ("awaiting_response_ms", &mut opts.awaiting_response),
             ("stream_idle_ms", &mut opts.stream_idle),

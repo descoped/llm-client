@@ -1680,7 +1680,8 @@
         "wire/openai-responses/unary-incomplete-reasoning-deadline",
         "wire/openai-responses/unary-incomplete-without-details",
         "wire/openai-responses/request-tool-defer-loading-off",
-        "wire/openai-responses/base-url-with-a-path"
+        "wire/openai-responses/base-url-with-a-path",
+        "wire/openai-responses/head-later-than-connect-timeout"
       ]
     },
     {

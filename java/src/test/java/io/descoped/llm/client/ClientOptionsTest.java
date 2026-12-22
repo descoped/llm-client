@@ -11,7 +11,10 @@ import io.descoped.llm.client.egress.RetryBudgetParams;
 import io.descoped.llm.client.egress.RetryParams;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.limiter.AimdParams;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -161,5 +164,29 @@ class ClientOptionsTest {
                 .unaryDeadline(Duration.ofNanos(Long.MAX_VALUE))
                 .streamIdle(Duration.ofNanos(Long.MAX_VALUE))
                 .build();
+    }
+
+    /**
+     * A server that takes the connection and never answers the TLS handshake: the connect timeout ends the
+     * call, long before the deadline, as the phase of a unary call and of a stream (spec §6.1).
+     */
+    @Test
+    void connectTimeoutEndsAStalledHandshake() throws Exception {
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
+        CancellationToken none = CancellationToken.none();
+        try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+                Provider provider =
+                        LlmProviders.openaiCompatible(
+                                "https://127.0.0.1:" + server.getLocalPort(),
+                                "k",
+                                ClientOptions.builder().connectTimeout(Duration.ofMillis(100)).build())) {
+            Chat chat = provider.chat().orElseThrow();
+            LlmProviderException unary =
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
+            LlmProviderException stream =
+                    assertThrows(LlmProviderException.class, () -> chat.dispatchStream(request, none));
+            assertEquals(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.REQUEST_DEADLINE), unary.error());
+            assertEquals(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.AWAITING_RESPONSE), stream.error());
+        }
     }
 }

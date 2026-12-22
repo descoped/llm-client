@@ -1713,6 +1713,7 @@ func (r *wireScenarioRun) clientOptions(profV map[string]any) (ClientOptions, er
 // limiter (spec §8.2), and the OpenRouter options.
 func applyWireClientOptions(co map[string]any, opts *ClientOptions) (retryParts, error) {
 	for key, timeout := range map[string]*time.Duration{
+		"connect_timeout_ms":   &opts.ConnectTimeout,
 		"unary_deadline_ms":    &opts.UnaryDeadline,
 		"awaiting_response_ms": &opts.AwaitingResponse,
 		"stream_idle_ms":       &opts.StreamIdle,

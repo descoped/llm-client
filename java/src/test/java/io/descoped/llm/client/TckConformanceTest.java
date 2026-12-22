@@ -1949,6 +1949,8 @@ final class TckConformanceTest {
         Optional<JsonValue.JsonObject> coOpt = sc.getObject("client_options");
         if (coOpt.isPresent()) {
             JsonValue.JsonObject co = coOpt.get();
+            co.getLong("connect_timeout_ms")
+                    .ifPresent(v -> optsBuilder.connectTimeout(Duration.ofMillis(v)));
             co.getLong("unary_deadline_ms")
                     .ifPresent(v -> optsBuilder.unaryDeadline(Duration.ofMillis(v)));
             co.getLong("awaiting_response_ms")

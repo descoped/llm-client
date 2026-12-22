@@ -2,8 +2,9 @@
 
 use descoped_llm_client::adapters::openai_chat::OpenAiChatProvider;
 use descoped_llm_client::{
-    ClientOptions, LlmProviderError, ProviderCredential, ProviderKind, ProviderProfile,
-    ProviderProfileParams, RateLimitRetry, RetryParams,
+    CancellationToken, ClientOptions, LlmProviderError, LlmRequest, Message, ProviderCredential,
+    ProviderKind, ProviderProfile, ProviderProfileParams, RateLimitRetry, RetryParams,
+    openai_compatible_with,
 };
 use std::time::Duration;
 
@@ -95,4 +96,35 @@ fn a_concrete_adapter_refuses_an_observer_the_factory_would_attach() {
     // The factory strips it before building the adapter and wraps the result instead.
     let credential = ProviderCredential::api_key("k").unwrap();
     descoped_llm_client::create_provider(loopback_profile(), Some(credential), options).unwrap();
+}
+
+/// A server that takes the connection and never answers the TLS handshake: `connect_timeout` ends the call, long
+/// before the deadline, as the phase of a unary call and of a stream (spec §6.1).
+#[tokio::test]
+async fn connect_timeout_ends_a_stalled_handshake() {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let provider = openai_compatible_with(
+        format!("https://{}", server.local_addr().unwrap()),
+        Some("k".into()),
+        ClientOptions {
+            connect_timeout: Duration::from_millis(100),
+            ..ClientOptions::default()
+        },
+    )
+    .unwrap();
+    let chat = provider.chat().unwrap();
+    let request = || LlmRequest::new("m", vec![Message::user("hi")], 16);
+    let none = CancellationToken::new();
+    let unary = chat.dispatch(request(), &none).await.unwrap_err();
+    assert_eq!(
+        serde_json::to_value(&unary).unwrap(),
+        serde_json::json!({"kind": "upstream_timeout", "phase": "request_deadline"})
+    );
+    let Err(stream) = chat.dispatch_stream(request(), &none).await else {
+        panic!("the stream has no head");
+    };
+    assert_eq!(
+        serde_json::to_value(&stream).unwrap(),
+        serde_json::json!({"kind": "upstream_timeout", "phase": "awaiting_response"})
+    );
 }

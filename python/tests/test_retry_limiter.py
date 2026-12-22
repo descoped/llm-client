@@ -688,3 +688,14 @@ async def test_a_provider_options_refusal_comes_before_admission(kind: str, fiel
 def test_an_http_date_is_read_by_its_date_and_strictly(date: str, expected_ms: int | None) -> None:
     """What the shared cases leave out of the HTTP-date rule, the same rows in every language."""
     assert parse_delay_hint({"retry-after": date}, 784111770.0) == expected_ms
+
+
+async def test_call_ids_count_from_one_for_each_provider() -> None:
+    """Spec §6.5: a second provider on the same observer starts at 1 again."""
+    observer = _Attempts()
+    for _ in range(2):
+        async with _unreachable_provider(ClientOptions(observer=observer)) as provider:
+            for _ in range(2):
+                with pytest.raises(LlmProviderError):
+                    await _chat(provider).dispatch(_request())
+    assert [event.call_id for event in observer.events] == [1, 2, 1, 2]

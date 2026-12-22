@@ -663,3 +663,32 @@ fn an_http_date_is_read_by_its_date_and_strictly() {
         assert_eq!(hint(date), None, "{date}");
     }
 }
+
+/// `call_id` counts the calls of one provider from 1; a second provider on the same observer starts at 1 again
+/// (spec §6.5).
+#[tokio::test]
+async fn call_ids_count_from_one_for_each_provider() {
+    let observer = Arc::new(Attempts::default());
+    for _ in 0..2 {
+        let provider = unreachable_provider(ClientOptions {
+            observer: Some(observer.clone()),
+            ..ClientOptions::default()
+        });
+        let chat = provider.chat().unwrap();
+        for _ in 0..2 {
+            assert!(
+                chat.dispatch(request(), &CancellationToken::new())
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    let ids: Vec<u64> = observer
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e| e.call_id)
+        .collect();
+    assert_eq!(ids, [1, 2, 1, 2]);
+}
