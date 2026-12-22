@@ -2567,9 +2567,7 @@ final class TckConformanceTest {
             }
             if (interrupter != null) {
                 interrupter.interrupt();
-                interrupter.join();
-                // Clear an interrupt that arrived after the call ended.
-                Thread.interrupted();
+                joinAndClearInterrupt(interrupter);
             }
         }
 
@@ -2618,6 +2616,23 @@ final class TckConformanceTest {
         verifyObserver(recorder, expObserver, secret);
         verifyRetryParts(exp, scripted, recording);
         verifyServerSession(controlHttp, serverUrl, sid);
+    }
+
+    /**
+     * Waits until {@code interrupter} has ended, then clears the interrupt it gave this thread. The
+     * library leaves a cancelled caller interrupted, and {@code join} throws in an interrupted
+     * thread, so an interrupt during the wait is dropped and the wait goes on.
+     */
+    private static void joinAndClearInterrupt(Thread interrupter) {
+        while (true) {
+            try {
+                interrupter.join();
+                Thread.interrupted();
+                return;
+            } catch (InterruptedException ignored) {
+                // The interrupt of the case itself; the exception has cleared it.
+            }
+        }
     }
 
     /**
