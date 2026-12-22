@@ -223,9 +223,9 @@ func (c anthropicChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := decodeJSONMap(rawBody)
+			val, err := readAnswer(rawBody, "Anthropic")
 			if err != nil {
-				return nil, NewParseError(fmt.Sprintf("invalid Anthropic JSON: %v", err))
+				return nil, err
 			}
 			return parseAnthropicBody(val, req.Model)
 		},
@@ -929,8 +929,14 @@ func mapAnthropicStopReason(stopReason string, hasReason bool, stopDetails map[s
 }
 
 func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
+	if errObj, ok := jsonMap(val, "error"); ok {
+		return nil, anthropicStreamError(errObj, fallbackModel)
+	}
 	content := []ContentBlock{}
-	blocks, _ := jsonSlice(val, "content")
+	blocks, ok := jsonSlice(val, "content")
+	if !ok {
+		return nil, noAnswer("Anthropic", "content")
+	}
 	for _, rawBlock := range blocks {
 		b, ok := rawBlock.(map[string]any)
 		if !ok {
@@ -1114,7 +1120,8 @@ func (t *anthropicStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 	case "message_delta":
 		return t.messageDelta(val), nil
 	case "error":
-		return nil, t.streamError(val, data)
+		errObj, _ := jsonMap(val, "error")
+		return nil, anthropicStreamError(errObj, t.model)
 	}
 	return nil, nil
 }
@@ -1244,8 +1251,10 @@ func (t *anthropicStreamTranslator) messageDelta(val map[string]any) []Streaming
 		finishReason = mapAnthropicStopReason(sr, true, stopDetails)
 	}
 	var usage *TokenUsage
-	if uMap, ok := jsonMap(val, "usage"); ok {
-		t.addUsage(uMap)
+	uMap, stated := jsonMap(val, "usage")
+	t.addUsage(uMap)
+	// Without a new count those of message_start stand (spec §7).
+	if stated || len(t.usage) > 0 {
 		combined := parseAnthropicUsage(t.usage)
 		usage = &combined
 	}
@@ -1255,13 +1264,13 @@ func (t *anthropicStreamTranslator) messageDelta(val map[string]any) []Streaming
 	})
 }
 
-// streamError is the error an error event ends the stream with, as the status of its type would.
-func (t *anthropicStreamTranslator) streamError(val map[string]any, data string) error {
-	errObj, _ := jsonMap(val, "error")
+// anthropicStreamError is the error an error object after a 2xx head gives, of a unary answer or a stream, as
+// the status of its type would.
+func anthropicStreamError(errObj map[string]any, model string) error {
 	errType, _ := jsonString(errObj, "type")
-	msg, _ := jsonString(errObj, "message")
-	if msg == "" {
-		msg = data
+	msg, ok := jsonString(errObj, "message")
+	if !ok {
+		msg = noErrorMessage
 	}
 	switch errType {
 	case "overloaded_error":
@@ -1269,10 +1278,10 @@ func (t *anthropicStreamTranslator) streamError(val map[string]any, data string)
 	case "api_error":
 		return NewTransientError(500, fmt.Sprintf("%s: %s", errType, msg))
 	case "rate_limit_error":
-		return NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, []byte(data)), nil)
+		return NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, errorBody(errObj)), nil)
 	case "invalid_request_error":
 		if isAnthropicContextOverflow(msg) {
-			return NewContextExceededError(t.model, nil, nil)
+			return NewContextExceededError(model, nil, nil)
 		}
 		return NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
 	default:

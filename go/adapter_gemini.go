@@ -246,9 +246,9 @@ func (c geminiChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse,
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := decodeJSONMap(rawBody)
+			val, err := readAnswer(rawBody, "Gemini")
 			if err != nil {
-				return nil, NewParseError(fmt.Sprintf("invalid Gemini JSON: %v", err))
+				return nil, err
 			}
 			return parseGeminiBody(val, req.Model)
 		},
@@ -918,6 +918,13 @@ func isGeminiProviderToolPart(part map[string]any) bool {
 }
 
 func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
+	if errObj, ok := jsonMap(val, "error"); ok {
+		return nil, geminiStreamError(errObj, fallbackModel)
+	}
+	_, hasCandidates := jsonSlice(val, "candidates")
+	if _, hasFeedback := jsonMap(val, "promptFeedback"); !hasCandidates && !hasFeedback {
+		return nil, noAnswer("Gemini", "candidates")
+	}
 	modelID, ok := jsonString(val, "modelVersion")
 	if !ok || modelID == "" {
 		modelID = fallbackModel
@@ -1065,14 +1072,14 @@ func parseGeminiFunctionCall(fc map[string]any, sig *string) (ContentBlock, erro
 	}, nil
 }
 
-// geminiStreamError is an error event after the 2xx head: it ends the stream as that body would end a non-2xx
+// geminiStreamError is an error object after the 2xx head: it ends the call as that body would end a non-2xx
 // response whose status is its code (spec §7), without a delay hint; nothing is retried.
-func geminiStreamError(errObj map[string]any, data, model string) *LlmProviderError {
+func geminiStreamError(errObj map[string]any, model string) *LlmProviderError {
 	status := http.StatusInternalServerError
 	if code, ok := jsonUint64(errObj, "code"); ok && code >= 400 && code <= 599 {
 		status = int(code)
 	}
-	return classifyGeminiError(errorResponse{status: status, body: []byte(data), kind: ProviderKindGemini}, model)
+	return classifyGeminiError(errorResponse{status: status, body: errorBody(errObj), kind: ProviderKindGemini}, model)
 }
 
 type geminiStreamTranslator struct {
@@ -1093,7 +1100,7 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 	// An error after the 2xx head ends the stream as that body would end a non-2xx response whose status
 	// is its code (spec §7), without a delay hint; nothing is retried.
 	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, geminiStreamError(errObj, data, t.model)
+		return nil, geminiStreamError(errObj, t.model)
 	}
 
 	var chunks []StreamingChunk

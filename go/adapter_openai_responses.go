@@ -221,9 +221,9 @@ func (c responsesChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := decodeJSONMap(rawBody)
+			val, err := readAnswer(rawBody, "Responses")
 			if err != nil {
-				return nil, NewParseError(fmt.Sprintf("invalid Responses JSON: %v", err))
+				return nil, err
 			}
 			return parseResponsesBody(val, req.Model)
 		},
@@ -476,9 +476,8 @@ func responsesMediaPart(block ContentBlock) (map[string]any, error) {
 
 // computerCallStart is the start of a computer call, which has no name on the wire.
 func computerCallStart(item map[string]any) ToolUseStartChunk {
-	id, _ := jsonString(item, "call_id")
 	toolset := openAIComputerCall
-	return ToolUseStartChunk{ID: id, Name: "computer", Toolset: &toolset}
+	return ToolUseStartChunk{ID: responsesCallID(item), Name: "computer", Toolset: &toolset}
 }
 
 // computerInput is what a computer_call item asks for; false when it was cut off.
@@ -809,8 +808,15 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 		return nil, failedResponseError(val, fallbackModel)
 	}
 
+	if errObj, ok := jsonMap(val, "error"); ok {
+		return nil, classifyErrorObject(errObj, fallbackModel)
+	}
+
 	output := responsesOutput{content: []ContentBlock{}}
-	items, _ := jsonSlice(val, "output")
+	items, ok := jsonSlice(val, "output")
+	if !ok {
+		return nil, noAnswer("Responses", "output")
+	}
 	for _, rawItem := range items {
 		item, ok := rawItem.(map[string]any)
 		if !ok {
@@ -995,13 +1001,15 @@ func (o *responsesOutput) finishReason(val map[string]any, statusStr string) (Fi
 	return finishReason, nil
 }
 
-// responsesCallID is a function_call item's call_id, else its id.
+// responsesCallID is the id of a call's item: its call_id, else its id, else a minted one (spec §7).
 func responsesCallID(item map[string]any) string {
 	if id, ok := jsonString(item, "call_id"); ok && id != "" {
 		return id
 	}
-	id, _ := jsonString(item, "id")
-	return id
+	if id, ok := jsonString(item, "id"); ok && id != "" {
+		return id
+	}
+	return "openai-call:" + mintUUIDv7()
 }
 
 // responsesIncompleteReason is the finish reason of an incomplete response, by its
@@ -1046,7 +1054,7 @@ func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError 
 	}
 	msg, ok := jsonString(errObj, "message")
 	if !ok {
-		msg = "upstream stream error"
+		msg = noErrorMessage
 	}
 	if isOpenAIContextOverflow(code, ty, msg) {
 		return NewContextExceededError(model, nil, nil)
@@ -1110,7 +1118,8 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 }
 
 func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChunk, error) {
-	if strings.TrimSpace(ev.Data) == "" {
+	// OpenRouter ends a stream with [DONE], after the event that ends the answer (spec §7).
+	if data := strings.TrimSpace(ev.Data); data == "" || data == "[DONE]" {
 		return nil, nil
 	}
 	val, err := decodeJSONMap([]byte(ev.Data))
@@ -1191,23 +1200,19 @@ func (t *responsesStreamTranslator) outputItemAdded(val map[string]any) []Stream
 	if ty != "function_call" {
 		return nil
 	}
-	id := responsesCallID(item)
-	if id == "" {
-		id = "openai-call:" + mintUUIDv7()
-	}
 	name, _ := jsonString(item, "name")
 	t.callArgs[idx] = &strings.Builder{}
-	return []StreamingChunk{ToolUseStartChunk{ID: id, Name: name, Namespace: nonEmptyString(item, "namespace")}}
+	return []StreamingChunk{ToolUseStartChunk{
+		ID: responsesCallID(item), Name: name, Namespace: nonEmptyString(item, "namespace"),
+	}}
 }
 
 // outputItemDone closes an open output item by its type: a function_call or computer_call ends its
 // tool call, a reasoning item gives its encrypted value, and an OpenAI tool's item is passed on.
 func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(val, "output_index")
-	ty, exists := t.openItems[idx]
-	if !exists {
-		return nil, nil
-	}
+	// An item that was never opened has no type here: only an OpenAI tool's is passed on.
+	ty := t.openItems[idx]
 	delete(t.openItems, idx)
 	item, hasItem := jsonMap(val, "item")
 	switch {
@@ -1314,7 +1319,7 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
 	case incomplete:
 		finishReason = responsesIncompleteReason(resp)
-	case t.sawToolCall && status == "completed":
+	case t.sawToolCall:
 		finishReason = FinishReasonToolUse{}
 	default:
 		finishReason = FinishReasonEndTurn{}

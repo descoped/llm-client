@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"reflect"
@@ -786,18 +787,20 @@ func encodePathSegment(segment string) string {
 }
 
 // isOpenAIContextOverflow is the spec §7 OpenAI context-overflow rule, shared by error bodies and
-// mid-stream Responses error events. BadRequestError is vLLM's type for every 400, so there the message decides.
+// mid-stream Responses error events. BadRequestError is vLLM's type for every 400 and invalid_request_error older
+// llama.cpp's, so there the message decides.
 func isOpenAIContextOverflow(code, ty, msg string) bool {
 	if code == "context_length_exceeded" || ty == "exceed_context_size_error" {
 		return true
 	}
-	if code != "" || (ty != "" && ty != "BadRequestError") {
+	if code != "" || (ty != "" && ty != "BadRequestError" && ty != "invalid_request_error") {
 		return false
 	}
 	lower := strings.ToLower(msg)
 	return strings.Contains(lower, "exceeds the available context size") ||
 		strings.Contains(lower, "maximum context length") ||
 		strings.Contains(lower, "maximum model length") ||
+		strings.Contains(lower, "longer than the model's context length") ||
 		strings.Contains(lower, "context window") ||
 		strings.Contains(lower, "n_ctx")
 }
@@ -1143,6 +1146,24 @@ func decodeBase64(text string) ([]byte, bool) {
 		return nil, false
 	}
 	return data, true
+}
+
+// noErrorMessage is the text of an error object after a 2xx head that has no message (spec §7).
+const noErrorMessage = "upstream stream error"
+
+// errorBody is an error object after a 2xx head as the body of an error response, with a message.
+func errorBody(errObj map[string]any) []byte {
+	if _, ok := jsonString(errObj, "message"); !ok {
+		errObj = maps.Clone(errObj)
+		errObj["message"] = noErrorMessage
+	}
+	body, _ := marshalJSONNoEscape(map[string]any{"error": errObj})
+	return body
+}
+
+// noAnswer is the error of a 2xx answer that lacks the field its content is in (spec §7).
+func noAnswer(what, field string) error {
+	return NewParseError(fmt.Sprintf("the %s answer has no %s", what, field))
 }
 
 // readAnswer is the JSON object of an answer; what names the answer.

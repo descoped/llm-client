@@ -1,0 +1,173 @@
+package llmclient
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// answerCases are inputs no provider's documentation has, so the TCK has no case for them: a body, or a stream's
+// events, one a line, and what the call gives (spec §7).
+var answerCases = []struct {
+	name   string
+	kind   ProviderKind
+	stream bool
+	body   string
+	want   string
+}{
+	{"a body that is null", "openai_compatible", false, `null`, "parse"},
+	{"an event that is null", "openai_compatible", true, `null`, "parse"},
+	{"a body that is a list", "openai_compatible", false, `[]`, "parse"},
+	{"an event that is a list", "openai_compatible", true, `[]`, "parse"},
+	{"a body that is a string", "openai_compatible", false, `"x"`, "parse"},
+	{"an event that is a string", "openai_compatible", true, `"x"`, "parse"},
+	{"a body without an answer", "openai_compatible", false, `{"id":"x"}`, "parse"},
+	{"a body that is null", "openrouter", false, `null`, "parse"},
+	{"an event that is null", "openrouter", true, `null`, "parse"},
+	{"a body that is a list", "openrouter", false, `[]`, "parse"},
+	{"an event that is a list", "openrouter", true, `[]`, "parse"},
+	{"a body that is a string", "openrouter", false, `"x"`, "parse"},
+	{"an event that is a string", "openrouter", true, `"x"`, "parse"},
+	{"a body without an answer", "openrouter", false, `{"id":"x"}`, "parse"},
+	{"a body that is null", "openai", false, `null`, "parse"},
+	{"an event that is null", "openai", true, `null`, "parse"},
+	{"a body that is a list", "openai", false, `[]`, "parse"},
+	{"an event that is a list", "openai", true, `[]`, "parse"},
+	{"a body that is a string", "openai", false, `"x"`, "parse"},
+	{"an event that is a string", "openai", true, `"x"`, "parse"},
+	{"a body without an answer", "openai", false, `{"id":"x"}`, "parse"},
+	{"a body that is null", "gemini", false, `null`, "parse"},
+	{"an event that is null", "gemini", true, `null`, "parse"},
+	{"a body that is a list", "gemini", false, `[]`, "parse"},
+	{"an event that is a list", "gemini", true, `[]`, "parse"},
+	{"a body that is a string", "gemini", false, `"x"`, "parse"},
+	{"an event that is a string", "gemini", true, `"x"`, "parse"},
+	{"a body without an answer", "gemini", false, `{"id":"x"}`, "parse"},
+	{"a body that is null", "anthropic", false, `null`, "parse"},
+	{"an event that is null", "anthropic", true, `null`, "parse"},
+	{"a body that is a list", "anthropic", false, `[]`, "parse"},
+	{"an event that is a list", "anthropic", true, `[]`, "parse"},
+	{"a body that is a string", "anthropic", false, `"x"`, "parse"},
+	{"an event that is a string", "anthropic", true, `"x"`, "parse"},
+	{"a body without an answer", "anthropic", false, `{"id":"x"}`, "parse"},
+	{"an error object without a message", "openai_compatible", false, `{"error":{"type":"server_error"}}`, "transient 500 server_error: upstream stream error"},
+	{"an error event without a message", "openai_compatible", true, `{"error":{"type":"server_error"}}`, "transient 500 server_error: upstream stream error"},
+	{"an error object without a message", "openrouter", false, `{"error":{"code":502}}`, "transient 502 upstream stream error"},
+	{"an error event without a message", "openrouter", true, `{"error":{"code":502}}`, "transient 502 upstream stream error"},
+	{"an error object without a message", "openai", false, `{"type":"error","error":{"type":"server_error"}}`, "transient 500 server_error: upstream stream error"},
+	{"an error event without a message", "openai", true, `{"type":"error","error":{"type":"server_error"}}`, "transient 500 server_error: upstream stream error"},
+	{"an error object without a message", "gemini", false, `{"error":{"code":503}}`, "transient 503 upstream stream error"},
+	{"an error event without a message", "gemini", true, `{"error":{"code":503}}`, "transient 503 upstream stream error"},
+	{"an error object without a message", "anthropic", false, `{"type":"error","error":{"type":"api_error"}}`, "transient 500 api_error: upstream stream error"},
+	{"an error event without a message", "anthropic", true, `{"type":"error","error":{"type":"api_error"}}`, "transient 500 api_error: upstream stream error"},
+	{"an error code that is no error status", "openai_compatible", false, `{"error":{"code":1234,"message":"boom"}}`, "status 400 boom"},
+	{"an error code that is no error status, in a stream", "openai_compatible", true, `{"error":{"code":1234,"message":"boom"}}`, "status 400 boom"},
+	{"an error code that is no error status", "openrouter", false, `{"error":{"code":1234,"message":"boom"}}`, "status 400 boom"},
+	{"an error code that is no error status, in a stream", "openrouter", true, `{"error":{"code":1234,"message":"boom"}}`, "status 400 boom"},
+	{"context_length_exceeded without a code", "openrouter", false, `{"error":{"message":"too long","metadata":{"error_type":"context_length_exceeded"}}}`, "context_exceeded"},
+	{"context_length_exceeded without a code, in a stream", "openrouter", true, `{"error":{"message":"too long","metadata":{"error_type":"context_length_exceeded"}}}`, "context_exceeded"},
+	{"an error object in a body", "gemini", false, `{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}`, "transient 503 UNAVAILABLE: busy"},
+	{"an error object in a body", "anthropic", false, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`, "transient 529 overloaded_error: busy"},
+	{"an error object in a body", "openai", false, `{"error":{"code":"server_error","message":"busy"}}`, "transient 500 server_error: busy"},
+	{"an empty list of choices", "openai_compatible", false, `{"choices":[]}`, "ok end_turn 0/0 []"},
+	{"an empty output", "openai", false, `{"output":[]}`, "ok end_turn 0/0 []"},
+	{"an empty content", "anthropic", false, `{"content":[]}`, "ok end_turn 0/0 []"},
+	{"a prompt feedback without candidates", "gemini", false, `{"promptFeedback":{}}`, "ok end_turn 0/0 []"},
+	{"a null usageMetadata after a count", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2}}\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":null}", "ok end_turn 5/2 [text]"},
+	{"a message_delta with null usage", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":null}\n{\"type\":\"message_stop\"}", "ok end_turn 7/1 []"},
+	{"a message_delta with no usage", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n{\"type\":\"message_stop\"}", "ok end_turn 7/1 []"},
+	{"a call without any id", "openai", false, `{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"{}","status":"completed"}]}`, "ok tool_use 0/0 [tool_use openai-call:*]"},
+	{"a call without any id, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\"}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok tool_use 0/0 [tool_use openai-call:*]"},
+	{"a call with only an item id", "openai", false, `{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"{}","status":"completed","id":"fc_1"}]}`, "ok tool_use 0/0 [tool_use fc_1]"},
+	{"a call with only an item id, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\",\"id\":\"fc_1\"}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\",\"id\":\"fc_1\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok tool_use 0/0 [tool_use fc_1]"},
+	{"a call of the computer with only an item id", "openai", false, `{"status":"completed","output":[{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}]}`, "ok tool_use 0/0 [tool_use cu_1]"},
+	{"a call of the computer with only an item id, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"id\":\"cu_1\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"id\":\"cu_1\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok tool_use 0/0 [tool_use cu_1]"},
+	{"a call of the computer without any id", "openai", false, `{"status":"completed","output":[{"type":"computer_call","status":"completed","actions":[]}]}`, "ok tool_use 0/0 [tool_use openai-call:*]"},
+	{"a call of the computer without any id, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok tool_use 0/0 [tool_use openai-call:*]"},
+	{"a provider tool item that was never added", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_1\",\"status\":\"completed\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn 0/0 [provider_tool]"},
+	{"an id before the name is not another call's", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}}]}\n{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"name\":\"g\",\"arguments\":\"{}\"}}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n[DONE]", "ok tool_use 0/0 [tool_use chat-call:*]"},
+	{"an id and no name is no call", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n[DONE]", "ok end_turn 0/0 []"},
+}
+
+var answerUUID = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+func describeAnswer(resp *LlmResponse, err error) string {
+	var pe *LlmProviderError
+	if errors.As(err, &pe) {
+		if pe.Kind == ErrKindStatus || pe.Kind == ErrKindTransient {
+			return fmt.Sprintf("%s %d %s", pe.Kind, pe.Status, pe.Message)
+		}
+		return string(pe.Kind)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	value, err := asJSONValue(resp)
+	if err != nil {
+		return err.Error()
+	}
+	answer, _ := value.(map[string]any)
+	content, _ := jsonSlice(answer, "content")
+	blocks := make([]string, len(content))
+	for i, raw := range content {
+		block, _ := raw.(map[string]any)
+		blocks[i], _ = jsonString(block, "kind")
+		if id, ok := jsonString(block, "id"); ok {
+			blocks[i] += " " + answerUUID.ReplaceAllString(id, "*")
+		}
+	}
+	finish, _ := jsonMap(answer, "finish_reason")
+	return fmt.Sprintf("ok %v %d/%d [%s]",
+		finish["kind"], resp.Usage.InputTokens, resp.Usage.OutputTokens, strings.Join(blocks, ", "))
+}
+
+func TestAnswers(t *testing.T) {
+	for _, tc := range answerCases {
+		t.Run(fmt.Sprintf("%s: %s", tc.kind, tc.name), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if !tc.stream {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprint(w, tc.body)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				for event := range strings.SplitSeq(tc.body, "\n") {
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+				}
+			}))
+			defer srv.Close()
+			cred, err := NewAPIKeyCredential("k")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cred.Close()
+			profile, err := NewProviderProfile(ProviderProfileParams{ID: "loopback", Kind: tc.kind, BaseURL: &srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider, err := CreateProvider(profile, cred, DefaultClientOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer provider.Close()
+
+			req := LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16}
+			var resp *LlmResponse
+			if tc.stream {
+				var stream *ChunkStream
+				if stream, err = chatOf(t, provider).DispatchStream(t.Context(), req); err == nil {
+					resp, err = CollectStream(stream, nil)
+				}
+			} else {
+				resp, err = chatOf(t, provider).Dispatch(t.Context(), req)
+			}
+			if got := describeAnswer(resp, err); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

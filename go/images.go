@@ -535,7 +535,7 @@ func parseOpenAIImages(raw []byte, model string, isOpenRouter bool) (*ImageRespo
 		if refused := refusedPrompt(answer); refused != nil {
 			return nil, refused
 		}
-		return nil, classifyChatStreamError(answer, errObj, model, isOpenRouter)
+		return nil, classifyChatStreamError(errObj, model, isOpenRouter)
 	}
 	var stated *string
 	if format, _ := jsonString(answer, "output_format"); ImageFormat(format).IsValid() {

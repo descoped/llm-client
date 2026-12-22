@@ -448,7 +448,7 @@ func readAudio(contentType string, raw []byte, req SpeechRequest, isOpenRouter b
 	if essence := mediaEssence(contentType); !strings.HasPrefix(essence, "audio/") {
 		if answer, err := readAnswer(raw, "speech"); err == nil {
 			if errObj, ok := jsonMap(answer, "error"); ok {
-				return nil, classifyChatStreamError(answer, errObj, req.Model, isOpenRouter)
+				return nil, classifyChatStreamError(errObj, req.Model, isOpenRouter)
 			}
 		}
 	}
@@ -624,7 +624,7 @@ func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 			return out, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
 		}
 		if errObj, ok := jsonMap(val, "error"); ok {
-			return out, geminiStreamError(errObj, data, d.model)
+			return out, geminiStreamError(errObj, d.model)
 		}
 		if model := nonEmptyString(val, "modelVersion"); model != nil {
 			d.answerModel = model

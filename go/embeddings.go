@@ -268,7 +268,7 @@ func parseOpenAIEmbeddings(raw []byte, req EmbeddingRequest, isOpenRouter bool) 
 		return nil, err
 	}
 	if errObj, ok := jsonMap(rest, "error"); ok {
-		return nil, classifyChatStreamError(rest, errObj, req.Model, isOpenRouter)
+		return nil, classifyChatStreamError(errObj, req.Model, isOpenRouter)
 	}
 	vectors, err := vectorsInOrder(list, "embedding", req)
 	if err != nil {
