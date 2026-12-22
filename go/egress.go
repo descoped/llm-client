@@ -1336,7 +1336,6 @@ func (p *streamProducer[C]) readRaw(ctx context.Context, rawCh chan<- rawReadRes
 // once the stream ended.
 func (p *streamProducer[C]) awaitNext(ctx context.Context, rawCh <-chan rawReadResult, idleTimer *time.Timer) bool {
 	if ctx.Err() != nil {
-		p.deliverCancelled()
 		return false
 	}
 	select {
@@ -1347,7 +1346,6 @@ func (p *streamProducer[C]) awaitNext(ctx context.Context, rawCh <-chan rawReadR
 
 	select {
 	case <-ctx.Done():
-		p.deliverCancelled()
 		return false
 	case <-p.consumerDone:
 		return false
@@ -1363,19 +1361,17 @@ func (p *streamProducer[C]) awaitNext(ctx context.Context, rawCh <-chan rawReadR
 // caller cancelled it meanwhile.
 func (p *streamProducer[C]) expireIdle(ctx context.Context) {
 	if ctx.Err() != nil {
-		p.deliverCancelled()
 		return
 	}
 	idleErr := NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 	p.permit.release(idleErr, nil, nil)
-	p.deliverLast(chunkItem[C]{err: idleErr})
+	p.deliverLast(ctx, chunkItem[C]{err: idleErr})
 }
 
 // handleRead hands over the chunks a read's bytes complete and restarts the idle timer, then ends the
 // stream when the read ended the body. It returns false once the stream ended.
 func (p *streamProducer[C]) handleRead(ctx context.Context, res rawReadResult, idleTimer *time.Timer) bool {
 	if ctx.Err() != nil {
-		p.deliverCancelled()
 		return false
 	}
 	if len(res.data) > 0 {
@@ -1410,7 +1406,6 @@ func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 		return
 	}
 	if ctx.Err() != nil {
-		p.deliverCancelled()
 		return
 	}
 	var errOut *LlmProviderError
@@ -1420,11 +1415,12 @@ func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 		errOut = NewHTTPError(transportErrorText(readErr))
 	}
 	p.permit.release(errOut, nil, nil)
-	p.deliverLast(chunkItem[C]{err: errOut})
+	p.deliverLast(ctx, chunkItem[C]{err: errOut})
 }
 
 // sendItem hands one item to the consumer; false once the stream ended (the consumer closed it, or the
-// caller cancelled it, when the consumer is handed the cancellation).
+// caller cancelled it). A cancellation is not handed over: the consumer reads it from the same context,
+// and one who has stopped reading would never take it (spec §6.2.1).
 func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) bool {
 	// Biased check for consumer close or caller cancellation.
 	select {
@@ -1433,7 +1429,6 @@ func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) boo
 	default:
 	}
 	if item.err == nil && ctx.Err() != nil {
-		p.deliverCancelled()
 		return false
 	}
 	if item.err == nil {
@@ -1445,20 +1440,10 @@ func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) boo
 	case <-p.consumerDone:
 		return false
 	case <-ctx.Done():
-		p.deliverLast(streamCancellationItem(item))
 		return false
 	case p.outCh <- item:
 		return true
 	}
-}
-
-// streamCancellationItem is the item that ends a stream the caller cancelled: item itself when it
-// already is a cancellation, else a new one.
-func streamCancellationItem[C any](item chunkItem[C]) chunkItem[C] {
-	if pe, ok := item.err.(*LlmProviderError); ok && pe.Kind == ErrKindCancelled {
-		return item
-	}
-	return chunkItem[C]{err: NewCancelledError()}
 }
 
 // fail releases the permit with the stream's error, then delivers the error, so a consumer that sees
@@ -1482,17 +1467,14 @@ func (p *streamProducer[C]) sendAll(ctx context.Context, chunks []C, err error) 
 	return true
 }
 
-// deliverLast hands over the item that ends the stream, unless the consumer has closed it.
-func (p *streamProducer[C]) deliverLast(item chunkItem[C]) {
+// deliverLast hands over the error that ends the stream, unless the consumer has closed it or the caller
+// has cancelled it.
+func (p *streamProducer[C]) deliverLast(ctx context.Context, item chunkItem[C]) {
 	select {
 	case p.outCh <- item:
 	case <-p.consumerDone:
+	case <-ctx.Done():
 	}
-}
-
-// deliverCancelled ends the stream with cancelled, unless the consumer has closed it.
-func (p *streamProducer[C]) deliverCancelled() {
-	p.deliverLast(chunkItem[C]{err: NewCancelledError()})
 }
 
 func isTimeoutError(err error) bool {

@@ -396,7 +396,15 @@ function extractRawRequestTarget(rawUrl: string, parsedUrl: URL): string {
 
 /** A transport failure as `http`, with the thrown value's message. */
 function transportFailure(err: unknown): LlmClientError {
-  return LlmClientError.http(err instanceof Error ? err.message : String(err));
+  // When every address of a host fails, Node reports them as one AggregateError without a message.
+  if (err instanceof AggregateError && err.message === "") {
+    return LlmClientError.http(err.errors.map(errorMessage).join("; "));
+  }
+  return LlmClientError.http(errorMessage(err));
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /** Why a transport step failed: the caller cancelled, the step's clock fired, or the transport broke. */

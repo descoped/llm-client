@@ -419,16 +419,19 @@ public final class OpenAiChatProvider implements Provider {
             Objects.requireNonNull(request, "request");
             lifecycle.enter(cancel);
             Decisions.checkRequest(request, SystemOneProvider.CAPABILITIES);
-            byte[] body =
-                    AdapterSupport.jsonBody(
-                            SystemOneProvider.requestBody(
-                                    request, egress.options().openrouterProviderPreferences()));
+            JsonValue.JsonObject body =
+                    SystemOneProvider.requestBody(
+                            request, egress.options().openrouterProviderPreferences());
             String model = request.model();
             return egress.unary(
                     cancel,
                     HttpEgress.CallSpec.decide(model),
                     // Built at each attempt, once it is admitted (spec §6.2.1).
-                    () -> buildHttpRequest(endpointUri("decisions"), body, false),
+                    () ->
+                            buildHttpRequest(
+                                    endpointUri("decisions"),
+                                    AdapterSupport.jsonBody(body),
+                                    false),
                     resp ->
                             SystemOneProvider.contextExceeded(
                                             resp.status(), errorMessage(resp.body()), model)
@@ -1225,7 +1228,10 @@ public final class OpenAiChatProvider implements Provider {
                 obj.getArray("choices")
                         .filter(arr -> !arr.isEmpty())
                         .flatMap(arr -> arr.get(0).asObject());
-        String rawFinish = choiceOpt.flatMap(c -> c.getString("finish_reason")).orElse(null);
+        String rawFinish = choiceOpt
+                        .flatMap(c -> c.getString("finish_reason"))
+                        .filter(s -> !s.isEmpty())
+                        .orElse(null);
         boolean isCutOff = endsMidCall(rawFinish);
 
         if (choiceOpt.isPresent()) {
@@ -1638,7 +1644,8 @@ public final class OpenAiChatProvider implements Provider {
                     }
                 }
 
-                Optional<String> frOpt = choice.getString("finish_reason");
+                Optional<String> frOpt =
+                        choice.getString("finish_reason").filter(s -> !s.isEmpty());
                 if (frOpt.isPresent()) {
                     FinishReason fr =
                             sawRefusal

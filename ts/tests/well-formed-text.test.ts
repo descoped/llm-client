@@ -14,6 +14,7 @@ import {
   type Message,
   openai,
   openaiCompatible,
+  openrouter,
   userMessage,
 } from "../src/index.js";
 
@@ -140,6 +141,21 @@ describe("well-formed pagination cursors", () => {
     last = '{"data":[{"id":"claude-n","type":"model"}],"has_more":false}';
     answered = false;
     expect(await listKind(anthropic("sk-ant-test", { base_url: base }))).toBe("parse");
+  });
+
+  it.each([
+    ["openai_compatible", () => openaiCompatible(base)],
+    ["openai", () => openai("k", { base_url: base })],
+    ["openrouter", () => openrouter("k", { base_url: base })],
+  ])("fails a models page that is not UTF-8 as parse on %s", async (_kind, make) => {
+    first = Buffer.concat([
+      Buffer.from('{"data":[{"id":"m'),
+      Buffer.from([0xff]),
+      Buffer.from('"}]}'),
+    ]);
+    last = "";
+    answered = false;
+    expect(await listKind(make())).toBe("parse");
   });
 
   it("fails a Gemini nextPageToken that is not well-formed as parse", async () => {

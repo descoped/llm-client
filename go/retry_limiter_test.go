@@ -409,6 +409,56 @@ func TestClosedStreamReleasesItsPermitAsCancelled(t *testing.T) {
 	}
 }
 
+// A stream the caller ends by its context alone, with more chunks waiting than the channel holds, still gives its
+// place back (spec 6.2.1 step 4).
+func TestCancelledStreamWithABacklogReleasesItsPermit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		for range 100 {
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n"))
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	limiter := &outcomeLimiter{}
+	opts := DefaultClientOptions()
+	opts.Limiter = limiter
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream, err := chatOf(t, loopbackProvider(t, server.URL, opts)).DispatchStream(ctx, pingRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, more, err := stream.Next(); err != nil || !more {
+		t.Fatalf("stream ended early: %v", err)
+	}
+	// The producer fills the channel, and has more to hand over.
+	full := time.Now().Add(5 * time.Second)
+	for len(stream.r.ch) < cap(stream.r.ch) {
+		if time.Now().After(full) {
+			t.Fatalf("the channel holds %d of %d chunks", len(stream.r.ch), cap(stream.r.ch))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		limiter.mu.Lock()
+		n := len(limiter.outcomes)
+		limiter.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("want one release after the cancel, got %d", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = stream.Close()
+}
+
 func onePlace(t *testing.T, maxQueueWait time.Duration) *AimdLimiter {
 	t.Helper()
 	params := DefaultAimdParams()
