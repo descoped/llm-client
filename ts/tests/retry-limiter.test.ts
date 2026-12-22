@@ -17,6 +17,7 @@ import {
   type Provider,
   openai,
   openaiCompatible,
+  parseDelayHint,
   ProviderCredential,
   ProviderProfile,
   rateLimitReason,
@@ -555,5 +556,37 @@ describe("a provider_options refusal comes before admission", () => {
       await expect(streamed()).rejects.toMatchObject({ kind: "configuration" });
     }
     expect(acquired).toBe(0);
+  });
+});
+
+// What the shared cases leave out of the HTTP-date rule (spec §6.2.4), the same rows in every language.
+describe("a Retry-After date", () => {
+  const hint = (date: string): number | undefined => parseDelayHint({ "retry-after": date }, 784111770_000);
+
+  it.each([
+    "Mon, 06 Nov 1994 08:49:37 GMT",
+    "Sunday, 06-Nov-94 08:49:37 GMT",
+    "Sun Nov  6 08:49:37 1994",
+  ])("is read by its date: %s", (date) => {
+    expect(hint(date)).toBe(7_000);
+  });
+
+  it.each([
+    "Thu, 31 Nov 1994 08:49:37 GMT",
+    "Mon, 29 Feb 2100 08:49:37 GMT",
+    "Sun, 00 Nov 1994 08:49:37 GMT",
+    "Sun, 06 Nov 1994 24:00:00 GMT",
+    "Sun, 06 Nov 1994 08:60:37 GMT",
+    "Sun, 06 Nov 1994 08:49:61 GMT",
+    "Mon, 06 Nov 1899 08:49:37 GMT",
+    "sun, 06 Nov 1994 08:49:37 GMT",
+    "Sun, 06 nov 1994 08:49:37 GMT",
+    "Sun, 06 Nov 1994 08:49:37 gmt",
+    "Sun, 06 Nov 1994 08:49:37.5 GMT",
+    "Sunday, 06 Nov 1994 08:49:37 GMT",
+    "Sun, 06-Nov-94 08:49:37 GMT",
+    "Sun Nov 6 08:49:37 1994",
+  ])("is no hint: %s", (date) => {
+    expect(hint(date)).toBeUndefined();
   });
 });

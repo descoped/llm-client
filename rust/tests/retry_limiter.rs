@@ -7,12 +7,12 @@ use descoped_llm_client::{
     CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProviderError, LlmRequest, Message,
     Operation, Permit, Provider, ProviderKind, ProviderProfile, ProviderProfileParams,
     RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
-    RetryPolicy, RetrySource, collect_stream, create_provider,
+    RetryPolicy, RetrySource, collect_stream, create_provider, parse_delay_hint,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Debug, Default)]
 struct Attempts(Mutex<Vec<AttemptEndEvent>>);
@@ -626,4 +626,40 @@ async fn the_observer_sees_the_callers_context() {
     .await;
     server.join().unwrap();
     assert_eq!(*observer.0.lock().unwrap(), [Some("req-7"); 3]);
+}
+
+/// What the shared cases leave out of the HTTP-date rule (spec §6.2.4), the same rows in every language.
+#[test]
+fn an_http_date_is_read_by_its_date_and_strictly() {
+    let hint = |date: &str| {
+        let headers = [(reqwest::header::RETRY_AFTER, date.parse().unwrap())]
+            .into_iter()
+            .collect();
+        parse_delay_hint(&headers, UNIX_EPOCH + Duration::from_secs(784_111_770))
+    };
+    for date in [
+        "Mon, 06 Nov 1994 08:49:37 GMT",
+        "Sunday, 06-Nov-94 08:49:37 GMT",
+        "Sun Nov  6 08:49:37 1994",
+    ] {
+        assert_eq!(hint(date), Some(Duration::from_secs(7)), "{date}");
+    }
+    for date in [
+        "Thu, 31 Nov 1994 08:49:37 GMT",
+        "Mon, 29 Feb 2100 08:49:37 GMT",
+        "Sun, 00 Nov 1994 08:49:37 GMT",
+        "Sun, 06 Nov 1994 24:00:00 GMT",
+        "Sun, 06 Nov 1994 08:60:37 GMT",
+        "Sun, 06 Nov 1994 08:49:61 GMT",
+        "Mon, 06 Nov 1899 08:49:37 GMT",
+        "sun, 06 Nov 1994 08:49:37 GMT",
+        "Sun, 06 nov 1994 08:49:37 GMT",
+        "Sun, 06 Nov 1994 08:49:37 gmt",
+        "Sun, 06 Nov 1994 08:49:37.5 GMT",
+        "Sunday, 06 Nov 1994 08:49:37 GMT",
+        "Sun, 06-Nov-94 08:49:37 GMT",
+        "Sun Nov 6 08:49:37 1994",
+    ] {
+        assert_eq!(hint(date), None, "{date}");
+    }
 }

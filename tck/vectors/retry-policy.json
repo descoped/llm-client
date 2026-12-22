@@ -90,6 +90,39 @@
       "expected_ms": 15000
     },
     {
+      "id": "vectors/retry/hint-retry-after-rfc850-year-within-50",
+      "description": "The two digits of an RFC 850 year are a year at most 50 ahead when there is one (RFC 9110 section 5.6.7)",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Wednesday, 14-Dec-72 19:00:15 GMT"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": 3600000000
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-rfc850-year-past",
+      "description": "A two-digit year that would be more than 50 years ahead is the one in the past: RFC 9110's own example",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Sunday, 06-Nov-94 08:49:37 GMT"
+      },
+      "now_epoch_s": 1765738800,
+      "cap_ms": 3600000000,
+      "expected_ms": 0
+    },
+    {
+      "id": "vectors/retry/hint-retry-after-leap-second",
+      "description": "A leap second is a time of day (RFC 9110 section 5.6.7), the second after 59",
+      "operation": "parse_delay_hint",
+      "headers": {
+        "Retry-After": "Sat, 31 Dec 2016 23:59:60 GMT"
+      },
+      "now_epoch_s": 1483228790,
+      "cap_ms": 3600000000,
+      "expected_ms": 10000
+    },
+    {
       "id": "vectors/retry/hint-retry-after-rfc5322-date-none",
       "description": "A mail date, with a numeric zone, is not an HTTP-date",
       "operation": "parse_delay_hint",

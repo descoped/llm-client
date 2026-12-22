@@ -59,102 +59,40 @@ const DIRECT_HTTP_AGENT = new http.Agent({ keepAlive: true });
 const CANCEL_SENTINEL = Symbol("cancel");
 const TIMEOUT_SENTINEL = Symbol("timeout");
 
-const MONTHS: Readonly<Record<string, number>> = {
-  Jan: 0,
-  Feb: 1,
-  Mar: 2,
-  Apr: 3,
-  May: 4,
-  Jun: 5,
-  Jul: 6,
-  Aug: 7,
-  Sep: 8,
-  Oct: 9,
-  Nov: 10,
-  Dec: 11,
-};
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-// RFC 9110 §5.6.7 HTTP-date formats: IMF-fixdate, obsolete RFC 850, and ANSI C asctime(). The month is
-// matched as three letters and checked against MONTHS, the one list of month names.
-const IMF_FIXDATE_RE =
-  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
-const RFC850_DATE_RE =
-  /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
-const ASCTIME_DATE_RE =
-  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+// The three forms of an RFC 9110 HTTP-date (section 5.6.7): IMF-fixdate, RFC 850 and asctime. The month is matched as
+// three letters and looked up in MONTHS.
+const DAY_NAME = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
+const LONG_DAY_NAME = "(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day";
+const MONTH = "(?<month>[A-Z][a-z]{2})";
+const TIME = String.raw`(?<time>\d{2}:\d{2}:\d{2})`;
+const HTTP_DATE_FORMS = [
+  new RegExp(String.raw`^${DAY_NAME}, (?<day>\d{2}) ${MONTH} (?<year>\d{4}) ${TIME} GMT$`),
+  new RegExp(String.raw`^${LONG_DAY_NAME}, (?<day>\d{2})-${MONTH}-(?<year>\d{2}) ${TIME} GMT$`),
+  new RegExp(String.raw`^${DAY_NAME} ${MONTH} (?<day>[ \d]\d) ${TIME} (?<year>\d{4})$`),
+];
 
-function buildValidatedUtcMs(
-  year: number,
-  monthIdx: number,
-  day: number,
-  hour: number,
-  minute: number,
-  second: number,
-): number | null {
-  if (hour > 23 || minute > 59 || second > 60 || day < 1 || day > 31) {
-    return null;
+/** An HTTP-date in milliseconds since the epoch. The day name is not compared with the date (spec §6.2.4). */
+function parseHttpDateMs(value: string, nowEpochMs: number): number | undefined {
+  const date = HTTP_DATE_FORMS.map((form) => form.exec(value)?.groups).find((groups) => groups !== undefined);
+  if (date === undefined) {
+    return undefined;
   }
-  const clampedSecond = second === 60 ? 59 : second;
-  const ms = Date.UTC(year, monthIdx, day, hour, minute, clampedSecond);
-  if (!Number.isFinite(ms)) {
-    return null;
+  const month = MONTHS.indexOf(date["month"]!);
+  const day = Number(date["day"]);
+  const [hour, minute, second] = date["time"]!.split(":").map(Number) as [number, number, number];
+  let year = Number(date["year"]);
+  if (date["year"]!.length === 2) {
+    const latest = new Date(nowEpochMs).getUTCFullYear() + 50;
+    year = latest - ((latest - year) % 100);
   }
-  const check = new Date(ms);
-  if (
-    check.getUTCFullYear() !== year ||
-    check.getUTCMonth() !== monthIdx ||
-    check.getUTCDate() !== day
-  ) {
-    return null;
+  // Day 0 of the next month is the last day of this one.
+  const monthDays = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  if (month < 0 || year < 1900 || day < 1 || day > monthDays || hour > 23 || minute > 59 || second > 60) {
+    return undefined;
   }
-  return ms;
-}
-
-function parseHttpDateMs(trimmed: string): number | null {
-  let m = IMF_FIXDATE_RE.exec(trimmed);
-  if (m !== null) {
-    const day = Number(m[2]);
-    const monthIdx = MONTHS[m[3]!];
-    const year = Number(m[4]);
-    const hour = Number(m[5]);
-    const minute = Number(m[6]);
-    const second = Number(m[7]);
-    if (monthIdx === undefined) {
-      return null;
-    }
-    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
-  }
-
-  m = RFC850_DATE_RE.exec(trimmed);
-  if (m !== null) {
-    const day = Number(m[2]);
-    const monthIdx = MONTHS[m[3]!];
-    const yy = Number(m[4]);
-    const year = yy >= 70 ? 1900 + yy : 2000 + yy;
-    const hour = Number(m[5]);
-    const minute = Number(m[6]);
-    const second = Number(m[7]);
-    if (monthIdx === undefined) {
-      return null;
-    }
-    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
-  }
-
-  m = ASCTIME_DATE_RE.exec(trimmed);
-  if (m !== null) {
-    const monthIdx = MONTHS[m[2]!];
-    const day = Number(m[3]!.trim());
-    const hour = Number(m[4]);
-    const minute = Number(m[5]);
-    const second = Number(m[6]);
-    const year = Number(m[7]);
-    if (monthIdx === undefined) {
-      return null;
-    }
-    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
-  }
-
-  return null;
+  return Date.UTC(year, month, day, hour, minute, second);
 }
 
 /** Trims ASCII space and horizontal tab only, never Unicode whitespace (RFC 9110 OWS). */
@@ -233,8 +171,8 @@ export function parseDelayHint(headers: ResponseHeaders, nowEpochMs: number): nu
   if (seconds !== undefined) {
     return seconds;
   }
-  const targetMs = parseHttpDateMs(trimOws(value));
-  return targetMs === null ? undefined : Math.max(0, targetMs - nowEpochMs);
+  const targetMs = parseHttpDateMs(trimOws(value), nowEpochMs);
+  return targetMs === undefined ? undefined : Math.max(0, targetMs - nowEpochMs);
 }
 
 /** A delay hint rounded up to whole seconds, as `rate_limited.retry_after_seconds` carries it. */

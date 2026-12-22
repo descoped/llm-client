@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import email.utils
 import math
 import re
 import threading
@@ -19,7 +18,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass, field
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import TYPE_CHECKING, Any, Generic, NoReturn, Protocol, Self, TypeVar, assert_never
 
@@ -192,16 +191,39 @@ def _first_header(headers: httpx.Headers | Mapping[str, str], name: str) -> str 
     return None
 
 
-_MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
-_DAY = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
-_TIME = "[0-9]{2}:[0-9]{2}:[0-9]{2}"
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_DAY_NAME = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+_LONG_DAY_NAME = "(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day"
+_MONTH = f"(?P<month>{'|'.join(_MONTHS)})"
+_DAY = "(?P<day>[0-9]{2})"
+_YEAR = "(?P<year>[0-9]{4})"
+_TIME = "(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2})"
 # The three forms of an RFC 9110 HTTP-date (section 5.6.7): IMF-fixdate, RFC 850 and asctime. The
 # standard library's reader takes every RFC 5322 mail date, with zones and comments HTTP has not.
-_HTTP_DATE = re.compile(
-    f"{_DAY}, [0-9]{{2}} {_MONTH} [0-9]{{4}} {_TIME} GMT"
-    f"|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, [0-9]{{2}}-{_MONTH}-[0-9]{{2}} {_TIME} GMT"
-    f"|{_DAY} {_MONTH} [ 0-9][0-9] {_TIME} [0-9]{{4}}"
+_HTTP_DATE_FORMS = (
+    re.compile(f"{_DAY_NAME}, {_DAY} {_MONTH} {_YEAR} {_TIME} GMT"),
+    re.compile(f"{_LONG_DAY_NAME}, {_DAY}-{_MONTH}-(?P<year>[0-9]{{2}}) {_TIME} GMT"),
+    re.compile(f"{_DAY_NAME} {_MONTH} (?P<day>[ 0-9][0-9]) {_TIME} {_YEAR}"),
 )
+
+
+def _parse_http_date(value: str, now_epoch_s: float) -> datetime | None:
+    """An HTTP-date. The day name is not compared with the date (spec/v0.3.md §6.2.4)."""
+    date = next((m for form in _HTTP_DATE_FORMS if (m := form.fullmatch(value))), None)
+    if date is None:
+        return None
+    year, second = int(date["year"]), int(date["second"])
+    if len(date["year"]) == 2:
+        latest = datetime.fromtimestamp(now_epoch_s, UTC).year + 50
+        year = latest - (latest - year) % 100
+    if year < 1900 or second > 60:
+        return None
+    month, day = _MONTHS.index(date["month"]) + 1, int(date["day"])
+    try:
+        start = datetime(year, month, day, int(date["hour"]), int(date["minute"]), tzinfo=UTC)
+        return start + timedelta(seconds=second)
+    except (OverflowError, ValueError):
+        return None
 
 
 def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: float) -> int | None:
@@ -221,19 +243,10 @@ def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: fl
     seconds = _parse_unsigned(value)
     if seconds is not None:
         return min(seconds * 1000, _U64_MAX)
-    trimmed = value.strip(" \t")
-    if _HTTP_DATE.fullmatch(trimmed) is None:
+    date = _parse_http_date(value.strip(" \t"), now_epoch_s)
+    if date is None:
         return None
-    try:
-        dt = email.utils.parsedate_to_datetime(trimmed)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
-        delta = dt.timestamp() - now_epoch_s
-    except (OverflowError, ValueError):
-        return None
-    if delta <= 0.0:
-        return 0
-    return min(math.floor(delta * 1000), _U64_MAX)
+    return max(0, math.floor((date.timestamp() - now_epoch_s) * 1000))
 
 
 _GEMINI_QUOTA_FAILURE = "type.googleapis.com/google.rpc.QuotaFailure"

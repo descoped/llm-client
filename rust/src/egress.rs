@@ -20,7 +20,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
@@ -71,6 +71,92 @@ pub(crate) fn parse_unsigned(value: &str) -> Option<u64> {
     Some(trimmed.parse().unwrap_or(u64::MAX))
 }
 
+const DAY_NAMES: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+const MONTH_NAMES: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// A number of exactly `len` ASCII digits.
+fn parse_digits(text: &str, len: usize) -> Option<u64> {
+    (text.len() == len && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+fn is_leap_year(year: u64) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+/// The days from the first day of year 1 to the first day of `year`.
+fn days_before_year(year: u64) -> u64 {
+    let past = year - 1;
+    past * 365 + past / 4 - past / 100 + past / 400
+}
+
+/// An RFC 9110 HTTP-date (section 5.6.7: IMF-fixdate, RFC 850 or asctime) in seconds since the Unix epoch, `0` for one
+/// before it. The day name is not compared with the date (`spec/v0.3.md` §6.2.4).
+fn parse_http_date(value: &str, now_epoch_s: u64) -> Option<u64> {
+    let short_day =
+        |name: &str| name.len() == 3 && DAY_NAMES.iter().any(|day| day.starts_with(name));
+    let epoch_day = days_before_year(1970);
+    let parts: Vec<&str> = value.split(' ').collect();
+    let (year, month, day, time) = match parts[..] {
+        [name, day, month, year, time, "GMT"] if name.strip_suffix(',').is_some_and(short_day) => {
+            (parse_digits(year, 4)?, month, parse_digits(day, 2)?, time)
+        }
+        [name, date, time, "GMT"]
+            if name
+                .strip_suffix(',')
+                .is_some_and(|day| DAY_NAMES.contains(&day)) =>
+        {
+            let [day, month, year] = date.split('-').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            let today = epoch_day + now_epoch_s / 86_400;
+            let this_year = (1970..).find(|year| days_before_year(year + 1) > today)?;
+            let latest = this_year + 50;
+            let year = latest - (latest - parse_digits(year, 2)?) % 100;
+            (year, month, parse_digits(day, 2)?, time)
+        }
+        [name, month, day, time, year] if short_day(name) => {
+            (parse_digits(year, 4)?, month, parse_digits(day, 2)?, time)
+        }
+        [name, month, "", day, time, year] if short_day(name) => {
+            (parse_digits(year, 4)?, month, parse_digits(day, 1)?, time)
+        }
+        _ => return None,
+    };
+    let [hour, minute, second] = time.split(':').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let (hour, minute, second) = (
+        parse_digits(hour, 2)?,
+        parse_digits(minute, 2)?,
+        parse_digits(second, 2)?,
+    );
+    let month = MONTH_NAMES.iter().position(|name| *name == month)?;
+    let february = if is_leap_year(year) { 29 } else { 28 };
+    let month_days = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if year < 1900 || day == 0 || day > month_days[month] || hour > 23 || minute > 59 || second > 60
+    {
+        return None;
+    }
+    let days = days_before_year(year) + month_days[..month].iter().sum::<u64>() + day - 1;
+    let seconds = hour * 3600 + minute * 60 + second;
+    Some(
+        days.checked_sub(epoch_day)
+            .map_or(0, |days| days * 86_400 + seconds),
+    )
+}
+
 /// The delay hint of a non-`2xx` response (`spec/v0.3.md` §6.2.4), uncapped and in whole
 /// milliseconds: a valid `retry-after-ms` wins over `Retry-After` (delta-seconds or HTTP-date; a
 /// past date is a `0 ms` hint). Anything else is no hint.
@@ -83,8 +169,9 @@ pub fn parse_delay_hint(headers: &HeaderMap, now: SystemTime) -> Option<Duration
     if let Some(secs) = parse_unsigned(value) {
         return Some(Duration::from_secs(secs));
     }
-    let target = httpdate::parse_http_date(trim_ows(value)).ok()?;
-    let delta = target.duration_since(now).unwrap_or(Duration::ZERO);
+    let since_epoch = now.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
+    let target = parse_http_date(trim_ows(value), since_epoch.as_secs())?;
+    let delta = Duration::from_secs(target).saturating_sub(since_epoch);
     Some(Duration::from_millis(
         u64::try_from(delta.as_millis()).unwrap_or(u64::MAX),
     ))

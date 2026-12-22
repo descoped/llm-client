@@ -39,7 +39,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -683,5 +686,42 @@ final class RetryLimiterTest {
                 assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
         LlmProviderException cause = assertInstanceOf(LlmProviderException.class, ex.getCause());
         assertInstanceOf(LlmProviderError.Cancelled.class, cause.error());
+    }
+
+    /** What the shared cases leave out of the HTTP-date rule, the same rows in every language. */
+    @Test
+    void anHttpDateIsReadByItsDateAndStrictly() {
+        Instant now = Instant.ofEpochSecond(784111770);
+        for (String date :
+                List.of(
+                        "Mon, 06 Nov 1994 08:49:37 GMT",
+                        "Sunday, 06-Nov-94 08:49:37 GMT",
+                        "Sun Nov  6 08:49:37 1994")) {
+            assertEquals(
+                    Optional.of(Duration.ofSeconds(7)),
+                    RetryPolicy.parseDelayHint(Map.of("Retry-After", List.of(date)), now),
+                    date);
+        }
+        for (String date :
+                List.of(
+                        "Thu, 31 Nov 1994 08:49:37 GMT",
+                        "Mon, 29 Feb 2100 08:49:37 GMT",
+                        "Sun, 00 Nov 1994 08:49:37 GMT",
+                        "Sun, 06 Nov 1994 24:00:00 GMT",
+                        "Sun, 06 Nov 1994 08:60:37 GMT",
+                        "Sun, 06 Nov 1994 08:49:61 GMT",
+                        "Mon, 06 Nov 1899 08:49:37 GMT",
+                        "sun, 06 Nov 1994 08:49:37 GMT",
+                        "Sun, 06 nov 1994 08:49:37 GMT",
+                        "Sun, 06 Nov 1994 08:49:37 gmt",
+                        "Sun, 06 Nov 1994 08:49:37.5 GMT",
+                        "Sunday, 06 Nov 1994 08:49:37 GMT",
+                        "Sun, 06-Nov-94 08:49:37 GMT",
+                        "Sun Nov 6 08:49:37 1994")) {
+            assertEquals(
+                    Optional.empty(),
+                    RetryPolicy.parseDelayHint(Map.of("Retry-After", List.of(date)), now),
+                    date);
+        }
     }
 }
