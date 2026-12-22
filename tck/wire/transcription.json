@@ -2300,6 +2300,7 @@
             "method": "POST",
             "path": "/audio/transcriptions",
             "required_headers": {
+              "content-type": "application/json",
               "authorization": "Bearer sk-or-tck"
             },
             "body": {

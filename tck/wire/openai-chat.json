@@ -488,6 +488,7 @@
             "method": "POST",
             "path": "/v1/chat/completions",
             "required_headers": {
+              "content-type": "application/json",
               "authorization": "Bearer sk-compat",
               "accept": "text/event-stream",
               "accept-encoding": "identity"
@@ -10179,6 +10180,436 @@
             "cached_tokens": 0
           },
           "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-tool-args-repeated-key",
+      "description": "A name that appears twice in the arguments of a call keeps its last value (RFC 8259 section 4 leaves the choice open)",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                          "name": "weather",
+                          "arguments": "{\"city\":\"Bergen\",\"city\":\"Oslo\"}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-tool-args-number-underflows",
+      "description": "A number too small for a double is zero, and no failure",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                          "name": "weather",
+                          "arguments": "{\"x\": 1e-400}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "weather",
+              "input": {
+                "x": 0.0
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-named-tool-not-among-the-tools",
+      "description": "A tool_choice that names no tool of the request is sent: the vendor answers for it",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will check both."
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_b",
+                "name": "get_weather",
+                "input": {
+                  "city": "Bergen"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_a",
+                "output": "Sunny",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_b",
+                "output": "timed out",
+                "is_error": true
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "near": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "near"
+              ]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "top_p": 0.9
+        },
+        "tool_choice": {
+          "kind": "tool",
+          "name": "find_route"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "local-model",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Weather in Oslo and Bergen?"
+                },
+                {
+                  "role": "assistant",
+                  "content": "I will check both.",
+                  "tool_calls": [
+                    {
+                      "id": "call_a",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Oslo\"}"
+                      }
+                    },
+                    {
+                      "id": "call_b",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Bergen\"}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_a",
+                  "content": "Sunny"
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_b",
+                  "content": "{\"error\":\"timed out\"}"
+                }
+              ],
+              "max_tokens": 1024,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get the weather in a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "city"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "find_places",
+                    "description": "Find places near a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "near": {
+                          "type": "string"
+                        },
+                        "limit": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "near"
+                      ]
+                    },
+                    "strict": false
+                  }
+                }
+              ],
+              "tool_choice": {
+                "type": "function",
+                "function": {
+                  "name": "find_route"
+                }
+              },
+              "top_p": 0.9
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Invalid value for 'tool_choice': tool 'find_route' not found.",
+                "type": "invalid_request_error",
+                "param": "tool_choice",
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Invalid value for 'tool_choice': tool 'find_route' not found."
         }
       }
     }

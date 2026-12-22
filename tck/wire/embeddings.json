@@ -193,6 +193,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/embeddings",
+            "required_headers": { "content-type": "application/json" },
             "body": {
               "model": "text-embedding-3-small",
               "input": [

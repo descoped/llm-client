@@ -20,6 +20,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/audio/speech",
+            "required_headers": { "content-type": "application/json" },
             "body": {
               "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
               "input": "Hello there.",
@@ -4975,6 +4976,42 @@
             "media_type": "audio/pcm;rate=24000;encoding=signed-int;bits=16"
           }
         ]
+      }
+    },
+    {
+      "id": "wire/speech/err-body-over-256mib",
+      "description": "A sound longer than 256 MiB is parse, and is not read to its end",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "audio/pcm"
+            },
+            "body_text": "aaaa",
+            "body_padding_bytes": 268435456
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
       }
     }
   ]

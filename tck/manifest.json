@@ -140,7 +140,9 @@
         "vectors/routing/one-key-many-models-google",
         "vectors/routing/refuse-ambiguous-routes-fails-on-first-sorted",
         "vectors/routing/refuse-ambiguous-routes-alias-of-another-model",
-        "vectors/routing/refuse-ambiguous-routes-allows-unserved"
+        "vectors/routing/refuse-ambiguous-routes-allows-unserved",
+        "vectors/routing/system-one-has-its-own-catalog-key",
+        "vectors/routing/refuse-ambiguous-routes-sorts-by-code-point"
       ]
     },
     {
@@ -602,7 +604,12 @@
         "vectors/retry/construct-negative-max-retry-after",
         "vectors/retry/construct-negative-max-elapsed",
         "vectors/retry/construct-negative-budget-retry-cost",
-        "vectors/retry/construct-negative-budget-success-credit"
+        "vectors/retry/construct-negative-budget-success-credit",
+        "vectors/retry/hint-retry-after-empty-none",
+        "vectors/retry/hint-retry-after-plus-none",
+        "vectors/retry/hint-gemini-retry-info-without-unit-none",
+        "vectors/retry/hint-gemini-retry-info-negative-none",
+        "vectors/retry/hint-gemini-retry-info-over-range-none"
       ]
     },
     {
@@ -1319,7 +1326,8 @@
         "wire/gemini/vertex-unary",
         "wire/gemini/vertex-global-location",
         "wire/gemini/path-segment-reserved-characters",
-        "wire/gemini/unary-without-model-version"
+        "wire/gemini/unary-without-model-version",
+        "wire/gemini/unary-picture-without-code-execution"
       ]
     },
     {
@@ -1488,7 +1496,10 @@
         "wire/openai-chat/finish-reason-function-call",
         "wire/openai-chat/err-200-html",
         "wire/openai-chat/err-200-empty-body",
-        "wire/openai-chat/unary-body-at-cap"
+        "wire/openai-chat/unary-body-at-cap",
+        "wire/openai-chat/unary-tool-args-repeated-key",
+        "wire/openai-chat/unary-tool-args-number-underflows",
+        "wire/openai-chat/err-named-tool-not-among-the-tools"
       ]
     },
     {
@@ -1667,7 +1678,9 @@
         "wire/openai-responses/recording-limiter-cancelled",
         "wire/openai-responses/resilient-no-retry-after-unary-2xx",
         "wire/openai-responses/unary-incomplete-reasoning-deadline",
-        "wire/openai-responses/unary-incomplete-without-details"
+        "wire/openai-responses/unary-incomplete-without-details",
+        "wire/openai-responses/request-tool-defer-loading-off",
+        "wire/openai-responses/base-url-with-a-path"
       ]
     },
     {
@@ -1971,7 +1984,8 @@
         "wire/speech/err-provider-options-stream",
         "wire/speech/err-stream-compat-awaiting-response",
         "wire/speech/stream-compat-outlasts-unary-deadline",
-        "wire/speech/err-stream-compat-cancel-mid-stream"
+        "wire/speech/err-stream-compat-cancel-mid-stream",
+        "wire/speech/err-body-over-256mib"
       ]
     },
     {

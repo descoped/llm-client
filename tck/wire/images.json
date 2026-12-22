@@ -24,6 +24,7 @@
             "method": "POST",
             "path": "/v1/images/generations",
             "required_headers": {
+              "content-type": "application/json",
               "authorization": "Bearer sk-tck-openai"
             },
             "body": {
