@@ -1151,7 +1151,7 @@ class HttpEgress:
         error, retry_after_ms = await self._classify_failure(
             cancel, resp, deadline, duration, classify
         )
-        refused = resp.headers.get("x-should-retry") == "false"
+        refused = _first_header(resp.headers, "x-should-retry") == "false"
         return _Exchange(secrets.clean(error), duration, status, safe, retry_after_ms, refused)
 
     async def _classify_failure(

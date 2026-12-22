@@ -979,8 +979,8 @@ public final class HttpEgress implements AutoCloseable {
 
     /**
      * Calls the retry policy for a failure retryable in kind: never for a cancellation, a refused
-     * redirect, or an answer whose vendor says not to retry. A policy fault counts as {@code Stop}; a {@code null} decision is returned as is, for
-     * the caller to end the call as {@code internal} ({@code spec/v0.3.md} §6.2.2).
+     * redirect, or an answer whose vendor says not to retry. A policy fault counts as {@code Stop}; a {@code null}
+     * decision is returned as is, for the caller to end the call as {@code internal} ({@code spec/v0.3.md} §6.2.2).
      */
     private @Nullable RetryDecision decide(CallSpec call, int attempt, Failure failure) {
         Integer status = failure.status();

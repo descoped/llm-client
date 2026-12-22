@@ -37,6 +37,7 @@ from descoped_llm_client import (
     ProviderProfile,
     ProviderProfileParams,
     RecordingProvider,
+    ResilientRetry,
     ToolDefinition,
     openai_compatible,
     request_digest,
@@ -215,6 +216,24 @@ async def test_connect_timeout_does_not_bound_the_upload() -> None:
             response = await _chat(provider).dispatch(request)
     assert response.text == "pong"
     assert time.monotonic() - started > 0.3
+
+
+async def test_the_first_x_should_retry_counts() -> None:
+    requests = 0
+
+    def handle(conn: socket.socket) -> None:
+        nonlocal requests
+        while _read_request(conn):
+            requests += 1
+            head = "HTTP/1.1 503 X\r\nx-should-retry: false\r\nx-should-retry: false\r\n"
+            conn.sendall(f"{head}content-length: 0\r\n\r\n".encode())
+
+    options = ClientOptions(retry_policy=ResilientRetry(max_retries=2, backoff_base=0))
+    with _server(handle) as url:
+        async with openai_compatible(url, options=options) as provider:
+            with pytest.raises(LlmProviderError):
+                await _chat(provider).dispatch(REQUEST)
+    assert requests == 1
 
 
 async def test_no_cookie_is_stored_or_sent() -> None:
