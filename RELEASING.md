@@ -81,14 +81,22 @@ a pending publisher. So, once per new package, before its first release:
   checkout of the tag, with a crates.io token of the owner's own (`cargo publish --locked` in the package's folder).
   Then, in the crate's settings on crates.io, add the trusted publisher: repository `descoped/llm-client`, the
   package's workflow (for example `publish-otel-rust.yml`), environment `crates-io`. Revoke the token.
-- **npm:** download the tarball the release's run packed (`gh run download <run-id> -n npm-tarball`; its `publish`
-  job fails while no trusted publisher exists) and publish it by hand with the owner's npm login (`npm publish <tgz>
-  --access public`). When the next release of the package is about to run, not right after the hand publish, add the
-  trusted publisher in the package's settings on npmjs.com: repository
-  `descoped/llm-client`, the package's workflow (for example `publish-otel-ts.yml`), environment `npm`, and under
-  Allowed actions `npm publish`: npm allows only `npm stage publish` unless it is chosen, and the workflow publishes
-  directly. A new trusted publisher expires unless a publish through it succeeds within 2 days; the first successful
-  publish ends that limit. An expired one cannot be edited or renewed: delete it and add a new one.
+- **npm:** when the release is about to run, create the package, connect the workflow, then run the workflow, all with
+  the owner's npm login. The commands below are for `@descoped/llm-client-otel`:
+
+  ```sh
+  # In an empty folder with a package.json of the package's name, repository and a version such as 0.0.1-setup.0
+  npm stage publish --access public --tag setup
+  # When npm serves the package, a few minutes later; the next two ask for two-factor authentication
+  npm trust github @descoped/llm-client-otel --file publish-otel-ts.yml --repo descoped/llm-client --env npm \
+    --allow-publish
+  npm stage reject <stage-id>
+  ```
+
+  Staging a package that does not exist creates it with the placeholder version `0.0.0-stage`; the setup version itself
+  is never public. A new trusted publisher expires unless a publish through it succeeds within 2 days, so run the
+  publish workflow the same day; the first successful publish ends that limit. An expired one cannot be edited or
+  renewed: delete it and add a new one.
 - **PyPI:** before the release, add a pending publisher on pypi.org (Your account, Publishing): the project name (for
   example `descoped-llm-client-otel`), owner `descoped`, repository `llm-client`, the package's workflow (for example
   `publish-otel-python.yml`), environment `pypi`. The workflow's first upload creates the project.
