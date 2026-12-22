@@ -1078,6 +1078,8 @@ def _stream_error(val: dict[str, Any], model: str) -> LlmProviderError:
         return LlmProviderError.transient(status=529, detail=f"overloaded_error: {msg}")
     if err_ty == "api_error":
         return LlmProviderError.transient(status=500, detail=f"api_error: {msg}")
+    if err_ty == "timeout_error":
+        return LlmProviderError.transient(status=504, detail=f"timeout_error: {msg}")
     if err_ty == "rate_limit_error":
         return LlmProviderError.rate_limited(
             rate_limit_reason(ProviderKind.ANTHROPIC, json.dumps(val).encode())

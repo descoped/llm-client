@@ -702,13 +702,18 @@ export interface ErrorResponse {
 /** Turns a non-`2xx` response into the call's error. */
 export type ClassifyError = (resp: ErrorResponse) => LlmClientError;
 
+/** The delay hint of a response in whole seconds, as a `rate_limited` error carries it. */
+export function retryAfterSeconds(resp: ErrorResponse): number | undefined {
+  return resp.retryAfterMs !== undefined ? ceilSeconds(resp.retryAfterMs) : undefined;
+}
+
 /** Generic non-2xx HTTP status classification after provider-specific checks. */
 export function classifyGenericStatus(resp: ErrorResponse, message: string): LlmClientError {
   const status = resp.status;
   if (status === 429) {
     return LlmClientError.rateLimited(
       rateLimitReason(resp.kind, resp.body),
-      resp.retryAfterMs !== undefined ? ceilSeconds(resp.retryAfterMs) : undefined,
+      retryAfterSeconds(resp),
     );
   }
   if (status >= 500 && status <= 599) {
@@ -1197,10 +1202,11 @@ export class HttpEgress {
       permit.release(failure.error.error, failure.retryAfterMs, undefined);
 
       // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all before any
-      // 2xx head. Never a cancellation or a refused redirect.
+      // 2xx head. Never a cancellation, a refused redirect, or an answer whose vendor says not to retry.
       const redirect = failure.status !== undefined && failure.status >= 300 && failure.status < 400;
       const cancelled = failure.error.kind === "cancelled";
-      const decided = redirect || cancelled ? STOP : this.#decide(call, attempt, failure);
+      const refused = failure.headers !== undefined && firstHeader(failure.headers, "x-should-retry") === "false";
+      const decided = redirect || cancelled || refused ? STOP : this.#decide(call, attempt, failure);
       const report = (retry: RetryWait | undefined): void => {
         const headers = failure.headers;
         reportAttemptEnd(

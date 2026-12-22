@@ -565,6 +565,20 @@ public final class AdapterSupport {
     public record OpenAiErrorParse(LlmProviderError classified, String fallbackMessage) {}
 
     /**
+     * The status of a server-side failure an OpenAI-family error object names by its code or its type,
+     * {@code 0} for any other error ({@code spec/v0.3.md} §7).
+     */
+    static int openAiTransientStatus(String code, String type) {
+        if ("overloaded".equals(code) || "overloaded_error".equals(type)) {
+            return 529;
+        }
+        if ("server_is_overloaded".equals(code) || "service_unavailable_error".equals(type)) {
+            return 503;
+        }
+        return "server_error".equals(code) || "server_error".equals(type) || "api_error".equals(type) ? 500 : 0;
+    }
+
+    /**
      * Whether an OpenAI-family {@code error.code} says the account's credit or spend limit is
      * reached ({@code spec/v0.3.md} §6.2.4).
      */

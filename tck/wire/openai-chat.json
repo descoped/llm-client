@@ -3639,6 +3639,66 @@
       }
     },
     {
+      "id": "wire/openai-chat/err-200-error-body-server-is-overloaded-transient",
+      "description": "A 200 whose body is an error with type service_unavailable_error and code server_is_overloaded is transient 503",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The model is temporarily overloaded",
+                "type": "service_unavailable_error",
+                "param": null,
+                "code": "server_is_overloaded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 503,
+          "detail": "server_is_overloaded: The model is temporarily overloaded"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/err-200-error-body-status-field-ignored",
       "description": "A 200 whose body is an error with a status field but no code or type is a status 400: the status field is not read",
       "mode": "unary",

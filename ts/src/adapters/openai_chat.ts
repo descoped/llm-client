@@ -12,7 +12,7 @@ import {
   type DecisionRequest,
   type DecisionResponse,
 } from "../decision.js";
-import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
+import { CallSpec, classifyGenericStatus, HttpEgress, retryAfterSeconds, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { decisionTokens } from "../observer.js";
@@ -71,6 +71,7 @@ import {
   encodeQueryValue,
   isOpenAiContextOverflow,
   isOpenAiQuotaCode,
+  openAiTransientStatus,
   jsonBody,
   jsonInString,
   nonNegIntField,
@@ -621,7 +622,7 @@ export class OpenAiChatProvider implements Provider {
       }
       const named = errObj === undefined ? undefined : withProviderMessage(errObj);
       const message = asString(named?.["message"]) ?? raw;
-      const orErr = classifyOpenRouterErrorObject(resp.status, named, message, model);
+      const orErr = classifyOpenRouterErrorObject(resp.status, named, message, retryAfterSeconds(resp), model);
       if (orErr !== undefined) {
         return orErr;
       }
@@ -689,6 +690,7 @@ function classifyOpenRouterErrorObject(
   status: number | undefined,
   errObj: Record<string, unknown> | undefined,
   msg: string,
+  retryAfter: number | undefined,
   model: string,
 ): LlmClientError | undefined {
   const meta = asRecord(errObj?.["metadata"]);
@@ -699,7 +701,10 @@ function classifyOpenRouterErrorObject(
 
   switch (status) {
     case 402:
-      return LlmClientError.configuration(msg);
+      // The account's other calls hold its budget for now: the credit is not spent (spec §7).
+      return meta?.["limit_source"] === "openrouter_in_flight_budget"
+        ? LlmClientError.rateLimited("rate", retryAfter)
+        : LlmClientError.configuration(msg);
     case 403:
       if (
         (meta?.["reasons"] !== undefined && meta["reasons"] !== null) ||
@@ -1479,7 +1484,7 @@ function classifyChatErrorObject(
   const number = nonNegIntField(errObj, "code");
   const statusNum = number !== undefined && number >= 400 && number <= 599 ? number : undefined;
   if (isOpenRouter) {
-    const orErr = classifyOpenRouterErrorObject(statusNum, errObj, msg, model);
+    const orErr = classifyOpenRouterErrorObject(statusNum, errObj, msg, undefined, model);
     if (orErr !== undefined) {
       return orErr;
     }
@@ -1517,10 +1522,8 @@ function serverFailure(
   if (statusNum !== undefined && statusNum >= 500) {
     return LlmClientError.transient(statusNum, detail);
   }
-  if (ty === "server_error" || ty === "api_error" || ty === "overloaded_error") {
-    return LlmClientError.transient(ty === "overloaded_error" ? 529 : 500, detail);
-  }
-  return undefined;
+  const status = openAiTransientStatus(code, ty);
+  return status !== undefined ? LlmClientError.transient(status, detail) : undefined;
 }
 
 class ChatStreamTranslator {

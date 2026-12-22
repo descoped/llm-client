@@ -3,8 +3,8 @@ use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, citation_span,
     embeddings, event_object, extract_single_system_text, images, is_openai_context_overflow,
     is_openai_quota_code, json_object, media_url, no_answer, no_open_call, non_empty,
-    openai_decisions, parse_openai_error, parse_openai_models_list, put, tool_arguments,
-    tool_result_output, transcription, url_citation, wire_location,
+    openai_decisions, openai_transient_status, parse_openai_error, parse_openai_models_list, put,
+    tool_arguments, tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
@@ -1135,14 +1135,7 @@ fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
             retry_after_seconds: None,
         };
     }
-    if matches!(ty, Some("server_error" | "api_error" | "overloaded_error"))
-        || matches!(code, Some("server_error" | "overloaded"))
-    {
-        let status = if ty == Some("overloaded_error") || code == Some("overloaded") {
-            529
-        } else {
-            500
-        };
+    if let Some(status) = openai_transient_status(code, ty) {
         let detail = match code.or(ty) {
             Some(name) if !name.is_empty() => format!("{name}: {msg}"),
             _ => msg.to_string(),

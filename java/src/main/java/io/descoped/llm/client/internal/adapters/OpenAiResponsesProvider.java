@@ -1077,17 +1077,13 @@ public final class OpenAiResponsesProvider implements Provider {
             return new LlmProviderError.RateLimited(
                             quota ? RateLimitReason.QUOTA : RateLimitReason.RATE, null);
         }
-        boolean overloaded =
-                "overloaded_error".equals(type) || "overloaded".equals(code);
-        if (overloaded
-                || "server_error".equals(type)
-                || "api_error".equals(type)
-                || "server_error".equals(code)) {
+        int serverSide = AdapterSupport.openAiTransientStatus(code, type);
+        if (serverSide != 0) {
             // The detail names the vendor's code (else type), never the HTTP status
             // (spec §2.6).
             String name = !code.isEmpty() ? code : type;
             String detail = name.isEmpty() ? message : name + ": " + message;
-            return new LlmProviderError.Transient(overloaded ? 529 : 500, detail);
+            return new LlmProviderError.Transient(serverSide, detail);
         }
         String formatted = !code.isEmpty() ? code + ": " + message : message;
         return new LlmProviderError.Status(400, formatted);

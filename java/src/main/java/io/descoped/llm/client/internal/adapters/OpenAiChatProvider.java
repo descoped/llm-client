@@ -55,6 +55,7 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -280,7 +281,7 @@ public final class OpenAiChatProvider implements Provider {
         byte[] body = resp.body();
         if (dialect == ChatDialect.OPENROUTER) {
             body = withProviderMessage(body);
-            Optional<LlmProviderError> orErr = classifyOpenRouterError(resp.status(), body, model);
+            Optional<LlmProviderError> orErr = classifyOpenRouterError(resp.status(), body, resp.retryAfter(), model);
             if (orErr.isPresent()) {
                 return orErr.get();
             }
@@ -712,7 +713,7 @@ public final class OpenAiChatProvider implements Provider {
     }
 
     private static Optional<LlmProviderError> classifyOpenRouterError(
-            int status, byte[] rawBody, String model) {
+            int status, byte[] rawBody, @Nullable Duration retryAfter, String model) {
         String raw = new String(rawBody, StandardCharsets.UTF_8);
         Optional<JsonValue.JsonObject> errObj = parseObject(raw).flatMap(o -> o.getObject("error"));
         String msg = errObj.flatMap(e -> e.getString("message")).orElse(raw);
@@ -723,7 +724,14 @@ public final class OpenAiChatProvider implements Provider {
         }
 
         return switch (status) {
-            case 402 -> Optional.of(new LlmProviderError.Configuration(msg));
+            // With this limit the account's other calls hold its budget for now: the credit is not spent (spec §7).
+            case 402 ->
+                    Optional.of(
+                            meta.flatMap(m -> m.getString("limit_source"))
+                                            .filter("openrouter_in_flight_budget"::equals)
+                                            .isPresent()
+                                    ? HttpEgress.rateLimited(RateLimitReason.RATE, retryAfter)
+                                    : new LlmProviderError.Configuration(msg));
             case 403 ->
                     present(meta, "reasons")
                                     || "content_policy_violation".equals(errorType)
@@ -1370,7 +1378,7 @@ public final class OpenAiChatProvider implements Provider {
                         .orElse(0);
         if (isOpenRouter) {
             Optional<LlmProviderError> orErr =
-                    classifyOpenRouterError(status, rawBytes, requestedModel);
+                    classifyOpenRouterError(status, rawBytes, null, requestedModel);
             if (orErr.isPresent()) {
                 return orErr.get();
             }
@@ -1396,12 +1404,9 @@ public final class OpenAiChatProvider implements Provider {
         if (status >= 500) {
             return new LlmProviderError.Transient(status, detail);
         }
-        switch (type) {
-            case "server_error", "api_error", "overloaded_error" -> {
-                int s = "overloaded_error".equals(type) ? 529 : 500;
-                return new LlmProviderError.Transient(s, detail);
-            }
-            default -> {}
+        int serverSide = AdapterSupport.openAiTransientStatus(codeStr, type);
+        if (serverSide != 0) {
+            return new LlmProviderError.Transient(serverSide, detail);
         }
         return new LlmProviderError.Status(status == 0 ? 400 : status, msg);
     }

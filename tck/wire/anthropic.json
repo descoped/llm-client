@@ -2208,7 +2208,7 @@
     },
     {
       "id": "wire/anthropic/streaming-error-event-timeout",
-      "description": "An error type without a status of its own inside the stream is status 400",
+      "description": "A timeout_error inside the stream is transient with 504, the status Anthropic documents for it",
       "mode": "stream",
       "profile": {
         "id": "anthropic-tck",
@@ -2263,9 +2263,9 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "status",
-          "status": 400,
-          "message": "timeout_error: Request timed out"
+          "kind": "transient",
+          "status": 504,
+          "detail": "timeout_error: Request timed out"
         },
         "chunks": [
           {
@@ -2277,6 +2277,162 @@
             "model": "claude-haiku-5-5"
           }
         ]
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-error-event-permission-error",
+      "description": "An error type that no server-side failure or rate limit has is status 400 inside the stream",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\": \"error\", \"error\": {\"type\": \"permission_error\", \"message\": \"Your API key does not have permission to use the specified resource.\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "permission_error: Your API key does not have permission to use the specified resource."
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/anthropic/err-stream-should-retry-false",
+      "description": "An answer with x-should-retry: false is not sent again, although ResilientRetry retries a 500",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient"
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 500,
+            "headers": {
+              "content-type": "application/json",
+              "x-should-retry": "false"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "api_error",
+                "message": "Internal server error"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "api_error: Internal server error"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 500
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "transient"
+          }
+        }
       }
     },
     {

@@ -1330,6 +1330,10 @@ fn stream_error(val: &Value, model: &str) -> LlmProviderError {
             status: 500,
             detail: format!("{err_ty}: {msg}"),
         },
+        "timeout_error" => LlmProviderError::Transient {
+            status: 504,
+            detail: format!("{err_ty}: {msg}"),
+        },
         "rate_limit_error" => LlmProviderError::RateLimited {
             reason: rate_limit_reason(ProviderKind::Anthropic, val.to_string().as_bytes()),
             retry_after_seconds: None,

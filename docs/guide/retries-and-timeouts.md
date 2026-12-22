@@ -98,6 +98,9 @@ number, elapsed milliseconds since call start, typed attempt error, and uncapped
 | `ResilientRetry` | `rate_limited` (`rate`), `transient`, `http` | Same as `RateLimitRetry`, plus `max_elapsed` (`120 s`), `budget_capacity` (`500`), `budget_retry_cost` (`5`), `budget_success_credit` (`1`) |
 | `NoRetry` | None | None |
 
+No policy is asked about an answer whose `x-should-retry` header is `false`: OpenAI and Anthropic send it when the same
+request must not be sent again, so the call ends with that attempt's error.
+
 Both retrying policies evaluate decisions in this order:
 
 1. Stop on non-retryable error kinds. `429` with reason `quota` or `limiter` is never retried, nor is

@@ -86,6 +86,21 @@ func ParseDelayHint(headers http.Header, now time.Time) (time.Duration, bool) {
 	return delta.Truncate(time.Millisecond), true
 }
 
+// openAITransientStatus is the status of a server-side failure an OpenAI-family error object names by its code or its
+// type, 0 for any other error (spec §7).
+func openAITransientStatus(code, ty string) uint16 {
+	switch {
+	case code == "overloaded" || ty == "overloaded_error":
+		return 529
+	case code == "server_is_overloaded" || ty == "service_unavailable_error":
+		return http.StatusServiceUnavailable
+	case code == "server_error" || ty == "server_error" || ty == "api_error":
+		return http.StatusInternalServerError
+	default:
+		return 0
+	}
+}
+
 // isOpenAIQuotaCode reports whether an OpenAI-family error.code says the account's credit, spend or
 // billing limit is reached (spec §6.2.4).
 func isOpenAIQuotaCode(code string) bool {
@@ -575,6 +590,15 @@ type errorResponse struct {
 	kind       ProviderKind
 }
 
+// retryAfterSeconds is the delay hint in whole seconds, as a rate_limited error carries it, nil without one.
+func (r errorResponse) retryAfterSeconds() *uint64 {
+	if r.retryAfter == nil {
+		return nil
+	}
+	seconds := ceilSeconds(durationMs(*r.retryAfter))
+	return &seconds
+}
+
 // classifier turns a non-2xx response into the call's error.
 type classifier func(errorResponse) *LlmProviderError
 
@@ -583,12 +607,7 @@ type classifier func(errorResponse) *LlmProviderError
 // other as status.
 func classifyGenericStatus(r errorResponse, message string) *LlmProviderError {
 	if r.status == http.StatusTooManyRequests {
-		var secs *uint64
-		if r.retryAfter != nil {
-			s := ceilSeconds(durationMs(*r.retryAfter))
-			secs = &s
-		}
-		return NewRateLimitedErrorWithReason(RateLimitReasonFor(r.kind, r.body), secs)
+		return NewRateLimitedErrorWithReason(RateLimitReasonFor(r.kind, r.body), r.retryAfterSeconds())
 	}
 	if r.status >= 500 && r.status <= 599 {
 		return NewTransientError(uint16(r.status), message)
@@ -1084,7 +1103,9 @@ func (e *httpEgress) decideRetry(
 ) (time.Duration, *LlmProviderError) {
 	var decision RetryDecision = RetryDecisionStop{}
 	redirect := f.status >= 300 && f.status < 400
-	if !redirect && f.err.Kind != ErrKindCancelled {
+	// The vendor says that the request must not be sent again (spec §6.2.1).
+	refused := f.headers.Get("X-Should-Retry") == "false"
+	if !redirect && !refused && f.err.Kind != ErrKindCancelled {
 		decision = e.decide(call, attempt, f)
 	}
 	retry, invalid := checkDecision(decision)

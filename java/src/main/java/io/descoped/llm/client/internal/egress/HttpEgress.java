@@ -13,6 +13,7 @@ import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.egress.SafeHeaders;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.internal.json.Utf8;
@@ -656,15 +657,24 @@ public final class HttpEgress implements AutoCloseable {
     public static LlmProviderError classifyGenericStatus(ErrorResponse response, String message) {
         int status = response.status();
         if (status == 429) {
-            Duration hint = response.retryAfter();
-            return new LlmProviderError.RateLimited(
-                    RetryPolicy.rateLimitReason(response.kind(), response.body()),
-                    hint == null ? null : ceilSeconds(hint));
+            return rateLimited(
+                    RetryPolicy.rateLimitReason(response.kind(), response.body()), response.retryAfter());
         }
         if (status >= 500 && status <= 599) {
             return new LlmProviderError.Transient(status, message);
         }
         return new LlmProviderError.Status(status, message);
+    }
+
+    /**
+     * The error of a rate limit, with the delay hint in whole seconds.
+     *
+     * @param reason why the vendor refused the call
+     * @param retryAfter the delay hint, or {@code null}
+     * @return the error
+     */
+    public static LlmProviderError rateLimited(RateLimitReason reason, @Nullable Duration retryAfter) {
+        return new LlmProviderError.RateLimited(reason, retryAfter == null ? null : ceilSeconds(retryAfter));
     }
 
     /** A delay hint rounded up to whole seconds, as {@code rate_limited.retry_after_seconds} carries it. */
@@ -748,6 +758,11 @@ public final class HttpEgress implements AutoCloseable {
             @Nullable HttpHeaders headers,
             @Nullable Duration retryAfter,
             Duration duration) {
+        /** Whether the vendor says that the request must not be sent again (spec §6.2.1). */
+        boolean isRetryRefused() {
+            return headers != null && headers.firstValue("x-should-retry").filter("false"::equals).isPresent();
+        }
+
         /** This failure without the secrets the call sent in its error (spec §2.6). */
         Failure cleaned(SentSecrets secrets) {
             return new Failure(secrets.clean(error), status, headers, retryAfter, duration);
@@ -963,14 +978,14 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Calls the retry policy for a failure retryable in kind: never for a cancellation or a refused
-     * redirect. A policy fault counts as {@code Stop}; a {@code null} decision is returned as is, for
+     * Calls the retry policy for a failure retryable in kind: never for a cancellation, a refused
+     * redirect, or an answer whose vendor says not to retry. A policy fault counts as {@code Stop}; a {@code null} decision is returned as is, for
      * the caller to end the call as {@code internal} ({@code spec/v0.3.md} §6.2.2).
      */
     private @Nullable RetryDecision decide(CallSpec call, int attempt, Failure failure) {
         Integer status = failure.status();
         boolean redirect = status != null && status >= 300 && status < 400;
-        if (redirect || failure.error() instanceof LlmProviderError.Cancelled) {
+        if (redirect || failure.isRetryRefused() || failure.error() instanceof LlmProviderError.Cancelled) {
             return RetryDecision.stop();
         }
         RetryContext context =

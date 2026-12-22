@@ -301,6 +301,18 @@ _OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
 )
 
 
+def openai_transient_status(code: str | None, error_type: str | None) -> int | None:
+    """The status of a server-side failure an OpenAI-family error object names by its code or its
+    type, None for any other error (spec §7)."""
+    if code == "overloaded" or error_type == "overloaded_error":
+        return 529
+    if code == "server_is_overloaded" or error_type == "service_unavailable_error":
+        return 503
+    if code == "server_error" or error_type in ("server_error", "api_error"):
+        return 500
+    return None
+
+
 def is_openai_quota_code(code: object) -> bool:
     """Whether an OpenAI-family ``error.code`` says the account's credit or spend limit is
     reached (spec §6.2.4)."""
