@@ -183,16 +183,19 @@ class ClientOptions:
             )
 
     def _check_openrouter_headers(self) -> None:
-        """OpenRouter's attribution headers are single-line printable ASCII."""
+        """OpenRouter's attribution headers are single-line printable ASCII, with no space at
+        either end: a header value has none (RFC 9110 §5.5)."""
         for name in ("openrouter_referer", "openrouter_title"):
             text = getattr(self, name)
             if text is not None and (
                 not isinstance(text, str)
                 or not text.strip()
+                or text != text.strip(" ")
                 or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in text)
             ):
                 raise LlmProviderError.configuration(
-                    f"ClientOptions.{name} must be non-blank single-line printable ASCII"
+                    f"ClientOptions.{name} must be non-blank single-line printable ASCII "
+                    "with no space at either end"
                 )
 
 

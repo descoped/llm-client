@@ -92,8 +92,9 @@ func (o ClientOptions) validate() *LlmProviderError {
 		if h.value == nil {
 			continue
 		}
-		if strings.TrimSpace(*h.value) == "" || !isPrintableASCIILine(*h.value) {
-			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII")
+		// A header value has no space at either end (RFC 9110 §5.5).
+		if v := *h.value; v == "" || v != strings.TrimSpace(v) || !isPrintableASCIILine(v) {
+			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII with no space at either end")
 		}
 	}
 	return nil

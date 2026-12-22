@@ -580,7 +580,9 @@ public final class ProviderProfile {
      */
     private static boolean isHost(String host) {
         if (host.startsWith("[")) {
-            return true;
+            // java.net.URI takes a leading zero in an IPv4 tail.
+            String tail = host.substring(host.lastIndexOf(':') + 1, host.length() - 1);
+            return tail.indexOf('.') < 0 || IPV4.matcher(tail).matches();
         }
         String name = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
         List<String> labels = List.of(name.split("\\.", -1));
