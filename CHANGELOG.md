@@ -658,8 +658,8 @@ Breaking changes, by language. The entries below give the details.
 - **TypeScript:** `ClientOptions.capabilitiesOverride` that is not a `Set` (such as `null` from untyped code) fails as
   `configuration` instead of being read differently by each adapter.
 - **TypeScript, Python, Java and Go:** every operation builds its request inside the attempt, once the limiter has
-  admitted it, as the [attempt loop](spec/v0.3.md#621-the-attempt-loop) says: the URL, the headers and the body
-  encoded to bytes. Text that is not [well-formed](spec/v0.3.md#common-request-and-sampling-rules), such as a lone
+  admitted it, as the [attempt loop][spec-0.2.0-attempt-loop] says: the URL, the headers and the body
+  encoded to bytes. Text that is not [well-formed][spec-0.2.0-sampling-rules], such as a lone
   surrogate or bytes that are not UTF-8, now gives the same error on every operation and in every language: a limiter
   that refuses the attempt answers first with `rate_limited` (`limiter`), and an admitted attempt fails as
   `configuration`, sends nothing and releases its permit with that error. Until now TypeScript, Java and Go encoded the
@@ -675,7 +675,7 @@ Breaking changes, by language. The entries below give the details.
   vendor's answer no longer fail as `configuration` on one. Rust is not affected: a Rust `String` cannot hold such
   text.
 - **TypeScript, Java and Go:** an MCP server's `authorization` is read at every attempt of a call, as the
-  [spec](spec/v0.3.md#24-conversation-request-and-response-types) says. A credential the caller closes during the call,
+  [spec][spec-0.2.0-request-types] says. A credential the caller closes during the call,
   such as while it waits to retry a `429`, ends the call as `configuration`, and that attempt is not sent. Until now
   the token was written into the body once per call, so a retry sent the token of a closed credential. Python already
   did this, and in Rust the request owns the credential, which has no close. The bytes on the wire are the same.
@@ -1081,6 +1081,10 @@ Breaking changes, by language. The entries below give the details.
   `capture_safe_headers`, `exponential_backoff`, `parse_retry_after`, `MAX_RESPONSE_BODY_BYTES` and
   `MAX_ERROR_BODY_BYTES` are public at the crate root; validate options with `ClientOptions::validate`.
 
+[spec-0.2.0-attempt-loop]: https://github.com/descoped/llm-client/blob/v0.2.0/spec/v0.1.md#621-the-attempt-loop
+[spec-0.2.0-sampling-rules]: https://github.com/descoped/llm-client/blob/v0.2.0/spec/v0.1.md#common-request-and-sampling-rules
+[spec-0.2.0-request-types]: https://github.com/descoped/llm-client/blob/v0.2.0/spec/v0.1.md#24-conversation-request-and-response-types
+
 ## 0.1.1 - 2026-12-17
 
 Published: Python, Go
@@ -1113,7 +1117,7 @@ A patch release of the Go and Python clients. Rust, TypeScript and Java have no 
 
 Published: Rust, TypeScript, Python, Java, Go
 
-Initial public release of `descoped/llm-client`: a direct, zero-framework LLM wire client across five native implementations bound by one shared specification (`spec/v0.3.md`) and one executable conformance suite (`tck/`).
+Initial public release of `descoped/llm-client`: a direct, zero-framework LLM wire client across five native implementations bound by one shared specification (`spec/v0.1.md`) and one executable conformance suite (`tck/`).
 
 ### Packages
 
