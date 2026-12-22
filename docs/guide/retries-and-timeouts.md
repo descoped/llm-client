@@ -151,11 +151,12 @@ Adapters extract both values from vendor error responses:
   the delta until the body's reset timestamp, capped at one minute; past timestamps produce no hint.
 - **`429` classification.** Classified as `quota` when the error body reports an exhausted credit, spend, or billing
   limit; otherwise `rate`. Mapped codes: `openai` and `openai_compatible` (`error.code` in `insufficient_quota`,
-  `credit_balance_exhausted`, `project_spend_limit_exceeded`, `organization_spend_limit_exceeded`,
-  `api_key_spend_limit_exceeded`, `organization_usage_limit_exceeded`); `anthropic` (`error.details.error_code` equal
-  to `enforced_spend_limit_reached`); `gemini` (`google.rpc.QuotaFailure` violation with `quotaId` containing `PerDay`
-  or `quotaValue` equal to `"0"`, ignoring body `retryDelay` since Google emits `1s` on exhausted daily quotas).
-  `openrouter` and `system_one` always classify `429` as `rate`. Free-form error messages are never parsed.
+  `billing_not_active`, `credit_balance_exhausted`, `project_spend_limit_exceeded`,
+  `organization_spend_limit_exceeded`, `api_key_spend_limit_exceeded`, `organization_usage_limit_exceeded`);
+  `anthropic` (`error.details.error_code` equal to `enforced_spend_limit_reached`); `gemini` (`google.rpc.QuotaFailure`
+  violation with `quotaId` containing `PerDay` or `quotaValue` equal to `"0"`, ignoring body `retryDelay` since Google
+  emits `1s` on exhausted daily quotas). `openrouter` and `system_one` always classify `429` as `rate`. Free-form error
+  messages are never parsed.
 - **Mid-stream rate limits.** Rate limits delivered after a `2xx` stream head map to `rate_limited` with no delay hint
   and are never retried; `reason` uses the same vendor error codes.
 

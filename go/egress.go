@@ -147,7 +147,7 @@ func openAITransientStatus(code, ty string) uint16 {
 // billing limit is reached (spec §6.2.4).
 func isOpenAIQuotaCode(code string) bool {
 	switch code {
-	case "insufficient_quota", "credit_balance_exhausted",
+	case "insufficient_quota", "billing_not_active", "credit_balance_exhausted",
 		"project_spend_limit_exceeded", "organization_spend_limit_exceeded",
 		"api_key_spend_limit_exceeded", "organization_usage_limit_exceeded":
 		return true

@@ -526,6 +526,7 @@
         "vectors/retry/hint-absent",
         "vectors/retry/reason-openai-insufficient-quota",
         "vectors/retry/reason-openai-credit-balance",
+        "vectors/retry/reason-openai-billing-not-active",
         "vectors/retry/reason-openai-project-spend",
         "vectors/retry/reason-compatible-org-spend",
         "vectors/retry/reason-openai-rate",

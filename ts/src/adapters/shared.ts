@@ -580,6 +580,7 @@ export function encodePathSegment(segment: string): string {
 /** The OpenAI-family `error.code` values that say the account's quota or spend limit is reached. */
 const OPENAI_QUOTA_CODES: ReadonlySet<string> = new Set([
   "insufficient_quota",
+  "billing_not_active",
   "credit_balance_exhausted",
   "project_spend_limit_exceeded",
   "organization_spend_limit_exceeded",

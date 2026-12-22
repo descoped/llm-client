@@ -32,6 +32,10 @@ never sends `budget_tokens`.
 Supported effort levels vary by model: many models reject `xhigh` or `max`, and some cannot disable reasoning.
 Unsupported levels return HTTP `400`, surfacing as a non-retried `status` error.
 
+OpenRouter also takes a limit in tokens in place of an effort level. Send it with
+[`provider_options`](requests.md#provider-options), as `{"reasoning": {"max_tokens": 2000}}`, and leave `reasoning`
+unset: OpenRouter answers `400` to a request that has both.
+
 ## Thinking blocks in responses
 
 Reasoning output is represented by dedicated `ContentBlock` variants alongside `text` and `tool_use` blocks. See

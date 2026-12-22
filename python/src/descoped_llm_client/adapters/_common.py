@@ -292,6 +292,7 @@ def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -
 _OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
     {
         "insufficient_quota",
+        "billing_not_active",
         "credit_balance_exhausted",
         "project_spend_limit_exceeded",
         "organization_spend_limit_exceeded",
