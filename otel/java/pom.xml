@@ -45,7 +45,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <maven.compiler.release>25</maven.compiler.release>
-        <!-- The lowest llm-client this package works with: the first whose attempt event names its provider. The
+        <!-- The lowest llm-client this package works with: the first with every name the observer uses. The
              published POM carries it. build.sh replaces it with the version in java/pom.xml, so the tests run against
              the code beside this, and the release builds against the client of the same tag. -->
         <llm-client.version>0.3.0</llm-client.version>
