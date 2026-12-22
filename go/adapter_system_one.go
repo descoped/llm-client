@@ -76,7 +76,7 @@ func NewSystemOneProvider(
 		}
 		p.authMode, p.authHeader, p.hasAuth = cred.AuthMode(), newSecretBytes(header), true
 	}
-	p.egress = newHTTPEgress(options, profile)
+	p.egress = newHTTPEgress(options, profile, cred)
 	return p, nil
 }
 
@@ -790,7 +790,7 @@ func decodeUniqueValue(dec *json.Decoder, levelsLeft int) (any, error) {
 			}
 			name, _ := key.(string)
 			if _, seen := object[name]; seen {
-				return nil, fmt.Errorf("the key %q is given twice", name)
+				return nil, errors.New("an object holds a key twice")
 			}
 			if object[name], err = decodeUniqueValue(dec, levelsLeft-1); err != nil {
 				return nil, err

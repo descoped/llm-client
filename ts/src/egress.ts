@@ -9,6 +9,7 @@ import {
   type LlmProviderError,
   type UpstreamTimeoutPhase,
 } from "./error.js";
+import type { ProviderCredential } from "./credential.js";
 import { assertNever } from "./exhaustive.js";
 import type { AttemptOutcome, CallInfo, Limiter, Permit } from "./limiter.js";
 import {
@@ -21,10 +22,16 @@ import {
 } from "./observer.js";
 import type { ProviderKind, ProviderProfile } from "./profile.js";
 import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
+import { Secrets } from "./redact.js";
 import type { RetryContext } from "./retry.js";
 import { compareCodeUnits } from "./routing.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
-import { requireSourceTextAccess, type StreamingChunk, type TokenUsage } from "./types.js";
+import {
+  requireSourceTextAccess,
+  type LlmRequest,
+  type StreamingChunk,
+  type TokenUsage,
+} from "./types.js";
 
 export const MAX_ERROR_BODY_BYTES = 1_048_576;
 
@@ -575,19 +582,26 @@ export class CallSpec {
   readonly model: string | undefined;
   /** When the call started, on `performance.now()`. */
   readonly startedMs: number;
+  /** The credentials the call sends beside the provider's own: those of the request's MCP servers. */
+  readonly mcpCredentials: readonly ProviderCredential[];
 
-  private constructor(operation: Operation, model: string | undefined) {
+  private constructor(
+    operation: Operation,
+    model: string | undefined,
+    mcpCredentials: readonly ProviderCredential[] = [],
+  ) {
     this.operation = operation;
     this.model = model;
     this.startedMs = performance.now();
+    this.mcpCredentials = mcpCredentials;
   }
 
-  static dispatch(model: string): CallSpec {
-    return new CallSpec("dispatch", model);
+  static dispatch(request: LlmRequest): CallSpec {
+    return new CallSpec("dispatch", request.model, mcpCredentials(request));
   }
 
-  static dispatchStream(model: string): CallSpec {
-    return new CallSpec("dispatch_stream", model);
+  static dispatchStream(request: LlmRequest): CallSpec {
+    return new CallSpec("dispatch_stream", request.model, mcpCredentials(request));
   }
 
   /** One `list_models` call; every page request of it shares the call's clock. */
@@ -639,6 +653,24 @@ export class CallSpec {
   }
 }
 
+/** The `authorization` of each MCP server in a request that has one. */
+function mcpCredentials(request: LlmRequest): ProviderCredential[] {
+  return (request.provider_tools ?? []).flatMap((tool) => {
+    switch (tool.kind) {
+      case "mcp":
+        return tool.servers.flatMap(({ authorization }) => (authorization !== undefined ? [authorization] : []));
+      case "web_search":
+      case "web_fetch":
+      case "code_execution":
+      case "file_search":
+      case "tool_search":
+        return [];
+      default:
+        return assertNever(tool, "unhandled ProviderTool");
+    }
+  });
+}
+
 /**
  * A non-`2xx` response as an adapter's classifier sees it: the adapter owns the vendor's error format
  * and the `429` reason; the egress has already read the delay hint (the headers', else a `429`'s
@@ -672,6 +704,11 @@ export function classifyGenericStatus(resp: ErrorResponse, message: string): Llm
 /** An error that is not an `LlmClientError` (a bug in a caller's callback) becomes `internal`. */
 function asClientError(err: unknown, what: string): LlmClientError {
   return err instanceof LlmClientError ? err : LlmClientError.internal(what);
+}
+
+/** What a call threw, cleaned of the secrets it sent when it is an `LlmClientError` (spec §2.6). */
+function cleaned(secrets: Secrets, err: unknown): unknown {
+  return err instanceof LlmClientError ? secrets.clean(err) : err;
 }
 
 const CANCELLED_OUTCOME: AttemptOutcome = { error: { kind: "cancelled" }, safe_headers: {} };
@@ -753,9 +790,14 @@ export class SseDecoder<C> implements StreamDecoder<C> {
   }
 }
 
-/** A streaming response whose `2xx` head arrived, with the permit its stream releases. */
-export interface StreamHead extends StreamResponseHandle {
+/** A response whose `2xx` head arrived, with its still-held permit. */
+interface AcceptedHead extends StreamResponseHandle {
   readonly permit: PermitGuard;
+}
+
+/** A streaming response whose `2xx` head arrived, with the permit its stream releases and the secrets it wipes. */
+export interface StreamHead extends AcceptedHead {
+  readonly secrets: Secrets;
 }
 
 /**
@@ -890,18 +932,29 @@ function acquirePermit(
   });
 }
 
-/** Releases a stream's permit as cancelled when the stream is garbage-collected before it ended. */
-const ABANDONED_STREAMS = new FinalizationRegistry<PermitGuard>((permit) => {
-  permit.release({ kind: "cancelled" }, undefined, undefined);
-});
+/** Releases a stream's permit as cancelled, and wipes its secrets, when it is garbage-collected before it ended. */
+const ABANDONED_STREAMS = new FinalizationRegistry<Pick<StreamHead, "permit" | "secrets">>(
+  ({ permit, secrets }) => {
+    secrets.wipe();
+    permit.release({ kind: "cancelled" }, undefined, undefined);
+  },
+);
 
 export class HttpEgress {
   readonly #options: ResolvedClientOptions;
   readonly #provider: string;
   readonly #kind: ProviderKind;
+  readonly #credential: () => ProviderCredential | undefined;
 
-  /** An egress for a provider's profile: the retry policy and the limiter are told its id and kind. */
-  constructor(options: ResolvedClientOptions, profile: ProviderProfile) {
+  /**
+   * An egress for a provider's profile: the retry policy and the limiter are told its id and kind. `credential`
+   * gives the provider's own credential, of which each call keeps a copy to clean its errors with (spec §2.6).
+   */
+  constructor(
+    options: ResolvedClientOptions,
+    profile: ProviderProfile,
+    credential: () => ProviderCredential | undefined,
+  ) {
     requireSourceTextAccess();
     if (options.observer !== undefined) {
       throw LlmClientError.configuration(
@@ -911,6 +964,13 @@ export class HttpEgress {
     this.#options = options;
     this.#provider = profile.id;
     this.#kind = profile.kind;
+    this.#credential = credential;
+  }
+
+  /** The call's own copies of every secret it sends. */
+  #secrets(call: CallSpec): Secrets {
+    const own = this.#credential();
+    return new Secrets(own !== undefined ? [own, ...call.mcpCredentials] : call.mcpCredentials);
   }
 
   get options(): ResolvedClientOptions {
@@ -930,6 +990,23 @@ export class HttpEgress {
     parse: (body: Uint8Array, contentType: string | null) => T,
     usage: (value: T) => TokenUsage | undefined,
   ): Promise<T> {
+    const secrets = this.#secrets(call);
+    try {
+      return await this.#unary(signal, call, secrets, buildRequest, classify, parse, usage);
+    } finally {
+      secrets.wipe();
+    }
+  }
+
+  async #unary<T>(
+    signal: AbortSignal | undefined,
+    call: CallSpec,
+    secrets: Secrets,
+    buildRequest: () => OutboundRequest,
+    classify: ClassifyError,
+    parse: (body: Uint8Array, contentType: string | null) => T,
+    usage: (value: T) => TokenUsage | undefined,
+  ): Promise<T> {
     const bounds: Bounds = {
       deadlineMs: performance.now() + this.#options.unaryDeadlineMs,
       phase: "request_deadline",
@@ -937,6 +1014,7 @@ export class HttpEgress {
     const { response, controller, permit } = await this.#attempts(
       signal,
       call,
+      secrets,
       bounds,
       buildRequest,
       classify,
@@ -968,8 +1046,9 @@ export class HttpEgress {
       permit.release(undefined, undefined, usage(value));
       return value;
     } catch (err) {
-      permit.release(asClientError(err, "response handling failed").error, undefined, undefined);
-      throw err;
+      const error = cleaned(secrets, err);
+      permit.release(asClientError(error, "response handling failed").error, undefined, undefined);
+      throw error;
     }
   }
 
@@ -984,7 +1063,13 @@ export class HttpEgress {
     classify: ClassifyError,
   ): Promise<StreamHead> {
     const bounds: Bounds = { deadlineMs: undefined, phase: "awaiting_response" };
-    return this.#attempts(signal, call, bounds, buildRequest, classify);
+    const secrets = this.#secrets(call);
+    try {
+      return { ...(await this.#attempts(signal, call, secrets, bounds, buildRequest, classify)), secrets };
+    } catch (err) {
+      secrets.wipe();
+      throw err;
+    }
   }
 
   /** The time left before a unary call's deadline, or the per-attempt `awaitingResponseMs`. */
@@ -1003,11 +1088,12 @@ export class HttpEgress {
   async #attempts(
     signal: AbortSignal | undefined,
     call: CallSpec,
+    secrets: Secrets,
     bounds: Bounds,
     buildRequest: () => OutboundRequest,
     classify: ClassifyError,
-  ): Promise<StreamHead> {
-    const head = await this.#attemptLoop(signal, call, bounds, buildRequest, classify);
+  ): Promise<AcceptedHead> {
+    const head = await this.#attemptLoop(signal, call, secrets, bounds, buildRequest, classify);
     if (isContentEncoded(head.response.headers)) {
       const error = LlmClientError.parse("response is content-encoded although identity was requested");
       head.permit.release(error.error, undefined, undefined);
@@ -1020,15 +1106,17 @@ export class HttpEgress {
 
   /**
    * The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first response
-   * with a `2xx` head and its still-held permit, or throws the call's error.
+   * with a `2xx` head and its still-held permit, or throws the call's error. A failed attempt's error is cleaned
+   * of `secrets` before anything else sees it (spec §2.6).
    */
   async #attemptLoop(
     signal: AbortSignal | undefined,
     call: CallSpec,
+    secrets: Secrets,
     bounds: Bounds,
     buildRequest: () => OutboundRequest,
     classify: ClassifyError,
-  ): Promise<StreamHead> {
+  ): Promise<AcceptedHead> {
     for (let attempt = 1; ; attempt++) {
       if (signal?.aborted) {
         throw LlmClientError.cancelled();
@@ -1085,6 +1173,7 @@ export class HttpEgress {
           durationMs: performance.now() - sentAtMs,
         };
       }
+      failure = { ...failure, error: secrets.clean(failure.error) };
       permit.release(failure.error.error, failure.retryAfterMs, undefined);
 
       // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all before any
@@ -1254,7 +1343,7 @@ export class HttpEgress {
     head: StreamHead,
     refuse: (body: Uint8Array) => LlmClientError,
   ): Promise<LlmClientError> {
-    const { response, controller, permit } = head;
+    const { response, controller, permit, secrets } = head;
     let error: LlmClientError;
     try {
       const body = await readBodyBounded(
@@ -1273,6 +1362,8 @@ export class HttpEgress {
     } catch (err) {
       error = asClientError(err, "response handling failed");
     }
+    error = secrets.clean(error);
+    secrets.wipe();
     permit.release(error.error, undefined, undefined);
     return error;
   }
@@ -1293,7 +1384,7 @@ export class HttpEgress {
    * Drives an HTTP response stream whose body `decoder` reads, with raw-byte `streamIdleMs` liveness, biased
    * cancel, and prompt teardown when the consumer stops iterating. The permit is released when the stream
    * ends (with the latest usage a chunk stated), fails (before the error reaches the consumer), or is
-   * closed, cancelled or garbage-collected first (as `cancelled`).
+   * closed, cancelled or garbage-collected first (as `cancelled`), and the call's secrets are wiped with it.
    */
   createStream<C>(
     head: StreamHead,
@@ -1303,13 +1394,11 @@ export class HttpEgress {
     reading: ChunkReading<C>,
   ): AsyncIterable<C> {
     const idleMs = this.#options.streamIdleMs;
-    const { response, controller, permit } = head;
+    const { response, controller, permit, secrets } = head;
 
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let readerDone = false;
     let teardownPromise: Promise<void> | undefined;
-    // Closed by the consumer, which may have a read waiting.
-    let closed = false;
     // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
     let usage = reading.noUsage;
 
@@ -1322,6 +1411,7 @@ export class HttpEgress {
         return teardownPromise;
       }
       signal?.removeEventListener("abort", onAbort);
+      secrets.wipe();
       permit.release({ kind: "cancelled" }, undefined, undefined);
       teardownPromise = (async () => {
         if (!readerDone) {
@@ -1350,7 +1440,7 @@ export class HttpEgress {
       signal?.addEventListener("abort", onAbort, { once: true });
     }
 
-    /** Yields the chunks in order, noting the latest usage, then throws what decoding them threw. */
+    /** Yields the chunks in order, noting the latest usage, then throws the failure of decoding them. */
     function* deliver(
       chunks: readonly C[],
       failure: { readonly error: unknown } | undefined,
@@ -1363,19 +1453,18 @@ export class HttpEgress {
         yield chunk;
       }
       if (failure !== undefined) {
-        throw failure.error instanceof SseParserError
-          ? failure.error.toLlmClientError()
-          : failure.error;
+        throw failure.error;
       }
     }
 
-    /** Runs one step of the decoder, keeping the chunks it read before any error. */
+    /** Runs one step of the decoder, keeping the chunks it read before any error, which is cleaned at once. */
     function decode(step: (out: C[]) => void): Generator<C, void, void> {
       const out: C[] = [];
       try {
         step(out);
-      } catch (error) {
-        return deliver(out, { error });
+      } catch (err) {
+        const error = err instanceof SseParserError ? err.toLlmClientError() : err;
+        return deliver(out, { error: cleaned(secrets, error) });
       }
       return deliver(out, undefined);
     }
@@ -1383,6 +1472,10 @@ export class HttpEgress {
     async function* chunks(): AsyncGenerator<C, void, void> {
       if (signal?.aborted) {
         throw LlmClientError.cancelled();
+      }
+      if (teardownPromise !== undefined) {
+        // Read again after it ended or was closed: nothing is left.
+        return;
       }
       yield* deliver(initialChunks, undefined);
 
@@ -1394,8 +1487,9 @@ export class HttpEgress {
             throw LlmClientError.cancelled();
           }
           const readResult = await readChunkWithIdleAndCancel(reader, controller, idleMs, signal);
-          if (closed) {
-            // The answer was cut off, which is not its end.
+          if (teardownPromise !== undefined) {
+            // Closed or cancelled while the read waited: the answer was cut off, which is not its end, and the
+            // secrets that would clean an error in it are wiped.
             throw LlmClientError.cancelled();
           }
           if (readResult.done) {
@@ -1431,12 +1525,10 @@ export class HttpEgress {
           next: () => inner.next(),
           // The generator takes a close only after the read it waits in: the teardown ends that read.
           async return(value?: unknown): Promise<IteratorResult<C>> {
-            closed = true;
             await teardown();
             return inner.return(value as undefined);
           },
           async throw(err?: unknown): Promise<IteratorResult<C>> {
-            closed = true;
             await teardown();
             return inner.throw(err);
           },
@@ -1444,7 +1536,7 @@ export class HttpEgress {
         return iterator;
       },
     };
-    ABANDONED_STREAMS.register(stream, permit);
+    ABANDONED_STREAMS.register(stream, { permit, secrets });
     return stream;
   }
 }

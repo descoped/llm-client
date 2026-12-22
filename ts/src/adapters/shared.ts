@@ -180,7 +180,14 @@ export function parseVendorJson(text: string, what: string): unknown {
   }
 }
 
+/**
+ * The message of a `SyntaxError` quotes a piece of the text, which can cut a key the vendor repeats in two, so that it
+ * is no longer found (spec §2.6): it is left out.
+ */
 function invalidJson(what: string, err: unknown): LlmClientError {
+  if (err instanceof SyntaxError) {
+    return LlmClientError.parse(`invalid ${what} JSON: the text is not valid JSON`);
+  }
   return LlmClientError.parse(`invalid ${what} JSON: ${err instanceof Error ? err.message : String(err)}`);
 }
 

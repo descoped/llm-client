@@ -488,7 +488,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProviderProfile: %v", err)
 	}
-	egress := newHTTPEgress(DefaultClientOptions(), profile)
+	egress := newHTTPEgress(DefaultClientOptions(), profile, nil)
 	defer egress.Close()
 
 	// Supply 4 immediate chunks so the reader goroutine fills rawCh (cap 1) and blocks
@@ -512,7 +512,8 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 	defer cancelReq()
 
 	translator := &chatStreamTranslator{model: "test-model"}
-	stream := egress.spawnSSEStream(callerCtx, &streamHead{resp: resp, cancelReq: cancelReq}, nil, translator.translate)
+	head := &streamHead{resp: resp, cancelReq: cancelReq, secrets: newSentSecrets(nil)}
+	stream := egress.spawnSSEStream(callerCtx, head, nil, translator.translate)
 
 	done := make(chan error, 1)
 	go func() {

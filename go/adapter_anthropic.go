@@ -78,7 +78,7 @@ func NewAnthropicProvider(
 		authHeaderName:   authHeaderName,
 		authHeaderVal:    newSecretBytes(authHeaderVal),
 		sendOAuthBeta:    sendOAuthBeta,
-		egress:           newHTTPEgress(options, profile),
+		egress:           newHTTPEgress(options, profile, cred),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -218,7 +218,7 @@ func (c anthropicChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 	if err != nil {
 		return nil, err
 	}
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -262,7 +262,7 @@ func (c anthropicChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 	if err != nil {
 		return nil, err
 	}
-	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
+	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
 	)

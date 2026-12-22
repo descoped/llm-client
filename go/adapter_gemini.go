@@ -86,7 +86,7 @@ func NewGeminiProvider(
 		isVertex:         isVertex,
 		vertexProject:    vertexProject,
 		vertexLocation:   vertexLocation,
-		egress:           newHTTPEgress(options, profile),
+		egress:           newHTTPEgress(options, profile, cred),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -241,7 +241,7 @@ func (c geminiChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse,
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -285,7 +285,7 @@ func (c geminiChat) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkS
 		return nil, err
 	}
 
-	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
+	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 	)

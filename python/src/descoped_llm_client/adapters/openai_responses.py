@@ -208,7 +208,7 @@ class OpenAiResponsesProvider(Provider):
         self._profile = profile
         self._auth_mode = self._credential.auth_mode()
         try:
-            self._egress = HttpEgress(opts, profile)
+            self._egress = HttpEgress(opts, profile, self._credential)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             self._credential.close()
@@ -337,7 +337,7 @@ class OpenAiResponsesProvider(Provider):
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(model),
+            CallSpec.dispatch(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -355,7 +355,7 @@ class OpenAiResponsesProvider(Provider):
 
         head = await self._egress.stream(
             cancel,
-            CallSpec.dispatch_stream(req.model),
+            CallSpec.dispatch_stream(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",

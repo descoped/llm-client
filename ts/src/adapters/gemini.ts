@@ -153,7 +153,7 @@ export class GeminiProvider implements Provider {
 
     const resolved = resolveClientOptions(options);
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(resolved, profile);
+    this.#egress = new HttpEgress(resolved, profile, () => this.#credential);
     this.#profile = profile;
     this.#credential = cloneCredential(credential);
     this.chat = new HttpChat({
@@ -234,7 +234,7 @@ export class GeminiProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request.model),
+      CallSpec.dispatch(request),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(request.model, false),
@@ -254,7 +254,7 @@ export class GeminiProvider implements Provider {
 
     const head = await this.#egress.stream(
       signal,
-      CallSpec.dispatchStream(request.model),
+      CallSpec.dispatchStream(request),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(request.model, true),

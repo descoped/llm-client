@@ -17,6 +17,7 @@ import io.descoped.llm.client.UserLocation;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.internal.egress.SentSecret;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.SchemaValidator;
@@ -67,6 +68,15 @@ public final class AdapterSupport {
          */
         void apply(HttpRequest.Builder builder);
 
+        /**
+         * A copy of the secret for one call to keep out of its errors ({@code spec/v0.3.md} §2.6),
+         * which the call closes; {@code null} when no secret is sent. Fails with {@code
+         * configuration} once the provider is closed.
+         *
+         * @return the copy
+         */
+        @Nullable SentSecret copySecret();
+
         /** Wipes and releases the provider-owned secret memory held by this applier. */
         @Override
         default void close() {}
@@ -76,6 +86,11 @@ public final class AdapterSupport {
                 new AuthHeaderApplier() {
                     @Override
                     public void apply(HttpRequest.Builder builder) {}
+
+                    @Override
+                    public @Nullable SentSecret copySecret() {
+                        return null;
+                    }
                 };
     }
 

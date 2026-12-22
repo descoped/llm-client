@@ -117,7 +117,7 @@ export class SystemOneProvider implements Provider {
     }
     const resolved = resolveClientOptions(options);
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(resolved, profile);
+    this.#egress = new HttpEgress(resolved, profile, () => this.#credential);
     this.#profile = profile;
     this.#credential =
       credential === null || credential === undefined ? undefined : cloneCredential(credential);

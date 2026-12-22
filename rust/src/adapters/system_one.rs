@@ -75,7 +75,7 @@ impl SystemOneProvider {
             }
             None => {}
         }
-        let egress = HttpEgress::new(options, &profile)?;
+        let egress = HttpEgress::new(options, &profile, credential.as_ref())?;
         Ok(Self {
             connection: Arc::new(Connection {
                 profile,

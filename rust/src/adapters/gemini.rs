@@ -79,7 +79,7 @@ impl GeminiProvider {
                     ChatCapability::FileSearch,
                 ])
             });
-        let egress = HttpEgress::new(options, &profile)?;
+        let egress = HttpEgress::new(options, &profile, Some(&cred))?;
         Ok(Self {
             connection: Arc::new(Connection {
                 profile,
@@ -268,7 +268,7 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model),
+                &CallSpec::dispatch(model).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, model),
                 |raw_body| {
@@ -300,7 +300,7 @@ impl Chat for Connection {
             .egress
             .stream(
                 cancel,
-                &CallSpec::dispatch_stream(&request.model),
+                &CallSpec::dispatch_stream(&request.model).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
                 |resp| classify_gemini_error(resp, &request.model),
             )

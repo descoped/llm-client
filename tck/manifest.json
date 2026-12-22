@@ -1362,7 +1362,11 @@
         "wire/openai-chat/err-400-text-not-utf8",
         "wire/openai-chat/err-429-insufficient-quota-body-not-utf8",
         "wire/openai-chat/err-400-lone-surrogate-body-is-text",
-        "wire/openai-chat/err-stream-error-event-lone-surrogate"
+        "wire/openai-chat/err-stream-error-event-lone-surrogate",
+        "wire/openai-chat/err-401-repeats-the-key",
+        "wire/openai-chat/err-500-repeats-the-key",
+        "wire/openai-chat/err-stream-401-repeats-the-key",
+        "wire/openai-chat/err-stream-error-event-repeats-the-key"
       ]
     },
     {

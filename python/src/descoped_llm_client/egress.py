@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Generic, NoReturn, Protocol, Self, TypeVa
 
 import httpx
 
+from descoped_llm_client._redact import Secrets
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, UpstreamTimeoutPhase
 from descoped_llm_client.limiter import AttemptOutcome, CallInfo, Limiter, Permit
 from descoped_llm_client.observed import CHAT_CHUNKS, StreamItem
@@ -38,14 +39,23 @@ from descoped_llm_client.retry import (
 )
 from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
 from descoped_llm_client.types import (
+    CodeExecution,
+    FileSearch,
+    LlmRequest,
+    Mcp,
     ProviderKind,
+    ProviderTool,
     SpeechChunk,
     StreamingChunk,
     TokenUsage,
+    ToolSearch,
+    WebFetch,
+    WebSearch,
     _loads_strict_json,
 )
 
 if TYPE_CHECKING:
+    from descoped_llm_client.credential import ProviderCredential
     from descoped_llm_client.profile import ProviderProfile
 
 MAX_ERROR_BODY_BYTES: int = 1_048_576
@@ -393,6 +403,17 @@ async def _close_on(
             await close()
 
 
+def _mcp_credentials(tool: ProviderTool) -> list[ProviderCredential]:
+    """The ``authorization`` of each MCP server of ``tool`` that has one."""
+    match tool:
+        case Mcp(servers=servers):
+            return [s.authorization for s in servers if s.authorization is not None]
+        case WebSearch() | WebFetch() | CodeExecution() | FileSearch() | ToolSearch():
+            return []
+        case _:
+            assert_never(tool)
+
+
 @dataclass(frozen=True, slots=True)
 class CallSpec:
     """The call an egress request belongs to: what the retry policy and the limiter are told."""
@@ -401,14 +422,22 @@ class CallSpec:
     model: str | None
     #: `time.monotonic()` when the call started; every `list_models` page shares it.
     started: float
+    #: The credentials the call sends beside the provider's own: those of the request's MCP
+    #: servers.
+    mcp_credentials: tuple[ProviderCredential, ...] = ()
 
     @classmethod
-    def dispatch(cls, model: str) -> CallSpec:
-        return cls(Operation.DISPATCH, model, time.monotonic())
+    def dispatch(cls, request: LlmRequest) -> CallSpec:
+        return cls._chat(Operation.DISPATCH, request)
 
     @classmethod
-    def dispatch_stream(cls, model: str) -> CallSpec:
-        return cls(Operation.DISPATCH_STREAM, model, time.monotonic())
+    def dispatch_stream(cls, request: LlmRequest) -> CallSpec:
+        return cls._chat(Operation.DISPATCH_STREAM, request)
+
+    @classmethod
+    def _chat(cls, operation: Operation, request: LlmRequest) -> CallSpec:
+        credentials = tuple(c for t in request.provider_tools for c in _mcp_credentials(t))
+        return cls(operation, request.model, time.monotonic(), credentials)
 
     @classmethod
     def list_models(cls) -> CallSpec:
@@ -568,10 +597,12 @@ class _Exchange:
 
 @dataclass(frozen=True, slots=True)
 class StreamHead:
-    """A streaming response whose `2xx` head arrived, with the permit its stream releases."""
+    """A streaming response whose `2xx` head arrived, with the permit its stream releases and the
+    secrets it wipes."""
 
     response: httpx.Response
     permit: PermitGuard
+    secrets: Secrets = field(default_factory=Secrets)
 
     @property
     def content_type(self) -> str | None:
@@ -583,20 +614,21 @@ class ResponseStream(AsyncIterator[C], Generic[C]):
     """Async iterator over the chunks of a stream that owns the underlying HTTP response.
 
     Calling ``aclose()`` or exiting ``async with`` always closes the underlying HTTP response,
-    even if iteration never started, and releases the attempt's limiter permit as cancelled when
-    the stream had not ended. A read that waits in another task meanwhile fails as ``cancelled``.
-    The stream is read on the event loop it was opened on, and closed from any.
+    even if iteration never started, wipes the call's copies of its secrets, and releases the
+    attempt's limiter permit as cancelled when the stream had not ended. A read that waits in
+    another task meanwhile fails as ``cancelled``. The stream is read on the event loop it was
+    opened on, and closed from any.
     """
 
     def __init__(
         self,
-        resp: httpx.Response,
+        head: StreamHead,
         gen: AsyncGenerator[C, None],
-        permit: PermitGuard,
     ) -> None:
-        self._resp = resp
+        self._resp = head.response
         self._gen = gen
-        self._permit = permit
+        self._permit = head.permit
+        self._secrets = head.secrets
         self._loop = asyncio.get_running_loop()
         self._closed = False
         self._reading = False
@@ -631,6 +663,8 @@ class ResponseStream(AsyncIterator[C], Generic[C]):
         if self._closed:
             return
         self._closed = True
+        # A read that waits in another task fails as cancelled, whatever error it ends with.
+        self._secrets.wipe()
         self._permit.release(LlmProviderError.cancelled())
         await _close_on(self._loop, self._close_response)
 
@@ -735,7 +769,14 @@ class HttpEgress:
     """Shared async HTTP transport: timeouts, the attempt loop (retry policy and limiter), and SSE
     streaming."""
 
-    def __init__(self, options: ClientOptions, profile: ProviderProfile) -> None:
+    def __init__(
+        self,
+        options: ClientOptions,
+        profile: ProviderProfile,
+        credential: ProviderCredential | None,
+    ) -> None:
+        """``credential`` is the provider's own, of which each call keeps a copy to clean its
+        errors with (spec §2.6)."""
         if options.observer is not None:
             # Only `create_provider` attaches an observer (spec §6.5); a concrete adapter built
             # directly would silently drop it.
@@ -745,6 +786,7 @@ class HttpEgress:
         self._options = options
         self._provider = profile.id
         self._kind = profile.kind
+        self._credential = credential
         # Only the connect has a timeout in httpx: the egress bounds each attempt as a whole.
         timeout = httpx.Timeout(None, connect=options.connect_timeout)
         # Plain http:// reaches only loopback (spec §2.3) and never goes through a proxy
@@ -783,6 +825,11 @@ class HttpEgress:
             if self._loop is not loop:
                 raise _other_loop()
 
+    def _secrets(self, call: CallSpec) -> Secrets:
+        """The call's own copies of every secret it sends."""
+        own = () if self._credential is None else (self._credential,)
+        return Secrets((*own, *call.mcp_credentials))
+
     async def unary(
         self,
         cancel: CancellationToken | None,
@@ -811,28 +858,48 @@ class HttpEgress:
     ) -> T:
         """As `unary`, for an answer whose ``Content-Type`` says what its body is: ``parse`` gets
         the header, None when there is none."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._options.unary_deadline
+        deadline = asyncio.get_running_loop().time() + self._options.unary_deadline
         phase = UpstreamTimeoutPhase.REQUEST_DEADLINE
-        resp, permit = await self._attempts(cancel, call, deadline, phase, build_request, classify)
+        secrets = self._secrets(call)
         try:
+            resp, permit = await self._attempts(
+                cancel, call, secrets, deadline, phase, build_request, classify
+            )
             try:
-                if cancel is not None and cancel.is_cancelled:
-                    raise LlmProviderError.cancelled()
-                remaining = deadline - loop.time()
-                if remaining <= 0.0:
-                    raise LlmProviderError.upstream_timeout(phase)
-                body = await cancel_or(
-                    cancel, self._read_unary_body(resp, remaining, call.body_limit)
-                )
-            finally:
-                await resp.aclose()
-            result = parse(_first_header(resp.headers, "content-type"), body)
-        except BaseException as exc:
-            permit.release(_outcome_error(exc))
-            raise
-        permit.release(None, None, usage(result))
-        return result
+                result = await self._read_answer(cancel, call, resp, deadline, parse)
+            except LlmProviderError as exc:
+                error = secrets.clean(exc)
+            except BaseException as exc:
+                permit.release(_outcome_error(exc))
+                raise
+            else:
+                permit.release(None, None, usage(result))
+                return result
+            permit.release(error)
+            raise error  # outside the handler, so the error as the vendor wrote it is not chained
+        finally:
+            secrets.wipe()
+
+    async def _read_answer(
+        self,
+        cancel: CancellationToken | None,
+        call: CallSpec,
+        resp: httpx.Response,
+        deadline: float,
+        parse: Callable[[str | None, bytes], T],
+    ) -> T:
+        """Reads the body of a unary call's 2xx answer within ``deadline`` (loop time), and what
+        ``parse`` makes of it."""
+        try:
+            if cancel is not None and cancel.is_cancelled:
+                raise LlmProviderError.cancelled()
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0.0:
+                raise LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.REQUEST_DEADLINE)
+            body = await cancel_or(cancel, self._read_unary_body(resp, remaining, call.body_limit))
+        finally:
+            await resp.aclose()
+        return parse(_first_header(resp.headers, "content-type"), body)
 
     async def _read_unary_body(self, resp: httpx.Response, remaining: float, limit: int) -> bytes:
         try:
@@ -860,10 +927,16 @@ class HttpEgress:
     ) -> StreamHead:
         """Runs a streaming request through the attempt loop (spec §6.2.1), each attempt bounded
         by `awaiting_response`, until a 2xx head arrives."""
-        resp, permit = await self._attempts(
-            cancel, call, None, UpstreamTimeoutPhase.AWAITING_RESPONSE, build_request, classify
-        )
-        return StreamHead(resp, permit)
+        phase = UpstreamTimeoutPhase.AWAITING_RESPONSE
+        secrets = self._secrets(call)
+        try:
+            resp, permit = await self._attempts(
+                cancel, call, secrets, None, phase, build_request, classify
+            )
+        except BaseException:
+            secrets.wipe()
+            raise
+        return StreamHead(resp, permit, secrets)
 
     def _build(
         self,
@@ -894,6 +967,7 @@ class HttpEgress:
         self,
         cancel: CancellationToken | None,
         call: CallSpec,
+        secrets: Secrets,
         deadline: float | None,
         phase: UpstreamTimeoutPhase,
         build_request: Callable[[httpx.AsyncClient], httpx.Request],
@@ -901,7 +975,8 @@ class HttpEgress:
     ) -> tuple[httpx.Response, PermitGuard]:
         """The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the
         first response with a 2xx head and its still-held permit, or raises the call's error. A
-        2xx answer with a content coding ends the call as `parse`.
+        2xx answer with a content coding ends the call as `parse`. A failed attempt's error is
+        cleaned of ``secrets`` before anything else sees it (spec §2.6).
 
         ``deadline`` (loop time) bounds a unary call as a whole, waits and admissions included;
         a stream's attempts are bounded by `awaiting_response` each."""
@@ -917,7 +992,7 @@ class HttpEgress:
             sent_at = time.monotonic()
             try:
                 exchange = await self._exchange(
-                    cancel, req, step_timeout, deadline, phase, permit, classify, sent_at
+                    cancel, req, secrets, step_timeout, deadline, phase, permit, classify, sent_at
                 )
             except BaseException as exc:
                 # Native cancellation (or a fault) while the attempt was in flight.
@@ -959,6 +1034,7 @@ class HttpEgress:
         self,
         cancel: CancellationToken | None,
         req: httpx.Request,
+        secrets: Secrets,
         step_timeout: float,
         deadline: float | None,
         phase: UpstreamTimeoutPhase,
@@ -975,7 +1051,7 @@ class HttpEgress:
                 on_discard=lambda r: r.aclose(),
             )
         except LlmProviderError as exc:
-            return _Exchange(exc, time.monotonic() - sent_at)
+            return _Exchange(secrets.clean(exc), time.monotonic() - sent_at)
         status = resp.status_code
         duration = time.monotonic() - sent_at
         permit.head(status, resp.headers)
@@ -985,7 +1061,7 @@ class HttpEgress:
         error, retry_after_ms = await self._classify_failure(
             cancel, resp, deadline, duration, classify
         )
-        return _Exchange(error, duration, status, safe, retry_after_ms)
+        return _Exchange(secrets.clean(error), duration, status, safe, retry_after_ms)
 
     async def _classify_failure(
         self,
@@ -1225,9 +1301,8 @@ class HttpEgress:
         """Drive an HTTP SSE stream with raw-byte stream_idle liveness and biased cancellation.
         The permit is released when the stream ends, fails, or is closed."""
         return ChunkStream(
-            head.response,
+            head,
             self.decode_stream(head, initial_chunks, cancel, SseDecoder(translate), CHAT_CHUNKS),
-            head.permit,
         )
 
     async def decode_stream(
@@ -1240,8 +1315,8 @@ class HttpEgress:
     ) -> AsyncGenerator[C, None]:
         """The chunks ``decoder`` reads from the body of a stream's `2xx` head, as
         `iter_sse_stream` drives them. The permit is released when the stream ends, with the
-        stream's usage, fails, or is closed."""
-        resp, permit = head.response, head.permit
+        stream's usage, fails, or is closed; the call's secrets are wiped with it."""
+        resp, permit, secrets = head.response, head.permit, head.secrets
         idle = self._options.stream_idle
         # The latest usage a chunk stated, reported to the limiter when the stream ends.
         usage = items.no_usage
@@ -1262,13 +1337,19 @@ class HttpEgress:
                 raw_bytes = await cancel_or(cancel, self._next_chunk_with_idle(byte_iter, idle))
                 ended = raw_bytes is None
                 pending = decoder.finish() if raw_bytes is None else decoder.push(raw_bytes)
+                del raw_bytes  # an error's traceback shows this frame
+        except LlmProviderError as exc:
+            # Released before the error reaches the consumer.
+            error = secrets.clean(exc)
+            permit.release(error)
         except BaseException as exc:
-            # Released before the error reaches the consumer; GeneratorExit (closed early) and
-            # native cancellation release as cancelled.
+            # GeneratorExit (closed early) and native cancellation release as cancelled.
             permit.release(_outcome_error(exc))
             raise
         finally:
+            secrets.wipe()
             await resp.aclose()
+        raise error  # outside the handler, so the error as the vendor wrote it is not chained
 
     async def refuse_stream(
         self,
@@ -1279,18 +1360,32 @@ class HttpEgress:
     ) -> NoReturn:
         """Reads the whole body of a stream's `2xx` head that the call refuses, within the call's
         body limit and `stream_idle`, and ends the call with the error ``refuse`` makes of it."""
-        resp, permit = head.response, head.permit
+        permit, secrets = head.permit, head.secrets
         try:
-            try:
-                body = await cancel_or(cancel, self._read_stream_body(resp, call.body_limit))
-            finally:
-                await resp.aclose()
-            error = refuse(body)
+            error = secrets.clean(await self._refusal(cancel, call, head.response, refuse))
         except BaseException as exc:
             permit.release(_outcome_error(exc))
             raise
+        finally:
+            secrets.wipe()
         permit.release(error)
         raise error
+
+    async def _refusal(
+        self,
+        cancel: CancellationToken | None,
+        call: CallSpec,
+        resp: httpx.Response,
+        refuse: Callable[[bytes], LlmProviderError],
+    ) -> LlmProviderError:
+        """The error of a stream's `2xx` head that the call refuses: what ``refuse`` makes of its
+        body, or why the body could not be read."""
+        try:
+            return refuse(await cancel_or(cancel, self._read_stream_body(resp, call.body_limit)))
+        except LlmProviderError as exc:
+            return exc
+        finally:
+            await resp.aclose()
 
     async def _read_stream_body(self, resp: httpx.Response, limit: int) -> bytes:
         buf = bytearray()

@@ -74,6 +74,11 @@ Error values never expose credential bytes or rejected header values; see [Secre
 credentials, malformed or userinfo-bearing `base_url` values, and invalid profile IDs. `insecure_base_url` includes the
 rejected URL, and `unknown_field` names the unexpected key.
 
+A server can repeat the key it was sent in its own error text, as some gateways do. Every exact occurrence of a
+credential the call sent, an MCP server's token included, is replaced with its redacted form, such as
+`<redacted:api_key>`. A placeholder key that is an ordinary word, such as `ollama` for a local server, is replaced too
+wherever that word stands in the error; leave the key out when the server needs none.
+
 `http` transport errors strip request URLs so endpoint paths and `list_models` pagination cursors do not leak into logs.
 In Python, `httpx.LocalProtocolError` maps to a fixed message so rejected header values cannot escape the HTTP parser.
 

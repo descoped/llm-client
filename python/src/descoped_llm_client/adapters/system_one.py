@@ -161,7 +161,7 @@ class SystemOneProvider(Provider):
             )
         own = _own_credential(credential, profile)
         try:
-            egress = HttpEgress(options if options is not None else ClientOptions(), profile)
+            egress = HttpEgress(options if options is not None else ClientOptions(), profile, own)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             if own is not None:

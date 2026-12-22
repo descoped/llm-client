@@ -95,7 +95,7 @@ impl OpenAiChatProvider {
                     ChatCapability::MultiTurnReasoning,
                 ])
             });
-        let egress = HttpEgress::new(options, &profile)?;
+        let egress = HttpEgress::new(options, &profile, credential.as_ref())?;
         Ok(Self {
             connection: Arc::new(Connection {
                 profile,
@@ -134,7 +134,7 @@ impl OpenAiChatProvider {
                     ChatCapability::WebFetch,
                 ])
             });
-        let egress = HttpEgress::new(options, &profile)?;
+        let egress = HttpEgress::new(options, &profile, Some(&cred))?;
         Ok(Self {
             connection: Arc::new(Connection {
                 profile,

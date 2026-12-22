@@ -33,7 +33,7 @@ from descoped_llm_client import (
     openai_compatible,
     request_digest,
 )
-from descoped_llm_client.egress import PermitGuard, ResponseStream, cancel_or
+from descoped_llm_client.egress import PermitGuard, ResponseStream, StreamHead, cancel_or
 
 ANSWER = json.dumps(
     {
@@ -362,7 +362,7 @@ async def test_a_read_that_gets_a_chunk_after_the_close_ends_the_decoder_too() -
         finally:
             ended = True
 
-    stream = ResponseStream(httpx.Response(200), chunks(), PermitGuard(None))
+    stream = ResponseStream(StreamHead(httpx.Response(200), PermitGuard(None)), chunks())
     reader = asyncio.ensure_future(anext(stream))
     await asyncio.sleep(0)
     await stream.aclose()

@@ -123,7 +123,11 @@ public final class AnthropicProvider implements Provider {
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.sendOauthBeta = sendOauthBeta;
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.egress =
+                new HttpEgress(
+                        Objects.requireNonNull(options, "options"),
+                        profile,
+                        authApplier::copySecret);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
                 options.chatCapabilitiesOverride() != null
@@ -217,7 +221,7 @@ public final class AnthropicProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model),
+                    HttpEgress.CallSpec.dispatch(model).with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
@@ -236,7 +240,8 @@ public final class AnthropicProvider implements Provider {
             HttpEgress.StreamHead head =
                     egress.stream(
                             cancel,
-                            HttpEgress.CallSpec.dispatchStream(request.model()),
+                            HttpEgress.CallSpec.dispatchStream(request.model())
+                                    .with(tokens::copies),
                             // Built at each attempt, once it is admitted: an MCP server's token is
                             // read then (spec §6.2.1).
                             () -> buildHttpRequest(endpointUri(), tokens.encode(wire), true, mcp),

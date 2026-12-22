@@ -132,7 +132,11 @@ public final class OpenAiChatProvider implements Provider {
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.dialect = Objects.requireNonNull(dialect, "dialect");
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.egress =
+                new HttpEgress(
+                        Objects.requireNonNull(options, "options"),
+                        profile,
+                        authApplier::copySecret);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
                 options.chatCapabilitiesOverride() != null

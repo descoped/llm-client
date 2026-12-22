@@ -318,6 +318,23 @@ def _clone_credential(cred: ProviderCredential) -> ProviderCredential:
             assert_never(cred)
 
 
+def _copy_secret(cred: ProviderCredential) -> bytearray | None:
+    """A copy of the secret bytes, which the caller wipes. None for a closed credential, and for a
+    `gcp_adc` without an access token."""
+    if cred.is_closed:
+        return None
+    match cred:
+        case ApiKeyCredential():
+            return bytearray(cred._key_buf)
+        case OauthBearerCredential():
+            return bytearray(cred._token_buf)
+        case GcpAdcCredential():
+            buf = cred._access_token_buf
+            return None if buf is None else bytearray(buf)
+        case _:
+            assert_never(cred)
+
+
 def credential_auth_mode(credential: ProviderCredential | None) -> ProviderAuthMode:
     if credential is None:
         return ProviderAuthMode.UNSPECIFIED
