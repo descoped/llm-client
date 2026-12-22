@@ -22,6 +22,86 @@
       }
     },
     {
+      "id": "vectors/aggregator/latest-metadata-wins",
+      "description": "The last model_id, upstream_route, finish_reason and usage are the ones of the response",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "upstream_route",
+          "route": {
+            "provider_receipt": "gen-1"
+          }
+        },
+        {
+          "kind": "text_delta",
+          "text": "A"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 1,
+            "output_tokens": 1,
+            "cached_tokens": 0
+          }
+        },
+        {
+          "kind": "model_id",
+          "model": "gpt-6-luna"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "max_tokens"
+          }
+        },
+        {
+          "kind": "message_delta",
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 4,
+            "cached_tokens": 2
+          }
+        },
+        {
+          "kind": "upstream_route",
+          "route": {
+            "settled_cost_usd": "0.0012",
+            "provider_receipt": "gen-1"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "A"
+            }
+          ],
+          "finish_reason": {
+            "kind": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 4,
+            "cached_tokens": 2
+          },
+          "model_id": "gpt-6-luna",
+          "upstream_route": {
+            "settled_cost_usd": "0.0012",
+            "provider_receipt": "gen-1"
+          }
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/empty-text-signed-thinking",
       "description": "Preserves empty-text thinking block when signature is present (Gemini thought part)",
       "chunks": [
@@ -40,6 +120,119 @@
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/empty-deltas-make-no-block",
+      "description": "Empty text and empty reasoning without a signature leave no block",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": ""
+        },
+        {
+          "kind": "text_delta",
+          "text": ""
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/signature-and-encrypted-after-text",
+      "description": "A signature or an encrypted payload after text makes a block after that text",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "text_delta",
+          "text": "A"
+        },
+        {
+          "kind": "thinking_signature",
+          "signature": "sig-1"
+        },
+        {
+          "kind": "text_delta",
+          "text": "B"
+        },
+        {
+          "kind": "thinking_encrypted",
+          "encrypted": "enc-1"
+        },
+        {
+          "kind": "text_delta",
+          "text": "C"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "A"
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "signature": "sig-1"
+            },
+            {
+              "kind": "text",
+              "text": "B"
+            },
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "enc-1"
+            },
+            {
+              "kind": "text",
+              "text": "C"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
         }
       }
     },
@@ -70,6 +263,280 @@
       }
     },
     {
+      "id": "vectors/aggregator/text-and-unsigned-thinking-interleaved",
+      "description": "Reasoning without a signature is a block of its own before the text, the tool call and the end that follow it",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "A"
+        },
+        {
+          "kind": "text_delta",
+          "text": "B"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "C"
+        },
+        {
+          "kind": "text_delta",
+          "text": "D"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "E"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "call_1",
+          "name": "f"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{}"
+        },
+        {
+          "kind": "tool_use_stop"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "F"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "tool_use"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "A"
+            },
+            {
+              "kind": "text",
+              "text": "B"
+            },
+            {
+              "kind": "thinking",
+              "text": "C"
+            },
+            {
+              "kind": "text",
+              "text": "D"
+            },
+            {
+              "kind": "thinking",
+              "text": "E"
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "f",
+              "input": {}
+            },
+            {
+              "kind": "thinking",
+              "text": "F"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/thinking-encrypted-in-fragments",
+      "description": "The fragments of one encrypted payload are joined in their order, with no reasoning text before them",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "thinking_encrypted",
+          "encrypted": "enc-"
+        },
+        {
+          "kind": "thinking_encrypted",
+          "encrypted": "1"
+        },
+        {
+          "kind": "text_delta",
+          "text": "Answer"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "",
+              "encrypted": "enc-1"
+            },
+            {
+              "kind": "text",
+              "text": "Answer"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/thinking-signature-in-fragments",
+      "description": "The fragments of one signature are joined in their order",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "Step 1"
+        },
+        {
+          "kind": "thinking_signature",
+          "signature": "sig-"
+        },
+        {
+          "kind": "thinking_signature",
+          "signature": "1"
+        },
+        {
+          "kind": "text_delta",
+          "text": "Answer"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Step 1",
+              "signature": "sig-1"
+            },
+            {
+              "kind": "text",
+              "text": "Answer"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/encrypted-splits-subsequent-thinking",
+      "description": "An encrypted payload closes its thinking block: later reasoning opens a new one",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "Step 1"
+        },
+        {
+          "kind": "thinking_encrypted",
+          "encrypted": "enc-1"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "Step 2"
+        },
+        {
+          "kind": "thinking_encrypted",
+          "encrypted": "enc-2"
+        },
+        {
+          "kind": "text_delta",
+          "text": "Answer"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Step 1",
+              "encrypted": "enc-1"
+            },
+            {
+              "kind": "thinking",
+              "text": "Step 2",
+              "encrypted": "enc-2"
+            },
+            {
+              "kind": "text",
+              "text": "Answer"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/tool-use-with-signature-and-end-turn-parity",
       "description": "Completed tool_use with signature promotes end_turn to tool_use for unary/streaming parity",
       "chunks": [
@@ -96,6 +563,65 @@
           "finish_reason": { "kind": "tool_use" },
           "usage": { "input_tokens": 10, "output_tokens": 20, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/tool-use-signature-in-fragments",
+      "description": "The fragments of one tool call's signature are joined in their order",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "call_1",
+          "name": "f"
+        },
+        {
+          "kind": "tool_use_signature",
+          "signature": "sig-"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{}"
+        },
+        {
+          "kind": "tool_use_signature",
+          "signature": "1"
+        },
+        {
+          "kind": "tool_use_stop"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "tool_use"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "f",
+              "input": {},
+              "signature": "sig-1"
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
         }
       }
     },
@@ -263,6 +789,55 @@
       }
     },
     {
+      "id": "vectors/aggregator/truncated-tool-use-dropped-on-stop-sequence",
+      "description": "A tool call cut off by a stop sequence is dropped",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "text_delta",
+          "text": "Calling"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "call_cut",
+          "name": "f"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{\"path\":\"/tmp"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "stop_sequence"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Calling"
+            }
+          ],
+          "finish_reason": {
+            "kind": "stop_sequence"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/err-overlapping-tool-use-start",
       "description": "Second tool_use_start before tool_use_stop fails with overlapping_tool_use_start",
       "chunks": [
@@ -340,6 +915,64 @@
         { "kind": "tool_use_start", "id": "call_1", "name": "f" },
         { "kind": "tool_use_delta", "partial_args": "{}" },
         { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "unterminated_tool_use"
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-unterminated-tool-use-on-paused",
+      "description": "A tool call still open when the answer ends with paused is an error",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "call_1",
+          "name": "f"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{}"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "paused"
+          }
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "unterminated_tool_use"
+      }
+    },
+    {
+      "id": "vectors/aggregator/err-unterminated-tool-use-on-tool-use",
+      "description": "A tool call still open when the answer ends with tool_use is an error",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "tool_use_start",
+          "id": "call_1",
+          "name": "f"
+        },
+        {
+          "kind": "tool_use_delta",
+          "partial_args": "{}"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "tool_use"
+          }
+        }
       ],
       "expected": {
         "ok": false,
@@ -432,6 +1065,102 @@
       }
     },
     {
+      "id": "vectors/aggregator/unsigned-thinking-before-provider-tool-and-redacted-thinking",
+      "description": "A provider_tool block and a redacted_thinking block come after the text and reasoning received before them",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "text_delta",
+          "text": "A"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "B"
+        },
+        {
+          "kind": "provider_tool",
+          "provider": "anthropic",
+          "data": {
+            "type": "server_tool_use",
+            "id": "s1"
+          }
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "C"
+        },
+        {
+          "kind": "redacted_thinking",
+          "data": "cmVkYWN0ZWQ="
+        },
+        {
+          "kind": "text_delta",
+          "text": "D"
+        },
+        {
+          "kind": "redacted_thinking",
+          "data": "cmVkYWN0ZWQy"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "A"
+            },
+            {
+              "kind": "thinking",
+              "text": "B"
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "server_tool_use",
+                "id": "s1"
+              }
+            },
+            {
+              "kind": "thinking",
+              "text": "C"
+            },
+            {
+              "kind": "redacted_thinking",
+              "data": "cmVkYWN0ZWQ="
+            },
+            {
+              "kind": "text",
+              "text": "D"
+            },
+            {
+              "kind": "redacted_thinking",
+              "data": "cmVkYWN0ZWQy"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/citation-without-text-dropped",
       "description": "A citation with no text block to belong to is dropped, and an empty text_stop adds nothing",
       "chunks": [
@@ -450,6 +1179,65 @@
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": ""
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/citation-of-text-before-thinking",
+      "description": "A citation that arrives when no text is open goes to the last text block, also past a later block of another kind",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "kind": "text_delta",
+          "text": "A"
+        },
+        {
+          "kind": "thinking_delta",
+          "text": "B"
+        },
+        {
+          "kind": "citation",
+          "citation": {
+            "url": "https://a.example/"
+          }
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "A",
+              "citations": [
+                {
+                  "url": "https://a.example/"
+                }
+              ]
+            },
+            {
+              "kind": "thinking",
+              "text": "B"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
         }
       }
     },

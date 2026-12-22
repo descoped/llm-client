@@ -800,6 +800,29 @@
       }
     },
     {
+      "id": "wire/list-models/err-closed-provider",
+      "description": "list_models() on a closed provider fails closed as configuration with zero outbound HTTP requests",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "close_after_ms": 0
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/list-models/err-anthropic-missing-last-id",
       "description": "Anthropic has_more=true with missing or empty last_id fails closed with parse error",
       "mode": "list_models",

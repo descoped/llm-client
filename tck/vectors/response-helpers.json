@@ -233,6 +233,112 @@
       }
     },
     {
+      "id": "vectors/response-helpers/to-assistant-message-citations-toolset-and-namespace",
+      "description": "to_assistant_message() keeps the citations of a text, a provider_tool block, and the toolset and namespace of a tool_use",
+      "response": {
+        "content": [
+          {
+            "kind": "provider_tool",
+            "provider": "openai",
+            "data": {
+              "id": "ws_1",
+              "type": "web_search_call",
+              "status": "completed"
+            }
+          },
+          {
+            "kind": "text",
+            "text": "Sunny.",
+            "citations": [
+              {
+                "url": "https://a.example/",
+                "title": "A",
+                "cited_text": "Sun",
+                "start": 0,
+                "end": 5,
+                "encrypted": "Eo8B"
+              }
+            ]
+          },
+          {
+            "kind": "tool_use",
+            "id": "call_1",
+            "name": "computer",
+            "input": {
+              "actions": []
+            },
+            "toolset": "computer_call"
+          },
+          {
+            "kind": "tool_use",
+            "id": "call_2",
+            "name": "get_weather",
+            "input": {
+              "city": "Oslo"
+            },
+            "namespace": "get_weather"
+          }
+        ],
+        "finish_reason": {
+          "kind": "tool_use"
+        },
+        "usage": {
+          "input_tokens": 5,
+          "output_tokens": 6,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "assistant_message": {
+          "role": "assistant",
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "ws_1",
+                "type": "web_search_call",
+                "status": "completed"
+              }
+            },
+            {
+              "kind": "text",
+              "text": "Sunny.",
+              "citations": [
+                {
+                  "url": "https://a.example/",
+                  "title": "A",
+                  "cited_text": "Sun",
+                  "start": 0,
+                  "end": 5,
+                  "encrypted": "Eo8B"
+                }
+              ]
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "computer",
+              "input": {
+                "actions": []
+              },
+              "toolset": "computer_call"
+            },
+            {
+              "kind": "tool_use",
+              "id": "call_2",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              },
+              "namespace": "get_weather"
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "vectors/response-helpers/parse-json-valid-object",
       "description": "parse_json() parses concatenated Text blocks as strict JSON object",
       "response": {
@@ -271,6 +377,35 @@
       }
     },
     {
+      "id": "vectors/response-helpers/parse-json-whitespace-around-value",
+      "description": "parse_json() accepts the insignificant whitespace RFC 8259 allows around a value",
+      "response": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "\n {\"ok\": true}\n"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 5,
+          "output_tokens": 6,
+          "cached_tokens": 0
+        },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "ok",
+          "value": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
       "id": "vectors/response-helpers/parse-json-err-fenced-markdown",
       "description": "parse_json() refuses markdown-fenced JSON fail-closed with LlmProviderError.parse (no fence stripping)",
       "response": {
@@ -279,6 +414,33 @@
         ],
         "finish_reason": { "kind": "end_turn" },
         "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "error",
+          "error_kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-err-text-after-value",
+      "description": "parse_json() refuses a JSON value with more text after it",
+      "response": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "{\"ok\": true}\nThat is the result."
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 5,
+          "output_tokens": 6,
+          "cached_tokens": 0
+        },
         "model_id": "test-model"
       },
       "expected": {
@@ -315,6 +477,33 @@
         ],
         "finish_reason": { "kind": "end_turn" },
         "usage": { "input_tokens": 4, "output_tokens": 4, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": {
+        "parse_json": {
+          "outcome": "error",
+          "error_kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-err-non-finite",
+      "description": "parse_json() refuses NaN, which RFC 8259 does not allow",
+      "response": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "{\"score\": NaN}"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "usage": {
+          "input_tokens": 5,
+          "output_tokens": 6,
+          "cached_tokens": 0
+        },
         "model_id": "test-model"
       },
       "expected": {

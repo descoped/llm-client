@@ -17,6 +17,8 @@ into tool coercion explicitly.
 
 - `auto` leaves the response format unconstrained. It is the default on every new request.
 - `json_schema` takes `name` and `schema` (a JSON Schema object) and requests JSON conforming to that schema.
+  Its keys are sent in the order given, and models write the fields in that order, so put `reasoning` before `answer`.
+  A Go `map` has no order; see [Go](go.md) for the forms that keep it.
 
 During preflight, `dispatch` and `dispatch_stream` check two gates before sending an HTTP request. First, the provider
 must advertise `structured_outputs`, or preflight fails with `capability_unsupported`. Second,

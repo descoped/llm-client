@@ -98,10 +98,14 @@ All notable changes to `descoped/llm-client` are documented here.
 - **All five languages:** a recursive `$ref` that goes through a property named `definitions` or `$defs` is refused
   before the call, as every other cycle is. A cycle is reported at the same definition in every language, whatever
   order the schema's map keeps.
+- **Rust, TypeScript, Java and Go:** a request read from JSON whose `schema` or `input_schema` is not a JSON object is
+  refused, as Python refuses it.
 - **Python:** `Retry-After` takes the three date forms of RFC 9110 only, as the other languages do, and no other mail
   date.
-- **Rust:** requests, schema checks and tool arguments keep their key order when another crate of the build turns on
-  `serde_json`'s `preserve_order`. The lowest `serde_json` is 1.0.129.
+- **Rust and Go:** the keys of a JSON schema are sent in the order the caller gave them, as the other languages send
+  them. They were sorted, so a model asked for `reasoning` and then `answer` wrote the answer first. The Rust client turns
+  on `serde_json`'s `preserve_order` for it, with 1.0.129 as the lowest version. In Go a `json.RawMessage` or a struct
+  keeps its order, also in a request read from JSON; a `map` has none and is sent sorted.
 - **Python:** a speech answer nested deeper than the interpreter's parser goes is `parse`. It raised `RecursionError`.
 - An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
   event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.

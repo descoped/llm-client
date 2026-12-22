@@ -99,7 +99,8 @@ because pointer variants fail pre-flight with `ErrKindConfiguration`. Any `Messa
 `RoleUser`, or `RoleAssistant` (including the zero value `""`) or any `Reasoning` value outside the `ReasoningEffort`
 constants fails pre-flight validation with `ErrKindConfiguration`. Schemas (`ToolDefinition.InputSchema`,
 `ResponseFormatJSONSchema.Schema`) are validated against their marshaled JSON, so typed maps, structs, and
-`json.RawMessage` are all accepted.
+`json.RawMessage` are all accepted. A model writes its fields in the order of the schema, and a Go map is sent with its
+keys sorted: use a `json.RawMessage` or a struct when the order matters, such as reasoning before the answer.
 
 A provider sends no conversation itself: `prov.Chat()` gives out its `Chat` (`Dispatch`, `DispatchStream`,
 `Capabilities`, and `MinOutputTokens`), with `false` as the second value when it has none; every adapter but

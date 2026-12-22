@@ -1406,6 +1406,29 @@ func messageHelperErrorMatches(err error, exp map[string]any) bool {
 	return errors.As(err, &pe) && string(pe.Kind) == expKind
 }
 
+// wireRequestTexts gives the request of each scenario as its JSON text: a map would lose the order of the
+// keys of its schemas, which key_order compares.
+func wireRequestTexts(t *testing.T, path string) []json.RawMessage {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var doc struct {
+		Scenarios []struct {
+			Request json.RawMessage `json:"request"`
+		} `json:"scenarios"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	texts := make([]json.RawMessage, len(doc.Scenarios))
+	for i, sc := range doc.Scenarios {
+		texts[i] = sc.Request
+	}
+	return texts
+}
+
 func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
 	entries, err := os.ReadDir(filepath.Join(root, "tck", "wire"))
 	if err != nil {
@@ -1423,8 +1446,12 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 	for _, wf := range files {
 		doc := loadJSONFile(t, wf)
 		scenarios, _ := jsonSlice(doc, "scenarios")
-		for _, rawSC := range scenarios {
+		requests := wireRequestTexts(t, wf)
+		for i, rawSC := range scenarios {
 			sc := rawSC.(map[string]any)
+			if requests[i] != nil {
+				sc["request"] = requests[i]
+			}
 			id, _ := jsonString(sc, "id")
 			recordTCKCase(t, id, executeWireScenario(httpClient, serverURL, sc), passed, failed)
 		}

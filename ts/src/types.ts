@@ -928,6 +928,15 @@ function requireJsonValue(obj: Record<string, unknown>, field: string, label: st
   return v;
 }
 
+/** A JSON Schema: a JSON object (spec §2.4). */
+function requireSchema(obj: Record<string, unknown>, field: string, label: string): JsonValue {
+  const v = requireJsonValue(obj, field, label);
+  if (!isPlainObject(v)) {
+    throw LlmClientError.configuration(`${label}.${field} must be a JSON object`);
+  }
+  return v;
+}
+
 const ROLE_SET: ReadonlySet<string> = new Set(ALL_ROLES);
 const REASONING_SET: ReadonlySet<string> = new Set(ALL_REASONING_EFFORTS);
 const CAPABILITY_SET: ReadonlySet<string> = new Set(ALL_CHAT_CAPABILITIES);
@@ -1154,7 +1163,7 @@ export function parseToolDefinition(value: unknown): ToolDefinition {
   return {
     name: requireString(obj, "name", "ToolDefinition"),
     description: requireString(obj, "description", "ToolDefinition"),
-    input_schema: requireJsonValue(obj, "input_schema", "ToolDefinition"),
+    input_schema: requireSchema(obj, "input_schema", "ToolDefinition"),
     ...(obj["strict"] !== undefined && obj["strict"] !== null
       ? { strict: requireBoolean(obj, "strict", "ToolDefinition") }
       : {}),
@@ -1352,7 +1361,7 @@ export function parseResponseFormat(value: unknown): ResponseFormat {
       return {
         kind: "json_schema",
         name: requireString(obj, "name", "ResponseFormat.json_schema"),
-        schema: requireJsonValue(obj, "schema", "ResponseFormat.json_schema"),
+        schema: requireSchema(obj, "schema", "ResponseFormat.json_schema"),
       };
     default:
       throw LlmClientError.configuration(`unknown ResponseFormat kind '${kind}'`);

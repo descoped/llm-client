@@ -15,6 +15,11 @@ pub(crate) fn no_fields<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Re
     NoFields::deserialize(deserializer).map(|_| ())
 }
 
+/// A JSON Schema: a JSON object (`spec/v0.1.md` §2.4).
+fn json_object<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
+    Map::deserialize(deserializer).map(Value::Object)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -360,6 +365,7 @@ impl From<&ToolUseRef<'_>> for String {
 pub struct ToolDefinition {
     pub name: String,
     pub description: String,
+    #[serde(deserialize_with = "json_object")]
     pub input_schema: Value,
     /// Whether the provider must hold the arguments to the schema (`spec/v0.1.md` §5.3). `None`
     /// leaves the choice to the adapter.
@@ -664,6 +670,7 @@ pub enum ResponseFormat {
     Auto,
     JsonSchema {
         name: String,
+        #[serde(deserialize_with = "json_object")]
         schema: Value,
     },
 }

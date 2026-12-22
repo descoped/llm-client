@@ -110,6 +110,185 @@
       }
     },
     {
+      "id": "wire/openai-responses/max-tokens-16-accepted",
+      "description": "max_tokens 16, the minimum of the Responses API, is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be concise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 16,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6.2-sol",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Hi"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 16,
+              "store": false,
+              "stream": false,
+              "instructions": "Be concise.",
+              "reasoning": {
+                "effort": "low"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_1",
+              "x-ratelimit-remaining-requests": "99",
+              "set-cookie": "sid=not-allowlisted"
+            },
+            "body_json": {
+              "id": "resp_001",
+              "model": "gpt-6.2-sol-2026-11",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "reasoning",
+                  "summary": [
+                    {
+                      "type": "summary_text",
+                      "text": "Short greeting."
+                    }
+                  ],
+                  "encrypted_content": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Hello!"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 15,
+                "output_tokens": 42,
+                "input_tokens_details": {
+                  "cached_tokens": 5
+                },
+                "output_tokens_details": {
+                  "reasoning_tokens": 30
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Short greeting.",
+              "encrypted": "ZW5jcnlwdGVkLW9wYXF1ZQ=="
+            },
+            {
+              "kind": "text",
+              "text": "Hello!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 15,
+            "output_tokens": 42,
+            "cached_tokens": 5
+          },
+          "model_id": "gpt-6.2-sol-2026-11"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200,
+              "safe_headers": {
+                "x-request-id": "req_tck_1",
+                "x-ratelimit-remaining-requests": "99"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 15,
+              "output_tokens": 42,
+              "cached_tokens": 5
+            }
+          }
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/unary-refusal",
       "description": "A refusal part is the text of the answer, and the finish reason is filtered: safety although the status is completed",
       "mode": "unary",
@@ -7845,6 +8024,277 @@
       }
     },
     {
+      "id": "wire/openai-responses/schema-keys-in-the-given-order",
+      "description": "The keys of a json_schema and of a tool's input_schema go out in the order given, at every level: a model writes its answer in that order",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "near": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "near"
+              ]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "reasoning": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "object",
+                "properties": {
+                  "unit": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "unit",
+                  "amount"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "reasoning",
+              "answer"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {},
+        "tool_choice": {
+          "kind": "none"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6.2-sol",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                },
+                {
+                  "type": "function",
+                  "name": "find_places",
+                  "description": "Find places near a city",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "near": {
+                        "type": "string"
+                      },
+                      "limit": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "near"
+                    ]
+                  },
+                  "strict": false
+                }
+              ],
+              "tool_choice": "none",
+              "text": {
+                "format": {
+                  "type": "json_schema",
+                  "name": "answer",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "reasoning": {
+                        "type": "string"
+                      },
+                      "answer": {
+                        "type": "object",
+                        "properties": {
+                          "unit": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "unit",
+                          "amount"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "reasoning",
+                      "answer"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                }
+              }
+            },
+            "key_order": {
+              "text.format.schema": [
+                "type",
+                "properties",
+                "required",
+                "additionalProperties"
+              ],
+              "text.format.schema.properties": [
+                "reasoning",
+                "answer"
+              ],
+              "text.format.schema.properties.answer.properties": [
+                "unit",
+                "amount"
+              ],
+              "tools.1.parameters.properties": [
+                "near",
+                "limit"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_req",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "{\"answer\":\"Sunny\"}"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 50,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"answer\":\"Sunny\"}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/null-tool-arguments-unary",
       "description": "A host that writes null for the arguments of a tool that takes none (captured from Groq)",
       "mode": "unary",
@@ -11372,6 +11822,249 @@
                   "type": "mcp",
                   "server_label": "docs",
                   "server_url": "https://mcp.example.com/mcp",
+                  "authorization": "mcp-token-tck",
+                  "allowed_tools": [
+                    "search_docs",
+                    "fetch_doc"
+                  ],
+                  "require_approval": "never"
+                },
+                {
+                  "type": "mcp",
+                  "server_label": "tickets",
+                  "server_url": "https://tools.example.org/mcp",
+                  "require_approval": "never"
+                }
+              ],
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_mcp",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "output": [
+                {
+                  "id": "mcpl_1",
+                  "type": "mcp_list_tools",
+                  "server_label": "docs",
+                  "tools": [
+                    {
+                      "annotations": {
+                        "read_only": true
+                      },
+                      "description": "Search the docs",
+                      "input_schema": {
+                        "type": "object",
+                        "properties": {
+                          "query": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "query"
+                        ]
+                      },
+                      "name": "search_docs"
+                    }
+                  ]
+                },
+                {
+                  "id": "mcp_1",
+                  "type": "mcp_call",
+                  "status": "completed",
+                  "approval_request_id": null,
+                  "arguments": "{\"query\":\"Responses API\"}",
+                  "error": null,
+                  "name": "search_docs",
+                  "output": "{\"hits\":[{\"title\":\"Responses\"}]}",
+                  "server_label": "docs"
+                },
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "status": "completed",
+                  "role": "assistant",
+                  "phase": "final_answer",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "annotations": [],
+                      "logprobs": [],
+                      "text": "The Responses API is OpenAI's interface for model responses."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 16938,
+                "input_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "output_tokens": 105,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 17043
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "mcpl_1",
+                "type": "mcp_list_tools",
+                "server_label": "docs",
+                "tools": [
+                  {
+                    "annotations": {
+                      "read_only": true
+                    },
+                    "description": "Search the docs",
+                    "input_schema": {
+                      "type": "object",
+                      "properties": {
+                        "query": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "query"
+                      ]
+                    },
+                    "name": "search_docs"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "openai",
+              "data": {
+                "id": "mcp_1",
+                "type": "mcp_call",
+                "status": "completed",
+                "approval_request_id": null,
+                "arguments": "{\"query\":\"Responses API\"}",
+                "error": null,
+                "name": "search_docs",
+                "output": "{\"hits\":[{\"title\":\"Responses\"}]}",
+                "server_label": "docs"
+              }
+            },
+            {
+              "kind": "text",
+              "text": "The Responses API is OpenAI's interface for model responses."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 16938,
+            "output_tokens": 105,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/mcp-url-upper-case-scheme",
+      "description": "An MCP server URL whose scheme is in upper case is accepted and sent as written",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "HTTPS://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "What is the Responses API? Use the docs server."
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 1024,
+              "store": false,
+              "tools": [
+                {
+                  "type": "mcp",
+                  "server_label": "docs",
+                  "server_url": "HTTPS://mcp.example.com/mcp",
                   "authorization": "mcp-token-tck",
                   "allowed_tools": [
                     "search_docs",
