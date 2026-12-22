@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "descoped-llm-client-otel"
-version = "0.2.0"
+version = "0.3.0"
 description = "OpenTelemetry traces and metrics for descoped-llm-client"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,7 +23,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "descoped-llm-client>=0.2.0",
+    "descoped-llm-client>=0.3.0",
     "opentelemetry-api>=1.30.0,<2",
 ]
 

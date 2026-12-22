@@ -4,6 +4,54 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-22
+
+Published: Rust, TypeScript, Python, Java, Go, Java OpenTelemetry, Go OpenTelemetry
+
+Not yet on their registries: Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry. Each waits for its
+registry's publishing setup.
+
+This release adds decisions, lets a conversation change provider, and makes a stream and a plain call give the same
+response. The specification is at 0.3, and every rule in it is held by a shared case, a unit test in every language or
+a stated reason.
+
+### Highlights
+
+- **Decisions.** `decide` asks typed questions about a state and gives the probabilities of each answer. It runs on
+  TypeSafe's System One protocol, which local servers such as Ollama speak too, on OpenRouter and on OpenAI, where the
+  state can hold images: see [decisions](docs/guide/decisions.md).
+- **Change provider in the middle of a conversation**, also after reasoning and tool calls: see
+  [continue with another provider](docs/guide/reasoning.md#continue-with-another-provider).
+- **The provider is the connection, and chat is one of its calls**, beside embeddings, transcription, images, speech
+  and decisions: `provider.chat()`, then `dispatch` or `dispatch_stream`.
+- **A stream ends in the same response as `dispatch`**, block by block, for every provider.
+- **Closing means the same everywhere:** a closed provider sends nothing new and lets the calls that were sent finish.
+- **A key that a server repeats in its error text** is redacted before the error reaches the caller.
+
+### Upgrade notes
+
+By language. The entries below give the details.
+
+- **All five languages:**
+  - `LlmProvider` is now `Provider`. A chat call is `provider.chat()` and then `dispatch`.
+  - `ProviderCapability` is now `ChatCapability`, without `basic_completion` and `multi_turn_reasoning`, and
+    `capabilities_override` is `chat_capabilities_override`. `ProviderProfile` has no `default_model` and
+    `default_reasoning`. Remove these names from saved profiles, cassettes and catalogs: they are refused.
+  - `context_exceeded` has no `limit_tokens` and `requested_tokens`.
+  - Exhaustive matches need branches for the chunks `thinking_stop` and `text_signature`, the provider kind
+    `system_one` and the operation `decide`.
+  - In a saved conversation, a `thinking` block with a `signature` or an `encrypted` value needs its `provider`.
+  - `anthropic` refuses `temperature`, `top_p` and `top_k` before the call: its new API version has none of them.
+  - `validate_dialect` no longer runs before a call. Call it yourself for a schema that goes to several providers.
+- **Rust:** patterns and literals that list every field of `ContentBlock::Text`, `ContentBlock::Thinking`,
+  `StreamingChunk::TextDelta`, `StreamingChunk::ThinkingSignature` and `StreamingChunk::ThinkingEncrypted` need the new
+  fields. `serde_json` keeps the insertion order of a map in the whole build.
+- **Java:** the records of the same names have more components, and `ContextExceeded` has one. The one-argument
+  `dispatch` and `dispatchStream` are on `Chat`.
+- **Go:** `ChatOnly` is now `NoCalls`, `CapabilitySet` is `ChatCapabilitySet`, and `NewContextExceededError` takes the
+  model only. A request read from JSON holds its schemas as `json.RawMessage`.
+- **The OpenTelemetry packages** need client 0.3.0 or later.
+
 ### Added
 
 - **Decisions, all five languages:** a sixth provider kind, `system_one`, speaks TypeSafe's System One decision
@@ -52,15 +100,12 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Decisions in the live smoke tests, all five languages:** a new check, `decisions`, on `openai` and `openrouter`, and
   a new target, `system_one`, for a decision server of one's own (`SMOKE_SYSTEM_ONE_BASE_URL` and
   `SMOKE_SYSTEM_ONE_MODEL`).
-
 - **All five languages:** `StreamingChunk` has a new variant, `thinking_stop`, which has no fields and closes the open
   reasoning block ([the specification](spec/v0.3.md#41-streamingchunk-17-variants)). A stream has it only when another
   reasoning block follows directly. Code that matches on every variant needs a branch for it.
-
 - **All five languages:** a web search can be limited to a time: `web_search` has a new option, `time_range`, with a
   `start` and an `end` ([the specification](spec/v0.3.md#24-canonical-requests--messages)). Only the Gemini API has a
   field for it, so the other providers and Vertex AI refuse it before the call.
-
 - **All five languages:** a `text` block and a `text_delta` chunk have an optional `phase`, which is what OpenAI says
   the text is: `commentary`, a remark on the way to the answer, or `final_answer`
   ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). It goes back to OpenAI with the message, as
@@ -132,7 +177,7 @@ All notable changes to `descoped/llm-client` are documented here.
   text that is new or changed, on a rule that nothing holds and on a case that no rule asks for. The rules that had no
   case have one, or a unit test in every language.
 - **The specification is at 0.3:** [`spec/v0.3.md`](spec/v0.3.md) replaces `spec/v0.1.md`, and the `$id`s of the JSON
-  schemas and the `spec_version` of the shared cases follow it. It takes up everything under Unreleased, and its rules
+  schemas and the `spec_version` of the shared cases follow it. It takes up everything in this release, and its rules
   are the ones the shared cases and all five languages are checked against.
 
 ### Fixed

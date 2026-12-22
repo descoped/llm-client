@@ -30,7 +30,7 @@ Java OpenTelemetry
 Go OpenTelemetry"
 # The first client that has every name the OpenTelemetry observers use: every OpenTelemetry package requires the client
 # from this version on. It moves to the released version when an observer starts to use a name older clients lack.
-client_floor=0.2.0
+client_floor=0.3.0
 failed=false
 
 fail() {
