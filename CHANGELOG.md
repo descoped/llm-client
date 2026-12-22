@@ -79,6 +79,8 @@ All notable changes to `descoped/llm-client` are documented here.
   ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)). In Rust, TypeScript, Python
   and Java it ended a streamed tool call, so arguments that came in a later chunk were lost and the call had an empty
   input. In all five languages a whole answer with one was `filtered`.
+- **Releases:** a release stops when an OpenTelemetry package uses a name that the lowest client it accepts does not
+  have, and the Go package is also built against that client from the module proxy before it is tagged.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 
