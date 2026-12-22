@@ -1,9 +1,11 @@
 //! Pre-flight refusals of values that the JSON form of a request cannot carry. A non-finite sampling
 //! value (spec §2.5 step 6) would otherwise be sent by `serde_json` as `null`.
 
+use std::sync::Arc;
+
 use descoped_llm_client::{
     CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, Provider, ProviderTool,
-    RecordingProvider, Sampling, WebFetch, WebSearch, anthropic, openai_compatible,
+    RecordingProvider, Sampling, WebFetch, WebSearch, anthropic, openai_compatible, openrouter,
     preflight_check, request_digest,
 };
 
@@ -11,7 +13,7 @@ use descoped_llm_client::{
 fn non_finite_sampling_is_refused_as_configuration() {
     let providers = [
         openai_compatible("http://127.0.0.1:1", None).expect("loopback provider"),
-        anthropic("sk-ant-preflight-test").expect("anthropic provider"),
+        openrouter("sk-or-preflight-test").expect("openrouter provider"),
     ];
     let invalid = [
         Sampling {
@@ -96,10 +98,12 @@ fn a_text_block_in_the_media_of_a_tool_result_is_refused() {
 #[test]
 fn a_count_above_the_bound_is_refused_as_configuration() {
     const BOUND: u32 = i32::MAX as u32;
-    let provider = anthropic("sk-ant-preflight-test").expect("anthropic provider");
-    let chat = provider.chat().expect("a chat provider");
+    // Anthropic has every counted option of the provider tools, and no top_k.
+    let anthropic = anthropic("sk-ant-preflight-test").expect("anthropic provider");
+    let openrouter = openrouter("sk-or-preflight-test").expect("openrouter provider");
     type SetCount<'a> = &'a dyn Fn(&mut LlmRequest, u32);
-    let check = |set: SetCount, value: u32| {
+    let check = |provider: &Arc<dyn Provider>, set: SetCount, value: u32| {
+        let chat = provider.chat().expect("a chat provider");
         let mut request = LlmRequest::new("m", vec![Message::user("hi")], 16);
         set(&mut request, value);
         preflight_check(
@@ -111,33 +115,33 @@ fn a_count_above_the_bound_is_refused_as_configuration() {
             &CancellationToken::new(),
         )
     };
-    let fields: [SetCount; 5] = [
-        &|request, n| request.max_tokens = n,
-        &|request, n| request.sampling.top_k = Some(n),
-        &|request, n| {
+    let fields: [(&Arc<dyn Provider>, SetCount); 5] = [
+        (&anthropic, &|request, n| request.max_tokens = n),
+        (&openrouter, &|request, n| request.sampling.top_k = Some(n)),
+        (&anthropic, &|request, n| {
             request.provider_tools = vec![ProviderTool::WebSearch(WebSearch {
                 max_uses: Some(n),
                 ..WebSearch::default()
             })];
-        },
-        &|request, n| {
+        }),
+        (&anthropic, &|request, n| {
             request.provider_tools = vec![ProviderTool::WebFetch(WebFetch {
                 max_uses: Some(n),
                 ..WebFetch::default()
             })];
-        },
-        &|request, n| {
+        }),
+        (&anthropic, &|request, n| {
             request.provider_tools = vec![ProviderTool::WebFetch(WebFetch {
                 max_content_tokens: Some(n),
                 ..WebFetch::default()
             })];
-        },
+        }),
     ];
-    for (at, set) in fields.into_iter().enumerate() {
-        check(set, BOUND).unwrap_or_else(|e| panic!("field {at} at the bound: {e}"));
+    for (at, (provider, set)) in fields.into_iter().enumerate() {
+        check(provider, set, BOUND).unwrap_or_else(|e| panic!("field {at} at the bound: {e}"));
         assert!(
             matches!(
-                check(set, BOUND + 1),
+                check(provider, set, BOUND + 1),
                 Err(LlmProviderError::Configuration { .. })
             ),
             "field {at} above the bound"

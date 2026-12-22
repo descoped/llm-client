@@ -63,6 +63,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Changed
 
+- **All five languages:** the `anthropic` provider uses Anthropic's API version `2026-10-21`
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). That version has no `temperature`, `top_p`
+  or `top_k` on any model, so a request to `anthropic` with one of them is refused before the call, as
+  `configuration`. A text with citations in a user message goes out without them, because Anthropic refuses them there.
 - **All five languages:** no body is decompressed any more. Every request, streamed or not, sends `Accept-Encoding:
   identity`; a `2xx` answer with another `Content-Encoding` is `parse` without its body being read, and an error answer
   with one is classified by its status and headers ([the

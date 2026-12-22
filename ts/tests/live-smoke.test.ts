@@ -151,8 +151,8 @@ interface EdgeVendor {
   readonly unknownModel: string;
   /** The adapter's `min_output_tokens`: the smallest `max_tokens` a request may carry. */
   readonly minTokens: number;
-  /** `top_k` is refused before the network (the adapter has no such parameter), not sent. */
-  readonly topKPreflight: boolean;
+  /** The sampling values refused before the network (the API has no such parameter), not sent. */
+  readonly samplingPreflight: readonly string[];
   /** Reasoning `none` is refused before the network (Gemini: no level turns thinking off). */
   readonly nonePreflight: boolean;
   /** What proves that a reply's reasoning can be replayed. */
@@ -206,7 +206,7 @@ const ANTHROPIC_EDGES: EdgeVendor = {
   badKey: "sk-ant-api03-not-a-real-key",
   unknownModel: "claude-no-such-model",
   minTokens: 1,
-  topKPreflight: false,
+  samplingPreflight: ["temperature", "top_p", "top_k"],
   nonePreflight: false,
   thinkingProof: "signature",
   badKeyStatus: 401,
@@ -225,7 +225,7 @@ const OPENAI_EDGES: EdgeVendor = {
   badKey: "sk-proj-not-a-real-key",
   unknownModel: "gpt-no-such-model",
   minTokens: 16,
-  topKPreflight: true,
+  samplingPreflight: ["top_k"],
   nonePreflight: false,
   thinkingProof: "encrypted",
   badKeyStatus: 401,
@@ -248,7 +248,7 @@ const GEMINI_EDGES: EdgeVendor = {
   badKey: "AIza-not-a-real-key",
   unknownModel: "gemini-no-such-model",
   minTokens: 1,
-  topKPreflight: false,
+  samplingPreflight: [],
   nonePreflight: true,
   thinkingProof: "tool_signature",
   // Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
@@ -272,7 +272,7 @@ const OPENROUTER_EDGES: EdgeVendor = {
   badKey: "sk-or-v1-not-a-real-key",
   unknownModel: "openai/no-such-model",
   minTokens: 16,
-  topKPreflight: false,
+  samplingPreflight: [],
   nonePreflight: false,
   thinkingProof: "encrypted",
   badKeyStatus: 401,
@@ -1113,7 +1113,7 @@ export async function runEdges(
       ["top_k", { top_k: 1 }],
     ];
     for (const [name, sampling] of variants) {
-      const preflight = name === "top_k" && vendor.topKPreflight;
+      const preflight = vendor.samplingPreflight.includes(name);
       // A thinking model spends output tokens on thoughts before it answers.
       const req = createRequest({ model, messages: pongMessages, max_tokens: 1024, sampling });
       if (preflight) {

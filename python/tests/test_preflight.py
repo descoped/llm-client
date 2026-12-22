@@ -53,7 +53,7 @@ def _preflight(provider: Provider, request: LlmRequest) -> None:
 )
 @pytest.mark.parametrize(
     "make",
-    [lambda: openai_compatible("http://127.0.0.1:1"), lambda: anthropic("sk-ant-preflight-test")],
+    [lambda: openai_compatible("http://127.0.0.1:1"), lambda: openrouter("sk-or-preflight-test")],
 )
 def test_non_finite_sampling_is_refused_as_configuration(sampling: Sampling, make) -> None:
     provider = make()
@@ -158,19 +158,19 @@ async def test_an_image_request_of_the_wrong_types_is_refused(fields: Any) -> No
 
 
 @pytest.mark.parametrize(
-    "fields",
+    ("make", "fields"),
     [
-        lambda n: {"max_tokens": n},
-        lambda n: {"sampling": Sampling(top_k=n)},
-        lambda n: {"provider_tools": [WebSearch(max_uses=n)]},
-        lambda n: {"provider_tools": [WebFetch(max_uses=n)]},
-        lambda n: {"provider_tools": [WebFetch(max_content_tokens=n)]},
+        (anthropic, lambda n: {"max_tokens": n}),
+        (openrouter, lambda n: {"sampling": Sampling(top_k=n)}),  # Anthropic has no top_k
+        (anthropic, lambda n: {"provider_tools": [WebSearch(max_uses=n)]}),
+        (anthropic, lambda n: {"provider_tools": [WebFetch(max_uses=n)]}),
+        (anthropic, lambda n: {"provider_tools": [WebFetch(max_content_tokens=n)]}),
     ],
 )
-def test_a_count_outside_its_range_is_refused_as_configuration(fields) -> None:
+def test_a_count_outside_its_range_is_refused_as_configuration(make, fields) -> None:
     """The integers of a request are bounded alike in every language (spec §2.4), also when code
     sets them; the shared cases read them from JSON."""
-    provider = anthropic("sk-ant-preflight-test")
+    provider = make("sk-preflight-test")
 
     def check(n: int) -> None:
         request = LlmRequest(model="m", messages=[Message.user("hi")], max_tokens=16)

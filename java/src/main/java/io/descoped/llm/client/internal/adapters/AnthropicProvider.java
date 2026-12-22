@@ -57,7 +57,7 @@ public final class AnthropicProvider implements Provider {
     /** Default Anthropic API base URL. */
     public static final String DEFAULT_BASE_URL = "https://api.anthropic.com";
     /** Normative {@code anthropic-version} header value. */
-    public static final String ANTHROPIC_VERSION = "2023-06-01";
+    public static final String ANTHROPIC_VERSION = "2026-10-21";
     /** Normative {@code anthropic-beta} header value for {@code oauth_bearer}. */
     public static final String ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
     /** The {@code anthropic-beta} of the MCP connector, sent when a request has MCP servers. */
@@ -610,18 +610,6 @@ public final class AnthropicProvider implements Provider {
             body.put("tool_choice", wireToolChoice(request.toolChoice()));
         }
         putReasoningAndFormat(body, request);
-        Double temperature = request.sampling().temperature();
-        if (temperature != null) {
-            body.put("temperature", temperature);
-        }
-        Double topP = request.sampling().topP();
-        if (topP != null) {
-            body.put("top_p", topP);
-        }
-        Integer topK = request.sampling().topK();
-        if (topK != null) {
-            body.put("top_k", topK.longValue());
-        }
         return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
@@ -638,7 +626,7 @@ public final class AnthropicProvider implements Provider {
                     };
             List<JsonValue> blocks = new ArrayList<>();
             for (ContentBlock block : msg.content()) {
-                wireBlock(block, toolsets).ifPresent(blocks::add);
+                wireBlock(msg.role(), block, toolsets).ifPresent(blocks::add);
             }
             wire.add(
                     JsonValue.objectBuilder()
@@ -654,13 +642,14 @@ public final class AnthropicProvider implements Provider {
      * container of an answer, which are not sent back (spec §7).
      */
     private static Optional<JsonValue> wireBlock(
-            ContentBlock block, Map<String, String> toolsets) {
+            Role role, ContentBlock block, Map<String, String> toolsets) {
         return switch (block) {
             case ContentBlock.Text(var text, var citations) -> {
                 JsonValue.JsonObject.Builder wire =
                         JsonValue.objectBuilder().put("type", "text").put("text", text);
                 List<JsonValue> wireCitations = wireCitations(citations);
-                if (!wireCitations.isEmpty()) {
+                // Anthropic refuses citations in a user message (spec §7).
+                if (role == Role.ASSISTANT && !wireCitations.isEmpty()) {
                     wire.put("citations", JsonValue.array(wireCitations));
                 }
                 yield Optional.of(wire.build());

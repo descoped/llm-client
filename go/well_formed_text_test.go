@@ -212,7 +212,9 @@ func TestCyclicToolSchemaIsAnError(t *testing.T) {
 // cases read them from JSON.
 func TestPreflightRefusesACountAboveTheBound(t *testing.T) {
 	above := uint32(maxCount + 1)
-	provider := mustProvider(t)(Anthropic("sk-test", WithBaseURL(closedPort)))
+	must := mustProvider(t)
+	anthropic := must(Anthropic("sk-test", WithBaseURL(closedPort)))
+	openrouter := must(OpenRouter("sk-test", WithBaseURL(closedPort)))
 	for name, set := range map[string]func(*LlmRequest){
 		"max_tokens":         func(r *LlmRequest) { r.MaxTokens = above },
 		"top_k":              func(r *LlmRequest) { r.Sampling.TopK = &above },
@@ -222,6 +224,10 @@ func TestPreflightRefusesACountAboveTheBound(t *testing.T) {
 	} {
 		req := wellFormedRequest("m", UserMessage("hi"))
 		set(&req)
+		provider := anthropic
+		if name == "top_k" { // Anthropic has none
+			provider = openrouter
+		}
 		if _, err := chatOf(t, provider).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindConfiguration {
 			t.Errorf("%s: got %v", name, err)
 		}

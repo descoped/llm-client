@@ -80,7 +80,7 @@ import { withOptions } from "./provider_options.js";
 const utf8Encoder = new TextEncoder();
 
 export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
-export const ANTHROPIC_VERSION = "2023-06-01";
+export const ANTHROPIC_VERSION = "2026-10-21";
 export const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
 /** The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7). */
 export const ANTHROPIC_MCP_BETA = "mcp-client-2026-11-21";
@@ -571,14 +571,6 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   if (Object.keys(outputConfig).length > 0) {
     body["output_config"] = outputConfig;
   }
-  Object.assign(
-    body,
-    setOptions({
-      temperature: request.sampling.temperature,
-      top_p: request.sampling.top_p,
-      top_k: request.sampling.top_k,
-    }),
-  );
 
   return withOptions(body, request);
 }
@@ -588,7 +580,7 @@ function wireMessage(msg: Message, toolsets: ReadonlyMap<string, string>): Recor
   const role = wireRole(msg.role);
   const blocks: unknown[] = [];
   for (const block of msg.content) {
-    const wire = wireContentBlock(block, toolsets);
+    const wire = wireContentBlock(role, block, toolsets);
     if (wire !== undefined) {
       blocks.push(wire);
     }
@@ -611,12 +603,14 @@ function wireRole(role: Role): "user" | "assistant" {
 
 /** One content block as Anthropic's block, or `undefined` for another provider's block or an answer's `container`. */
 function wireContentBlock(
+  role: "user" | "assistant",
   block: ContentBlock,
   toolsets: ReadonlyMap<string, string>,
 ): Record<string, unknown> | undefined {
   switch (block.kind) {
     case "text": {
-      const citations = wireCitations(block.citations ?? []);
+      // Anthropic refuses citations in a user message (spec §7).
+      const citations = role === "assistant" ? wireCitations(block.citations ?? []) : [];
       return {
         type: "text",
         text: block.text,

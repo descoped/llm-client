@@ -36,8 +36,8 @@ struct EdgeVendor {
     unknown_model: &'static str,
     /// The adapter's `min_output_tokens`: the smallest `max_tokens` a request may carry.
     min_tokens: u32,
-    /// `top_k` is refused before the network (the adapter has no such parameter), not sent.
-    top_k_preflight: bool,
+    /// The sampling values refused before the network (the API has no such parameter), not sent.
+    sampling_preflight: &'static [&'static str],
     /// Reasoning `none` is refused before the network (Gemini: no level turns thinking off).
     none_preflight: bool,
     /// What proves that a reply's reasoning can be replayed.
@@ -91,7 +91,7 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     bad_key: "sk-ant-api03-not-a-real-key",
     unknown_model: "claude-no-such-model",
     min_tokens: 1,
-    top_k_preflight: false,
+    sampling_preflight: &["temperature", "top_p", "top_k"],
     none_preflight: false,
     thinking_proof: ThinkingProof::Signature,
     bad_key_status: 401,
@@ -115,7 +115,7 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     bad_key: "sk-proj-not-a-real-key",
     unknown_model: "gpt-no-such-model",
     min_tokens: 16,
-    top_k_preflight: true,
+    sampling_preflight: &["top_k"],
     none_preflight: false,
     thinking_proof: ThinkingProof::Encrypted,
     bad_key_status: 401,
@@ -139,7 +139,7 @@ const GEMINI_EDGES: EdgeVendor = EdgeVendor {
     bad_key: "AIza-not-a-real-key",
     unknown_model: "gemini-no-such-model",
     min_tokens: 1,
-    top_k_preflight: false,
+    sampling_preflight: &[],
     none_preflight: true,
     thinking_proof: ThinkingProof::ToolSignature,
     // Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
@@ -164,7 +164,7 @@ const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
     bad_key: "sk-or-v1-not-a-real-key",
     unknown_model: "openai/no-such-model",
     min_tokens: 16,
-    top_k_preflight: false,
+    sampling_preflight: &[],
     none_preflight: false,
     thinking_proof: ThinkingProof::Encrypted,
     bad_key_status: 401,
@@ -1484,7 +1484,7 @@ impl Edges<'_> {
                 },
             ),
         ] {
-            let preflight = name == "top_k" && vendor.top_k_preflight;
+            let preflight = vendor.sampling_preflight.contains(&name);
             let req = LlmRequest::new(
                 model,
                 vec![

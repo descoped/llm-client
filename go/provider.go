@@ -611,8 +611,8 @@ func preflightCapabilities(chat Chat, kind ProviderKind, req LlmRequest, streami
 	return nil
 }
 
-// preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on OpenAI and
-// reasoning none on Gemini (spec §2.5, steps 6 and 7).
+// preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on OpenAI, any
+// sampling value on Anthropic and reasoning none on Gemini (spec §2.5, steps 6 and 7).
 func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 	if v := req.Sampling.Temperature; v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 		return NewConfigurationError("sampling.temperature must be a finite number")
@@ -629,7 +629,11 @@ func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 		if req.Reasoning != nil && *req.Reasoning == ReasoningNone {
 			return NewConfigurationError("reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
 		}
-	case ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic, ProviderKindSystemOne:
+	case ProviderKindAnthropic:
+		if req.Sampling != (Sampling{}) {
+			return NewConfigurationError("Anthropic's API has no temperature, top_p or top_k")
+		}
+	case ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindSystemOne:
 	}
 	return nil
 }

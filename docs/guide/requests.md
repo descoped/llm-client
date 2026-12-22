@@ -136,10 +136,13 @@ Tokens consumed by images and PDFs are included in `input_tokens`.
 
 ## Sampling parameters
 
-`Sampling` provides optional `temperature`, `top_p`, and `top_k` fields. `temperature` and `top_p` map natively across
-all provider kinds; preflight rejects `NaN` or infinite values with `configuration` (Java's `Sampling` validates at
-construction). `top_k` goes to every kind but `openai`, whose API has none: preflight rejects it there with
-`configuration`. A server behind `openai_compatible` that has none, such as Azure OpenAI, answers with its own error.
+`Sampling` provides optional `temperature`, `top_p`, and `top_k` fields. Preflight rejects `NaN` or infinite values with
+`configuration` (Java's `Sampling` validates at construction), and a field the provider's API does not have:
+
+- `anthropic` has none of the three. Claude samples with its own defaults.
+- `openai` has no `top_k`.
+
+A server behind `openai_compatible` that has no `top_k`, such as Azure OpenAI, answers with its own error.
 
 ## Provider options
 
@@ -214,7 +217,7 @@ flowchart LR
     M --> MT["max_tokens >= min"]
     MT --> TN["Non-empty unique tool names; each provider tool once"]
     TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, provider tools, computer_use"]
-    CAP --> TK["Finite temperature/top_p; no top_k on openai"]
+    CAP --> TK["Finite temperature/top_p; only sampling fields the API has"]
     TK --> RN["No reasoning none on Gemini"]
     RN --> MD["Images and PDFs the provider can be sent"]
     MD --> PT["Provider tool options the provider can be sent"]

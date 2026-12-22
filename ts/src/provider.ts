@@ -503,7 +503,7 @@ function checkCapabilities(
   }
 }
 
-/** Refuses a non-finite temperature or top_p, and top_k where the wire has none (§2.5, step 6). */
+/** Refuses a non-finite temperature or top_p, and a sampling value the wire has no field for (§2.5, step 6). */
 function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): void {
   for (const field of ["temperature", "top_p"] as const) {
     const value = sampling[field];
@@ -517,10 +517,14 @@ function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): vo
         throw LlmClientError.configuration("sampling.top_k is not supported by OpenAI");
       }
       return;
+    case "anthropic":
+      if (Object.values(sampling).some((value) => value !== undefined)) {
+        throw LlmClientError.configuration("Anthropic's API has no temperature, top_p or top_k");
+      }
+      return;
     case "openai_compatible":
     case "openrouter":
     case "gemini":
-    case "anthropic":
     case "system_one":
       return;
     default:

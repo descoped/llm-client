@@ -141,7 +141,14 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC, SYSTEM_ONE -> {}
+            case ANTHROPIC -> {
+                if (!request.sampling().equals(new Sampling(null, null, null))) {
+                    throw new LlmProviderError.Configuration(
+                                    "Anthropic's API has no temperature, top_p or top_k")
+                            .toException();
+                }
+            }
+            case OPENAI_COMPATIBLE, OPENROUTER, SYSTEM_ONE -> {}
         }
         for (Message message : request.messages()) {
             for (ContentBlock block : message.content()) {

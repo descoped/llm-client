@@ -101,7 +101,7 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    `resolve_model_route` and `reconcile_catalog`.
 4. **Profile validation and pre-flight matches in every implementation**: update `ProviderProfile` rules for base URL
    requirements, kind-specific fields, and authless eligibility. Update exhaustive `ProviderKind` matches in
-   `preflight_check` (Java `Preflight.check`)—gating `sampling.top_k`, reasoning `none`, media, provider tools,
+   `preflight_check` (Java `Preflight.check`)—gating sampling fields, reasoning `none`, media, provider tools,
    `strict`, and computer use—plus `429` rate-limit reason and body delay-hint extractors.
 5. **Adapter, factory dispatch, and direct factory in every implementation**: implement the concrete adapter (credential
    checks, auth headers, request/response/stream/error translation, `list_models`, the `chat` with its capabilities and

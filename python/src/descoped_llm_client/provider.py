@@ -53,6 +53,7 @@ from descoped_llm_client.types import (
     RedactedThinkingBlock,
     ResponseFormatJsonSchema,
     Role,
+    Sampling,
     SpeechChunk,
     SpeechRequest,
     SpeechResponse,
@@ -533,12 +534,12 @@ def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> No
                     "reasoning none is not supported by Gemini: "
                     "thinkingLevel cannot turn thinking off"
                 )
-        case (
-            ProviderKind.OPENAI_COMPATIBLE
-            | ProviderKind.OPENROUTER
-            | ProviderKind.ANTHROPIC
-            | ProviderKind.SYSTEM_ONE
-        ):
+        case ProviderKind.ANTHROPIC:
+            if request.sampling != Sampling():
+                raise LlmProviderError.configuration(
+                    "Anthropic's API has no temperature, top_p or top_k"
+                )
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.SYSTEM_ONE:
             # These take top_k and every reasoning effort, none included; system_one has no chat,
             # which the first step refuses.
             pass

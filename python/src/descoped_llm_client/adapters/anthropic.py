@@ -124,7 +124,7 @@ from descoped_llm_client.types import (
 )
 
 ANTHROPIC_DEFAULT_BASE_URL: str = "https://api.anthropic.com"
-ANTHROPIC_VERSION: str = "2023-06-01"
+ANTHROPIC_VERSION: str = "2026-10-21"
 ANTHROPIC_OAUTH_BETA: str = "oauth-2025-04-20"
 #: The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).
 ANTHROPIC_MCP_BETA: str = "mcp-client-2026-11-21"
@@ -539,17 +539,20 @@ def _wire_messages(conversation: Sequence[Message]) -> list[dict[str, Any]]:
                 continue
             case _:
                 assert_never(msg.role)
-        wire = (_wire_block(block, toolsets) for block in msg.content)
+        wire = (_wire_block(msg.role, block, toolsets) for block in msg.content)
         messages.append({"role": role, "content": [block for block in wire if block is not None]})
     return messages
 
 
-def _wire_block(block: ContentBlock, toolsets: Mapping[str, str]) -> dict[str, Any] | None:
+def _wire_block(
+    role: Role, block: ContentBlock, toolsets: Mapping[str, str]
+) -> dict[str, Any] | None:
     """One block of a message as Anthropic takes it back; None for one it is not sent."""
     match block:
         case TextBlock(text=text, citations=citations):
             text_block: dict[str, Any] = {"type": "text", "text": text}
-            if wire_citations := _wire_citations(citations):
+            # Anthropic refuses citations in a user message (spec §7).
+            if role is Role.ASSISTANT and (wire_citations := _wire_citations(citations)):
                 text_block["citations"] = wire_citations
             return text_block
         case ProviderToolBlock(provider=provider, data=tool_data):
@@ -692,13 +695,6 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             output_config["effort"] = effort
     if output_config:
         body["output_config"] = output_config
-    body.update(
-        set_options(
-            temperature=request.sampling.temperature,
-            top_p=request.sampling.top_p,
-            top_k=request.sampling.top_k,
-        )
-    )
     return with_options(body, request.provider_options)
 
 

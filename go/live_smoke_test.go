@@ -63,8 +63,9 @@ type smokeEdgeVendor struct {
 	unknownModel  string
 	// minTokens is the adapter's min_output_tokens: the smallest max_tokens a request may carry.
 	minTokens uint32
-	// topKPreflight: top_k is refused before the network (the adapter has no such parameter), not sent.
-	topKPreflight bool
+	// samplingPreflight: the sampling values refused before the network (the API has no such
+	// parameter), not sent.
+	samplingPreflight []string
 	// nonePreflight: reasoning none is refused before the network (Gemini: no level turns
 	// thinking off).
 	nonePreflight bool
@@ -127,7 +128,7 @@ var smokeAnthropicEdges = smokeEdgeVendor{
 	badKey:             "sk-ant-api03-not-a-real-key",
 	unknownModel:       "claude-no-such-model",
 	minTokens:          1,
-	topKPreflight:      false,
+	samplingPreflight:  []string{"temperature", "top_p", "top_k"},
 	nonePreflight:      false,
 	thinkingProof:      smokeProofSignature,
 	badKeyStatus:       401,
@@ -146,7 +147,7 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 	badKey:             "sk-proj-not-a-real-key",
 	unknownModel:       "gpt-no-such-model",
 	minTokens:          16,
-	topKPreflight:      true,
+	samplingPreflight:  []string{"top_k"},
 	nonePreflight:      false,
 	thinkingProof:      smokeProofEncrypted,
 	badKeyStatus:       401,
@@ -163,15 +164,15 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 }
 
 var smokeGeminiEdges = smokeEdgeVendor{
-	kind:          ProviderKindGemini,
-	badKeyProfile: "smoke-gemini-bad-key",
-	baseURLEnv:    "SMOKE_GEMINI_BASE_URL",
-	badKey:        "AIza-not-a-real-key",
-	unknownModel:  "gemini-no-such-model",
-	minTokens:     1,
-	topKPreflight: false,
-	nonePreflight: true,
-	thinkingProof: smokeProofToolSignature,
+	kind:              ProviderKindGemini,
+	badKeyProfile:     "smoke-gemini-bad-key",
+	baseURLEnv:        "SMOKE_GEMINI_BASE_URL",
+	badKey:            "AIza-not-a-real-key",
+	unknownModel:      "gemini-no-such-model",
+	minTokens:         1,
+	samplingPreflight: nil,
+	nonePreflight:     true,
+	thinkingProof:     smokeProofToolSignature,
 	// Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
 	badKeyStatus:       400,
 	unknownModelStatus: 404,
@@ -188,16 +189,16 @@ var smokeGeminiEdges = smokeEdgeVendor{
 }
 
 var smokeOpenRouterEdges = smokeEdgeVendor{
-	kind:          ProviderKindOpenRouter,
-	badKeyProfile: "smoke-openrouter-bad-key",
-	baseURLEnv:    "SMOKE_OPENROUTER_BASE_URL",
-	badKey:        "sk-or-v1-not-a-real-key",
-	unknownModel:  "openai/no-such-model",
-	minTokens:     16,
-	topKPreflight: false,
-	nonePreflight: false,
-	thinkingProof: smokeProofEncrypted,
-	badKeyStatus:  401,
+	kind:              ProviderKindOpenRouter,
+	badKeyProfile:     "smoke-openrouter-bad-key",
+	baseURLEnv:        "SMOKE_OPENROUTER_BASE_URL",
+	badKey:            "sk-or-v1-not-a-real-key",
+	unknownModel:      "openai/no-such-model",
+	minTokens:         16,
+	samplingPreflight: nil,
+	nonePreflight:     false,
+	thinkingProof:     smokeProofEncrypted,
+	badKeyStatus:      401,
 	// OpenRouter answers a model id it does not know with 400, not 404.
 	unknownModelStatus: 400,
 	promptCache:        false,
@@ -1052,7 +1053,7 @@ func (r smokeEdgeRun) sampling(t *testing.T, ctx context.Context) {
 	var usages []TokenUsage
 	var seen []string
 	for _, v := range variants {
-		preflight := v.name == "top_k" && r.vendor.topKPreflight
+		preflight := slices.Contains(r.vendor.samplingPreflight, v.name)
 		req := LlmRequest{
 			Model:     r.model,
 			Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(smokePongPrompt)},

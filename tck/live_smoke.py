@@ -198,6 +198,8 @@ EDGE_CHECKS = (
 EDGE_VENDORS = ("anthropic", "openai", "gemini", "openrouter")
 # The openrouter adapter does not offer prompt caching.
 NO_PROMPT_CACHE = ("openrouter",)
+# Anthropic's API has no sampling values: the check calls nothing there.
+NO_SAMPLING = ("anthropic",)
 # OpenAI has no web fetch.
 NO_WEB_FETCH = ("openai",)
 # OpenRouter has no code execution the library sends.
@@ -262,7 +264,8 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
 
     Every vendor: unary_text, stream_text, two tool turns, structured_output. anthropic, openai and
     gemini add prompt_cache (two), unicode, reasoning (five levels; gemini's none is refused before
-    the network), max_tokens, sampling (three; openai's top_k is refused before the network),
+    the network), max_tokens, sampling (three, not anthropic; openai's top_k is refused before
+    the network),
     structured_reasoning, tool_choice_required, tool_choice_named, parallel_tools (two),
     stream_tool, tool_loop (up to six), media_input, tool_media (two), web_search (two),
     web_fetch (not openai), code_execution (two, not openrouter), computer_use (two, not
@@ -278,6 +281,7 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
     return (
         52
         - 2 * (vendor in NO_PROMPT_CACHE)
+        - 3 * (vendor in NO_SAMPLING)
         - (vendor in NO_WEB_FETCH)
         - 2 * (vendor in NO_CODE_EXECUTION)
         - 2 * (vendor in NO_COMPUTER_USE)

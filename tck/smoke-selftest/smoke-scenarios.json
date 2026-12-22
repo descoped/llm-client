@@ -4629,7 +4629,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -4660,7 +4660,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -4691,7 +4691,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -4728,7 +4728,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -4786,7 +4786,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -4818,7 +4818,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -4849,7 +4849,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -4881,7 +4881,7 @@
             "query": {"limit": "1000"},
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"]
           },
@@ -4905,7 +4905,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -4964,7 +4964,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -4995,7 +4995,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -5029,7 +5029,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -5063,7 +5063,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -5097,7 +5097,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -5131,7 +5131,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -5174,138 +5174,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
-              "content-type": "application/json"
-            },
-            "forbidden_headers": [
-              "authorization",
-              "anthropic-beta",
-              "x-goog-api-key"
-            ],
-            "body_contains": {
-              "model": "claude-sonnet-4-6",
-              "temperature": 0.5
-            },
-            "body_absent_keys": [
-              "top_p",
-              "top_k"
-            ]
-          },
-          "response": {
-            "status": 200,
-            "headers": {
-              "content-type": "application/json"
-            },
-            "body_json": {
-              "id": "msg_edge_4",
-              "type": "message",
-              "role": "assistant",
-              "model": "claude-sonnet-4-6",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "PONG"
-                }
-              ],
-              "stop_reason": "end_turn",
-              "usage": {
-                "input_tokens": 12,
-                "output_tokens": 2
-              }
-            }
-          }
-        },
-        {
-          "expect_request": {
-            "method": "POST",
-            "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
-              "content-type": "application/json"
-            },
-            "forbidden_headers": [
-              "authorization",
-              "anthropic-beta",
-              "x-goog-api-key"
-            ],
-            "body_contains": {
-              "model": "claude-sonnet-4-6",
-              "top_p": 0.9
-            },
-            "body_absent_keys": [
-              "temperature",
-              "top_k"
-            ]
-          },
-          "response": {
-            "status": 200,
-            "headers": {
-              "content-type": "application/json"
-            },
-            "body_json": {
-              "id": "msg_edge_5",
-              "type": "message",
-              "role": "assistant",
-              "model": "claude-sonnet-4-6",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "PONG"
-                }
-              ],
-              "stop_reason": "end_turn",
-              "usage": {
-                "input_tokens": 12,
-                "output_tokens": 2
-              }
-            }
-          }
-        },
-        {
-          "expect_request": {
-            "method": "POST",
-            "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
-              "content-type": "application/json"
-            },
-            "forbidden_headers": [
-              "authorization",
-              "anthropic-beta",
-              "x-goog-api-key"
-            ],
-            "body_contains": {
-              "model": "claude-sonnet-4-6",
-              "top_k": 1
-            },
-            "body_absent_keys": [
-              "temperature",
-              "top_p"
-            ]
-          },
-          "response": {
-            "status": 400,
-            "headers": {
-              "content-type": "application/json"
-            },
-            "body_json": {
-              "type": "error",
-              "error": {
-                "type": "invalid_request_error",
-                "message": "`top_k` is deprecated for this model."
-              }
-            }
-          }
-        },
-        {
-          "expect_request": {
-            "method": "POST",
-            "path": "/v1/messages",
-            "required_headers": {
-              "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -5362,7 +5231,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -5412,7 +5281,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -5442,7 +5311,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -5500,7 +5369,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -5576,7 +5445,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -5630,7 +5499,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -5673,7 +5542,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -5746,7 +5615,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -5798,7 +5667,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -5856,7 +5725,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -5921,7 +5790,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -6015,7 +5884,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -6079,7 +5948,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -6159,7 +6028,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -6220,7 +6089,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -6279,7 +6148,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-smoke", "anthropic-version": "2023-06-01", "content-type": "application/json" },
+            "required_headers": { "x-api-key": "sk-ant-smoke", "anthropic-version": "2026-10-21", "content-type": "application/json" },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
             "body_contains": {
               "model": "claude-sonnet-4-6",
@@ -6353,7 +6222,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -6405,7 +6274,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -6480,7 +6349,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "anthropic-beta": "mcp-client-2026-11-21",
               "content-type": "application/json"
             },
@@ -6582,7 +6451,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "anthropic-beta": "mcp-client-2026-11-21",
               "content-type": "application/json"
             },
@@ -6702,7 +6571,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -6802,7 +6671,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -6921,7 +6790,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -6990,7 +6859,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -7072,7 +6941,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
@@ -7115,7 +6984,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-smoke",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -7148,7 +7017,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-api03-not-a-real-key",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
