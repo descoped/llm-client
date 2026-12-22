@@ -6,7 +6,8 @@ secrets directory (`LLM_CLIENT_SECRETS_DIR`, by default `~/.config/llm-client/se
 vendor without them is skipped. A vendor that fails in one language is skipped in the
 languages after it, so a bad key or a retired model costs one failed call, not one per
 language (`--keep-going` runs it everywhere). Every passing target leaves a cassette of its
-unary replies in `target/live-smoke/`, and the run ends with a summary of checks and tokens.
+unary replies in `target/live-smoke/`, except `system_one`, a decision server of one's own,
+whose decisions no cassette records. The run ends with a summary of checks and tokens.
 
     python3 tck/live_smoke.py [VENDOR ...] [--lang rust,ts,...] [--keep-going] [--dry-run]
     python3 tck/live_smoke.py VENDOR --models m1,m2,... [--lang rust]
@@ -118,6 +119,13 @@ VENDORS: dict[str, Vendor] = {
             "SMOKE_COMPAT_SPEECH_MODEL": "compat-speech-model",
         },
     ),
+    "system_one": Vendor(
+        {
+            "SMOKE_SYSTEM_ONE_BASE_URL": "system-one-base-url",
+            "SMOKE_SYSTEM_ONE_MODEL": "system-one-model",
+        },
+        {"SMOKE_SYSTEM_ONE_API_KEY": "system-one-api-key"},
+    ),
 }
 # Another environment variable the runners accept for a required one, never passed on itself.
 ALIASES = {"GEMINI_API_KEY": "GOOGLE_API_KEY"}
@@ -183,6 +191,7 @@ EDGE_CHECKS = (
     "image",
     "speech",
     "speech_stream",
+    "decisions",
     "error_unknown_model",
     "error_bad_key",
 )
@@ -208,6 +217,9 @@ NO_TRANSCRIPTION = ("anthropic",)
 NO_IMAGE = ("anthropic",)
 # OpenAI's speech models are deprecated, and Anthropic has no text to speech.
 NO_SPEECH = ("anthropic", "openai")
+# The billed calls of the decisions check, for the vendors with a decision model: a text state, and
+# on openai a JSON state too.
+DECISION_CALLS = {"openai": 2, "openrouter": 1}
 
 
 # What a server of one's own can do beside chat: checked when its model is named.
@@ -216,9 +228,13 @@ COMPAT_CHECKS = {
     "SMOKE_COMPAT_TRANSCRIPTION_MODEL": ("transcription",),
     "SMOKE_COMPAT_SPEECH_MODEL": ("speech", "speech_stream"),
 }
+# A System One server has no chat: it only decides.
+SYSTEM_ONE_CHECKS = ("decisions",)
 
 
 def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
+    if vendor == "system_one":
+        return SYSTEM_ONE_CHECKS
     if vendor not in EDGE_VENDORS:
         return (
             *CHECKS,
@@ -236,6 +252,7 @@ def checks_for(vendor: str, values: dict[str, str]) -> tuple[str, ...]:
         "image": vendor in NO_IMAGE,
         "speech": vendor in NO_SPEECH,
         "speech_stream": vendor in NO_SPEECH,
+        "decisions": vendor not in DECISION_CALLS,
     }
     return tuple(c for c in EDGE_CHECKS if not left_out.get(c))
 
@@ -252,7 +269,9 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
     openrouter), mcp (two, not openrouter), tool_search (two, not gemini or
     openrouter), thinking_replay (two), cancel_stream, embeddings (one, and one refused; not
     anthropic), transcription (not anthropic), image (two, not anthropic), speech and speech_stream
-    (not anthropic or openai). A vendor bills each web search on top, and may bill a container.
+    (not anthropic or openai), decisions (two on openai, one on openrouter, and one refused; not
+    anthropic or gemini). system_one sends one decision and nothing else. A vendor bills each web
+    search on top, and may bill a container.
     """
     if vendor not in EDGE_VENDORS:
         return len(checks_for(vendor, values))
@@ -268,6 +287,7 @@ def paid_calls(vendor: str, values: dict[str, str]) -> int:
         - (vendor in NO_TRANSCRIPTION)
         - 2 * (vendor in NO_IMAGE)
         - 2 * (vendor in NO_SPEECH)
+        + DECISION_CALLS.get(vendor, 0)
     )
 
 

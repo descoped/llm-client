@@ -1,14 +1,14 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use descoped_llm_client::{
-    AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, Chat, ClientOptions,
-    CodeExecution, ComputerEnvironment, ComputerUse, ContentBlock, EmbeddingRequest, FinishReason,
-    ImageFormat, ImageRequest, LlmObserver, LlmProviderError, LlmRequest, LlmResponse, McpServer,
-    MediaSource, Message, Operation, Provider, ProviderCredential, ProviderKind, ProviderProfile,
-    ProviderProfileParams, ProviderTool, ReasoningEffort, RecordingProvider, ResilientRetry,
-    ResponseFormat, RetrySource, Role, Sampling, SpeechChunk, SpeechFormat, SpeechRequest,
-    StreamAggregator, StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, TranscriptionRequest,
-    create_provider,
+    Answer, AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, Chat, ChoiceOption,
+    ClientOptions, CodeExecution, ComputerEnvironment, ComputerUse, ContentBlock, DecisionRequest,
+    DecisionState, EmbeddingRequest, FinishReason, ImageFormat, ImageRequest, LlmObserver,
+    LlmProviderError, LlmRequest, LlmResponse, McpServer, MediaSource, Message, Operation,
+    Provider, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
+    ProviderTool, Question, ReasoningEffort, RecordingProvider, ResilientRetry, ResponseFormat,
+    RetrySource, Role, Sampling, SpeechChunk, SpeechFormat, SpeechRequest, StreamAggregator,
+    StreamingChunk, TokenUsage, ToolChoice, ToolDefinition, TranscriptionRequest, create_provider,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -68,6 +68,8 @@ struct EdgeVendor {
     image_model: Option<&'static str>,
     /// The model and voice of the `speech` check (OpenAI and Anthropic have no text to speech).
     speech: Option<(&'static str, &'static str)>,
+    /// The model of the `decisions` check (Anthropic and Gemini have no decisions).
+    decision_model: Option<&'static str>,
 }
 
 /// What a vendor returns with its reasoning that it checks again when the reply is replayed.
@@ -102,6 +104,7 @@ const ANTHROPIC_EDGES: EdgeVendor = EdgeVendor {
     transcription_model: None,
     image_model: None,
     speech: None,
+    decision_model: None,
 };
 
 const OPENAI_EDGES: EdgeVendor = EdgeVendor {
@@ -125,6 +128,7 @@ const OPENAI_EDGES: EdgeVendor = EdgeVendor {
     transcription_model: Some("gpt-transcribe"),
     image_model: Some("gpt-image-2.5-flare"),
     speech: None,
+    decision_model: Some("gpt-6-luna"),
 };
 
 const GEMINI_EDGES: EdgeVendor = EdgeVendor {
@@ -149,6 +153,7 @@ const GEMINI_EDGES: EdgeVendor = EdgeVendor {
     transcription_model: Some("gemini-transcribe-1"),
     image_model: Some("gemini-3.1-flash-lite-image"),
     speech: Some(("gemini-3.8-flash-lite-tts", "Kore")),
+    decision_model: None,
 };
 
 const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
@@ -173,6 +178,8 @@ const OPENROUTER_EDGES: EdgeVendor = EdgeVendor {
     transcription_model: Some("elevenlabs/scribe-v2"),
     image_model: Some("openai/gpt-image-2.5-flare"),
     speech: Some(("google/gemini-3.8-flash-lite-tts", "Kore")),
+    // OpenRouter's alias for the newest release of the family.
+    decision_model: Some("~typesafe/jev-latest"),
 };
 
 /// The edge checks of a provider kind, if it has them.
@@ -1159,6 +1166,126 @@ async fn speak_stream(
         output_tokens: usage.output_tokens.unwrap_or(0),
         ..TokenUsage::default()
     }))
+}
+
+/// The message the `decisions` check asks about.
+const DECISION_TEXT: &str = "My parcel arrived today and the screen is cracked. I want to send it back and get my money back.";
+const DECISION_TEAMS: [&str; 3] = ["billing", "shipping", "returns"];
+
+/// The three questions of the `decisions` check about a state, one of each kind. The yes/no question
+/// carries no definitions: OpenAI refuses them.
+fn decision_request(model: &str, state: DecisionState) -> DecisionRequest {
+    DecisionRequest::new(
+        model,
+        state,
+        vec![
+            Question::yes_no("complaint", "The customer is complaining."),
+            Question::choice(
+                "team",
+                "Which team should handle this message?",
+                DECISION_TEAMS.map(ChoiceOption::new),
+            ),
+            Question::score(
+                "urgency",
+                "How urgent is this message?",
+                ["low", "medium", "high"],
+            ),
+        ],
+    )
+}
+
+/// One call of the `decisions` check: the three questions about `state`, and what their answers must
+/// hold. The confidence, and the probabilities of a choice, may be absent. Returns the tokens, `None`
+/// when the provider counts none.
+async fn decide(
+    provider: &dyn Provider,
+    decision_model: &str,
+    state: DecisionState,
+    cancel: &CancellationToken,
+) -> Result<Option<TokenUsage>, String> {
+    let decider = provider
+        .decider()
+        .ok_or("the provider gives out no decider")?;
+    let resp = decider
+        .decide(decision_request(decision_model, state), cancel)
+        .await
+        .map_err(|e| format!("decide failed: {e}"))?;
+    let [
+        Answer::YesNo {
+            id: complaint,
+            probability: Some(yes),
+            ..
+        },
+        Answer::Choice {
+            id: team,
+            choice: Some(pick),
+            probabilities,
+            ..
+        },
+        Answer::Score {
+            id: urgency,
+            score: Some(score),
+            ..
+        },
+    ] = resp.answers.as_slice()
+    else {
+        return Err(format!(
+            "not a yes/no, a choice and a score, each answered: {:?}",
+            resp.answers
+        ));
+    };
+    if [complaint, team, urgency] != ["complaint", "team", "urgency"] {
+        return Err(format!(
+            "the answers are not in question order: {complaint}, {team}, {urgency}"
+        ));
+    }
+    if *yes <= 0.5 {
+        return Err(format!("the complaint is not seen: yes {yes}"));
+    }
+    if !DECISION_TEAMS.contains(&pick.as_str()) {
+        return Err(format!("the pick is no option: {pick}"));
+    }
+    if let Some(probabilities) = probabilities {
+        if !probabilities.iter().map(|p| &p.name).eq(DECISION_TEAMS) {
+            return Err(format!(
+                "the probabilities are not in option order: {probabilities:?}"
+            ));
+        }
+        let picked = probabilities.iter().find(|p| p.name == *pick);
+        if picked.is_none_or(|top| {
+            probabilities
+                .iter()
+                .any(|p| p.probability > top.probability)
+        }) {
+            return Err(format!(
+                "the pick {pick} is not the most probable: {probabilities:?}"
+            ));
+        }
+    }
+    if !(0.0..=2.0).contains(score) {
+        return Err(format!("the score is not from 0 to 2: {score}"));
+    }
+    Ok(resp.usage.as_ref().map(TokenUsage::from))
+}
+
+/// The `decisions` check of a System One server of one's own, its only check: it has no chat, and may
+/// count no tokens.
+async fn run_system_one(
+    provider: &dyn Provider,
+    target_name: &str,
+    model: &str,
+) -> Result<(), String> {
+    let state = DecisionState::text(DECISION_TEXT);
+    let usage = decide(provider, model, state, &CancellationToken::new())
+        .await
+        .map_err(|e| format!("{target_name}/decisions {e}"))?;
+    report(
+        target_name,
+        model,
+        "decisions",
+        &[&usage.unwrap_or_default()],
+    );
+    Ok(())
 }
 
 /// What the edge checks share: the vendor's facts, its providers, and the media fixture.
@@ -2512,6 +2639,59 @@ impl Edges<'_> {
         Ok(())
     }
 
+    /// `decisions`: a yes/no, a choice and a score about one text, a model the vendor does not have
+    /// refused, and on OpenAI the same questions about a JSON object.
+    async fn decisions(&self, decision_model: &str) -> Result<(), String> {
+        let Edges {
+            vendor,
+            recorder,
+            target_name,
+            model,
+            ..
+        } = *self;
+        let counted = |usage: Option<TokenUsage>| {
+            usage
+                .filter(|u| u.input_tokens > 0)
+                .ok_or_else(|| self.fail("decisions", "no token count".into()))
+        };
+        let state = DecisionState::text(DECISION_TEXT);
+        let usage = decide(recorder, decision_model, state.clone(), &self.cancel)
+            .await
+            .map_err(|e| self.fail("decisions", e))?;
+        let mut usages = vec![counted(usage)?];
+
+        let decider = recorder
+            .decider()
+            .ok_or_else(|| self.fail("decisions", "the provider gives out no decider".into()))?;
+        let unknown = decision_request(vendor.unknown_model, state);
+        match decider.decide(unknown, &self.cancel).await {
+            Err(LlmProviderError::Status { .. }) => {}
+            other => {
+                return Err(self.fail(
+                    "decisions",
+                    format!("expected a status error for an unknown model, got {other:?}"),
+                ));
+            }
+        }
+
+        if vendor.kind == ProviderKind::Openai {
+            let state = DecisionState::json(
+                json!({ "order": 4471, "channel": "email", "message": DECISION_TEXT }),
+            );
+            let usage = decide(recorder, decision_model, state, &self.cancel)
+                .await
+                .map_err(|e| self.fail("decisions", format!("JSON state: {e}")))?;
+            usages.push(counted(usage)?);
+        }
+        report(
+            target_name,
+            model,
+            "decisions",
+            &usages.iter().collect::<Vec<_>>(),
+        );
+        Ok(())
+    }
+
     /// `error_unknown_model` and `error_bad_key`: vendor refusals surface as status errors.
     async fn refusals(&self) -> Result<(), String> {
         let Edges {
@@ -2624,6 +2804,9 @@ async fn run_edges(
     if let Some((speech_model, voice)) = vendor.speech {
         edges.speech(speech_model, voice).await?;
     }
+    if let Some(decision_model) = vendor.decision_model {
+        edges.decisions(decision_model).await?;
+    }
     edges.refusals().await?;
     Ok(())
 }
@@ -2697,6 +2880,14 @@ async fn smoke_harness_loopback_selftest() {
             api_key: None,
             azure: None,
         },
+        SelftestScenario {
+            scenario_id: "smoke/system_one",
+            profile_id: "smoke-system-one",
+            kind: ProviderKind::SystemOne,
+            model: "laya",
+            api_key: None,
+            azure: None,
+        },
     ];
 
     for sc in scenarios {
@@ -2732,8 +2923,12 @@ async fn smoke_harness_loopback_selftest() {
             .unwrap_or_else(|e| panic!("{}: create_provider failed: {e}", sc.scenario_id));
 
         let edges = edge_vendor(sc.kind);
-        if let Err(err) = run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model, edges).await
-        {
+        let outcome = if sc.kind == ProviderKind::SystemOne {
+            run_system_one(provider.as_ref(), sc.scenario_id, sc.model).await
+        } else {
+            run_smoke_target(provider.as_ref(), sc.scenario_id, sc.model, edges).await
+        };
+        if let Err(err) = outcome {
             panic!("{err}");
         }
         if let Some(vendor) = edges {
@@ -2899,6 +3094,16 @@ fn collect_live_targets() -> Vec<LiveTarget> {
         targets.push(build_provider_target("compat", model, params, api_key));
     }
 
+    if let (Some(base_url), Some(model)) = (
+        non_empty_env("SMOKE_SYSTEM_ONE_BASE_URL"),
+        non_empty_env("SMOKE_SYSTEM_ONE_MODEL"),
+    ) {
+        let api_key = non_empty_env("SMOKE_SYSTEM_ONE_API_KEY");
+        let params = ProviderProfileParams::new("smoke-system-one", ProviderKind::SystemOne)
+            .with_base_url(base_url);
+        targets.push(build_provider_target("system_one", model, params, api_key));
+    }
+
     targets
 }
 
@@ -2932,6 +3137,9 @@ async fn live_vendor_smoke() {
         println!(
             "  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL)"
         );
+        println!(
+            "  system_one: SMOKE_SYSTEM_ONE_BASE_URL + SMOKE_SYSTEM_ONE_MODEL (optional: SMOKE_SYSTEM_ONE_API_KEY)"
+        );
         let require_any = non_empty_env("SMOKE_REQUIRE_ANY")
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true"))
             .unwrap_or(false);
@@ -2945,6 +3153,15 @@ async fn live_vendor_smoke() {
     let mut failures = Vec::new();
     for target in targets {
         match target.provider {
+            // Decisions are not recorded, so this target leaves no cassette.
+            Ok(provider) if target.name == "system_one" => {
+                if let Err(err) =
+                    run_system_one(provider.as_ref(), target.name, &target.model).await
+                {
+                    eprintln!("[smoke] FAIL {err}");
+                    failures.push(err);
+                }
+            }
             Ok(provider) => {
                 // The recorder passes every call through and keeps the unary replies, so a passing
                 // target leaves a cassette at no extra cost.

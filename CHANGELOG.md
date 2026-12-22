@@ -49,6 +49,9 @@ All notable changes to `descoped/llm-client` are documented here.
   call are a state without parts, a blank text part, a JSON part that breaks a rule of a JSON state, and base64 data
   whose media type is not an image type. An image OpenAI cannot read or fetch is its `400`, a `status` error with its
   message.
+- **Decisions in the live smoke tests, all five languages:** a new check, `decisions`, on `openai` and `openrouter`, and
+  a new target, `system_one`, for a decision server of one's own (`SMOKE_SYSTEM_ONE_BASE_URL` and
+  `SMOKE_SYSTEM_ONE_MODEL`).
 
 ### Changed
 

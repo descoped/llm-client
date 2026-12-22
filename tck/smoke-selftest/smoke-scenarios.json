@@ -2159,6 +2159,200 @@
         {
           "expect_request": {
             "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": "My parcel arrived today and the screen is cracked. I want to send it back and get my money back.",
+              "questions": [
+                { "type": "predicate", "name": "complaint", "instructions": "The customer is complaining." },
+                {
+                  "type": "choice",
+                  "name": "team",
+                  "instructions": "Which team should handle this message?",
+                  "choices": [{ "value": "billing" }, { "value": "shipping" }, { "value": "returns" }]
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "instructions": "How urgent is this message?",
+                  "levels": [{ "label": "low" }, { "label": "medium" }, { "label": "high" }]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                { "type": "predicate", "name": "complaint", "probability": 0.98 },
+                {
+                  "type": "choice",
+                  "name": "team",
+                  "choice": "returns",
+                  "probabilities": [
+                    { "value": "billing", "probability": 0.1 },
+                    { "value": "shipping", "probability": 0.05 },
+                    { "value": "returns", "probability": 0.85 }
+                  ],
+                  "confidence": 0.77
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "score": 1.2,
+                  "probabilities": [
+                    { "value": 0, "label": "low", "probability": 0.1 },
+                    { "value": 1, "label": "medium", "probability": 0.6 },
+                    { "value": 2, "label": "high", "probability": 0.3 }
+                  ],
+                  "confidence": 0.5
+                }
+              ],
+              "usage": {
+                "input_tokens": 180,
+                "input_tokens_details": { "cached_tokens": 0, "cache_write_tokens": 0 },
+                "output_tokens": 0,
+                "output_tokens_details": { "reasoning_tokens": 0 },
+                "total_tokens": 180
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body": {
+              "model": "gpt-no-such-model",
+              "input": "My parcel arrived today and the screen is cracked. I want to send it back and get my money back.",
+              "questions": [
+                { "type": "predicate", "name": "complaint", "instructions": "The customer is complaining." },
+                {
+                  "type": "choice",
+                  "name": "team",
+                  "instructions": "Which team should handle this message?",
+                  "choices": [{ "value": "billing" }, { "value": "shipping" }, { "value": "returns" }]
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "instructions": "How urgent is this message?",
+                  "levels": [{ "label": "low" }, { "label": "medium" }, { "label": "high" }]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 404,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The model `gpt-no-such-model` does not exist or you do not have access to it.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": "model_not_found"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-smoke-openai",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["x-api-key", "api-key", "x-goog-api-key"],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_json",
+                      "data": {
+                        "order": 4471,
+                        "channel": "email",
+                        "message": "My parcel arrived today and the screen is cracked. I want to send it back and get my money back."
+                      }
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                { "type": "predicate", "name": "complaint", "instructions": "The customer is complaining." },
+                {
+                  "type": "choice",
+                  "name": "team",
+                  "instructions": "Which team should handle this message?",
+                  "choices": [{ "value": "billing" }, { "value": "shipping" }, { "value": "returns" }]
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "instructions": "How urgent is this message?",
+                  "levels": [{ "label": "low" }, { "label": "medium" }, { "label": "high" }]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "model": "gpt-6-luna",
+              "answers": [
+                { "type": "predicate", "name": "complaint", "probability": 0.98 },
+                {
+                  "type": "choice",
+                  "name": "team",
+                  "choice": "returns",
+                  "probabilities": [
+                    { "value": "billing", "probability": 0.1 },
+                    { "value": "shipping", "probability": 0.05 },
+                    { "value": "returns", "probability": 0.85 }
+                  ],
+                  "confidence": 0.77
+                },
+                {
+                  "type": "score",
+                  "name": "urgency",
+                  "score": 1.2,
+                  "probabilities": [
+                    { "value": 0, "label": "low", "probability": 0.1 },
+                    { "value": 1, "label": "medium", "probability": 0.6 },
+                    { "value": 2, "label": "high", "probability": 0.3 }
+                  ],
+                  "confidence": 0.5
+                }
+              ],
+              "usage": {
+                "input_tokens": 180,
+                "input_tokens_details": { "cached_tokens": 0, "cache_write_tokens": 0 },
+                "output_tokens": 0,
+                "output_tokens_details": { "reasoning_tokens": 0 },
+                "total_tokens": 180
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
             "path": "/v1/responses",
             "required_headers": {
               "authorization": "Bearer sk-smoke-openai",
@@ -7581,6 +7775,65 @@
                   "id": "llama3.3"
                 }
               ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "smoke/system_one",
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": ["authorization", "x-api-key", "api-key", "x-goog-api-key"],
+            "body": {
+              "model": "laya",
+              "state": "My parcel arrived today and the screen is cracked. I want to send it back and get my money back.",
+              "questions": {
+                "complaint": { "type": "noul", "instructions": "The customer is complaining." },
+                "team": {
+                  "type": "choice",
+                  "instructions": "Which team should handle this message?",
+                  "criteria": { "billing": null, "shipping": null, "returns": null }
+                },
+                "urgency": {
+                  "type": "score",
+                  "instructions": "How urgent is this message?",
+                  "criteria": ["low", "medium", "high"]
+                }
+              }
+            },
+            "key_order": {
+              "questions": ["complaint", "team", "urgency"],
+              "questions.team.criteria": ["billing", "shipping", "returns"]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "model": "laya",
+              "answers": {
+                "complaint": { "type": "noul", "noul": 0.875 },
+                "team": {
+                  "type": "choice",
+                  "choice": "returns",
+                  "probabilities": { "billing": 0.125, "shipping": 0.125, "returns": 0.75 },
+                  "confidence": 0.5
+                },
+                "urgency": {
+                  "type": "score",
+                  "score": 1.25,
+                  "legend": { "0": "low", "1": "medium", "2": "high" },
+                  "probabilities": { "0": 0.125, "1": 0.5, "2": 0.375 },
+                  "confidence": 0.25
+                }
+              }
             }
           }
         }

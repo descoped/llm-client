@@ -52,7 +52,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /**
  * Opt-in live vendor smoke harness ({@code LLM_CLIENT_LIVE_SMOKE=1}) plus an always-on loopback
- * self-test verifying all six provider wire dialects through the exact same smoke assertions.
+ * self-test verifying every provider wire dialect through the exact same smoke assertions.
  */
 final class LiveSmokeTest {
 
@@ -108,6 +108,8 @@ final class LiveSmokeTest {
      * @param speechModel the model of the {@code speech} check; null where the provider has no text to
      *     speech (OpenAI, Anthropic)
      * @param speechVoice the voice of the {@code speech} check
+     * @param decisionModel the model of the {@code decisions} check; null where the provider has no
+     *     decisions (Anthropic, Gemini)
      */
     private record EdgeVendor(
             ProviderKind kind,
@@ -130,7 +132,8 @@ final class LiveSmokeTest {
             @Nullable String transcriptionModel,
             @Nullable String imageModel,
             @Nullable String speechModel,
-            @Nullable String speechVoice) {}
+            @Nullable String speechVoice,
+            @Nullable String decisionModel) {}
 
     /** What a vendor returns with its reasoning that it checks again when the reply is replayed. */
     private enum ThinkingProof {
@@ -167,6 +170,7 @@ final class LiveSmokeTest {
                     null,
                     null,
                     null,
+                    null,
                     null);
 
     private static final EdgeVendor OPENAI_EDGES =
@@ -191,7 +195,8 @@ final class LiveSmokeTest {
                     "gpt-transcribe",
                     "gpt-image-2.5-flare",
                     null,
-                    null);
+                    null,
+                    "gpt-6-luna");
 
     private static final EdgeVendor GEMINI_EDGES =
             new EdgeVendor(
@@ -216,7 +221,8 @@ final class LiveSmokeTest {
                     "gemini-transcribe-1",
                     "gemini-3.1-flash-lite-image",
                     "gemini-3.8-flash-lite-tts",
-                    "Kore");
+                    "Kore",
+                    null);
 
     private static final EdgeVendor OPENROUTER_EDGES =
             new EdgeVendor(
@@ -241,7 +247,9 @@ final class LiveSmokeTest {
                     "elevenlabs/scribe-v2",
                     "openai/gpt-image-2.5-flare",
                     "google/gemini-3.8-flash-lite-tts",
-                    "Kore");
+                    "Kore",
+                    // OpenRouter's alias for the newest release of the family.
+                    "~typesafe/jev-latest");
 
     /** The edge checks the loopback self-test runs for a provider kind, if it has them. */
     private static Optional<EdgeVendor> edgeVendor(ProviderKind kind) {
@@ -1552,8 +1560,8 @@ final class LiveSmokeTest {
      * Runs the edge checks of {@code vendor} in order: {@code unicode}, {@code reasoning}, {@code
      * max_tokens}, {@code sampling}, {@code structured_reasoning}, {@code tool_choice_required},
      * {@code parallel_tools}, {@code stream_tool}, {@code thinking_replay}, {@code cancel_stream},
-     * {@code embeddings}, {@code transcription}, {@code image}, {@code error_unknown_model} and
-     * {@code error_bad_key}.
+     * {@code embeddings}, {@code transcription}, {@code image}, {@code speech}, {@code
+     * speech_stream}, {@code decisions}, {@code error_unknown_model} and {@code error_bad_key}.
      */
     private static void runEdges(
             EdgeVendor vendor,
@@ -2035,6 +2043,12 @@ final class LiveSmokeTest {
             speakStream(recorded, vendor.speechModel(), vendor.speechVoice(), targetName, model);
         }
 
+        // decisions: a yes/no, a choice and a score about one text, a model the vendor does not have
+        // refused, and on OpenAI the same questions about a JSON object.
+        if (vendor.decisionModel() != null) {
+            decisions(recorded, vendor, vendor.decisionModel(), targetName, model);
+        }
+
         // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
         LlmRequest unknownModelReq =
                 LlmRequest.builder(vendor.unknownModel(), List.of(Message.user(PONG_PROMPT)), 16)
@@ -2108,6 +2122,159 @@ final class LiveSmokeTest {
                 refused.error(),
                 targetName + "/embeddings: the refusal of a long text");
         reportOk(targetName, model, "embeddings", new TokenUsage(usage.inputTokens(), 0, 0));
+    }
+
+    /** The message the {@code decisions} check asks about. */
+    private static final String DECISION_TEXT =
+            "My parcel arrived today and the screen is cracked. I want to send it back and get my"
+                    + " money back.";
+
+    private static final List<String> DECISION_TEAMS = List.of("billing", "shipping", "returns");
+
+    /**
+     * The three questions of the {@code decisions} check about a state, one of each kind. The yes/no
+     * question carries no definitions: OpenAI refuses them.
+     */
+    private static DecisionRequest decisionRequest(String model, DecisionState state) {
+        return new DecisionRequest(
+                model,
+                state,
+                List.of(
+                        Question.yesNo("complaint", "The customer is complaining."),
+                        Question.choice(
+                                "team",
+                                "Which team should handle this message?",
+                                DECISION_TEAMS.stream().map(ChoiceOption::of).toList()),
+                        Question.score(
+                                "urgency",
+                                "How urgent is this message?",
+                                "low",
+                                "medium",
+                                "high")));
+    }
+
+    private static Decider decider(Provider provider, String targetName) {
+        return provider.decider()
+                .orElseThrow(
+                        () ->
+                                edgeFailure(
+                                        targetName,
+                                        "decisions",
+                                        "the provider gives out no decider"));
+    }
+
+    /**
+     * One call of the {@code decisions} check: the three questions about {@code state}, and what
+     * their answers must hold. The confidence, and the probabilities of a choice, may be absent.
+     *
+     * @return the usage, null when the provider counts no tokens
+     */
+    private static @Nullable DecisionUsage decide(
+            Provider provider, String decisionModel, DecisionState state, String targetName) {
+        DecisionResponse resp;
+        try {
+            resp = decider(provider, targetName).decide(decisionRequest(decisionModel, state));
+        } catch (LlmProviderException e) {
+            throw edgeFailure(targetName, "decisions", "decide failed: " + e.getMessage(), e);
+        }
+        List<Answer> answers = resp.answers();
+        assertEquals(
+                List.of("complaint", "team", "urgency"),
+                answers.stream().map(Answer::id).toList(),
+                targetName + "/decisions: the ids of the answers");
+        if (!(answers.get(0) instanceof Answer.YesNo complaint
+                && answers.get(1) instanceof Answer.Choice team
+                && answers.get(2) instanceof Answer.Score urgency)) {
+            throw edgeFailure(
+                    targetName,
+                    "decisions",
+                    "not a yes/no, a choice and a score, each answered: " + answers);
+        }
+        Double yes = complaint.probability();
+        assertTrue(
+                yes != null && yes > 0.5,
+                () -> targetName + "/decisions: the complaint is not seen: yes " + yes);
+        String pick = team.choice();
+        assertTrue(
+                pick != null && DECISION_TEAMS.contains(pick),
+                () -> targetName + "/decisions: the pick is no option: " + pick);
+        List<ChoiceProbability> probabilities = team.probabilities();
+        if (probabilities != null) {
+            assertEquals(
+                    DECISION_TEAMS,
+                    probabilities.stream().map(ChoiceProbability::name).toList(),
+                    targetName + "/decisions: the order of the probabilities");
+            double picked = probabilities.get(DECISION_TEAMS.indexOf(pick)).probability();
+            assertTrue(
+                    probabilities.stream().allMatch(p -> p.probability() <= picked),
+                    () ->
+                            targetName
+                                    + "/decisions: the pick "
+                                    + pick
+                                    + " is not the most probable: "
+                                    + probabilities);
+        }
+        Double score = urgency.score();
+        assertTrue(
+                score != null && score >= 0 && score <= 2,
+                () -> targetName + "/decisions: the score is not from 0 to 2: " + score);
+        return resp.usage();
+    }
+
+    private static TokenUsage countedDecision(
+            Provider provider, String decisionModel, DecisionState state, String targetName) {
+        DecisionUsage usage = decide(provider, decisionModel, state, targetName);
+        assertNotNull(usage, targetName + "/decisions: no token count");
+        assertTrue(usage.inputTokens() > 0, targetName + "/decisions: no token count");
+        return usage.toTokenUsage();
+    }
+
+    private static void decisions(
+            Provider provider,
+            EdgeVendor vendor,
+            String decisionModel,
+            String targetName,
+            String model) {
+        DecisionState text = DecisionState.text(DECISION_TEXT);
+        List<TokenUsage> usages = new ArrayList<>();
+        usages.add(countedDecision(provider, decisionModel, text, targetName));
+
+        Decider decider = decider(provider, targetName);
+        LlmProviderException refused =
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> decider.decide(decisionRequest(vendor.unknownModel(), text)),
+                        targetName + "/decisions: an unknown model was not refused");
+        assertInstanceOf(
+                LlmProviderError.Status.class,
+                refused.error(),
+                targetName + "/decisions: the refusal of an unknown model");
+
+        if (vendor.kind() == ProviderKind.OPENAI) {
+            DecisionState json =
+                    DecisionState.json(
+                            JsonValue.objectBuilder()
+                                    .put("order", 4471)
+                                    .put("channel", "email")
+                                    .put("message", DECISION_TEXT)
+                                    .build());
+            usages.add(countedDecision(provider, decisionModel, json, targetName));
+        }
+        reportOk(targetName, model, "decisions", usages.toArray(TokenUsage[]::new));
+    }
+
+    /**
+     * The {@code decisions} check of a System One server of one's own, its only check: it has no
+     * chat, and may count no tokens.
+     */
+    private static void runSystemOne(Provider provider, String targetName, String model) {
+        DecisionUsage usage =
+                decide(provider, model, DecisionState.text(DECISION_TEXT), targetName);
+        reportOk(
+                targetName,
+                model,
+                "decisions",
+                usage == null ? new TokenUsage(0, 0, 0) : usage.toTokenUsage());
     }
 
     /**
@@ -2557,6 +2724,13 @@ final class LiveSmokeTest {
                                 "llama3.3",
                                 null,
                                 null,
+                                null),
+                        new LoopbackScenario(
+                                "smoke/system_one",
+                                ProviderKind.SYSTEM_ONE,
+                                "laya",
+                                null,
+                                null,
                                 null));
 
         try (TckServerGuard server = TckServerGuard.start(root, smokeWireDir);
@@ -2589,7 +2763,7 @@ final class LiveSmokeTest {
                 String sid = begin.getString("session_id").orElseThrow();
                 String baseUrl = begin.getString("base_url").orElseThrow();
 
-                String profileId = scenario.scenarioId().replace('/', '-');
+                String profileId = scenario.scenarioId().replace('/', '-').replace('_', '-');
                 ProviderProfile profile =
                         ProviderProfile.of(
                                 ProviderProfileParams.builder(profileId, scenario.kind())
@@ -2608,7 +2782,11 @@ final class LiveSmokeTest {
                         Provider provider =
                                 LlmProviders.create(
                                         profile, credential, smokeOptions(scenario.scenarioId()))) {
-                    runSmokeTarget(provider, scenario.scenarioId(), scenario.model(), edges);
+                    if (scenario.kind() == ProviderKind.SYSTEM_ONE) {
+                        runSystemOne(provider, scenario.scenarioId(), scenario.model());
+                    } else {
+                        runSmokeTarget(provider, scenario.scenarioId(), scenario.model(), edges);
+                    }
                     if (edges.isPresent()) {
                         EdgeVendor vendor = edges.get();
                         try (Provider badKey = badKeyProvider(vendor, baseUrl)) {
@@ -2670,6 +2848,7 @@ final class LiveSmokeTest {
                       openrouter: OPENROUTER_API_KEY [SMOKE_OPENROUTER_MODEL=openai/gpt-6-luna] [SMOKE_OPENROUTER_BASE_URL]
                       azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT [SMOKE_AZURE_API_VERSION=2025-04-01-preview] [SMOKE_AZURE_MODEL=<deployment>]
                       compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL [SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL]
+                      system_one: SMOKE_SYSTEM_ONE_BASE_URL + SMOKE_SYSTEM_ONE_MODEL [SMOKE_SYSTEM_ONE_API_KEY]
                     """;
             System.out.println(hint);
             String requireAny = envOrNull("SMOKE_REQUIRE_ANY");
@@ -2689,6 +2868,11 @@ final class LiveSmokeTest {
                     Provider direct =
                             LlmProviders.create(
                                     target.profile(), credential, smokeOptions(target.name()))) {
+                if (target.name().equals("system_one")) {
+                    // Decisions are not recorded, so this target leaves no cassette.
+                    runSystemOne(direct, target.name(), target.model());
+                    continue;
+                }
                 RecordingProvider recorder = new RecordingProvider(direct);
                 // azure and compat (both openai_compatible) have no edge checks.
                 Optional<EdgeVendor> edges =
@@ -2849,6 +3033,29 @@ final class LiveSmokeTest {
                                     ? () ->
                                             ProviderCredential.apiKey(
                                                     requireEnv("SMOKE_COMPAT_API_KEY"))
+                                    : () -> null));
+        }
+
+        // 7. system_one
+        String systemOneBaseUrl = envOrNull("SMOKE_SYSTEM_ONE_BASE_URL");
+        String systemOneModel = envOrNull("SMOKE_SYSTEM_ONE_MODEL");
+        if (systemOneBaseUrl != null && systemOneModel != null) {
+            boolean hasSystemOneKey = envOrNull("SMOKE_SYSTEM_ONE_API_KEY") != null;
+            ProviderProfile profile =
+                    ProviderProfile.of(
+                            ProviderProfileParams.builder(
+                                            "smoke-system-one", ProviderKind.SYSTEM_ONE)
+                                    .baseUrl(systemOneBaseUrl)
+                                    .build());
+            targets.add(
+                    new SmokeTarget(
+                            "system_one",
+                            systemOneModel,
+                            profile,
+                            hasSystemOneKey
+                                    ? () ->
+                                            ProviderCredential.apiKey(
+                                                    requireEnv("SMOKE_SYSTEM_ONE_API_KEY"))
                                     : () -> null));
         }
 
