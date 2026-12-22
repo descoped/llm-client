@@ -6,13 +6,13 @@ Direct, zero-framework Java 25 client library implementing the [`descoped/llm-cl
 
 - **Java:** JDK 25+ (also Kotlin-compatible on JVM 25+ via optional JSpecify `@NullMarked` / `@Nullable` annotations)
 - **JPMS module:** `io.descoped.llm.client` (`requires static org.jspecify;` — zero runtime dependency on JSpecify)
-- **Maven Central:** `io.descoped.llm:llm-client:0.3.0`
+- **Maven Central:** `io.descoped.llm:llm-client:0.3.2`
 
 ```xml
 <dependency>
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client</artifactId>
-    <version>0.3.0</version>
+    <version>0.3.2</version>
 </dependency>
 ```
 
@@ -20,7 +20,7 @@ For Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    implementation("io.descoped.llm:llm-client:0.3.0")
+    implementation("io.descoped.llm:llm-client:0.3.2")
 }
 ```
 

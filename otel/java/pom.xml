@@ -6,7 +6,7 @@
     <artifactId>llm-client-otel</artifactId>
     <!-- The release version, as in otel/rust/Cargo.toml: release:prepare releases java/ only, so this file carries the
          version a tag releases (.github/scripts/check-release.sh). -->
-    <version>0.3.1</version>
+    <version>0.3.2</version>
 
     <name>Descoped LLM Client OpenTelemetry</name>
     <description>OpenTelemetry traces and metrics for io.descoped.llm:llm-client.</description>
