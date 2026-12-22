@@ -2294,7 +2294,11 @@
               "operation": "generate_speech_stream",
               "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
               "attempt": 1,
-              "http_status": 429
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 10,
+                "source": "retry_after"
+              }
             },
             {
               "operation": "generate_speech_stream",

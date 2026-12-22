@@ -383,13 +383,11 @@ fn transport_error(error: reqwest::Error) -> LlmProviderError {
     LlmProviderError::http(detail)
 }
 
-/// Reads a response body under `cancel` and `timeout`. A `2xx` body is capped at
-/// `MAX_RESPONSE_BODY_BYTES` (larger fails as `parse`); an error body is truncated at
-/// `MAX_ERROR_BODY_BYTES`.
+/// Reads a `2xx` body whole, up to `limit` bytes, within `timeout`.
 async fn read_body(
     mut resp: Response,
     cancel: &CancellationToken,
-    success_limit: Option<usize>,
+    limit: usize,
     timeout: Duration,
     phase: UpstreamTimeoutPhase,
 ) -> Result<Vec<u8>, LlmProviderError> {
@@ -397,30 +395,47 @@ async fn read_body(
         let read = async {
             let mut buf: Vec<u8> = Vec::new();
             while let Some(chunk) = resp.chunk().await? {
-                if let Some(limit) = success_limit {
-                    if buf.len() + chunk.len() > limit {
-                        return Ok(Err(limit));
-                    }
-                    buf.extend_from_slice(&chunk);
-                } else {
-                    let take = chunk.len().min(MAX_ERROR_BODY_BYTES - buf.len());
-                    buf.extend_from_slice(&chunk[..take]);
-                    if buf.len() >= MAX_ERROR_BODY_BYTES {
-                        break;
-                    }
+                if buf.len() + chunk.len() > limit {
+                    return Ok(None);
                 }
+                buf.extend_from_slice(&chunk);
             }
-            Ok::<_, reqwest::Error>(Ok(buf))
+            Ok::<_, reqwest::Error>(Some(buf))
         };
         match tokio::time::timeout(timeout, read).await {
-            Ok(Ok(Ok(buf))) => Ok(buf),
-            Ok(Ok(Err(limit))) => Err(LlmProviderError::parse(format!(
+            Ok(Ok(Some(buf))) => Ok(buf),
+            Ok(Ok(None)) => Err(LlmProviderError::parse(format!(
                 "response body exceeds {limit} bytes"
             ))),
             Ok(Err(e)) if e.is_timeout() => Err(LlmProviderError::UpstreamTimeout { phase }),
             Ok(Err(e)) => Err(transport_error(e)),
             Err(_) => Err(LlmProviderError::UpstreamTimeout { phase }),
         }
+    })
+    .await
+}
+
+/// Reads a non-`2xx` body, up to `MAX_ERROR_BODY_BYTES`. The status has already decided the error, so a body that
+/// breaks off or is not there within `timeout` is what arrived of it; only a cancellation fails (spec §6.1).
+async fn read_error_body(
+    mut resp: Response,
+    cancel: &CancellationToken,
+    timeout: Duration,
+) -> Result<Vec<u8>, LlmProviderError> {
+    cancel_or(cancel, async {
+        let mut buf: Vec<u8> = Vec::new();
+        let read = async {
+            while let Ok(Some(chunk)) = resp.chunk().await {
+                let take = chunk.len().min(MAX_ERROR_BODY_BYTES - buf.len());
+                buf.extend_from_slice(&chunk[..take]);
+                if buf.len() >= MAX_ERROR_BODY_BYTES {
+                    break;
+                }
+            }
+        };
+        // A timeout keeps what was read before it.
+        let _ = tokio::time::timeout(timeout, read).await;
+        Ok(buf)
     })
     .await
 }
@@ -677,14 +692,7 @@ impl HttpEgress {
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .map(ToOwned::to_owned);
-            let body = read_body(
-                resp,
-                cancel,
-                Some(call.body_limit()),
-                remaining,
-                bounds.phase,
-            )
-            .await?;
+            let body = read_body(resp, cancel, call.body_limit(), remaining, bounds.phase).await?;
             parse(content_type.as_deref(), &body)
         }
         .await;
@@ -823,27 +831,26 @@ impl HttpEgress {
                         }
                         None => self.options.awaiting_response,
                     };
-                    let (error, retry_after) =
-                        match read_body(resp, cancel, None, body_timeout, bounds.phase).await {
-                            Ok(body) => {
-                                // A header hint wins; a 429's body may give one (spec §6.2.4).
-                                let retry_after = header_hint.or_else(|| {
-                                    (status == 429)
-                                        .then(|| {
-                                            body_delay_hint(self.kind, &body, SystemTime::now())
-                                        })
-                                        .flatten()
-                                });
-                                let error = classify(&ErrorResponse {
-                                    status,
-                                    body: &body,
-                                    retry_after,
-                                    kind: self.kind,
-                                });
-                                (error, retry_after)
-                            }
-                            Err(e) => (e, header_hint),
-                        };
+                    let (error, retry_after) = match read_error_body(resp, cancel, body_timeout)
+                        .await
+                    {
+                        Ok(body) => {
+                            // A header hint wins; a 429's body may give one (spec §6.2.4).
+                            let retry_after = header_hint.or_else(|| {
+                                (status == 429)
+                                    .then(|| body_delay_hint(self.kind, &body, SystemTime::now()))
+                                    .flatten()
+                            });
+                            let error = classify(&ErrorResponse {
+                                status,
+                                body: &body,
+                                retry_after,
+                                kind: self.kind,
+                            });
+                            (error, retry_after)
+                        }
+                        Err(e) => (e, header_hint),
+                    };
                     Failure {
                         error,
                         status: Some(status),

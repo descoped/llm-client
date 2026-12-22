@@ -123,6 +123,23 @@
       }
     },
     {
+      "id": "vectors/routing/err-match-is-case-sensitive",
+      "description": "A model id is matched case-sensitively",
+      "model": "GPT-6.2-Sol",
+      "profiles": [
+        {
+          "id": "openai-main",
+          "kind": "openai",
+          "serves": []
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "not_in_catalog",
+        "model": "GPT-6.2-Sol"
+      }
+    },
+    {
       "id": "vectors/routing/err-no-configured-provider",
       "description": "Model in catalog with no configured profile returns sorted listing providers",
       "model": "claude-sonnet-4-5",
@@ -134,6 +151,50 @@
         "error_kind": "no_configured_provider",
         "model": "claude-sonnet-4-5",
         "providers": ["anthropic"]
+      }
+    },
+    {
+      "id": "vectors/routing/err-serves-another-model",
+      "description": "A profile of the right kind that serves only another model does not bind",
+      "model": "claude-sonnet-4-5",
+      "profiles": [
+        {
+          "id": "anthropic-haiku",
+          "kind": "anthropic",
+          "serves": [
+            "claude-haiku-4-5"
+          ]
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "no_configured_provider",
+        "model": "claude-sonnet-4-5",
+        "providers": [
+          "anthropic"
+        ]
+      }
+    },
+    {
+      "id": "vectors/routing/err-serves-names-an-alias",
+      "description": "serves holds canonical ids: an alias in it binds nothing, not even a lookup by that alias",
+      "model": "sonnet",
+      "profiles": [
+        {
+          "id": "anthropic-main",
+          "kind": "anthropic",
+          "serves": [
+            "sonnet"
+          ]
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "no_configured_provider",
+        "model": "sonnet",
+        "providers": [
+          "anthropic"
+        ]
       }
     },
     {
@@ -263,6 +324,26 @@
         "error_kind": "ambiguous_provider",
         "model": "gemini-3.8-flash",
         "profiles": ["gem-a", "gem-b"]
+      }
+    },
+    {
+      "id": "vectors/routing/refuse-ambiguous-routes-alias-of-another-model",
+      "description": "The start-up check finds an id that is also an alias of another model, with one profile",
+      "operation": "refuse_ambiguous_routes",
+      "profiles": [
+        {
+          "id": "anthropic-main",
+          "kind": "anthropic",
+          "serves": []
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "error_kind": "ambiguous_provider",
+        "model": "haiku",
+        "profiles": [
+          "anthropic-main"
+        ]
       }
     },
     {

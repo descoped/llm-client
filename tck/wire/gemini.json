@@ -82,6 +82,235 @@
       }
     },
     {
+      "id": "wire/gemini/retry-429-resends-the-request",
+      "description": "The retry sends the same headers and body as the first attempt",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in one word."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Capital of Norway?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 128,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.1,
+          "top_k": 40
+        },
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck-secret",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "api-key"
+            ],
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Capital of Norway?"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 128,
+                "temperature": 0.1,
+                "topK": 40,
+                "thinkingConfig": {
+                  "includeThoughts": true,
+                  "thinkingLevel": "LOW"
+                }
+              },
+              "systemInstruction": {
+                "parts": [
+                  {
+                    "text": "Answer in one word."
+                  }
+                ]
+              }
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "code": 429,
+                "message": "Resource has been exhausted (e.g. check quota).",
+                "status": "RESOURCE_EXHAUSTED"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck-secret",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "api-key"
+            ],
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Capital of Norway?"
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "maxOutputTokens": 128,
+                "temperature": 0.1,
+                "topK": 40,
+                "thinkingConfig": {
+                  "includeThoughts": true,
+                  "thinkingLevel": "LOW"
+                }
+              },
+              "systemInstruction": {
+                "parts": [
+                  {
+                    "text": "Answer in one word."
+                  }
+                ]
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "thought": true,
+                        "text": "Norway capital is Oslo.",
+                        "thoughtSignature": "tsig-1"
+                      },
+                      {
+                        "text": "Oslo"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 14,
+                "candidatesTokenCount": 3,
+                "thoughtsTokenCount": 9,
+                "cachedContentTokenCount": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Norway capital is Oslo.",
+              "signature": "tsig-1"
+            },
+            {
+              "kind": "text",
+              "text": "Oslo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 14,
+            "output_tokens": 12,
+            "cached_tokens": 4
+          },
+          "model_id": "gemini-3.8-flash"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 2
+          }
+        }
+      }
+    },
+    {
       "id": "wire/gemini/prompt-caching-no-wire-change",
       "description": "prompt_caching is accepted and changes nothing on the Gemini wire, because Gemini caches a long enough prefix on its own",
       "mode": "unary",
@@ -806,10 +1035,22 @@
       },
       "request": {
         "model": "gemini-3.8-flash",
-        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Capital of Norway?" }] }],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Capital of Norway?"
+              }
+            ]
+          }
+        ],
         "max_tokens": 64,
         "tools": [],
-        "response_format": { "kind": "auto" },
+        "response_format": {
+          "kind": "auto"
+        },
         "sampling": {}
       },
       "exchanges": [
@@ -817,19 +1058,29 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/projects/tck-proj/locations/europe-west4/publishers/google/models/gemini-3.8-flash:streamGenerateContent",
-            "query": { "alt": "sse" },
+            "query": {
+              "alt": "sse"
+            },
             "required_headers": {
               "authorization": "Bearer ya29.tck-vertex-token",
               "content-type": "application/json",
               "accept": "text/event-stream"
             },
-            "forbidden_headers": ["x-goog-api-key", "x-api-key", "api-key"]
+            "forbidden_headers": [
+              "x-goog-api-key",
+              "x-api-key",
+              "api-key"
+            ]
           },
           "response": {
             "status": 200,
-            "headers": { "content-type": "text/event-stream" },
+            "headers": {
+              "content-type": "text/event-stream"
+            },
             "stream_chunks": [
-              { "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Oslo\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":6,\"candidatesTokenCount\":1}}\n\n" }
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Oslo\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":6,\"candidatesTokenCount\":1}}\n\n"
+              }
             ]
           }
         }
@@ -837,16 +1088,60 @@
       "expected": {
         "outcome": "ok",
         "chunks": [
-          {"kind": "model_id", "model": "gemini-3.8-flash"},
-          {"kind": "model_id", "model": "gemini-3.8-flash"},
-          {"kind": "text_delta", "text": "Oslo"},
-          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 6, "output_tokens": 1, "cached_tokens": 0}}
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.8-flash"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Oslo"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 6,
+              "output_tokens": 1,
+              "cached_tokens": 0
+            }
+          }
         ],
         "response": {
-          "content": [{ "kind": "text", "text": "Oslo" }],
-          "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 6, "output_tokens": 1, "cached_tokens": 0 },
+          "content": [
+            {
+              "kind": "text",
+              "text": "Oslo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6,
+            "output_tokens": 1,
+            "cached_tokens": 0
+          },
           "model_id": "gemini-3.8-flash"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "ok",
+            "attempts": 1
+          }
         }
       }
     },

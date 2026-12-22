@@ -1,9 +1,9 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
-    images, is_openai_context_overflow, is_openai_quota_code, media_url, non_empty,
-    openai_decisions, parse_openai_error, parse_openai_models_list, put, tool_result_output,
-    transcription, url_citation, wire_location,
+    DEFAULT_DOCUMENT_NAME, TextBlocks, canonical_json, citation_span, embeddings,
+    extract_single_system_text, images, is_openai_context_overflow, is_openai_quota_code,
+    media_url, non_empty, openai_decisions, parse_openai_error, parse_openai_models_list, put,
+    tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
@@ -605,8 +605,7 @@ fn message_items(
                 ..
             } => {
                 flush_parts(&mut pending_parts, input_items);
-                let args = serde_json::to_string(input)
-                    .map_err(|e| LlmProviderError::internal(format!("serialize tool args: {e}")))?;
+                let args = canonical_json(input.clone());
                 let mut item = json!({
                     "type": "function_call",
                     "call_id": id,
@@ -1254,7 +1253,7 @@ impl ResponsesStreamTranslator {
                 if let Some(input) = input {
                     self.saw_tool_call = true;
                     chunks.push(StreamingChunk::ToolUseDelta {
-                        partial_args: Value::Object(input).to_string(),
+                        partial_args: canonical_json(input),
                     });
                     chunks.push(StreamingChunk::ToolUseStop);
                 }

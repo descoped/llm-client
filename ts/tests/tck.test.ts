@@ -1621,6 +1621,13 @@ function isSubset(expected: unknown, actual: unknown): boolean {
   return deepEqual(expected, actual);
 }
 
+/** Whether an event has one of `fields` that its case does not state: an unexpected one fails the case. */
+function hasUnstated(expected: unknown, actual: object, fields: readonly string[]): boolean {
+  const want = expected as Record<string, unknown>;
+  const got = actual as Record<string, unknown>;
+  return fields.some((f) => !(f in want) && got[f] !== undefined);
+}
+
 function checkObserver(
   recorder: Recorder,
   expected: Record<string, unknown>,
@@ -1644,7 +1651,7 @@ function checkObserver(
     const headersDiffer =
       "safe_headers" in want &&
       !deepEqual(want["safe_headers"], (got as unknown as Record<string, unknown>)["safe_headers"]);
-    if (headersDiffer || !isSubset(exp, got)) {
+    if (headersDiffer || hasUnstated(exp, got, ["http_status", "retry"]) || !isSubset(exp, got)) {
       throw new Error(
         `observer: attempt[${i}] mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp)}`,
       );
@@ -1664,7 +1671,10 @@ function checkObserver(
     has_usage: recorder.calls[0]!.usage !== undefined,
   };
   const expCall = obs["call_end"];
-  if (expCall !== undefined && !isSubset(expCall, call)) {
+  if (
+    expCall !== undefined &&
+    (hasUnstated(expCall, call, ["error_kind", "timeout_phase"]) || !isSubset(expCall, call))
+  ) {
     throw new Error(
       `observer: call_end mismatch\ngot: ${JSON.stringify(call)}\nexp: ${JSON.stringify(expCall)}`,
     );
@@ -1898,10 +1908,10 @@ async function executeWireScenario(
 
   const recorder = new Recorder();
   const expectedBlock = sc["expected"] as Record<string, unknown>;
-  const secret =
-    typeof (credRaw as Record<string, unknown> | null | undefined)?.["key"] === "string"
-      ? String((credRaw as Record<string, unknown>)["key"])
-      : undefined;
+  const credFields = (credRaw ?? {}) as Record<string, unknown>;
+  const secret = [credFields["key"], credFields["token"], credFields["access_token"]].find(
+    (v) => typeof v === "string",
+  );
   let observer: LlmObserver | undefined;
   if (sc["faulty_observer"] === true) {
     observer = FAULTY_OBSERVER;

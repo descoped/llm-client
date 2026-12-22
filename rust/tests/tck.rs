@@ -1521,6 +1521,14 @@ fn is_subset(expected: &Value, actual: &Value) -> bool {
     }
 }
 
+/// The first of `fields` that an event has and its case does not state: an unexpected one fails the case.
+fn unstated<'a>(expected: &Value, actual: &Value, fields: &[&'a str]) -> Option<&'a str> {
+    fields
+        .iter()
+        .copied()
+        .find(|f| expected.get(f).is_none() && actual.get(f).is_some_and(|v| !v.is_null()))
+}
+
 fn check_observer(
     recorder: &Recorder,
     expected: &Value,
@@ -1550,7 +1558,8 @@ fn check_observer(
         let headers_differ = exp
             .get("safe_headers")
             .is_some_and(|h| got.get("safe_headers") != Some(h));
-        if headers_differ || !is_subset(exp, &got) {
+        let unstated = unstated(exp, &got, &["http_status", "retry"]);
+        if headers_differ || unstated.is_some() || !is_subset(exp, &got) {
             return Err(format!(
                 "observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
             ));
@@ -1572,7 +1581,8 @@ fn check_observer(
     call["has_ttft"] = Value::Bool(calls[0].ttft_ms.is_some());
     call["has_usage"] = Value::Bool(calls[0].usage.is_some());
     if let Some(exp) = obs.get("call_end")
-        && !is_subset(exp, &call)
+        && (unstated(exp, &call, &["error_kind", "timeout_phase"]).is_some()
+            || !is_subset(exp, &call))
     {
         return Err(format!(
             "observer: call_end mismatch\ngot: {call}\nexp: {exp}"
@@ -2060,7 +2070,11 @@ async fn execute_wire_scenario(
     }
     let secret = sc
         .get("credential")
-        .and_then(|c| c.get("key"))
+        .and_then(|c| {
+            ["key", "token", "access_token"]
+                .iter()
+                .find_map(|f| c.get(f))
+        })
         .and_then(Value::as_str);
     let provider = create_provider(profile, credential, client.options)
         .map_err(|e| format!("create_provider failed: {e}"))?;

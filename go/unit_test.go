@@ -190,8 +190,8 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 		Messages:  []Message{UserMessage("hi")},
 		MaxTokens: 32,
 	})
-	if !errors.As(err, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != TimeoutPhaseAwaitingResponse {
-		t.Fatalf("expected UpstreamTimeout(awaiting_response), got %v", err)
+	if !errors.As(err, &pe) || pe.Kind != ErrKindStatus || pe.Status != http.StatusBadRequest {
+		t.Fatalf("expected status 400 once awaiting_response ended the read of its body, got %v", err)
 	}
 }
 

@@ -1889,7 +1889,14 @@ final class TckConformanceTest {
         } else if (recorder != null) {
             optsBuilder.observer(recorder);
         }
-        String secret = sc.getObject("credential").flatMap(c -> c.getString("key")).orElse(null);
+        String secret =
+                sc.getObject("credential")
+                        .flatMap(
+                                c ->
+                                        Stream.of("key", "token", "access_token")
+                                                .flatMap(f -> c.getString(f).stream())
+                                                .findFirst())
+                        .orElse(null);
         Long abandonAfterChunks = sc.getLong("abandon_after_chunks").orElse(null);
 
         if ("list_models".equals(mode)) {
@@ -2599,6 +2606,13 @@ final class TckConformanceTest {
         }
     }
 
+    /** Whether an event has one of the fields that its case does not state: an unexpected one fails it. */
+    private static boolean hasUnstated(
+            JsonValue.JsonObject expected, JsonValue.JsonObject actual, String... fields) {
+        return Arrays.stream(fields)
+                .anyMatch(f -> !expected.containsKey(f) && actual.containsKey(f));
+    }
+
     private static void verifyObserver(
             RecordingObserver recorder, Optional<JsonValue.JsonObject> expected, String secret) {
         if (recorder == null) {
@@ -2626,7 +2640,9 @@ final class TckConformanceTest {
             boolean headersDiffer = want.containsKey("safe_headers")
                     && !want.fields().get("safe_headers")
                             .equals(gotAttempt.fields().get("safe_headers"));
-            if (headersDiffer || !isSubset(want, gotAttempt)) {
+            if (headersDiffer
+                    || hasUnstated(want, gotAttempt, "http_status", "retry")
+                    || !isSubset(want, gotAttempt)) {
                 throw new AssertionError(
                         "observer attempts[" + i + "]: got " + gotAttempt + ", exp " + want);
             }
@@ -2647,7 +2663,9 @@ final class TckConformanceTest {
         withTtft.put("has_ttft", call.containsKey("ttft_ms"));
         withTtft.put("has_usage", call.containsKey("usage"));
         Optional<JsonValue.JsonObject> want = exp.getObject("call_end");
-        if (want.isPresent() && !isSubset(want.get(), withTtft.build())) {
+        if (want.isPresent()
+                && (hasUnstated(want.get(), call, "error_kind", "timeout_phase")
+                        || !isSubset(want.get(), withTtft.build()))) {
             throw new AssertionError("observer call_end: got " + call + ", exp " + want.get());
         }
         if (secret != null) {

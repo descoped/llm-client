@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -123,52 +123,51 @@ def _child_pointer(base: str, segment: str) -> str:
 
 
 def _collect_refs(node: Any, out: list[str]) -> None:
+    """The `$ref`s of a schema node, its own first and then those below it in code-point order of
+    its keys. A property may have the name of a definition container, so names are not keywords."""
     if isinstance(node, Mapping):
         ref = node.get("$ref")
         if isinstance(ref, str):
             out.append(ref)
-        for k, v in node.items():
-            if k not in _DEFINITION_CONTAINERS:
-                _collect_refs(v, out)
+        for key in sorted(k for k in node if isinstance(k, str)):
+            value = node[key]
+            if key == "properties" and isinstance(value, Mapping):
+                for name in sorted(k for k in value if isinstance(k, str)):
+                    _collect_refs(value[name], out)
+            elif key not in _DEFINITION_CONTAINERS:
+                _collect_refs(value, out)
     elif isinstance(node, list):
         for item in node:
             _collect_refs(item, out)
 
 
 def _check_ref_cycles(defs: dict[str, Any]) -> None:
-    # Iterative 3-color DFS: 0 = unvisited, 1 = visiting, 2 = visited
-    color: dict[str, int] = {}
-    for start in sorted(defs.keys()):
-        if color.get(start, 0) != 0:
+    """Refuses a recursive `$ref`: an iterative depth-first search with the definitions of the path
+    in `open_defs` and the finished ones in `closed`."""
+
+    def refs_of(definition: str) -> Iterator[str]:
+        refs: list[str] = []
+        _collect_refs(defs[definition], refs)
+        return iter(refs)
+
+    closed: set[str] = set()
+    for start in sorted(defs):
+        if start in closed:
             continue
-        stack: list[tuple[str, bool]] = [(start, False)]
-        while stack:
-            node, expanded = stack.pop()
-            state = color.get(node, 0)
-            if expanded:
-                color[node] = 2
-            elif state == 1:
-                raise _violation(
-                    node.lstrip("#"), f"recursive $ref cycle detected involving '{node}'"
-                )
-            elif state == 0:
-                color[node] = 1
-                stack.append((node, True))
-                stack.extend((target, False) for target in _unvisited_refs(node, defs, color))
-
-
-def _unvisited_refs(node: str, defs: dict[str, Any], color: dict[str, int]) -> list[str]:
-    """The definitions that definition ``node`` refers to and the search has not reached yet; a
-    reference to one still being visited closes a cycle."""
-    refs: list[str] = []
-    _collect_refs(defs.get(node), refs)
-    targets: list[str] = []
-    for target in refs:
-        if color.get(target, 0) == 1:
-            raise _violation(node.lstrip("#"), f"recursive $ref cycle detected at '{target}'")
-        if target in defs and color.get(target, 0) == 0:
-            targets.append(target)
-    return targets
+        open_defs = {start}
+        path = [(start, refs_of(start))]
+        while path:
+            node, refs = path[-1]
+            target = next(refs, None)
+            if target is None:
+                path.pop()
+                open_defs.remove(node)
+                closed.add(node)
+            elif target in open_defs:
+                raise _violation(node.lstrip("#"), f"recursive $ref cycle detected at '{target}'")
+            elif target in defs and target not in closed:
+                open_defs.add(target)
+                path.append((target, refs_of(target)))
 
 
 def _definitions(schema: Mapping[str, Any]) -> dict[str, Any]:

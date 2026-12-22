@@ -26,6 +26,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::form_urlencoded;
 
+/// `value` as JSON text with the keys of every object in code-point order (`spec/v0.1.md` §7). A `Map` keeps that
+/// order by itself, unless another crate of the build turns on `serde_json`'s `preserve_order`.
+pub(crate) fn canonical_json(value: impl Into<Value>) -> String {
+    let mut sorted = value.into();
+    sorted.sort_all_objects();
+    sorted.to_string()
+}
+
 /// The largest token count a vendor body can carry exactly in every language: 2^53 − 1, the
 /// I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
 pub(crate) const MAX_TOKEN_COUNT: u64 = (1 << 53) - 1;

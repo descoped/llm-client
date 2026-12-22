@@ -93,6 +93,15 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Java:** `decide` encodes its body once the limiter has admitted the attempt, as every other call does.
 - **Go:** a stream whose context is cancelled ends its goroutine and gives its place in the limiter back also when the
   caller does not call `Close` and chunks are still waiting.
+- **All five languages:** a non-`2xx` answer keeps its status when its body breaks off or stalls. It was `http` or
+  `upstream_timeout`, so a `429` cut short was not retried as a rate limit and the limiter did not see it.
+- **All five languages:** a recursive `$ref` that goes through a property named `definitions` or `$defs` is refused
+  before the call, as every other cycle is. A cycle is reported at the same definition in every language, whatever
+  order the schema's map keeps.
+- **Python:** `Retry-After` takes the three date forms of RFC 9110 only, as the other languages do, and no other mail
+  date.
+- **Rust:** requests, schema checks and tool arguments keep their key order when another crate of the build turns on
+  `serde_json`'s `preserve_order`. The lowest `serde_json` is 1.0.129.
 - **Python:** a speech answer nested deeper than the interpreter's parser goes is `parse`. It raised `RecursionError`.
 - An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
   event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.

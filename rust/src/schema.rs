@@ -1,7 +1,7 @@
 use crate::error::CoercionError;
 use crate::types::{ContentBlock, LlmResponse, ToolChoice, ToolDefinition};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const MAX_OPTIONAL_PARAMETERS: usize = 24;
 pub const MAX_ANY_OF_PARAMETERS: usize = 16;
@@ -107,15 +107,23 @@ pub fn validate_dialect(schema: &Value) -> Result<(), DialectViolation> {
     Ok(())
 }
 
+/// The `$ref`s of a schema node, its own first and then those below it in code-point order of its keys. A property
+/// may have the name of a definition container, so names are not keywords.
 fn collect_refs<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
     match node {
         Value::Object(map) => {
             if let Some(r) = map.get("$ref").and_then(Value::as_str) {
                 out.push(r);
             }
-            for (k, v) in map {
-                if k != "$defs" && k != "definitions" {
-                    collect_refs(v, out);
+            for (key, value) in in_code_point_order(map) {
+                match (key, value) {
+                    ("properties", Value::Object(properties)) => {
+                        for (_, property) in in_code_point_order(properties) {
+                            collect_refs(property, out);
+                        }
+                    }
+                    ("$defs" | "definitions", _) => {}
+                    _ => collect_refs(value, out),
                 }
             }
         }
@@ -128,51 +136,46 @@ fn collect_refs<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
-/// The state of a definition in the depth-first search for `$ref` cycles; one not in the map is unvisited.
-#[derive(Clone, Copy)]
-enum Visit {
-    /// On the current path: reaching it again closes a cycle.
-    Open,
-    /// Done, with no cycle through it.
-    Closed,
+/// The entries of a JSON object in code-point order of their names. A `Map` keeps that order by itself, unless
+/// another crate of the build turns on `serde_json`'s `preserve_order`.
+fn in_code_point_order(map: &Map<String, Value>) -> BTreeMap<&str, &Value> {
+    map.iter().map(|(k, v)| (k.as_str(), v)).collect()
 }
 
+/// Refuses a recursive `$ref`: an iterative depth-first search over the root's definitions.
 fn check_ref_cycles(defs: &BTreeMap<String, &Value>) -> Result<(), DialectViolation> {
-    let mut visits: BTreeMap<&str, Visit> = BTreeMap::new();
+    let refs_of = |node: &str| {
+        let mut refs = Vec::new();
+        if let Some(definition) = defs.get(node) {
+            collect_refs(definition, &mut refs);
+        }
+        refs.into_iter()
+    };
+    let mut open: BTreeSet<&str> = BTreeSet::new();
+    let mut closed: BTreeSet<&str> = BTreeSet::new();
     for start in defs.keys() {
-        let mut stack: Vec<(&str, bool)> = vec![(start.as_str(), false)];
-        while let Some((node, expanded)) = stack.pop() {
-            if expanded {
-                visits.insert(node, Visit::Closed);
+        if closed.contains(start.as_str()) {
+            continue;
+        }
+        open.insert(start);
+        let mut path = vec![(start.as_str(), refs_of(start))];
+        while let Some((node, refs)) = path.last_mut() {
+            let node = *node;
+            let Some(target) = refs.next() else {
+                path.pop();
+                open.remove(node);
+                closed.insert(node);
                 continue;
+            };
+            if open.contains(target) {
+                return Err(DialectViolation::new(
+                    node.trim_start_matches('#'),
+                    format!("recursive $ref cycle detected at '{target}'"),
+                ));
             }
-            match visits.get(node) {
-                Some(Visit::Open) => {
-                    return Err(DialectViolation::new(
-                        node.trim_start_matches('#'),
-                        format!("recursive $ref cycle detected involving '{node}'"),
-                    ));
-                }
-                Some(Visit::Closed) => continue,
-                None => {}
-            }
-            visits.insert(node, Visit::Open);
-            stack.push((node, true));
-            let mut refs = Vec::new();
-            if let Some(val) = defs.get(node) {
-                collect_refs(val, &mut refs);
-            }
-            for target in refs {
-                match visits.get(target) {
-                    Some(Visit::Open) => {
-                        return Err(DialectViolation::new(
-                            node.trim_start_matches('#'),
-                            format!("recursive $ref cycle detected at '{target}'"),
-                        ));
-                    }
-                    None if defs.contains_key(target) => stack.push((target, false)),
-                    Some(Visit::Closed) | None => {}
-                }
+            if defs.contains_key(target) && !closed.contains(target) {
+                open.insert(target);
+                path.push((target, refs_of(target)));
             }
         }
     }
@@ -279,8 +282,8 @@ fn walk_dialect(
             .and_then(Value::as_array)
             .map(|arr| arr.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
-        for (prop_name, prop_schema) in props {
-            if !required.contains(prop_name.as_str()) {
+        for (prop_name, prop_schema) in in_code_point_order(props) {
+            if !required.contains(prop_name) {
                 *optional_count += 1;
             }
             let prop_path = child_pointer(&child_pointer(path, "properties"), prop_name);
@@ -309,7 +312,7 @@ fn walk_dialect(
     if path.is_empty() {
         for container in ["$defs", "definitions"] {
             if let Some(map) = obj.get(container).and_then(Value::as_object) {
-                for (name, def_schema) in map {
+                for (name, def_schema) in in_code_point_order(map) {
                     let d_path = child_pointer(&child_pointer(path, container), name);
                     walk_dialect(def_schema, &d_path, defs, optional_count, any_of_count)?;
                 }

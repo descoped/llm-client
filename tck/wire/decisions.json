@@ -865,6 +865,77 @@
       }
     },
     {
+      "id": "wire/decisions/err-redirect-308-not-followed",
+      "description": "A 308 on decide is refused as status; following it would send the state and the key again, to the Location (RFC 9110 section 15.4.9)",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?",
+            "true_means": "The customer asks for money back",
+            "false_means": "The customer asks for something else"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone",
+            "required_headers": {
+              "authorization": "Bearer ts-tck-key",
+              "content-type": "application/json"
+            },
+            "body": {
+              "model": "laya",
+              "state": "A customer writes: my parcel never arrived and I want my money back.",
+              "questions": {
+                "refund": {
+                  "type": "noul",
+                  "instructions": "Does the customer ask for a refund?",
+                  "criteria": {
+                    "true": "The customer asks for money back",
+                    "false": "The customer asks for something else"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 308,
+            "headers": {
+              "location": "systemone-moved",
+              "content-type": "text/plain"
+            },
+            "body_text": "Permanent Redirect"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 308,
+          "message": "Permanent Redirect"
+        }
+      }
+    },
+    {
       "id": "wire/decisions/yes-no-only-true-means",
       "description": "What a yes means is sent alone when what a no means is not given",
       "mode": "decide",

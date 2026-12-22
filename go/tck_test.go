@@ -1465,6 +1465,11 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 
 	credMap, _ := jsonMap(sc, "credential")
 	secret, _ := jsonString(credMap, "key")
+	for _, field := range []string{"token", "access_token"} {
+		if v, ok := jsonString(credMap, field); ok {
+			secret = v
+		}
+	}
 	run := &wireScenarioRun{
 		sc:              sc,
 		exp:             exp0(sc),
@@ -2040,6 +2045,16 @@ func eventAsJSON(event any) (map[string]any, error) {
 	return out, nil
 }
 
+// hasUnstated reports whether an event has one of fields that its case does not state: an unexpected one
+// fails the case.
+func hasUnstated(exp any, got map[string]any, fields ...string) bool {
+	want, _ := exp.(map[string]any)
+	return slices.ContainsFunc(fields, func(f string) bool {
+		_, stated := want[f]
+		return !stated && got[f] != nil
+	})
+}
+
 // checkObserver compares the events a recording observer saw with expected.observer (spec §6.5):
 // the attempt events exactly in count and each as a subset, exactly one call event as a subset with
 // has_ttft standing in for ttft_ms, and no event carrying the credential.
@@ -2071,7 +2086,7 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 	}
 	call["has_ttft"] = calls[0].TTFTMs != nil
 	call["has_usage"] = calls[0].Usage != nil
-	if expCall, ok := obs["call_end"]; ok && !isSubset(expCall, call) {
+	if expCall, ok := obs["call_end"]; ok && (hasUnstated(expCall, call, "error_kind", "timeout_phase") || !isSubset(expCall, call)) {
 		return fmt.Errorf("observer: call_end mismatch\ngot: %v\nexp: %v", call, expCall)
 	}
 	if secret != "" {
@@ -2099,7 +2114,7 @@ func checkObserverAttempts(attempts []AttemptEndEvent, expAttempts []any) error 
 		expObj, _ := expAttempt.(map[string]any)
 		expHeaders, statesHeaders := expObj["safe_headers"]
 		headersDiffer := statesHeaders && !reflect.DeepEqual(expHeaders, got["safe_headers"])
-		if headersDiffer || !isSubset(expAttempt, got) {
+		if headersDiffer || hasUnstated(expAttempt, got, "http_status", "retry") || !isSubset(expAttempt, got) {
 			return fmt.Errorf("observer: attempt[%d] mismatch\ngot: %v\nexp: %v", i, got, expAttempt)
 		}
 	}

@@ -233,7 +233,7 @@ pub(crate) fn request_body(
             ));
         }
     };
-    let mut body = json!({ "model": request.model, "state": state, "questions": questions });
+    let mut body = json!({ "model": request.model, "questions": questions, "state": state });
     if let Some(provider) = provider {
         body["provider"] = provider.clone();
     }
@@ -291,7 +291,7 @@ fn wire_question(question: &Question) -> Value {
             false_means,
             ..
         } => {
-            let mut wire = json!({ "type": "noul", "instructions": instructions });
+            let mut wire = json!({ "instructions": instructions, "type": "noul" });
             let mut criteria = Map::new();
             if let Some(text) = true_means {
                 criteria.insert("true".into(), json!(text));
@@ -313,13 +313,13 @@ fn wire_question(question: &Question) -> Value {
                 .iter()
                 .map(|option| (option.name.clone(), json!(option.description)))
                 .collect();
-            json!({ "type": "choice", "instructions": instructions, "criteria": criteria })
+            json!({ "criteria": criteria, "instructions": instructions, "type": "choice" })
         }
         Question::Score {
             instructions,
             levels,
             ..
-        } => json!({ "type": "score", "instructions": instructions, "criteria": levels }),
+        } => json!({ "criteria": levels, "instructions": instructions, "type": "score" }),
     }
 }
 

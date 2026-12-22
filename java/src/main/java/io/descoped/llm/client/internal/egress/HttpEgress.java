@@ -768,14 +768,7 @@ public final class HttpEgress implements AutoCloseable {
                 deadline != null ? deadline : System.nanoTime() + options.awaitingResponse().toNanos();
         LlmProviderError error;
         try {
-            byte[] body =
-                    drainStream(
-                            resp.body(),
-                            cancel,
-                            bodyDeadline,
-                            bounds.phase(),
-                            MAX_ERROR_BODY_BYTES,
-                            null);
+            byte[] body = drainErrorBody(resp.body(), cancel, bodyDeadline);
             // A header hint wins; a 429's body may give one (spec §6.2.4).
             if (retryAfter == null && status == 429) {
                 retryAfter = RetryPolicy.bodyDelayHint(kind, body, Instant.now()).orElse(null);
@@ -1189,6 +1182,35 @@ public final class HttpEgress implements AutoCloseable {
                 case RawItem.Error(var t) -> throw ioError(t, cancel, timeoutPhase).toException();
             }
         }
+    }
+
+    /**
+     * Reads a non-{@code 2xx} body, at most {@link #MAX_ERROR_BODY_BYTES} of it. The status has
+     * already decided the error, so a body that breaks off or is not there before {@code
+     * deadlineNanos} is what arrived of it; only a cancellation throws ({@code spec/v0.1.md} §6.1).
+     */
+    private static byte[] drainErrorBody(
+            RawByteStream rawStream, CancellationToken cancel, long deadlineNanos) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(1024);
+        while (out.size() < MAX_ERROR_BODY_BYTES) {
+            cancel.throwIfCancelled();
+            long remNanos = deadlineNanos - System.nanoTime();
+            RawItem item = remNanos <= 0L ? null : rawStream.poll(remNanos, cancel);
+            if (item == null) {
+                break;
+            }
+            switch (item) {
+                case RawItem.Data(var bytes) ->
+                        out.write(
+                                bytes, 0, Math.min(bytes.length, MAX_ERROR_BODY_BYTES - out.size()));
+                case RawItem.Cancelled _ -> throw new LlmProviderError.Cancelled().toException();
+                case RawItem.Eof _, RawItem.Error _ -> {
+                    cancel.throwIfCancelled();
+                    return out.toByteArray();
+                }
+            }
+        }
+        return out.toByteArray();
     }
 
     private sealed interface RawItem

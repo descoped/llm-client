@@ -115,6 +115,61 @@
       }
     },
     {
+      "id": "wire/embeddings/err-redirect-307-not-followed",
+      "description": "A 307 on embed is refused as status; following it would send the texts and the key again, to the Location (RFC 9110 section 15.4.8)",
+      "mode": "embed",
+      "profile": {
+        "id": "openai-embed",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "text-embedding-3-small",
+        "inputs": [
+          "a",
+          "b"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/embeddings",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            },
+            "body": {
+              "model": "text-embedding-3-small",
+              "input": [
+                "a",
+                "b"
+              ],
+              "encoding_format": "base64"
+            }
+          },
+          "response": {
+            "status": 307,
+            "headers": {
+              "location": "embeddings-moved",
+              "content-type": "text/plain"
+            },
+            "body_text": "Temporary Redirect"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 307,
+          "message": "Temporary Redirect"
+        }
+      }
+    },
+    {
       "id": "wire/embeddings/openai-dimensions",
       "description": "dimensions is sent as dimensions, and the vectors have that length",
       "mode": "embed",

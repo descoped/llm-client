@@ -71,6 +71,196 @@
       }
     },
     {
+      "id": "wire/anthropic/retry-429-resends-the-request",
+      "description": "The retry sends the same headers and body as the first attempt",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi Claude"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "rate_limit_error",
+                "message": "This request would exceed your organization's rate limit."
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_01",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-5-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Hello!"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 20,
+                "cache_read_input_tokens": 30,
+                "output_tokens": 5
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hello!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 5,
+            "cached_tokens": 30
+          },
+          "model_id": "claude-sonnet-4-5-202610"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 2
+          }
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/prompt-caching-top-level-cache-control",
       "description": "Anthropic sends the top-level cache_control ephemeral marker when prompt_caching is true, and reads the cache tokens back",
       "mode": "unary",
@@ -148,13 +338,28 @@
         "id": "anthropic-oauth",
         "kind": "anthropic"
       },
-      "credential": { "kind": "oauth_bearer", "token": "oauth-tck-token" },
+      "credential": {
+        "kind": "oauth_bearer",
+        "token": "oauth-tck-token"
+      },
       "request": {
         "model": "claude-sonnet-4-5",
-        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Refuse test" }] }],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Refuse test"
+              }
+            ]
+          }
+        ],
         "max_tokens": 64,
         "tools": [],
-        "response_format": { "kind": "auto" },
+        "response_format": {
+          "kind": "auto"
+        },
         "sampling": {}
       },
       "exchanges": [
@@ -167,20 +372,34 @@
               "anthropic-beta": "oauth-2025-04-20",
               "anthropic-version": "2023-06-01"
             },
-            "forbidden_headers": ["x-api-key"]
+            "forbidden_headers": [
+              "x-api-key"
+            ]
           },
           "response": {
             "status": 200,
-            "headers": { "content-type": "application/json" },
+            "headers": {
+              "content-type": "application/json"
+            },
             "body_json": {
               "id": "msg_02",
               "type": "message",
               "role": "assistant",
               "model": "claude-sonnet-4-5",
-              "content": [{ "type": "text", "text": "I cannot assist with that." }],
+              "content": [
+                {
+                  "type": "text",
+                  "text": "I cannot assist with that."
+                }
+              ],
               "stop_reason": "refusal",
-              "stop_details": { "category": "cyber" },
-              "usage": { "input_tokens": 8, "output_tokens": 6 }
+              "stop_details": {
+                "category": "cyber"
+              },
+              "usage": {
+                "input_tokens": 8,
+                "output_tokens": 6
+              }
             }
           }
         }
@@ -188,10 +407,38 @@
       "expected": {
         "outcome": "ok",
         "response": {
-          "content": [{ "kind": "text", "text": "I cannot assist with that." }],
-          "finish_reason": { "kind": "filtered", "reason": { "kind": "cyber" } },
-          "usage": { "input_tokens": 8, "output_tokens": 6, "cached_tokens": 0 },
+          "content": [
+            {
+              "kind": "text",
+              "text": "I cannot assist with that."
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "cyber"
+            }
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 6,
+            "cached_tokens": 0
+          },
           "model_id": "claude-sonnet-4-5"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 1
+          }
         }
       }
     },
@@ -1181,6 +1428,94 @@
             "provider": "anthropic-tck",
             "provider_kind": "anthropic",
             "model": "claude-sonnet-4-5",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-429-hint-past-max-retry-after",
+      "description": "With the default policy a hint longer than max_retry_after ends the call at once with the hint: a wait would hit the 2 s deadline as upstream_timeout",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "unary_deadline_ms": 2000
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi Claude"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2023-06-01"
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "61"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "rate_limit_error",
+                "message": "Number of requests has exceeded your rate limit."
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 61
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "safe_headers": {
+                "retry-after": "61"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
             "outcome": "error",
             "attempts": 1,
             "error_kind": "rate_limited"
