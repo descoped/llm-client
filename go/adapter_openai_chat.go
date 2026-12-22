@@ -1640,7 +1640,9 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 
 // translateToolCallDelta translates one tool call of a delta: a name with a new index or id starts a
 // call, ending the one still open, with the last id its index had; the open call's arguments go on.
-func (t *chatStreamTranslator) translateToolCallDelta(chunks []StreamingChunk, tc map[string]any) ([]StreamingChunk, error) {
+func (t *chatStreamTranslator) translateToolCallDelta(
+	chunks []StreamingChunk, tc map[string]any,
+) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(tc, "index")
 	id, _ := jsonString(tc, "id")
 	fn, _ := jsonMap(tc, "function")

@@ -157,7 +157,8 @@ All notable changes to `descoped/llm-client` are documented here.
     candidate nor a `blockReason` is `parse` in `dispatch` too, also when the field is empty. They were `end_turn`: both
     vendors leave the field out only of an answer that is not finished.
   - An Anthropic answer with a tool call whose `stop_reason` is `end_turn` ends as `tool_use` in `dispatch` too.
-  - A token count that a later `usage` of a Gemini or Chat Completions stream leaves out keeps its value. It became zero.
+  - A token count that a later `usage` of a Gemini or Chat Completions stream leaves out keeps its value. It became
+    zero.
   - An empty `cost` from OpenRouter counts as absent; it was an empty `settled_cost_usd`, except in Go.
   - A Responses answer whose status is `queued`, `in_progress`, `cancelled` or unknown is `parse`. It was an empty or
     partial answer that ended as `end_turn`, also with `background: true` in the provider options.
