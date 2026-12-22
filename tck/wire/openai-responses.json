@@ -7905,7 +7905,7 @@
     },
     {
       "id": "wire/openai-responses/err-closed-while-waiting-for-admission",
-      "description": "A provider closed while its call waits in the limiter sends nothing more: the attempt ends as configuration when it is admitted",
+      "description": "A provider closed while its call waits in the limiter sends nothing more: the wait ends as configuration",
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
@@ -7978,7 +7978,2413 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "configuration"
+          "kind": "configuration", "message": "provider has been closed"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/closed-while-waiting-for-response",
+      "description": "A provider closed while its call waits for the response head: the request was sent, so the call gets its answer",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 900,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": false,
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/closed-twice-while-waiting-for-response",
+      "description": "Closing a provider again changes nothing for a call that was sent: it gets its answer and its permit is released once",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300,
+        "close_times": 2
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 900,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": false,
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/closed-while-reading-body",
+      "description": "A provider closed in the middle of a 2xx body: the call reads the rest and gets its answer",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "stream_chunks": [
+              {
+                "data": "{\"model\":\"gpt-6.2-sol\",\"status\":\"complet"
+              },
+              {
+                "delay_ms": 900,
+                "data": "ed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": false,
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-closed-while-reading-error-body",
+      "description": "A provider closed in the middle of an error body: the call reads the rest and ends with the attempt's own error, which the default policy does not retry",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "stream_chunks": [
+              {
+                "data": "{\"error\":{\"message\":\"The server is overl"
+              },
+              {
+                "delay_ms": 900,
+                "data": "oaded\",\"type\":\"service_unavailable_error\",\"code\":\"server_is_overloaded\"}}"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 503,
+          "detail": "server_is_overloaded: The server is overloaded"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 503,
+              "error": {
+                "kind": "transient",
+                "status": 503
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 503
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "transient",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-closed-before-retryable-status",
+      "description": "A request sent before the close fails as the policy would retry: the policy is asked, but the retry is not sent and the call ends as configuration, as when the provider closes during the wait",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ]
+        },
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 503,
+            "delay_headers_ms": 900,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The server is overloaded",
+                "type": "service_unavailable_error",
+                "code": "server_is_overloaded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "provider has been closed"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 503,
+              "error": {
+                "kind": "transient",
+                "status": 503
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 503,
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "configuration",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        },
+        "policy_contexts": [
+          {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "attempt": 1,
+            "error": {
+              "kind": "transient",
+              "status": 503
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-closed-before-retryable-transport-error",
+      "description": "A connection that breaks after the close, under a policy that retries http: nothing more is sent and the call ends as configuration",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ]
+        },
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "delay_headers_ms": 900,
+            "break_connection": "before_head"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "provider has been closed"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "error": {
+                "kind": "http"
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "configuration",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        },
+        "policy_contexts": [
+          {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "attempt": 1,
+            "error": {
+              "kind": "http"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-closed-while-waiting-for-retry",
+      "description": "A provider closed while its call waits to retry ends the wait at once as configuration, before the deadline would, and sends nothing more",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 1500,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "5"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached",
+                "type": "requests",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "provider has been closed"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 429,
+              "error": {
+                "kind": "rate_limited",
+                "reason": "rate"
+              },
+              "retry_after_ms": 5000,
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 5000,
+                "source": "retry_after"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "configuration",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-closed-while-waiting-in-limiter",
+      "description": "A provider closed while its call waits in the limiter ends the wait at once as configuration, before the deadline would: nothing is sent and there is no permit to release",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 1500,
+        "limiter": {
+          "kind": "recording",
+          "wait_ms": 5000
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "provider has been closed"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "configuration",
+            "attempts": 0,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-closed-provider-while-waiting-in-limiter",
+      "description": "A provider closed while a stream's call waits in the limiter ends the wait as configuration, and nothing is sent",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording",
+          "wait_ms": 2000
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "provider has been closed"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "configuration",
+            "attempts": 0,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/stream-closed-provider-while-waiting-for-head",
+      "description": "A provider closed while a stream's call waits for the response head: the stream opens and runs to its end",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 900,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Po"
+          },
+          {
+            "kind": "text_delta",
+            "text": "ng"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": true,
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/stream-closed-provider-while-waiting-for-chunk",
+      "description": "A provider closed while its stream waits for the next chunk: the stream runs to its end",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "delay_ms": 900,
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Po"
+          },
+          {
+            "kind": "text_delta",
+            "text": "ng"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": true,
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/stream-closed-provider-before-first-read",
+      "description": "A stream taken out of the block that closes its provider, and read only then, gives the whole answer",
+      "mode": "stream",
+      "pause_before_first_chunk_ms": 600,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "delay_ms": 900,
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Po"
+          },
+          {
+            "kind": "text_delta",
+            "text": "ng"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": true,
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/stream-closed-provider-while-consumer-pauses",
+      "description": "A provider closed between two reads of its stream: the chunks already received and those that follow are all given",
+      "mode": "stream",
+      "pause_after_first_chunk_ms": 600,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "delay_ms": 900,
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Po"
+          },
+          {
+            "kind": "text_delta",
+            "text": "ng"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "usage": true
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "ok",
+            "attempts": 1,
+            "has_ttft": true,
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-closed-provider-then-idle",
+      "description": "A stream that outlives its provider keeps its timeouts: a stall ends it as upstream_timeout",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "stream_idle_ms": 700,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "delay_ms": 2000,
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Po"
+          }
+        ],
+        "error": {
+          "kind": "upstream_timeout",
+          "phase": "stream_idle"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "upstream_timeout"
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "upstream_timeout",
+            "attempts": 1,
+            "has_ttft": true,
+            "has_usage": false,
+            "timeout_phase": "stream_idle"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/stream-closed-provider-then-abandoned",
+      "description": "A stream closed early after its provider was closed is abandoned, and releases its permit once as cancelled",
+      "mode": "stream",
+      "pause_before_first_chunk_ms": 600,
+      "abandon_after_chunks": 2,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "delay_ms": 2000,
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "abandoned",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Po"
+          }
+        ],
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "cancelled"
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "abandoned",
+            "attempts": 1,
+            "has_ttft": true,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-cancelled-after-provider-closed",
+      "description": "A call that was sent before the close can still be cancelled",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "cancel_after_ms": 600,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 2000,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "error": {
+                "kind": "cancelled"
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-cancelled-before-provider-closed",
+      "description": "A call cancelled before its provider closes is cancelled, and the close adds nothing",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "cancel_after_ms": 200,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 210
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "delay_headers_ms": 2000,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Pong"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "error": {
+                "kind": "cancelled"
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-stream-cancelled-after-provider-closed",
+      "description": "A stream that outlives its provider can still be cancelled while it waits for a chunk",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 600,
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "delay_ms": 2000,
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Po"
+          }
+        ],
+        "error": {
+          "kind": "cancelled"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "cancelled"
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 1,
+            "has_ttft": true,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-cancel-while-waiting-in-limiter",
+      "description": "Cancelling while the call waits in the limiter ends the wait as cancelled: nothing is sent and there is no permit to release",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "unary_deadline_ms": 5000,
+        "cancel_after_ms": 300,
+        "limiter": {
+          "kind": "recording",
+          "wait_ms": 2000
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 0,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-cancel-stream-before-first-read",
+      "description": "A stream cancelled before its first read gives no chunk, although some have arrived",
+      "mode": "stream",
+      "pause_before_first_chunk_ms": 600,
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "cancel_after_ms": 300,
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Po\"}\n\n"
+              },
+              {
+                "delay_ms": 2000,
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ng\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Pong\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "cancelled"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "cancelled"
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "openai-tck",
+            "provider_kind": "openai",
+            "model": "gpt-6.2-sol",
+            "outcome": "error",
+            "error_kind": "cancelled",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
         }
       }
     },

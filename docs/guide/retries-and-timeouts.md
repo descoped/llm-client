@@ -69,9 +69,10 @@ flowchart TD
   and no stream chunk is duplicated. Note that a `5xx` or connection reset may still have executed and been billed
   upstream.
 - **Post-admission request construction.** Each attempt builds its request URL, credential headers, and encoded body
-  after limiter admission. If a provider or MCP credential closes while queued, or input contains invalid Unicode,
-  construction fails with `configuration`, nothing is transmitted, and the permit releases with that error. Limiter
-  rejections short-circuit before construction.
+  after limiter admission. If an MCP credential closes while queued, or input contains invalid Unicode, construction
+  fails with `configuration`, nothing is transmitted, and the permit releases with that error. Limiter rejections
+  short-circuit before construction. [Closing the provider](providers.md#closing-a-provider) ends the wait for the
+  limiter or a retry at once.
 - **Exactly-once permit release.** Unary attempts release their permit when parsing completes or fails; streams release
   when the stream terminates or fails (early closure releases as `cancelled` with the `2xx` status). Every code path,
   including cancellation, releases the permit exactly once.

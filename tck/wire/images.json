@@ -3037,7 +3037,7 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "configuration"
+          "kind": "configuration", "message": "provider has been closed"
         }
       }
     },

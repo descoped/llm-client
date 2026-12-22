@@ -181,9 +181,13 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
         };
         let status = if break_connection == Some(BreakConnection::BeforeHead) {
             // Nothing is answered, so anything else stated about the answer would be ignored.
-            if resp_v.as_object().is_none_or(|fields| fields.len() != 1) {
+            let known = ["break_connection", "delay_headers_ms"];
+            if resp_v
+                .as_object()
+                .is_none_or(|fields| fields.keys().any(|key| !known.contains(&key.as_str())))
+            {
                 return Err(format!(
-                    "scenario {id}: a response that breaks before_head has no other field"
+                    "scenario {id}: a response that breaks before_head has no other field than delay_headers_ms"
                 ));
             }
             0
@@ -1328,6 +1332,10 @@ mod tests {
         };
         assert_eq!(
             parse(r#"{"break_connection":"before_head"}"#),
+            Ok((0, Some(BreakConnection::BeforeHead)))
+        );
+        assert_eq!(
+            parse(r#"{"break_connection":"before_head","delay_headers_ms":5}"#),
             Ok((0, Some(BreakConnection::BeforeHead)))
         );
         assert_eq!(

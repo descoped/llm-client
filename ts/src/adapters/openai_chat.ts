@@ -432,6 +432,7 @@ export class OpenAiChatProvider implements Provider {
 
   close(): void {
     this.#closed = true;
+    this.#egress.close();
     this.#credential?.close();
   }
 

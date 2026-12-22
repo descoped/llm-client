@@ -355,7 +355,8 @@ async def test_a_stream_closed_before_it_ended_releases_as_cancelled_with_its_st
     profile = ProviderProfile.create(ProviderProfileParams(id="p", kind=ProviderKind.OPENAI))
     egress = HttpEgress(ClientOptions(), profile, None)
     try:
-        stream = egress.iter_sse_stream(StreamHead(resp, guard), [], None, lambda _ev: [])
+        head = StreamHead(resp, guard, egress._enter(None))
+        stream = egress.iter_sse_stream(head, [], None, lambda _ev: [])
         await stream.aclose()
         await stream.aclose()
     finally:

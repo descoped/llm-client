@@ -60,6 +60,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -88,6 +90,10 @@ public final class HttpEgress implements AutoCloseable {
     private static final Duration MAX_DELAY = Duration.ofNanos(Long.MAX_VALUE);
 
     private final HttpClient client;
+    /** Cancelled once the provider is closed. */
+    private final CancellationToken closing = CancellationToken.create();
+    /** A request is built and sent under the read lock, and the provider closed under the write lock. */
+    private final ReadWriteLock sending = new ReentrantReadWriteLock();
     private final ClientOptions options;
     private final String provider;
     private final ProviderKind kind;
@@ -673,9 +679,53 @@ public final class HttpEgress implements AutoCloseable {
         return Math.ceilDiv(ms, 1000L);
     }
 
+    /**
+     * Sends nothing from now on, and returns at once ({@code spec/v0.3.md} §1.7): a call that waits to
+     * send ends as {@code configuration}, and one already sent runs on. The client goes when the last
+     * of them ends.
+     */
     @Override
     public void close() {
-        client.shutdownNow();
+        sending.writeLock().lock();
+        try {
+            closing.cancel();
+            client.shutdown();
+        } finally {
+            sending.writeLock().unlock();
+        }
+    }
+
+    private void throwIfClosed() {
+        if (closing.isCancelled()) {
+            throw providerClosed();
+        }
+    }
+
+    /**
+     * The error of every call on a closed provider.
+     *
+     * @return the exception to throw
+     */
+    public static LlmProviderException providerClosed() {
+        return new LlmProviderError.Configuration("provider has been closed").toException();
+    }
+
+    /**
+     * Runs {@code wait}, during which nothing of the call is at the vendor, with a token that both the
+     * caller's cancellation and the provider's close cancel: the wait ends at once, as {@code
+     * cancelled} or as {@code configuration}.
+     */
+    private <T> T untilClosed(CancellationToken cancel, Function<CancellationToken, T> wait) {
+        CancellationToken either = CancellationToken.create();
+        try (var _ = cancel.onCancel(either::cancel);
+                var _ = closing.onCancel(either::cancel)) {
+            return wait.apply(either);
+        } catch (LlmProviderException ex) {
+            if (ex.error() instanceof LlmProviderError.Cancelled && !cancel.isCancelled()) {
+                throwIfClosed();
+            }
+            throw ex;
+        }
     }
 
     /**
@@ -773,17 +823,16 @@ public final class HttpEgress implements AutoCloseable {
         while (true) {
             attempt++;
             cancel.throwIfCancelled();
-            Admitted admitted = admit(cancel, call, bounds);
+            throwIfClosed();
+            Admitted admitted = untilClosed(cancel, either -> admit(either, call, bounds));
             PermitGuard permit = admitted.permit();
             boolean handedOff = false;
             try {
                 long stepTimeoutNanos;
-                HttpRequest request;
+                CompletableFuture<HttpResponse<RawByteStream>> sent;
                 try {
                     stepTimeoutNanos = remainingNanos(bounds);
-                    // Built only once admitted: a provider closed while the call waited fails here
-                    // and sends nothing.
-                    request = requestFactory.get();
+                    sent = send(cancel, requestFactory);
                 } catch (LlmProviderException ex) {
                     LlmProviderError error = secrets.clean(ex.error());
                     permit.release(error, null, null);
@@ -794,7 +843,7 @@ public final class HttpEgress implements AutoCloseable {
                     Failure failure;
                     try {
                         HttpResponse<RawByteStream> resp =
-                                sendOnce(request, cancel, stepTimeoutNanos, bounds.phase());
+                                awaitHead(sent, cancel, stepTimeoutNanos, bounds.phase());
                         Duration duration = inFlight.elapsed();
                         int status = resp.statusCode();
                         permit.head(status, resp.headers());
@@ -965,22 +1014,27 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline ends at
-     * the deadline as {@code upstream_timeout}.
+     * Sleeps a retry's delay; a cancellation or the provider's close ends it at once. A wait that
+     * would outlast a unary call's deadline ends at the deadline as {@code upstream_timeout}.
      */
     private void waitRetry(CancellationToken cancel, Bounds bounds, Duration delay) {
         if (delay.isZero()) {
             return;
         }
-        if (bounds.deadlineNanos() != null) {
-            cancel.throwIfCancelled();
-            long remaining = remainingNanos(bounds);
-            if (delay.toNanos() >= remaining) {
-                cancel.sleepCancellable(Duration.ofNanos(remaining));
-                throw bounds.timeout();
-            }
-        }
-        cancel.sleepCancellable(delay);
+        untilClosed(
+                cancel,
+                either -> {
+                    either.throwIfCancelled();
+                    if (bounds.deadlineNanos() != null) {
+                        long remaining = remainingNanos(bounds);
+                        if (delay.toNanos() >= remaining) {
+                            either.sleepCancellable(Duration.ofNanos(remaining));
+                            throw bounds.timeout();
+                        }
+                    }
+                    either.sleepCancellable(delay);
+                    return null;
+                });
     }
 
     /**
@@ -1171,14 +1225,28 @@ public final class HttpEgress implements AutoCloseable {
         }
     }
 
-    private HttpResponse<RawByteStream> sendOnce(
-            HttpRequest request,
+    /**
+     * Builds the request, only once the attempt is admitted, and sends it. What was closed while the
+     * call waited fails here and sends nothing; the provider cannot be closed between the two steps.
+     */
+    private CompletableFuture<HttpResponse<RawByteStream>> send(
+            CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
+        sending.readLock().lock();
+        try {
+            cancel.throwIfCancelled();
+            throwIfClosed();
+            return client.sendAsync(requestFactory.get(), RawByteStream.bodyHandler());
+        } finally {
+            sending.readLock().unlock();
+        }
+    }
+
+    /** Waits for the response head of a request that was sent. */
+    private static HttpResponse<RawByteStream> awaitHead(
+            CompletableFuture<HttpResponse<RawByteStream>> future,
             CancellationToken cancel,
             long stepTimeoutNanos,
             UpstreamTimeoutPhase timeoutPhase) {
-        cancel.throwIfCancelled();
-        CompletableFuture<HttpResponse<RawByteStream>> future =
-                client.sendAsync(request, RawByteStream.bodyHandler());
         AtomicBoolean aborted = new AtomicBoolean(false);
         future.whenComplete(
                 (r, _) -> {

@@ -31,8 +31,27 @@ A `Provider` is the connection to one provider instance: its profile, its creden
 An absent accessor means the provider does not offer that kind of call; the provider kind and its credential decide it,
 never a model name. Every adapter but `system_one` gives out a chat; `system_one` gives out only a decider, and
 `openrouter` and `openai` have one beside their chat. A call interface shares the provider's credential, limiter, retry
-policy, timeouts, and observer, and has no close of its own: after the provider is closed, its calls fail with
-`configuration`. [Names across languages](names.md#core-call-interface) gives each language's spelling.
+policy, timeouts, and observer, and has no close of its own. [Names across languages](names.md#core-call-interface)
+gives each language's spelling.
+
+## Closing a provider
+
+Closing a provider returns at once. It wipes the provider's copy of the secret and sends nothing new, and what was
+already sent finishes, because the vendor may have run and billed it:
+
+| At the close | What happens |
+| --- | --- |
+| A later call | Fails with `configuration`, `provider has been closed` |
+| A call waiting in the [limiter](retries-and-timeouts.md) or for a retry, and `list_models` between two pages | Ends at once with the same error |
+| A request already sent, also when its body or stream is still arriving | Runs to its answer or its own error, under its own timeouts |
+| A request already sent that fails and would be retried | Ends with the same `configuration` error; nothing is sent again |
+
+A stream can therefore be returned out of the block that closes its provider and read afterwards. To stop a call that
+was sent, [cancel it](cancellation.md) or close its stream. The connections go when the last call or stream ends, so
+read every stream to its end or close it.
+
+Rust has no close. A chat or another call interface keeps working after the provider is dropped, a stream needs
+neither, and the secret is wiped when the last of them is dropped.
 
 ## Provider kinds
 

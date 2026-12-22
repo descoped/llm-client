@@ -33,7 +33,8 @@ listings.
   before reading a cassette entry.
 - **Wakes immediately during retry waits and admission.** When a call is sleeping for a retry delay or waiting in the
   limiter's `acquire`, cancelling ends the wait immediately without sending the next attempt. See
-  [Retries and timeouts](retries-and-timeouts.md).
+  [Retries and timeouts](retries-and-timeouts.md). [Closing the provider](providers.md#closing-a-provider) ends these
+  waits too, as `configuration`, and leaves a request that was sent running.
 - **Checked during active reads and streams.** Egress checks cancellation while awaiting response headers, while
   reading unary or error bodies, before each SSE read, and before yielding every `StreamingChunk`. Cancelling a stream
   closes the underlying HTTP response promptly without draining stale buffered chunks. See [Streaming](streaming.md).

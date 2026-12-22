@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import copy
 import dataclasses
 import json
@@ -47,6 +48,7 @@ from descoped_llm_client import (
     ClientOptions,
     CodeExecution,
     CoercionError,
+    ConfigurationErrorDetail,
     ContentBlock,
     ContextExceededErrorDetail,
     DecisionCapabilities,
@@ -1181,6 +1183,10 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
             if "message" in exp_err:
                 want = exp_err["message"]
                 assert message == want, f"message mismatch: got {message!r}, exp {want!r}"
+        case ConfigurationErrorDetail(message=message):
+            if "message" in exp_err:
+                want = exp_err["message"]
+                assert message == want, f"message mismatch: got {message!r}, exp {want!r}"
         case UpstreamTimeoutErrorDetail(phase=ph):
             if "phase" in exp_err:
                 assert ph.value == exp_err["phase"]
@@ -1260,14 +1266,20 @@ class _RecordingPermit:
 
 
 class _RecordingLimiter:
-    """A limiter that admits every attempt at once and records each acquire and release."""
+    """A limiter that admits every attempt, after ``wait_ms``, and records each acquire and
+    release."""
 
-    def __init__(self) -> None:
+    def __init__(self, wait_ms: int = 0) -> None:
         self.events: list[dict[str, Any]] = []
+        self._wait_ms = wait_ms
 
     async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
-        del cancel
         self.events.append({"acquire": _call_info_projection(info)})
+        if self._wait_ms:
+            assert cancel is not None
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(cancel.wait(), self._wait_ms / 1000)
+                raise LlmProviderError.cancelled()
         return _RecordingPermit(self.events)
 
 
@@ -1585,7 +1597,7 @@ async def _execute_wire_scenario(
         limiter_v = co["limiter"]
         limiter: Limiter
         if limiter_v["kind"] == "recording":
-            recording_limiter = _RecordingLimiter()
+            recording_limiter = _RecordingLimiter(limiter_v.get("wait_ms", 0))
             limiter = recording_limiter
         elif limiter_v["kind"] == "aimd":
             limiter = AimdLimiter(_aimd_params_from(limiter_v))
@@ -1630,13 +1642,16 @@ async def _execute_wire_scenario(
     generator = provider.image_generator()
     speaker = provider.speech_generator()
     decider = provider.decider()
+    close_times: int = co.get("close_times", 1)
     if close_after_ms == 0:
-        await provider.aclose()
+        for _ in range(close_times):
+            await provider.aclose()
     elif close_after_ms is not None:
 
         async def _delayed_close(ms: int = close_after_ms) -> None:
             await asyncio.sleep(ms / 1000.0)
-            await provider.aclose()
+            for _ in range(close_times):
+                await provider.aclose()
 
         close_task = asyncio.create_task(_delayed_close())
 
@@ -1846,6 +1861,8 @@ async def _execute_wire_scenario(
                             stream = await _chat(provider).dispatch_stream(request, cancel=cancel)
                     except TimeoutError:
                         raise LlmProviderError.cancelled() from None
+                    if "pause_before_first_chunk_ms" in sc:
+                        await asyncio.sleep(sc["pause_before_first_chunk_ms"] / 1000)
                     abandon_after: int | None = sc.get("abandon_after_chunks")
                     if abandon_after is not None:
                         for _ in range(abandon_after):
@@ -2675,7 +2692,7 @@ async def test_uniterated_chunk_stream_aclose_closes_response() -> None:
     profile = ProviderProfile.create(ProviderProfileParams(id="tck", kind=ProviderKind.OPENAI))
     egress = HttpEgress(ClientOptions(), profile, None)
     try:
-        head = StreamHead(resp, PermitGuard(None))
+        head = StreamHead(resp, PermitGuard(None), egress._enter(None))
         stream: ChunkStream = egress.iter_sse_stream(head, [], None, lambda _ev: [])
         assert not closed
         await stream.aclose()

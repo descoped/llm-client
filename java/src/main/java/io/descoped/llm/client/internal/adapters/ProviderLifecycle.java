@@ -6,7 +6,6 @@ import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.Preflight;
 import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderKind;
-import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,7 +28,7 @@ final class ProviderLifecycle {
     /** Fails with {@code configuration} once the provider has been closed (§2.5, step 2). */
     void checkNotClosed() {
         if (closed.get()) {
-            throw new LlmProviderError.Configuration("provider has been closed").toException();
+            throw HttpEgress.providerClosed();
         }
     }
 

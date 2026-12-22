@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -1716,11 +1717,16 @@ class ScriptedPolicy implements RetryPolicy {
   }
 }
 
-/** A limiter that admits every attempt at once and records each acquire and release (spec §8.2). */
+/** A limiter that admits every attempt, after `waitMs`, and records each acquire and release (spec §8.2). */
 class RecordingLimiter implements Limiter {
   readonly events: unknown[] = [];
+  readonly #waitMs: number;
 
-  async acquire(info: CallInfo, _signal?: AbortSignal): Promise<Permit> {
+  constructor(waitMs = 0) {
+    this.#waitMs = waitMs;
+  }
+
+  async acquire(info: CallInfo, signal?: AbortSignal): Promise<Permit> {
     this.events.push({
       acquire: {
         operation: info.operation,
@@ -1729,6 +1735,11 @@ class RecordingLimiter implements Limiter {
         ...(info.model !== undefined ? { model: info.model } : {}),
       },
     });
+    if (this.#waitMs > 0) {
+      await sleep(this.#waitMs, undefined, signal !== undefined ? { signal } : {}).catch(() => {
+        throw LlmClientError.cancelled();
+      });
+    }
     return {
       release: (outcome: AttemptOutcome): void => {
         let error: Record<string, unknown> | undefined;
@@ -1923,8 +1934,12 @@ function checkError(caughtErr: LlmClientError, expErr: Record<string, unknown>):
         throw new Error(`message mismatch: got ${JSON.stringify(e.message)}, exp ${JSON.stringify(expErr["message"])}`);
       }
       break;
-    case "cancelled":
     case "configuration":
+      if (typeof expErr["message"] === "string" && e.message !== expErr["message"]) {
+        throw new Error(`message mismatch: got ${JSON.stringify(e.message)}, exp ${JSON.stringify(expErr["message"])}`);
+      }
+      break;
+    case "cancelled":
     case "parse":
     case "http":
     case "internal":
@@ -1998,7 +2013,7 @@ async function executeWireScenario(
   if (limiterV !== undefined) {
     switch (limiterV["kind"]) {
       case "recording":
-        recordingLimiter = new RecordingLimiter();
+        recordingLimiter = new RecordingLimiter(Number(limiterV["wait_ms"] ?? 0));
         limiter = recordingLimiter;
         break;
       case "aimd": {
@@ -2071,10 +2086,15 @@ async function executeWireScenario(
   // Taken before the provider is closed: closing must end it too.
   const { embedder, transcriber, imageGenerator, speechGenerator, decider } = provider;
   const closeAfterMs = co?.["close_after_ms"];
+  const close = (): void => {
+    for (let i = 0; i < Number(co?.["close_times"] ?? 1); i++) {
+      provider.close();
+    }
+  };
   if (closeAfterMs === 0) {
-    provider.close();
+    close();
   } else if (typeof closeAfterMs === "number") {
-    closeTimer = setTimeout(() => provider.close(), closeAfterMs);
+    closeTimer = setTimeout(close, closeAfterMs);
   }
 
   const mcpCloseTimers: ReturnType<typeof setTimeout>[] = [];
@@ -2160,6 +2180,9 @@ async function executeWireScenario(
         mcpCloseTimers,
       );
       const stream = await provider.chat!.dispatchStream(request, ac.signal);
+      if (typeof sc["pause_before_first_chunk_ms"] === "number") {
+        await sleep(sc["pause_before_first_chunk_ms"]);
+      }
       if (typeof sc["abandon_after_chunks"] === "number") {
         const iterator = stream[Symbol.asyncIterator]();
         for (let i = 0; i < sc["abandon_after_chunks"]; i++) {

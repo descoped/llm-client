@@ -121,6 +121,20 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Python:** a provider or a stream used from a second event loop raises `LlmProviderError` of kind `configuration`
   that says so, before anything is sent. It raised asyncio's `RuntimeError`. `aclose()` works from any event loop.
 - **Python:** no cookie a server sets is stored or sent back, as in the other languages.
+- **Python, TypeScript, Java and Go:** closing a provider means the same in each: it returns at once, sends nothing
+  new, and lets a request that was sent finish, its body and stream included ([the
+  specification](spec/v0.3.md#17-explicit-budgets-and-native-cancellation)). A call that waits in the limiter, for a
+  retry or between two pages of `list_models` ends at once as `configuration`, and so does one that was sent, failed
+  and would be retried.
+  - **Python and Java** broke the calls that were running: they failed as `http`, a stream lost the rest of its answer,
+    and an error body was cut short. The HTTP client now closes when the last call or stream ends.
+  - **All four** left a call in the limiter's queue or in a retry's wait there until the wait was over or the deadline
+    ended it as `upstream_timeout`. TypeScript asked the limiter once more before it refused.
+  - **Go** closes the HTTP/2 connection of a closed provider when its last call ends, and not 90 seconds later.
+- **TCK:** scenarios state each moment a close can reach a call, and the error text of a closed provider.
+  `client_options.close_times`, `pause_before_first_chunk_ms` and a `wait_ms` on the recording limiter are new, and a
+  connection can break after `delay_headers_ms`. In Rust, `close_after_ms` drops the provider, so the scenarios whose
+  calls finish run there too.
 - **Python, TypeScript, Java and Go:** closing a stream while another task, thread or goroutine waits for its next chunk
   ends that wait as `cancelled`. In Go the stream seemed to have ended, so a cut-off answer looked complete; Python
   raised `RuntimeError` from `aclose()`, TypeScript waited for the next bytes, and Java gave `http`. A Go stream gives

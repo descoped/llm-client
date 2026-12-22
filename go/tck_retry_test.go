@@ -608,8 +608,9 @@ func (p *scriptedPolicy) Decide(c RetryContext) RetryDecision {
 	return next
 }
 
-// recordingLimiter admits every attempt at once and records each acquire and release (spec §8.2).
+// recordingLimiter admits every attempt, after wait, and records each acquire and release (spec §8.2).
 type recordingLimiter struct {
+	wait   time.Duration
 	mu     sync.Mutex
 	events []any
 }
@@ -620,8 +621,15 @@ func (l *recordingLimiter) record(event any) {
 	l.events = append(l.events, event)
 }
 
-func (l *recordingLimiter) Acquire(_ context.Context, info CallInfo) (Permit, error) {
+func (l *recordingLimiter) Acquire(ctx context.Context, info CallInfo) (Permit, error) {
 	l.record(map[string]any{"acquire": callInfoJSON(info)})
+	if l.wait > 0 {
+		select {
+		case <-ctx.Done():
+			return nil, NewCancelledError()
+		case <-time.After(l.wait):
+		}
+	}
 	return recordingPermit{limiter: l}, nil
 }
 
@@ -675,7 +683,8 @@ func applyRetryOptions(co map[string]any, opts *ClientOptions) (retryParts, erro
 		kind, _ := jsonString(limiter, "kind")
 		switch kind {
 		case "recording":
-			parts.limiter = &recordingLimiter{}
+			waitMs, _ := jsonUint64(limiter, "wait_ms")
+			parts.limiter = &recordingLimiter{wait: time.Duration(waitMs) * time.Millisecond}
 			opts.Limiter = parts.limiter
 		case "aimd":
 			aimd, err := NewAimdLimiter(tckAimdParams(limiter))

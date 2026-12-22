@@ -359,8 +359,13 @@ export function refuseCancelledOrClosed(signal: AbortSignal | undefined, closed:
     throw LlmClientError.cancelled();
   }
   if (closed) {
-    throw LlmClientError.configuration("provider has been closed");
+    throw providerClosed();
   }
+}
+
+/** The error of a call that a closed provider does not send (`spec/v0.3.md` §1.6, §1.7). */
+export function providerClosed(): LlmClientError {
+  return LlmClientError.configuration("provider has been closed");
 }
 
 /**
