@@ -2420,6 +2420,9 @@ async function executeWireScenario(
   }
 }
 
+/** How many wire scenarios run side by side: most of their time is waiting that a scenario states. */
+const WIRE_SCENARIOS_AT_ONCE = 8;
+
 async function runWireSuites(
   serverUrl: string,
   passed: string[],
@@ -2430,19 +2433,29 @@ async function runWireSuites(
     .filter((f) => f.endsWith(".json"))
     .sort();
 
-  for (const file of files) {
-    const doc = loadJson(join(wireDir, file)) as {
-      scenarios: Array<Record<string, unknown>>;
-    };
-    for (const sc of doc.scenarios) {
-      const id = String(sc["id"]);
+  const scenarios = files.flatMap(
+    (file) => (loadJson(join(wireDir, file)) as { scenarios: Array<Record<string, unknown>> }).scenarios,
+  );
+  const errors = new Map<string, unknown>();
+  const queue = scenarios.values();
+  const work = async (): Promise<void> => {
+    for (const sc of queue) {
       try {
         await executeWireScenario(serverUrl, sc);
-        passed.push(id);
       } catch (err) {
-        console.error(`FAIL ${id}:`, err instanceof Error ? err.message : String(err));
-        failed.push(id);
+        errors.set(String(sc["id"]), err);
       }
+    }
+  };
+  await Promise.all(Array.from({ length: WIRE_SCENARIOS_AT_ONCE }, work));
+  for (const sc of scenarios) {
+    const id = String(sc["id"]);
+    if (errors.has(id)) {
+      const err = errors.get(id);
+      console.error(`FAIL ${id}:`, err instanceof Error ? err.message : String(err));
+      failed.push(id);
+    } else {
+      passed.push(id);
     }
   }
 }

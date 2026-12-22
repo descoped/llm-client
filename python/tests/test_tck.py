@@ -1916,6 +1916,10 @@ async def _execute_wire_scenario(
     assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
 
 
+#: How many wire scenarios run side by side: most of their time is waiting that a scenario states.
+_WIRE_SCENARIOS_AT_ONCE = 8
+
+
 async def _run_wire_suites(
     root: pathlib.Path,
     server_url: str,
@@ -1923,17 +1927,26 @@ async def _run_wire_suites(
     failed: list[str],
 ) -> None:
     wire_files = sorted((root / "tck" / "wire").glob("*.json"))
+    scenarios = [sc for wf in wire_files for sc in _load_json(wf)["scenarios"]]
+    places = asyncio.Semaphore(_WIRE_SCENARIOS_AT_ONCE)
+
+    async def run(sc: dict[str, Any]) -> Exception | None:
+        async with places:
+            try:
+                await _execute_wire_scenario(http, server_url, sc)
+            except Exception as exc:
+                return exc
+            return None
+
     async with httpx.AsyncClient() as http:
-        for wf in wire_files:
-            doc = _load_json(wf)
-            for sc in doc["scenarios"]:
-                sid: str = sc["id"]
-                try:
-                    await _execute_wire_scenario(http, server_url, sc)
-                    passed.append(sid)
-                except Exception as exc:
-                    print(f"FAIL {sid}: {exc}", file=sys.stderr)
-                    failed.append(sid)
+        errors = await asyncio.gather(*(run(sc) for sc in scenarios))
+    for sc, error in zip(scenarios, errors, strict=True):
+        sid: str = sc["id"]
+        if error is None:
+            passed.append(sid)
+        else:
+            print(f"FAIL {sid}: {error}", file=sys.stderr)
+            failed.append(sid)
 
 
 async def test_tck_conformance_100_percent() -> None:

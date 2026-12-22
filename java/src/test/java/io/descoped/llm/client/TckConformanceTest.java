@@ -81,6 +81,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -1734,6 +1738,9 @@ final class TckConformanceTest {
         }
     }
 
+    /** How many wire scenarios run side by side: most of their time is waiting that a scenario states. */
+    private static final int WIRE_SCENARIOS_AT_ONCE = 8;
+
     private static void runWireSuites(
             Path root,
             HttpClient controlHttp,
@@ -1748,20 +1755,37 @@ final class TckConformanceTest {
                             .sorted(Comparator.comparing(Path::toString))
                             .toList();
         }
-        for (Path wf : wireFiles) {
-            JsonValue.JsonObject doc = loadJsonObject(wf);
-            for (JsonValue scVal : doc.getArray("scenarios").orElseThrow().elements()) {
-                JsonValue.JsonObject sc = scVal.asObject().orElseThrow();
-                String id = sc.getString("id").orElseThrow();
-                try {
-                    executeWireScenario(controlHttp, serverUrl, sc);
-                    passed.add(id);
-                } catch (Throwable ex) {
-                    System.err.println("FAIL " + id + ": " + ex.getMessage());
-                    failed.add(id);
+        Map<String, Future<?>> runs = new LinkedHashMap<>();
+        Semaphore places = new Semaphore(WIRE_SCENARIOS_AT_ONCE);
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (Path wf : wireFiles) {
+                for (JsonValue scVal :
+                        loadJsonObject(wf).getArray("scenarios").orElseThrow().elements()) {
+                    JsonValue.JsonObject sc = scVal.asObject().orElseThrow();
+                    places.acquireUninterruptibly();
+                    runs.put(
+                            sc.getString("id").orElseThrow(),
+                            threads.submit(
+                                    () -> {
+                                        try {
+                                            executeWireScenario(controlHttp, serverUrl, sc);
+                                            return null;
+                                        } finally {
+                                            places.release();
+                                        }
+                                    }));
                 }
             }
         }
+        runs.forEach(
+                (id, run) -> {
+                    if (run.state() == Future.State.SUCCESS) {
+                        passed.add(id);
+                    } else {
+                        System.err.println("FAIL " + id + ": " + run.exceptionNow().getMessage());
+                        failed.add(id);
+                    }
+                });
     }
 
     /** A UUID in the text form of RFC 9562 section 4. */

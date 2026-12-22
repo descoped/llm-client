@@ -1342,6 +1342,9 @@ async fn run_cassette_replay_case(case: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// How many wire scenarios run side by side: most of their time is waiting that a scenario states.
+const WIRE_SCENARIOS_AT_ONCE: usize = 8;
+
 async fn run_wire_suites(
     root: &Path,
     server_url: &str,
@@ -1357,6 +1360,8 @@ async fn run_wire_suites(
         .collect();
     wire_files.sort();
 
+    let places = Arc::new(tokio::sync::Semaphore::new(WIRE_SCENARIOS_AT_ONCE));
+    let mut runs = Vec::new();
     for wf in wire_files {
         let doc = load_json(&wf);
         for sc in doc["scenarios"].as_array().unwrap() {
@@ -1370,18 +1375,26 @@ async fn run_wire_suites(
                         .any(|cred| cred["closed"] == true || !cred["close_after_ms"].is_null())
                 });
             let refused_by_the_close = !sc["client_options"]["close_after_ms"].is_null()
-                && sc["expected"]["error"]["kind"] == "configuration";
+                && sc["expected"]["error"]["message"] == "provider has been closed";
             if refused_by_the_close || closes_mcp_authorization {
                 not_applicable.push(id);
                 continue;
             }
-            let result = execute_wire_scenario(&http, server_url, sc).await;
-            match result {
-                Ok(()) => passed.push(id),
-                Err(msg) => {
-                    eprintln!("FAIL {id}: {msg}");
-                    failed.push(id);
-                }
+            let (places, http) = (Arc::clone(&places), http.clone());
+            let (server_url, sc) = (server_url.to_string(), sc.clone());
+            let run = tokio::spawn(async move {
+                let _place = places.acquire_owned().await.unwrap();
+                execute_wire_scenario(&http, &server_url, &sc).await
+            });
+            runs.push((id, run));
+        }
+    }
+    for (id, run) in runs {
+        match run.await.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(()) => passed.push(id),
+            Err(msg) => {
+                eprintln!("FAIL {id}: {msg}");
+                failed.push(id);
             }
         }
     }

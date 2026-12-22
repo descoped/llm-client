@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1439,6 +1440,9 @@ func wireRequestTexts(t *testing.T, path string) []json.RawMessage {
 	return texts
 }
 
+// wireScenariosAtOnce is how many wire scenarios run side by side: most of their time is waiting that a scenario states.
+const wireScenariosAtOnce = 8
+
 func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
 	entries, err := os.ReadDir(filepath.Join(root, "tck", "wire"))
 	if err != nil {
@@ -1453,6 +1457,7 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 	slices.Sort(files)
 
 	httpClient := &http.Client{Timeout: 30 * time.Second}
+	var all []map[string]any
 	for _, wf := range files {
 		doc := loadJSONFile(t, wf)
 		scenarios, _ := jsonSlice(doc, "scenarios")
@@ -1462,9 +1467,23 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 			if requests[i] != nil {
 				sc["request"] = requests[i]
 			}
-			id, _ := jsonString(sc, "id")
-			recordTCKCase(t, id, executeWireScenario(httpClient, serverURL, sc), passed, failed)
+			all = append(all, sc)
 		}
+	}
+	errs := make([]error, len(all))
+	places := make(chan struct{}, wireScenariosAtOnce)
+	var running sync.WaitGroup
+	for i, sc := range all {
+		places <- struct{}{}
+		running.Go(func() {
+			defer func() { <-places }()
+			errs[i] = executeWireScenario(httpClient, serverURL, sc)
+		})
+	}
+	running.Wait()
+	for i, sc := range all {
+		id, _ := jsonString(sc, "id")
+		recordTCKCase(t, id, errs[i], passed, failed)
 	}
 }
 
