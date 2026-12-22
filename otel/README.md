@@ -12,6 +12,9 @@ application they do nothing.
 | Java | `io.descoped.llm:llm-client-otel` | [`java/`](java/README.md) |
 | Go | `github.com/descoped/llm-client/otel/go` | [`go/`](go/README.md) |
 
+The Java and Go packages are published. The Rust, TypeScript and Python packages are not on their registries yet: build
+them from their folder in this repository.
+
 A [Grafana dashboard](grafana/README.md) shows what they report.
 
 This page is the contract every package follows, and [`vectors.json`](vectors.json) holds the cases that check it:
