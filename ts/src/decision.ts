@@ -2,7 +2,7 @@
 // response types, the strict decoding of a request, and the rules a request must keep before any call.
 
 import { LlmClientError } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import { checkImageSource, isBlank } from "./provider.js";
 import {
   assertObject,
@@ -93,7 +93,7 @@ export interface ChoiceOption {
 /** The kinds of `Question`. */
 export type QuestionType = Question["kind"];
 
-export const ALL_QUESTION_TYPES: readonly QuestionType[] = ["yes_no", "choice", "score"] as const;
+export const ALL_QUESTION_TYPES = allOf<QuestionType>({ yes_no: true, choice: true, score: true });
 
 /** What a provider's wire can send. The provider kind decides it, never a model name. */
 export interface DecisionCapabilities {

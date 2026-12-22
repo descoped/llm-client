@@ -5,7 +5,7 @@
 import { performance } from "node:perf_hooks";
 import { MAX_TIMER_MS } from "./egress.js";
 import { LlmClientError, type LlmProviderError, type RateLimitReason } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import type { Operation } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 import { durationMsParam, requireParamsObject } from "./retry.js";
@@ -69,7 +69,7 @@ export type AimdKey =
   /** The profile id. */
   | "provider";
 
-export const ALL_AIMD_KEYS: readonly AimdKey[] = ["provider_model", "provider"];
+export const ALL_AIMD_KEYS = allOf<AimdKey>({ provider_model: true, provider: true });
 
 /** The parameters of `AimdCore` and `AimdLimiter` (§6.2.6); every field is optional. */
 export interface AimdParams {
