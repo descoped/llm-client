@@ -32,6 +32,211 @@
       "expected": { "ok": true }
     },
     {
+      "id": "vectors/schema/dialect-valid-type-list-with-null",
+      "description": "A type may be a list, which is how a value that may be missing is written",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "city",
+          "country"
+        ],
+        "properties": {
+          "city": {
+            "type": "string"
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-type-list-of-values",
+      "description": "A type list may name several types of value",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "answer"
+        ],
+        "properties": {
+          "answer": {
+            "type": [
+              "string",
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-valid-type-list-closed-object",
+      "description": "An object in a type list is closed as any other",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "city"
+            ],
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-err-type-list-open-object",
+      "description": "An object in a type list needs additionalProperties: false",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "city"
+            ],
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "path": "/properties/address"
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-err-type-list-unknown-type",
+      "description": "A type list may name only the types of JSON Schema",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "born"
+        ],
+        "properties": {
+          "born": {
+            "type": [
+              "date",
+              "null"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "path": "/properties/born"
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-err-type-list-empty",
+      "description": "A type list names at least one type",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "city"
+        ],
+        "properties": {
+          "city": {
+            "type": []
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "path": "/properties/city"
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-err-type-list-repeated-type",
+      "description": "JSON Schema does not let a type list name a type twice",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "city"
+        ],
+        "properties": {
+          "city": {
+            "type": [
+              "string",
+              "string"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "path": "/properties/city"
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-err-unknown-type",
+      "description": "A type outside JSON Schema is refused",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "born"
+        ],
+        "properties": {
+          "born": {
+            "type": "date"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "path": "/properties/born"
+      }
+    },
+    {
       "id": "vectors/schema/dialect-err-missing-additional-properties",
       "description": "Object missing additionalProperties: false fails with JSON pointer",
       "operation": "validate_dialect",
@@ -43,18 +248,69 @@
       "expected": { "ok": false, "path": "" }
     },
     {
-      "id": "vectors/schema/dialect-err-disallowed-keyword-pattern",
-      "description": "Disallowed keyword pattern in cross-provider dialect fails at exact JSON pointer",
+      "id": "vectors/schema/dialect-valid-pattern",
+      "description": "A pattern without a lookaround is taken",
       "operation": "validate_dialect",
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["code"],
+        "required": [
+          "code"
+        ],
         "properties": {
-          "code": { "type": "string", "pattern": "^[A-Z]+$" }
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}-\\d+$"
+          }
         }
       },
-      "expected": { "ok": false, "path": "/properties/code" }
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-err-pattern-lookahead",
+      "description": "A pattern with a lookahead is refused",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "pattern": "^(?=.*[0-9]).+$"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "path": "/properties/password"
+      }
+    },
+    {
+      "id": "vectors/schema/dialect-err-pattern-negative-lookbehind",
+      "description": "A pattern with a negative lookbehind is refused",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "price"
+        ],
+        "properties": {
+          "price": {
+            "type": "string",
+            "pattern": "(?<!\\$)\\d+"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "path": "/properties/price"
+      }
     },
     {
       "id": "vectors/schema/dialect-err-recursive-ref-cycle",
@@ -149,28 +405,46 @@
       "expected": { "ok": false, "path": "/properties/step" }
     },
     {
-      "id": "vectors/schema/dialect-err-disallowed-keyword-min-length",
-      "description": "Disallowed keyword minLength fails at exact JSON pointer",
+      "id": "vectors/schema/dialect-valid-min-length",
+      "description": "minLength is taken",
       "operation": "validate_dialect",
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["code"],
-        "properties": { "code": { "type": "string", "minLength": 2 } }
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 2
+          }
+        }
       },
-      "expected": { "ok": false, "path": "/properties/code" }
+      "expected": {
+        "ok": true
+      }
     },
     {
-      "id": "vectors/schema/dialect-err-disallowed-keyword-max-length",
-      "description": "Disallowed keyword maxLength fails at exact JSON pointer",
+      "id": "vectors/schema/dialect-valid-max-length",
+      "description": "maxLength is taken",
       "operation": "validate_dialect",
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["code"],
-        "properties": { "code": { "type": "string", "maxLength": 8 } }
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 8
+          }
+        }
       },
-      "expected": { "ok": false, "path": "/properties/code" }
+      "expected": {
+        "ok": true
+      }
     },
     {
       "id": "vectors/schema/dialect-err-disallowed-keyword-max-items",
@@ -221,6 +495,38 @@
       "expected": { "ok": false, "path": "/properties/owner" }
     },
     {
+      "id": "vectors/schema/dialect-err-ref-to-the-root",
+      "description": "A $ref to the root is a recursion",
+      "operation": "validate_dialect",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "parent"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "path": "/properties/parent/anyOf/0"
+      }
+    },
+    {
       "id": "vectors/schema/dialect-err-unresolved-internal-ref",
       "description": "An internal $ref with no matching root $defs or definitions entry fails at exact JSON pointer",
       "operation": "validate_dialect",
@@ -245,52 +551,297 @@
       "expected": { "ok": false, "path": "/properties/tags" }
     },
     {
-      "id": "vectors/schema/dialect-err-optional-properties-over-limit",
-      "description": "25 optional object properties exceed MAX_OPTIONAL_PARAMETERS = 24 and fail at the root pointer",
+      "id": "vectors/schema/dialect-valid-25-optional-properties",
+      "description": "The number of optional properties is not limited: Anthropic takes 24 for some of its models only",
       "operation": "validate_dialect",
       "schema": {
         "type": "object",
         "additionalProperties": false,
         "required": [],
-        "properties": { "p01": { "type": "string" }, "p02": { "type": "string" }, "p03": { "type": "string" }, "p04": { "type": "string" }, "p05": { "type": "string" }, "p06": { "type": "string" }, "p07": { "type": "string" }, "p08": { "type": "string" }, "p09": { "type": "string" }, "p10": { "type": "string" }, "p11": { "type": "string" }, "p12": { "type": "string" }, "p13": { "type": "string" }, "p14": { "type": "string" }, "p15": { "type": "string" }, "p16": { "type": "string" }, "p17": { "type": "string" }, "p18": { "type": "string" }, "p19": { "type": "string" }, "p20": { "type": "string" }, "p21": { "type": "string" }, "p22": { "type": "string" }, "p23": { "type": "string" }, "p24": { "type": "string" }, "p25": { "type": "string" } }
+        "properties": {
+          "p01": {
+            "type": "string"
+          },
+          "p02": {
+            "type": "string"
+          },
+          "p03": {
+            "type": "string"
+          },
+          "p04": {
+            "type": "string"
+          },
+          "p05": {
+            "type": "string"
+          },
+          "p06": {
+            "type": "string"
+          },
+          "p07": {
+            "type": "string"
+          },
+          "p08": {
+            "type": "string"
+          },
+          "p09": {
+            "type": "string"
+          },
+          "p10": {
+            "type": "string"
+          },
+          "p11": {
+            "type": "string"
+          },
+          "p12": {
+            "type": "string"
+          },
+          "p13": {
+            "type": "string"
+          },
+          "p14": {
+            "type": "string"
+          },
+          "p15": {
+            "type": "string"
+          },
+          "p16": {
+            "type": "string"
+          },
+          "p17": {
+            "type": "string"
+          },
+          "p18": {
+            "type": "string"
+          },
+          "p19": {
+            "type": "string"
+          },
+          "p20": {
+            "type": "string"
+          },
+          "p21": {
+            "type": "string"
+          },
+          "p22": {
+            "type": "string"
+          },
+          "p23": {
+            "type": "string"
+          },
+          "p24": {
+            "type": "string"
+          },
+          "p25": {
+            "type": "string"
+          }
+        }
       },
-      "expected": { "ok": false, "path": "" }
+      "expected": {
+        "ok": true
+      }
     },
     {
-      "id": "vectors/schema/dialect-valid-optional-properties-at-limit",
-      "description": "24 optional object properties are exactly MAX_OPTIONAL_PARAMETERS and pass",
+      "id": "vectors/schema/dialect-valid-17-any-of-properties",
+      "description": "The number of properties with an anyOf is not limited: Anthropic takes 16 for some of its models only",
       "operation": "validate_dialect",
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": [],
-        "properties": { "p01": { "type": "string" }, "p02": { "type": "string" }, "p03": { "type": "string" }, "p04": { "type": "string" }, "p05": { "type": "string" }, "p06": { "type": "string" }, "p07": { "type": "string" }, "p08": { "type": "string" }, "p09": { "type": "string" }, "p10": { "type": "string" }, "p11": { "type": "string" }, "p12": { "type": "string" }, "p13": { "type": "string" }, "p14": { "type": "string" }, "p15": { "type": "string" }, "p16": { "type": "string" }, "p17": { "type": "string" }, "p18": { "type": "string" }, "p19": { "type": "string" }, "p20": { "type": "string" }, "p21": { "type": "string" }, "p22": { "type": "string" }, "p23": { "type": "string" }, "p24": { "type": "string" } }
+        "required": [
+          "p01",
+          "p02",
+          "p03",
+          "p04",
+          "p05",
+          "p06",
+          "p07",
+          "p08",
+          "p09",
+          "p10",
+          "p11",
+          "p12",
+          "p13",
+          "p14",
+          "p15",
+          "p16",
+          "p17"
+        ],
+        "properties": {
+          "p01": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p02": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p03": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p04": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p05": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p06": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p07": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p08": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p09": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p10": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p11": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p12": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p13": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p14": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p15": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p16": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "p17": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
-      "expected": { "ok": true }
-    },
-    {
-      "id": "vectors/schema/dialect-err-any-of-branches-over-limit",
-      "description": "17 anyOf branches exceed MAX_ANY_OF_PARAMETERS = 16 and fail at the root pointer",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["value"],
-        "properties": { "value": { "anyOf": [{ "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }] } }
-      },
-      "expected": { "ok": false, "path": "" }
-    },
-    {
-      "id": "vectors/schema/dialect-valid-any-of-branches-at-limit",
-      "description": "16 anyOf branches are exactly MAX_ANY_OF_PARAMETERS and pass",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["value"],
-        "properties": { "value": { "anyOf": [{ "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }, { "type": "string" }, { "type": "integer" }] } }
-      },
-      "expected": { "ok": true }
+      "expected": {
+        "ok": true
+      }
     },
     {
       "id": "vectors/schema/dialect-err-disallowed-keyword-under-untyped-properties",
@@ -331,13 +882,28 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["zeta", "alpha"],
+        "required": [
+          "zeta",
+          "alpha"
+        ],
         "properties": {
-          "zeta": { "type": "string", "pattern": "^z" },
-          "alpha": { "type": "integer", "minimum": 0 }
+          "zeta": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3
+          },
+          "alpha": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       },
-      "expected": { "ok": false, "path": "/properties/alpha" }
+      "expected": {
+        "ok": false,
+        "path": "/properties/alpha"
+      }
     },
     {
       "id": "vectors/schema/dialect-err-first-violation-in-code-point-order",
@@ -346,13 +912,25 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["\ud83d\ude00", "\uff5e"],
+        "required": [
+          "😀",
+          "～"
+        ],
         "properties": {
-          "\ud83d\ude00": { "type": "string", "maxLength": 4 },
-          "\uff5e": { "type": "string", "minLength": 1 }
+          "😀": {
+            "type": "integer",
+            "maximum": 4
+          },
+          "～": {
+            "type": "integer",
+            "minimum": 1
+          }
         }
       },
-      "expected": { "ok": false, "path": "/properties/\uff5e" }
+      "expected": {
+        "ok": false,
+        "path": "/properties/～"
+      }
     },
     {
       "id": "vectors/schema/dialect-err-first-violation-in-defs-name-order",
@@ -364,11 +942,20 @@
         "required": [],
         "properties": {},
         "$defs": {
-          "Zed": { "type": "string", "pattern": "^z" },
-          "Alpha": { "type": "number", "multipleOf": 2 }
+          "Zed": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "Alpha": {
+            "type": "number",
+            "multipleOf": 2
+          }
         }
       },
-      "expected": { "ok": false, "path": "/$defs/Alpha" }
+      "expected": {
+        "ok": false,
+        "path": "/$defs/Alpha"
+      }
     },
     {
       "id": "vectors/schema/dialect-err-recursive-ref-through-property-named-definitions",
@@ -593,98 +1180,6 @@
       }
     },
     {
-      "id": "vectors/schema/dialect-err-traversal-before-limits",
-      "description": "The limits are checked after the traversal: with 25 optional properties and a pattern in the last one, the pattern is reported",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [],
-        "properties": {
-          "p01": {
-            "type": "string"
-          },
-          "p02": {
-            "type": "string"
-          },
-          "p03": {
-            "type": "string"
-          },
-          "p04": {
-            "type": "string"
-          },
-          "p05": {
-            "type": "string"
-          },
-          "p06": {
-            "type": "string"
-          },
-          "p07": {
-            "type": "string"
-          },
-          "p08": {
-            "type": "string"
-          },
-          "p09": {
-            "type": "string"
-          },
-          "p10": {
-            "type": "string"
-          },
-          "p11": {
-            "type": "string"
-          },
-          "p12": {
-            "type": "string"
-          },
-          "p13": {
-            "type": "string"
-          },
-          "p14": {
-            "type": "string"
-          },
-          "p15": {
-            "type": "string"
-          },
-          "p16": {
-            "type": "string"
-          },
-          "p17": {
-            "type": "string"
-          },
-          "p18": {
-            "type": "string"
-          },
-          "p19": {
-            "type": "string"
-          },
-          "p20": {
-            "type": "string"
-          },
-          "p21": {
-            "type": "string"
-          },
-          "p22": {
-            "type": "string"
-          },
-          "p23": {
-            "type": "string"
-          },
-          "p24": {
-            "type": "string"
-          },
-          "p25": {
-            "type": "string",
-            "pattern": "^[a-z]+$"
-          }
-        }
-      },
-      "expected": {
-        "ok": false,
-        "path": "/properties/p25"
-      }
-    },
-    {
       "id": "vectors/schema/dialect-err-own-keywords-before-properties",
       "description": "A node's own keywords are checked before its properties",
       "operation": "validate_dialect",
@@ -699,12 +1194,12 @@
             "type": "object",
             "additionalProperties": true,
             "required": [
-              "code"
+              "count"
             ],
             "properties": {
-              "code": {
-                "type": "string",
-                "pattern": "^x"
+              "count": {
+                "type": "integer",
+                "minimum": 1
               }
             }
           }
@@ -727,14 +1222,14 @@
         ],
         "properties": {
           "zone": {
-            "type": "string",
-            "pattern": "^Z"
+            "type": "integer",
+            "minimum": 1
           }
         },
         "$defs": {
           "Area": {
-            "type": "string",
-            "maxLength": 2
+            "type": "integer",
+            "maximum": 9
           }
         }
       },
@@ -756,8 +1251,8 @@
         "properties": {
           "tags": {
             "items": {
-              "type": "string",
-              "minLength": 1
+              "type": "integer",
+              "minimum": 1
             },
             "anyOf": [
               {
@@ -910,12 +1405,12 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "city"
+              "floor"
             ],
             "properties": {
-              "city": {
-                "type": "string",
-                "minLength": 1
+              "floor": {
+                "type": "integer",
+                "minimum": 1
               }
             }
           }
@@ -923,7 +1418,7 @@
       },
       "expected": {
         "ok": false,
-        "path": "/definitions/Address/properties/city"
+        "path": "/definitions/Address/properties/floor"
       }
     },
     {
@@ -1228,203 +1723,6 @@
       "expected": {
         "ok": false,
         "path": "/properties/value"
-      }
-    },
-    {
-      "id": "vectors/schema/dialect-err-optional-properties-summed-across-schema",
-      "description": "Optional properties are counted across the whole schema: 13 in a property and 13 in a definition exceed 24",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "a",
-          "b"
-        ],
-        "properties": {
-          "a": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [],
-            "properties": {
-              "a01": {
-                "type": "string"
-              },
-              "a02": {
-                "type": "string"
-              },
-              "a03": {
-                "type": "string"
-              },
-              "a04": {
-                "type": "string"
-              },
-              "a05": {
-                "type": "string"
-              },
-              "a06": {
-                "type": "string"
-              },
-              "a07": {
-                "type": "string"
-              },
-              "a08": {
-                "type": "string"
-              },
-              "a09": {
-                "type": "string"
-              },
-              "a10": {
-                "type": "string"
-              },
-              "a11": {
-                "type": "string"
-              },
-              "a12": {
-                "type": "string"
-              },
-              "a13": {
-                "type": "string"
-              }
-            }
-          },
-          "b": {
-            "$ref": "#/$defs/B"
-          }
-        },
-        "$defs": {
-          "B": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [],
-            "properties": {
-              "b01": {
-                "type": "string"
-              },
-              "b02": {
-                "type": "string"
-              },
-              "b03": {
-                "type": "string"
-              },
-              "b04": {
-                "type": "string"
-              },
-              "b05": {
-                "type": "string"
-              },
-              "b06": {
-                "type": "string"
-              },
-              "b07": {
-                "type": "string"
-              },
-              "b08": {
-                "type": "string"
-              },
-              "b09": {
-                "type": "string"
-              },
-              "b10": {
-                "type": "string"
-              },
-              "b11": {
-                "type": "string"
-              },
-              "b12": {
-                "type": "string"
-              },
-              "b13": {
-                "type": "string"
-              }
-            }
-          }
-        }
-      },
-      "expected": {
-        "ok": false,
-        "path": ""
-      }
-    },
-    {
-      "id": "vectors/schema/dialect-err-any-of-branches-summed-across-schema",
-      "description": "anyOf branches are counted across the whole schema: 9 and 9 exceed 16",
-      "operation": "validate_dialect",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "a",
-          "b"
-        ],
-        "properties": {
-          "a": {
-            "anyOf": [
-              {
-                "const": 0
-              },
-              {
-                "const": 1
-              },
-              {
-                "const": 2
-              },
-              {
-                "const": 3
-              },
-              {
-                "const": 4
-              },
-              {
-                "const": 5
-              },
-              {
-                "const": 6
-              },
-              {
-                "const": 7
-              },
-              {
-                "const": 8
-              }
-            ]
-          },
-          "b": {
-            "anyOf": [
-              {
-                "const": 0
-              },
-              {
-                "const": 1
-              },
-              {
-                "const": 2
-              },
-              {
-                "const": 3
-              },
-              {
-                "const": 4
-              },
-              {
-                "const": 5
-              },
-              {
-                "const": 6
-              },
-              {
-                "const": 7
-              },
-              {
-                "const": 8
-              }
-            ]
-          }
-        }
-      },
-      "expected": {
-        "ok": false,
-        "path": ""
       }
     },
     {

@@ -618,3 +618,39 @@ func TestAimdLimiterAdmitsAWaiterWhenALaterPauseEnds(t *testing.T) {
 		t.Fatalf("want admission when the 200 ms pause ends, waited %v", waited)
 	}
 }
+
+// What the shared cases leave out of the HTTP-date rule (spec §6.2.4), the same rows in every language.
+func TestAnHTTPDateIsReadByItsDateAndStrictly(t *testing.T) {
+	hint := func(date string) (time.Duration, bool) {
+		return ParseDelayHint(http.Header{"Retry-After": {date}}, time.Unix(784111770, 0))
+	}
+	for _, date := range []string{
+		"Mon, 06 Nov 1994 08:49:37 GMT",
+		"Sunday, 06-Nov-94 08:49:37 GMT",
+		"Sun Nov  6 08:49:37 1994",
+	} {
+		if got, ok := hint(date); !ok || got != 7*time.Second {
+			t.Errorf("%s: got %v, %v", date, got, ok)
+		}
+	}
+	for _, date := range []string{
+		"Thu, 31 Nov 1994 08:49:37 GMT",
+		"Mon, 29 Feb 2100 08:49:37 GMT",
+		"Sun, 00 Nov 1994 08:49:37 GMT",
+		"Sun, 06 Nov 1994 24:00:00 GMT",
+		"Sun, 06 Nov 1994 08:60:37 GMT",
+		"Sun, 06 Nov 1994 08:49:61 GMT",
+		"Mon, 06 Nov 1899 08:49:37 GMT",
+		"sun, 06 Nov 1994 08:49:37 GMT",
+		"Sun, 06 nov 1994 08:49:37 GMT",
+		"Sun, 06 Nov 1994 08:49:37 gmt",
+		"Sun, 06 Nov 1994 08:49:37.5 GMT",
+		"Sunday, 06 Nov 1994 08:49:37 GMT",
+		"Sun, 06-Nov-94 08:49:37 GMT",
+		"Sun Nov 6 08:49:37 1994",
+	} {
+		if got, ok := hint(date); ok {
+			t.Errorf("%s: got %v, want no hint", date, got)
+		}
+	}
+}

@@ -1058,7 +1058,10 @@ def _build_chat_body(
             }
         case _:
             assert_never(rf)
-    body.update(set_options(temperature=request.sampling.temperature, top_p=request.sampling.top_p))
+    sampling = request.sampling
+    body.update(
+        set_options(temperature=sampling.temperature, top_p=sampling.top_p, top_k=sampling.top_k)
+    )
     if request.reasoning is not None:
         match dialect:
             case _ChatDialect.OPENROUTER:

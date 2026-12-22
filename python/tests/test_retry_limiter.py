@@ -50,6 +50,7 @@ from descoped_llm_client import (
     gemini,
     openai,
     openai_compatible,
+    parse_delay_hint,
 )
 from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead
 
@@ -660,3 +661,30 @@ async def test_a_provider_options_refusal_comes_before_admission(kind: str, fiel
                     pass
             assert streamed.value.kind == "configuration"
     assert limiter.acquired == 0
+
+
+@pytest.mark.parametrize(
+    ("date", "expected_ms"),
+    [
+        ("Mon, 06 Nov 1994 08:49:37 GMT", 7000),
+        ("Sunday, 06-Nov-94 08:49:37 GMT", 7000),
+        ("Sun Nov  6 08:49:37 1994", 7000),
+        ("Thu, 31 Nov 1994 08:49:37 GMT", None),
+        ("Mon, 29 Feb 2100 08:49:37 GMT", None),
+        ("Sun, 00 Nov 1994 08:49:37 GMT", None),
+        ("Sun, 06 Nov 1994 24:00:00 GMT", None),
+        ("Sun, 06 Nov 1994 08:60:37 GMT", None),
+        ("Sun, 06 Nov 1994 08:49:61 GMT", None),
+        ("Mon, 06 Nov 1899 08:49:37 GMT", None),
+        ("sun, 06 Nov 1994 08:49:37 GMT", None),
+        ("Sun, 06 nov 1994 08:49:37 GMT", None),
+        ("Sun, 06 Nov 1994 08:49:37 gmt", None),
+        ("Sun, 06 Nov 1994 08:49:37.5 GMT", None),
+        ("Sunday, 06 Nov 1994 08:49:37 GMT", None),
+        ("Sun, 06-Nov-94 08:49:37 GMT", None),
+        ("Sun Nov 6 08:49:37 1994", None),
+    ],
+)
+def test_an_http_date_is_read_by_its_date_and_strictly(date: str, expected_ms: int | None) -> None:
+    """What the shared cases leave out of the HTTP-date rule, the same rows in every language."""
+    assert parse_delay_hint({"retry-after": date}, 784111770.0) == expected_ms

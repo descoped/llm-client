@@ -871,12 +871,12 @@ func TestSchemaJudgedByWireForm(t *testing.T) {
 		return v.Path
 	}
 
-	typedPattern := map[string]any{
+	typedMinimum := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"required":             []string{"a"},
 		"properties": map[string]map[string]any{
-			"a": {"type": "string", "pattern": "^x$"},
+			"a": {"type": "integer", "minimum": 1},
 		},
 	}
 	typedOpenObject := map[string]any{
@@ -900,7 +900,7 @@ func TestSchemaJudgedByWireForm(t *testing.T) {
 	rawRoot := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["a"],"properties":{"a":{"type":"string"}}}`)
 
 	for name, schema := range map[string]any{
-		"typed properties with pattern":     typedPattern,
+		"typed properties with a minimum":   typedMinimum,
 		"typed properties with open object": typedOpenObject,
 		"typed properties, none required":   typedOptional,
 		"typed $defs":                       typedDefs,
@@ -915,8 +915,8 @@ func TestSchemaJudgedByWireForm(t *testing.T) {
 		}
 	}
 
-	if v := ValidateDialect(typedPattern); v == nil || v.Path != "/properties/a" {
-		t.Fatalf("typed properties with pattern: got %v, want a violation at /properties/a", v)
+	if v := ValidateDialect(typedMinimum); v == nil || v.Path != "/properties/a" {
+		t.Fatalf("typed properties with a minimum: got %v, want a violation at /properties/a", v)
 	}
 	if IsStrictConformant(typedOptional) {
 		t.Fatal("typed properties with an optional field must not be strict")

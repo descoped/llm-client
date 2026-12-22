@@ -10,11 +10,6 @@ import (
 	"strings"
 )
 
-const (
-	MaxOptionalParameters = 24
-	MaxAnyOfParameters    = 16
-)
-
 var allowedDialectFormats = map[string]struct{}{
 	"date-time": {},
 	"time":      {},
@@ -47,9 +42,6 @@ var disallowedDialectKeywords = []string{
 	"exclusiveMinimum",
 	"exclusiveMaximum",
 	"multipleOf",
-	"minLength",
-	"maxLength",
-	"pattern",
 	"maxItems",
 	"uniqueItems",
 }
@@ -111,23 +103,7 @@ func ValidateDialect(schema any) *DialectViolation {
 	}
 
 	walk := &dialectWalk{defs: defs}
-	if v := walk.node(schema, ""); v != nil {
-		return v
-	}
-
-	if walk.optionalCount > MaxOptionalParameters {
-		return &DialectViolation{
-			Path:   "",
-			Reason: fmt.Sprintf("optional parameter count %d exceeds limit %d", walk.optionalCount, MaxOptionalParameters),
-		}
-	}
-	if walk.anyOfCount > MaxAnyOfParameters {
-		return &DialectViolation{
-			Path:   "",
-			Reason: fmt.Sprintf("anyOf branch count %d exceeds limit %d", walk.anyOfCount, MaxAnyOfParameters),
-		}
-	}
-	return nil
+	return walk.node(schema, "")
 }
 
 // collectRefs adds the $refs of a schema node, its own first and then those below it in code-point order of its
@@ -200,12 +176,9 @@ func checkRefCycles(defs map[string]any) *DialectViolation {
 }
 
 // dialectWalk is the depth-first traversal of validate_dialect: the root's definitions that an
-// internal $ref resolves into, and the totals of optional properties and anyOf branches that the
-// limits are checked against after it (spec §5.2).
+// internal $ref resolves into (spec §5.2).
 type dialectWalk struct {
-	defs          map[string]any
-	optionalCount int
-	anyOfCount    int
+	defs map[string]any
 }
 
 // node checks a schema node's own keywords, then walks its properties in code-point order of their
@@ -249,6 +222,9 @@ func (w *dialectWalk) checkOwnKeywords(obj map[string]any, path string) *Dialect
 	}
 	if v := checkDialectMinItems(obj, path); v != nil {
 		return v
+	}
+	if pattern, exists := obj["pattern"]; exists && !isPlainPattern(pattern) {
+		return &DialectViolation{Path: path, Reason: "pattern must be a string without a lookaround"}
 	}
 	return checkDialectType(obj, path)
 }
@@ -310,21 +286,17 @@ func checkDialectMinItems(obj map[string]any, path string) *DialectViolation {
 	return nil
 }
 
-// checkDialectType allows the seven JSON Schema types, and requires additionalProperties: false on
-// an object.
+// checkDialectType allows the seven JSON Schema types and lists of them, and requires
+// additionalProperties: false where an object is allowed.
 func checkDialectType(obj map[string]any, path string) *DialectViolation {
-	tyVal, exists := obj["type"]
-	if !exists {
-		return nil
-	}
-	tyStr, ok := tyVal.(string)
+	types, ok := nodeTypes(obj)
 	if !ok {
-		return &DialectViolation{Path: path, Reason: "type must be a string"}
+		return &DialectViolation{
+			Path:   path,
+			Reason: "type must be a JSON Schema type or a list of them without a repeat",
+		}
 	}
-	if !isSchemaType(tyStr) {
-		return &DialectViolation{Path: path, Reason: fmt.Sprintf("unsupported JSON Schema type %q", tyStr)}
-	}
-	if tyStr != "object" {
+	if !slices.Contains(types, "object") {
 		return nil
 	}
 	if b, isBool := obj["additionalProperties"].(bool); !isBool || b {
@@ -336,18 +308,13 @@ func checkDialectType(obj map[string]any, path string) *DialectViolation {
 	return nil
 }
 
-// properties walks the node's properties in code-point order of their names, counting each one that
-// required does not list as optional. They are schema nodes whatever the node's type (or its absence).
+// properties walks the node's properties in code-point order of their names. They are schema nodes whatever the node's type (or its absence).
 func (w *dialectWalk) properties(obj map[string]any, path string) *DialectViolation {
 	props, ok := obj["properties"].(map[string]any)
 	if !ok {
 		return nil
 	}
-	required, _ := asStringSlice(obj["required"])
 	for _, propName := range sortedMapKeys(props) {
-		if !slices.Contains(required, propName) {
-			w.optionalCount++
-		}
 		if v := w.node(props[propName], childPointer(childPointer(path, "properties"), propName)); v != nil {
 			return v
 		}
@@ -355,13 +322,12 @@ func (w *dialectWalk) properties(obj map[string]any, path string) *DialectViolat
 	return nil
 }
 
-// anyOf counts the node's anyOf branches and walks them in array order.
+// anyOf walks the node's anyOf branches in array order.
 func (w *dialectWalk) anyOf(obj map[string]any, path string) *DialectViolation {
 	anyOf, ok := obj["anyOf"].([]any)
 	if !ok {
 		return nil
 	}
-	w.anyOfCount += len(anyOf)
 	for idx, branch := range anyOf {
 		if v := w.node(branch, childPointer(childPointer(path, "anyOf"), strconv.Itoa(idx))); v != nil {
 			return v
@@ -421,8 +387,14 @@ func isSchemaType(name string) bool {
 	}
 }
 
-// strictTypes returns the types a node names, none when it has no type; false for a type OpenAI refuses.
-func strictTypes(node map[string]any) ([]string, bool) {
+// isPlainPattern reports whether a pattern is a string without a lookaround, which no vendor takes.
+func isPlainPattern(value any) bool {
+	pattern, ok := value.(string)
+	return ok && !lookaround.MatchString(pattern)
+}
+
+// nodeTypes returns the types a node names, none when it has no type; false for a type that is not one.
+func nodeTypes(node map[string]any) ([]string, bool) {
 	named, exists := node["type"]
 	if !exists {
 		return nil, true
@@ -454,7 +426,7 @@ func (s strictSchema) node(node any, level int) bool {
 	if target, isRef := obj["$ref"]; isRef {
 		return len(obj) == 1 && s.ref(target)
 	}
-	types, ok := strictTypes(obj)
+	types, ok := nodeTypes(obj)
 	if !ok {
 		return false
 	}
@@ -491,8 +463,7 @@ func (s strictSchema) value(key string, value any, level int) bool {
 		_, allowed := openaiStrictFormats[name]
 		return allowed
 	case "pattern":
-		pattern, ok := value.(string)
-		return ok && !lookaround.MatchString(pattern)
+		return isPlainPattern(value)
 	case "items":
 		return s.node(value, level)
 	case "anyOf":
@@ -629,20 +600,6 @@ func sortedMapKeys[V any](m map[string]V) []string {
 	}
 	slices.Sort(keys)
 	return keys
-}
-
-func asStringSlice(v any) ([]string, bool) {
-	s, ok := v.([]any)
-	if !ok {
-		return nil, false
-	}
-	out := make([]string, 0, len(s))
-	for _, item := range s {
-		if str, ok := item.(string); ok {
-			out = append(out, str)
-		}
-	}
-	return out, true
 }
 
 func asNonNegInt(v any) (uint64, bool) {

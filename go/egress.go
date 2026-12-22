@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,8 +76,8 @@ func ParseDelayHint(headers http.Header, now time.Time) (time.Duration, bool) {
 	if secs, ok := parseUnsignedOWS(raw[0]); ok {
 		return saturatingDuration(secs, time.Second), true
 	}
-	target, err := http.ParseTime(strings.Trim(raw[0], " \t"))
-	if err != nil {
+	target, ok := parseHTTPDate(strings.Trim(raw[0], " \t"), now)
+	if !ok {
 		return 0, false
 	}
 	delta := target.Sub(now)
@@ -84,6 +85,47 @@ func ParseDelayHint(headers http.Header, now time.Time) (time.Duration, bool) {
 		delta = 0
 	}
 	return delta.Truncate(time.Millisecond), true
+}
+
+// httpDateForms are the three forms of an RFC 9110 HTTP-date (section 5.6.7): IMF-fixdate, RFC 850 and asctime.
+// http.ParseTime reads names in any case and fractions of a second, which are not HTTP-dates.
+var httpDateForms = []*regexp.Regexp{
+	regexp.MustCompile(`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?P<day>\d{2}) (?P<month>[A-Z][a-z]{2}) (?P<year>\d{4}) ` +
+		`(?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2}) GMT$`),
+	regexp.MustCompile(`^(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, (?P<day>\d{2})-(?P<month>[A-Z][a-z]{2})-` +
+		`(?P<year>\d{2}) (?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2}) GMT$`),
+	regexp.MustCompile(`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?P<month>[A-Z][a-z]{2}) (?P<day>[ \d]\d) ` +
+		`(?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2}) (?P<year>\d{4})$`),
+}
+
+var httpDateMonths = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+
+// parseHTTPDate reads an HTTP-date. The day name is not compared with the date (spec §6.2.4).
+func parseHTTPDate(value string, now time.Time) (time.Time, bool) {
+	for _, form := range httpDateForms {
+		match := form.FindStringSubmatch(value)
+		if match == nil {
+			continue
+		}
+		number := func(name string) int {
+			// The form matched, so the field is digits, and a space before a one-digit day.
+			n, _ := strconv.Atoi(strings.TrimSpace(match[form.SubexpIndex(name)]))
+			return n
+		}
+		year, day, hour, minute, second := number("year"), number("day"), number("hour"), number("minute"), number("second")
+		month := time.Month(slices.Index(httpDateMonths, match[form.SubexpIndex("month")]) + 1)
+		if len(match[form.SubexpIndex("year")]) == 2 {
+			latest := now.UTC().Year() + 50
+			year = latest - (latest-year)%100
+		}
+		// Day 0 of the next month is the last day of this one.
+		monthDays := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		if month == 0 || year < 1900 || day < 1 || day > monthDays || hour > 23 || minute > 59 || second > 60 {
+			return time.Time{}, false
+		}
+		return time.Date(year, month, day, hour, minute, second, 0, time.UTC), true
+	}
+	return time.Time{}, false
 }
 
 // openAITransientStatus is the status of a server-side failure an OpenAI-family error object names by its code or its

@@ -21,11 +21,6 @@ import java.util.regex.Pattern;
  * schema predicate ({@code spec/v0.3.md} §5.3).
  */
 public final class SchemaValidator {
-    /** Maximum total optional object properties permitted across a strict schema. */
-    public static final int MAX_OPTIONAL_PARAMETERS = 24;
-    /** Maximum total {@code anyOf} branches permitted across a strict schema. */
-    public static final int MAX_ANY_OF_PARAMETERS = 16;
-
     private static final Set<String> ALLOWED_FORMATS =
             Set.of(
                     "date-time",
@@ -59,9 +54,6 @@ public final class SchemaValidator {
                     "exclusiveMinimum",
                     "exclusiveMaximum",
                     "multipleOf",
-                    "minLength",
-                    "maxLength",
-                    "pattern",
                     "maxItems",
                     "uniqueItems");
 
@@ -123,30 +115,7 @@ public final class SchemaValidator {
             return cycle;
         }
 
-        Counts counts = new Counts();
-        Optional<DialectViolation> violation = walkDialect(schema, "", defs, counts);
-        if (violation.isPresent()) {
-            return violation;
-        }
-        if (counts.optionalCount > MAX_OPTIONAL_PARAMETERS) {
-            return Optional.of(
-                    new DialectViolation(
-                            "",
-                            "optional parameter count "
-                                    + counts.optionalCount
-                                    + " exceeds limit "
-                                    + MAX_OPTIONAL_PARAMETERS));
-        }
-        if (counts.anyOfCount > MAX_ANY_OF_PARAMETERS) {
-            return Optional.of(
-                    new DialectViolation(
-                            "",
-                            "anyOf branch count "
-                                    + counts.anyOfCount
-                                    + " exceeds limit "
-                                    + MAX_ANY_OF_PARAMETERS));
-        }
-        return Optional.empty();
+        return walkDialect(schema, "", defs);
     }
 
     /**
@@ -178,7 +147,7 @@ public final class SchemaValidator {
         if (ref != null) {
             return obj.fields().size() == 1 && isStrictRef(ref, definitions);
         }
-        Optional<List<String>> named = strictTypes(obj);
+        Optional<List<String>> named = nodeTypes(obj);
         if (named.isEmpty()) {
             return false;
         }
@@ -201,8 +170,8 @@ public final class SchemaValidator {
                                         && isStrictValue(field.getKey(), field.getValue(), definitions, own));
     }
 
-    /** The types a node names, none when it has no {@code type}; empty for a {@code type} OpenAI refuses. */
-    private static Optional<List<String>> strictTypes(JsonValue.JsonObject node) {
+    /** The types a node names, none when it has no {@code type}; empty for a {@code type} that is not one. */
+    private static Optional<List<String>> nodeTypes(JsonValue.JsonObject node) {
         JsonValue type = node.get("type");
         if (type == null) {
             return Optional.of(List.of());
@@ -229,7 +198,7 @@ public final class SchemaValidator {
                             && values.elements().stream()
                                     .noneMatch(v -> v.asObject().isPresent() || v.asArray().isPresent());
             case "format" -> value.asString().filter(OPENAI_STRICT_FORMATS::contains).isPresent();
-            case "pattern" -> value.asString().filter(p -> !LOOKAROUND.matcher(p).find()).isPresent();
+            case "pattern" -> isPlainPattern(value);
             case "items" -> isStrictNode(value, definitions, level);
             case "anyOf" ->
                     value instanceof JsonValue.JsonArray branches
@@ -243,6 +212,11 @@ public final class SchemaValidator {
                             && defs.fields().values().stream().allMatch(d -> isStrictNode(d, definitions, 0));
             default -> true;
         };
+    }
+
+    /** Whether a {@code pattern} is a string without a lookaround, which no vendor takes. */
+    private static boolean isPlainPattern(JsonValue pattern) {
+        return pattern.asString().filter(p -> !LOOKAROUND.matcher(p).find()).isPresent();
     }
 
     /** Whether an object is closed and requires exactly the properties it has. */
@@ -275,7 +249,7 @@ public final class SchemaValidator {
     }
 
     private static Optional<DialectViolation> walkDialect(
-            JsonValue node, String path, TreeMap<String, JsonValue> defs, Counts counts) {
+            JsonValue node, String path, TreeMap<String, JsonValue> defs) {
         Optional<JsonValue.JsonObject> objOpt = node.asObject();
         if (objOpt.isEmpty()) {
             return Optional.of(new DialectViolation(path, "schema node must be an object"));
@@ -328,46 +302,35 @@ public final class SchemaValidator {
             }
         }
 
-        if (obj.containsKey("type")) {
-            Optional<String> tyOpt = obj.getString("type");
-            if (tyOpt.isEmpty()) {
-                return Optional.of(new DialectViolation(path, "type must be a string"));
-            }
-            String ty = tyOpt.get();
-            if (!ALLOWED_TYPES.contains(ty)) {
-                return Optional.of(
-                        new DialectViolation(path, "unsupported JSON Schema type '" + ty + "'"));
-            }
-            if ("object".equals(ty)
-                    && !Boolean.FALSE.equals(obj.getBoolean("additionalProperties").orElse(null))) {
-                return Optional.of(
-                        new DialectViolation(
-                                path, "object schema must specify additionalProperties: false"));
-            }
+        JsonValue pattern = obj.get("pattern");
+        if (pattern != null && !isPlainPattern(pattern)) {
+            return Optional.of(
+                    new DialectViolation(path, "pattern must be a string without a lookaround"));
+        }
+
+        Optional<List<String>> types = nodeTypes(obj);
+        if (types.isEmpty()) {
+            return Optional.of(
+                    new DialectViolation(
+                            path, "type must be a JSON Schema type or a list of them without a repeat"));
+        }
+        if (types.get().contains("object")
+                && !Boolean.FALSE.equals(obj.getBoolean("additionalProperties").orElse(null))) {
+            return Optional.of(
+                    new DialectViolation(
+                            path, "object schema must specify additionalProperties: false"));
         }
 
         // `properties` holds schema nodes whatever the node's `type` (or its absence).
         Optional<JsonValue.JsonObject> propsOpt = obj.getObject("properties");
         if (propsOpt.isPresent()) {
-            Set<String> required = new HashSet<>();
-            obj.getArray("required")
-                    .ifPresent(
-                            arr -> {
-                                for (JsonValue v : arr.elements()) {
-                                    v.asString().ifPresent(required::add);
-                                }
-                            });
             String propsBase = childPointer(path, "properties");
             for (Map.Entry<String, JsonValue> entry : byCodePoint(propsOpt.get()).entrySet()) {
-                if (!required.contains(entry.getKey())) {
-                    counts.optionalCount++;
-                }
                 Optional<DialectViolation> childErr =
                         walkDialect(
                                 entry.getValue(),
                                 childPointer(propsBase, entry.getKey()),
-                                defs,
-                                counts);
+                                defs);
                 if (childErr.isPresent()) {
                     return childErr;
                 }
@@ -377,7 +340,7 @@ public final class SchemaValidator {
         JsonValue items = obj.get("items");
         if (items != null) {
             Optional<DialectViolation> itemsErr =
-                    walkDialect(items, childPointer(path, "items"), defs, counts);
+                    walkDialect(items, childPointer(path, "items"), defs);
             if (itemsErr.isPresent()) {
                 return itemsErr;
             }
@@ -386,15 +349,13 @@ public final class SchemaValidator {
         Optional<JsonValue.JsonArray> anyOfOpt = obj.getArray("anyOf");
         if (anyOfOpt.isPresent()) {
             List<JsonValue> branches = anyOfOpt.get().elements();
-            counts.anyOfCount += branches.size();
             String anyOfBase = childPointer(path, "anyOf");
             for (int i = 0; i < branches.size(); i++) {
                 Optional<DialectViolation> branchErr =
                         walkDialect(
                                 branches.get(i),
                                 childPointer(anyOfBase, Integer.toString(i)),
-                                defs,
-                                counts);
+                                defs);
                 if (branchErr.isPresent()) {
                     return branchErr;
                 }
@@ -411,8 +372,7 @@ public final class SchemaValidator {
                                 walkDialect(
                                         entry.getValue(),
                                         childPointer(defBase, entry.getKey()),
-                                        defs,
-                                        counts);
+                                        defs);
                         if (defErr.isPresent()) {
                             return defErr;
                         }
@@ -520,10 +480,5 @@ public final class SchemaValidator {
 
     private static String stripLeadingHash(String ref) {
         return ref.startsWith("#") ? ref.substring(1) : ref;
-    }
-
-    private static final class Counts {
-        int optionalCount;
-        int anyOfCount;
     }
 }

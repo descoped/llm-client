@@ -5512,7 +5512,7 @@
     },
     {
       "id": "vectors/decisions/parse-sum-within-tolerance",
-      "description": "Probabilities that add up to 1 within 1e-6 are accepted",
+      "description": "Probabilities a server rounded to four decimals, each a third, add up to 0.9999 and are read",
       "operation": "parse_decision",
       "provider_kind": "system_one",
       "request": {
@@ -5568,9 +5568,9 @@
             "type": "choice",
             "choice": "delivery",
             "probabilities": {
-              "delivery": 0.7500005,
-              "billing": 0.125,
-              "other": 0.125
+              "delivery": 0.3333,
+              "billing": 0.3333,
+              "other": 0.3333
             },
             "confidence": 0.5
           },
@@ -5610,15 +5610,15 @@
               "probabilities": [
                 {
                   "name": "delivery",
-                  "probability": 0.7500005
+                  "probability": 0.3333
                 },
                 {
                   "name": "billing",
-                  "probability": 0.125
+                  "probability": 0.3333
                 },
                 {
                   "name": "other",
-                  "probability": 0.125
+                  "probability": 0.3333
                 }
               ],
               "confidence": 0.5

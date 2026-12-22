@@ -561,52 +561,6 @@
       }
     },
     {
-      "id": "wire/preflight/err-compat-unsupported-top-k",
-      "description": "Passing sampling.top_k to openai_compatible (Chat Completions) fails closed as configuration before egress",
-      "mode": "unary",
-      "profile": {
-        "id": "compat-tck",
-        "kind": "openai_compatible"
-      },
-      "credential": null,
-      "request": {
-        "model": "qwen3-coder",
-        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
-        "max_tokens": 32,
-        "tools": [],
-        "response_format": { "kind": "auto" },
-        "sampling": { "top_k": 40 }
-      },
-      "exchanges": [],
-      "expected": {
-        "outcome": "error",
-        "error": { "kind": "configuration" }
-      }
-    },
-    {
-      "id": "wire/preflight/err-openrouter-unsupported-top-k",
-      "description": "Passing sampling.top_k to openrouter fails closed as configuration before egress",
-      "mode": "unary",
-      "profile": {
-        "id": "openrouter-tck",
-        "kind": "openrouter"
-      },
-      "credential": { "kind": "api_key", "key": "sk-or-tck" },
-      "request": {
-        "model": "anthropic/claude-sonnet-4-5",
-        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
-        "max_tokens": 32,
-        "tools": [],
-        "response_format": { "kind": "auto" },
-        "sampling": { "top_k": 40 }
-      },
-      "exchanges": [],
-      "expected": {
-        "outcome": "error",
-        "error": { "kind": "configuration" }
-      }
-    },
-    {
       "id": "wire/preflight/err-gemini-reasoning-none",
       "description": "Reasoning none on Gemini fails closed as configuration before egress: thinkingLevel has no value that turns thinking off",
       "mode": "unary",

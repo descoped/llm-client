@@ -3,8 +3,6 @@ use crate::types::{ContentBlock, LlmResponse, ToolChoice, ToolDefinition};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-pub const MAX_OPTIONAL_PARAMETERS: usize = 24;
-pub const MAX_ANY_OF_PARAMETERS: usize = 16;
 /// The deepest OpenAI's strict mode takes objects nested in each other, as the schema is written.
 const MAX_STRICT_OBJECT_LEVELS: usize = 10;
 
@@ -44,9 +42,6 @@ const DISALLOWED_DIALECT_KEYWORDS: &[&str] = &[
     "exclusiveMinimum",
     "exclusiveMaximum",
     "multipleOf",
-    "minLength",
-    "maxLength",
-    "pattern",
     "maxItems",
     "uniqueItems",
 ];
@@ -92,25 +87,7 @@ pub fn validate_dialect(schema: &Value) -> Result<(), DialectViolation> {
     // 3-color iterative DFS for recursive $ref cycles among root definitions.
     check_ref_cycles(&defs)?;
 
-    let mut optional_count = 0usize;
-    let mut any_of_count = 0usize;
-    walk_dialect(schema, "", &defs, &mut optional_count, &mut any_of_count)?;
-
-    if optional_count > MAX_OPTIONAL_PARAMETERS {
-        return Err(DialectViolation::new(
-            "",
-            format!(
-                "optional parameter count {optional_count} exceeds limit {MAX_OPTIONAL_PARAMETERS}"
-            ),
-        ));
-    }
-    if any_of_count > MAX_ANY_OF_PARAMETERS {
-        return Err(DialectViolation::new(
-            "",
-            format!("anyOf branch count {any_of_count} exceeds limit {MAX_ANY_OF_PARAMETERS}"),
-        ));
-    }
-    Ok(())
+    walk_dialect(schema, "", &defs)
 }
 
 /// The `$ref`s of a schema node, its own first and then those below it in code-point order of its keys. A property
@@ -244,25 +221,24 @@ fn check_dialect_keywords(
         }
     }
 
-    if let Some(ty) = obj.get("type") {
-        let ty_str = ty
-            .as_str()
-            .ok_or_else(|| DialectViolation::new(path, "type must be a string"))?;
-        match ty_str {
-            name if ALLOWED_TYPES.contains(&name) => {}
-            other => {
-                return Err(DialectViolation::new(
-                    path,
-                    format!("unsupported JSON Schema type '{other}'"),
-                ));
-            }
-        }
-        if ty_str == "object" && obj.get("additionalProperties") != Some(&Value::Bool(false)) {
-            return Err(DialectViolation::new(
-                path,
-                "object schema must specify additionalProperties: false",
-            ));
-        }
+    if obj.get("pattern").is_some_and(|p| !is_plain_pattern(p)) {
+        return Err(DialectViolation::new(
+            path,
+            "pattern must be a string without a lookaround",
+        ));
+    }
+
+    let types = node_types(obj).ok_or_else(|| {
+        DialectViolation::new(
+            path,
+            "type must be a JSON Schema type or a list of them without a repeat",
+        )
+    })?;
+    if types.contains(&"object") && obj.get("additionalProperties") != Some(&Value::Bool(false)) {
+        return Err(DialectViolation::new(
+            path,
+            "object schema must specify additionalProperties: false",
+        ));
     }
 
     Ok(())
@@ -272,8 +248,6 @@ fn walk_dialect(
     node: &Value,
     path: &str,
     defs: &BTreeMap<String, &Value>,
-    optional_count: &mut usize,
-    any_of_count: &mut usize,
 ) -> Result<(), DialectViolation> {
     let obj = node
         .as_object()
@@ -282,35 +256,20 @@ fn walk_dialect(
 
     // `properties` holds schema nodes whatever the node's `type` (or its absence).
     if let Some(props) = obj.get("properties").and_then(Value::as_object) {
-        let required: HashSet<&str> = obj
-            .get("required")
-            .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
         for (prop_name, prop_schema) in in_code_point_order(props) {
-            if !required.contains(prop_name) {
-                *optional_count += 1;
-            }
             let prop_path = child_pointer(&child_pointer(path, "properties"), prop_name);
-            walk_dialect(prop_schema, &prop_path, defs, optional_count, any_of_count)?;
+            walk_dialect(prop_schema, &prop_path, defs)?;
         }
     }
 
     if let Some(items) = obj.get("items") {
-        walk_dialect(
-            items,
-            &child_pointer(path, "items"),
-            defs,
-            optional_count,
-            any_of_count,
-        )?;
+        walk_dialect(items, &child_pointer(path, "items"), defs)?;
     }
 
     if let Some(any_of) = obj.get("anyOf").and_then(Value::as_array) {
-        *any_of_count += any_of.len();
         for (idx, branch) in any_of.iter().enumerate() {
             let b_path = child_pointer(&child_pointer(path, "anyOf"), &idx.to_string());
-            walk_dialect(branch, &b_path, defs, optional_count, any_of_count)?;
+            walk_dialect(branch, &b_path, defs)?;
         }
     }
 
@@ -319,7 +278,7 @@ fn walk_dialect(
             if let Some(map) = obj.get(container).and_then(Value::as_object) {
                 for (name, def_schema) in in_code_point_order(map) {
                     let d_path = child_pointer(&child_pointer(path, container), name);
-                    walk_dialect(def_schema, &d_path, defs, optional_count, any_of_count)?;
+                    walk_dialect(def_schema, &d_path, defs)?;
                 }
             }
         }
@@ -361,8 +320,8 @@ fn is_strict_keyword(types: &[&str], key: &str) -> bool {
     })
 }
 
-/// The types a node names, none when it has no `type`; `None` for a `type` OpenAI refuses.
-fn strict_types(node: &Map<String, Value>) -> Option<Vec<&str>> {
+/// The types a node names, none when it has no `type`; `None` for a `type` that is not one.
+fn node_types(node: &Map<String, Value>) -> Option<Vec<&str>> {
     let types: Vec<&str> = match node.get("type") {
         None => return Some(Vec::new()),
         Some(Value::String(name)) => vec![name],
@@ -376,6 +335,15 @@ fn strict_types(node: &Map<String, Value>) -> Option<Vec<&str>> {
     (known && distinct).then_some(types)
 }
 
+/// Whether a `pattern` is a string without a lookaround, which no vendor takes.
+fn is_plain_pattern(pattern: &Value) -> bool {
+    pattern.as_str().is_some_and(|pattern| {
+        !["(?=", "(?!", "(?<=", "(?<!"]
+            .iter()
+            .any(|lookaround| pattern.contains(lookaround))
+    })
+}
+
 /// Whether a node and all below it are in OpenAI's strict subset; `level` counts the objects around it.
 fn is_strict_node(node: &Value, definitions: &Map<String, Value>, level: usize) -> bool {
     let Some(obj) = node.as_object() else {
@@ -384,7 +352,7 @@ fn is_strict_node(node: &Value, definitions: &Map<String, Value>, level: usize) 
     if let Some(target) = obj.get("$ref") {
         return obj.len() == 1 && is_strict_ref(target, definitions);
     }
-    let Some(types) = strict_types(obj) else {
+    let Some(types) = node_types(obj) else {
         return false;
     };
     if types.is_empty() && !obj.contains_key("enum") && !obj.contains_key("anyOf") {
@@ -406,11 +374,7 @@ fn is_strict_node(node: &Value, definitions: &Map<String, Value>, level: usize) 
                 "format" => value
                     .as_str()
                     .is_some_and(|name| OPENAI_STRICT_FORMATS.contains(&name)),
-                "pattern" => value.as_str().is_some_and(|pattern| {
-                    !["(?=", "(?!", "(?<=", "(?<!"]
-                        .iter()
-                        .any(|lookaround| pattern.contains(lookaround))
-                }),
+                "pattern" => is_plain_pattern(value),
                 "items" => is_strict_node(value, definitions, level),
                 "properties" => value.as_object().is_some_and(|props| {
                     props

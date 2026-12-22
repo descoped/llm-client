@@ -25,8 +25,9 @@ import (
 
 const SystemOneDefaultBaseURL = "https://api.typesafe.ai"
 
-// decisionSumTolerance is how far the probabilities of one answer may add up away from 1.
-const decisionSumTolerance = 1e-6
+// decisionSumTolerance is how far the probabilities of one answer may add up away from 1: servers round each of
+// them.
+const decisionSumTolerance = 0.02
 
 // overContextPhrases holds the phrases of an error that says the state does not fit the model: TypeSafe's code,
 // llama.cpp's 500, Ollama's 400 and DeepInfra's 400 for a decision model, which reads a prompt in one step. They

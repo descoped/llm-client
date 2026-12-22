@@ -1066,6 +1066,9 @@ public final class OpenAiChatProvider implements Provider {
         if (request.sampling().topP() != null) {
             body.put("top_p", request.sampling().topP());
         }
+        if (request.sampling().topK() != null) {
+            body.put("top_k", request.sampling().topK().longValue());
+        }
         if (request.reasoning() != null) {
             switch (dialect) {
                 case OPENROUTER ->

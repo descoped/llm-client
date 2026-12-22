@@ -839,6 +839,9 @@ func buildChatBody(
 	if req.Sampling.TopP != nil {
 		body["top_p"] = *req.Sampling.TopP
 	}
+	if req.Sampling.TopK != nil {
+		body["top_k"] = *req.Sampling.TopK
+	}
 	if req.Reasoning != nil {
 		switch dialect {
 		case chatDialectOpenRouter:

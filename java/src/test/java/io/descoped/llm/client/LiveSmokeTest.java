@@ -232,7 +232,7 @@ final class LiveSmokeTest {
                     "sk-or-v1-not-a-real-key",
                     "openai/no-such-model",
                     16,
-                    true,
+                    false,
                     false,
                     ThinkingProof.ENCRYPTED,
                     401,

@@ -21,7 +21,6 @@ async-trait = "0.1"
 base64 = "0.23.1"
 futures-core = "0.3"
 hex = "0.4"
-httpdate = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 ryu = "1"
 serde = { version = "1", features = ["derive"] }

@@ -345,14 +345,18 @@ fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmPro
         }
     }
     match kind {
-        ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => {
+        ProviderKind::Openai => {
             if request.sampling.top_k.is_some() {
                 return Err(LlmProviderError::configuration(
-                    "sampling.top_k is not supported by OpenAI-family providers",
+                    "sampling.top_k is not supported by OpenAI",
                 ));
             }
         }
-        ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::SystemOne => {}
+        ProviderKind::OpenaiCompatible
+        | ProviderKind::Openrouter
+        | ProviderKind::Gemini
+        | ProviderKind::Anthropic
+        | ProviderKind::SystemOne => {}
     }
     Ok(())
 }

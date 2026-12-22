@@ -56,8 +56,8 @@ from descoped_llm_client.types import ModelInfo, ProviderAuthMode, ProviderKind,
 
 SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai"
 
-#: How far the probabilities of one answer may add up away from 1.
-_SUM_TOLERANCE = 1e-6
+#: How far the probabilities of one answer may add up away from 1: servers round each of them.
+_SUM_TOLERANCE = 0.02
 
 #: The phrases of an error that says the state does not fit the model: TypeSafe's code,
 #: llama.cpp's ``500``, Ollama's ``400`` and DeepInfra's ``400`` for a decision model, which reads

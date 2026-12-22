@@ -95,6 +95,16 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** `validate_dialect`, which every `json_schema` answer format passes before the call, takes what
+  OpenAI, Anthropic and Gemini all take. Checked against the three APIs.
+  - `type` may be a list, such as `["string", "null"]`, and `minLength`, `maxLength` and a `pattern` without a
+    lookaround are allowed. They were refused.
+  - The limits of 24 optional properties and 16 `anyOf` branches are gone, with their constants. They hold for some
+    models of one vendor, which counts properties with a union and not branches. A vendor that refuses the size of a
+    schema answers with its own `400`.
+- **All five languages:** `sampling.top_k` is sent to `openrouter` and `openai_compatible`, which have it (vLLM, SGLang,
+  llama.cpp and LM Studio among the servers). It was refused before the call; only `openai` has none and still refuses
+  it.
 - **All five languages:** four answers that vendors document are read as the vendor means them.
   - A response with `x-should-retry: false`, which OpenAI and Anthropic send when the same request must not be sent
     again, ends the call. The policies that retry repeated it before.
@@ -197,8 +207,13 @@ All notable changes to `descoped/llm-client` are documented here.
   order the schema's map keeps.
 - **Rust, TypeScript, Java and Go:** a request read from JSON whose `schema` or `input_schema` is not a JSON object is
   refused, as Python refuses it.
-- **Python:** `Retry-After` takes the three date forms of RFC 9110 only, as the other languages do, and no other mail
-  date.
+- **All five languages:** the probabilities of a decision's answer may add up to `1` within `0.02`. The limit was
+  `1e-6`, so an answer from a server that rounds each probability, as Ollaya does to four decimals, failed as `parse`:
+  three options of a third each add up to 0.9999.
+- **All five languages:** a date in `Retry-After` is read alike everywhere, by RFC 9110. The date decides, also when
+  the server names the wrong weekday (Rust and Java gave no hint); a day its month does not have is no hint (Java read
+  the last day of it); a leap second is read; a two-digit year is the latest one at most 50 years ahead; and Go no
+  longer takes names in another case or fractions of a second. The Rust crate no longer depends on `httpdate`.
 - **Rust and Go:** the keys of a JSON schema are sent in the order the caller gave them, as the other languages send
   them. They were sorted, so a model asked for `reasoning` and then `answer` wrote the answer first. The Rust client
   turns on `serde_json`'s `preserve_order` for it, with 1.0.129 as the lowest version, so a `serde_json::Map` keeps

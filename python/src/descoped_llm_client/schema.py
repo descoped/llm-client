@@ -17,9 +17,6 @@ from descoped_llm_client.types import (
     ToolUseBlock,
 )
 
-MAX_OPTIONAL_PARAMETERS = 24
-MAX_ANY_OF_PARAMETERS = 16
-
 _ALLOWED_FORMATS: frozenset[str] = frozenset(
     {
         "date-time",
@@ -56,9 +53,6 @@ _DISALLOWED_DIALECT_KEYWORDS: tuple[str, ...] = (
     "exclusiveMinimum",
     "exclusiveMaximum",
     "multipleOf",
-    "minLength",
-    "maxLength",
-    "pattern",
     "maxItems",
     "uniqueItems",
 )
@@ -195,24 +189,14 @@ def validate_dialect(schema: Any) -> None:
     defs = _definitions(schema)
     _check_ref_cycles(defs)
 
-    counts = [0, 0]  # [optional_count, any_of_count]
-    _walk_dialect(schema, "", defs, counts)
+    _walk_dialect(schema, "", defs)
     # At the root, the definitions are walked last, in code-point order of their names.
     for container in _DEFINITION_CONTAINERS:
         sub = schema.get(container)
         if isinstance(sub, Mapping):
             for name in sorted(sub):
                 d_path = _child_pointer(_child_pointer("", container), str(name))
-                _walk_dialect(sub[name], d_path, defs, counts)
-
-    if counts[0] > MAX_OPTIONAL_PARAMETERS:
-        raise _violation(
-            "", f"optional parameter count {counts[0]} exceeds limit {MAX_OPTIONAL_PARAMETERS}"
-        )
-    if counts[1] > MAX_ANY_OF_PARAMETERS:
-        raise _violation(
-            "", f"anyOf branch count {counts[1]} exceeds limit {MAX_ANY_OF_PARAMETERS}"
-        )
+                _walk_dialect(sub[name], d_path, defs)
 
 
 def _check_ref(ref_val: Any, path: str, defs: dict[str, Any]) -> None:
@@ -240,21 +224,23 @@ def _check_min_items(min_items: Any, path: str) -> None:
 
 
 def _check_type(node: Mapping[str, Any], path: str) -> None:
-    """`type` is one JSON Schema type; an object closes its properties."""
-    ty = node["type"]
-    if not isinstance(ty, str):
-        raise _violation(path, "type must be a string")
-    if ty not in _VALID_SCHEMA_TYPES:
-        raise _violation(path, f"unsupported JSON Schema type '{ty}'")
-    if ty == "object" and node.get("additionalProperties") is not False:
+    """`type` is one JSON Schema type or a list of them; an object closes its properties."""
+    types = _node_types(node)
+    if types is None:
+        raise _violation(path, "type must be a JSON Schema type or a list of them without a repeat")
+    if "object" in types and node.get("additionalProperties") is not False:
         raise _violation(path, "object schema must specify additionalProperties: false")
+
+
+def _is_plain_pattern(pattern: Any) -> bool:
+    """Whether a `pattern` is a string without a lookaround, which no vendor takes."""
+    return isinstance(pattern, str) and _LOOKAROUND.search(pattern) is None
 
 
 def _walk_dialect(
     node: Any,
     path: str,
     defs: dict[str, Any],
-    counts: list[int],
 ) -> None:
     if not isinstance(node, Mapping):
         raise _violation(path, "schema node must be an object")
@@ -267,45 +253,37 @@ def _walk_dialect(
         _check_ref(node["$ref"], path, defs)
     if "format" in node:
         _check_format(node["format"], path)
+    if "pattern" in node and not _is_plain_pattern(node["pattern"]):
+        raise _violation(path, "pattern must be a string without a lookaround")
     if "minItems" in node:
         _check_min_items(node["minItems"], path)
-    if "type" in node:
-        _check_type(node, path)
+    _check_type(node, path)
 
     # `properties` holds schema nodes whatever the node's `type` (or its absence).
     props = node.get("properties")
     if isinstance(props, Mapping):
-        _walk_properties(node, props, path, defs, counts)
+        _walk_properties(props, path, defs)
 
     if "items" in node:
-        _walk_dialect(node["items"], _child_pointer(path, "items"), defs, counts)
+        _walk_dialect(node["items"], _child_pointer(path, "items"), defs)
 
     any_of = node.get("anyOf")
     if isinstance(any_of, list):
-        counts[1] += len(any_of)
         for idx, branch in enumerate(any_of):
             b_path = _child_pointer(_child_pointer(path, "anyOf"), str(idx))
-            _walk_dialect(branch, b_path, defs, counts)
+            _walk_dialect(branch, b_path, defs)
 
 
 def _walk_properties(
-    node: Mapping[str, Any],
     props: Mapping[str, Any],
     path: str,
     defs: dict[str, Any],
-    counts: list[int],
 ) -> None:
     """Walks the property schemas in code-point order of their names (spec §5.2; Python orders
-    str by code point), counting each one the node does not require as optional."""
-    req_raw = node.get("required")
-    required: set[str] = (
-        {item for item in req_raw if isinstance(item, str)} if isinstance(req_raw, list) else set()
-    )
+    str by code point)."""
     for prop_name in sorted(props):
-        if prop_name not in required:
-            counts[0] += 1
         prop_path = _child_pointer(_child_pointer(path, "properties"), str(prop_name))
-        _walk_dialect(props[prop_name], prop_path, defs, counts)
+        _walk_dialect(props[prop_name], prop_path, defs)
 
 
 def is_strict_conformant(schema: Any) -> bool:
@@ -318,8 +296,8 @@ def is_strict_conformant(schema: Any) -> bool:
     return _is_strict_node(schema, definitions if isinstance(definitions, Mapping) else {}, 0)
 
 
-def _strict_types(node: Mapping[str, Any]) -> list[str] | None:
-    """The types a node names, none when it has no ``type``; ``None`` for one OpenAI refuses."""
+def _node_types(node: Mapping[str, Any]) -> list[str] | None:
+    """The types a node names, none when it has no ``type``; ``None`` for a wrong ``type``."""
     if "type" not in node:
         return []
     named = node["type"]
@@ -335,7 +313,7 @@ def _is_strict_node(node: Any, definitions: Mapping[str, Any], level: int) -> bo
         return False
     if "$ref" in node:
         return len(node) == 1 and _is_strict_ref(node["$ref"], definitions)
-    types = _strict_types(node)
+    types = _node_types(node)
     if types is None or not (types or "enum" in node or "anyOf" in node):
         return False
     if "array" in types and "items" not in node:
@@ -368,7 +346,7 @@ def _is_strict_value(key: str, value: Any, definitions: Mapping[str, Any], level
         case "format":
             return isinstance(value, str) and value in _OPENAI_STRICT_FORMATS
         case "pattern":
-            return isinstance(value, str) and _LOOKAROUND.search(value) is None
+            return _is_plain_pattern(value)
         case "items":
             return _is_strict_node(value, definitions, level)
         case "anyOf":

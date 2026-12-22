@@ -205,7 +205,7 @@ form.
 | An error text that says the state does not fit the model (TypeSafe, llama.cpp, Ollama, OpenAI, or a provider behind OpenRouter) | `context_exceeded` |
 | A question without an answer, an answer to a question not asked, or an answer of the wrong kind | `parse` |
 | A probability or `confidence` outside `0` to `1`, a `choice` that is no option, or a `score` outside the levels | `parse` |
-| `probabilities` without exactly one entry per option or level, or not adding up to `1` within `1e-6` | `parse` |
+| `probabilities` without exactly one entry per option or level, or not adding up to `1` within `0.02` | `parse` |
 | An answer body nested more than 64 levels deep | `parse` |
 | An image OpenAI cannot read or fetch (`400`) | `status` |
 | HTTP `429` | `rate_limited` (`rate`) |
