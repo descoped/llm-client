@@ -52,8 +52,6 @@ class CapabilityUnsupportedErrorDetail:
 @dataclass(frozen=True, slots=True)
 class ContextExceededErrorDetail:
     model: str
-    limit_tokens: int | None = None
-    requested_tokens: int | None = None
     kind: Literal["context_exceeded"] = "context_exceeded"
 
 
@@ -202,19 +200,8 @@ class LlmProviderError(Exception):
         return cls(CapabilityUnsupportedErrorDetail(capability=capability))
 
     @classmethod
-    def context_exceeded(
-        cls,
-        model: str,
-        limit_tokens: int | None = None,
-        requested_tokens: int | None = None,
-    ) -> LlmProviderError:
-        return cls(
-            ContextExceededErrorDetail(
-                model=model,
-                limit_tokens=limit_tokens,
-                requested_tokens=requested_tokens,
-            )
-        )
+    def context_exceeded(cls, model: str) -> LlmProviderError:
+        return cls(ContextExceededErrorDetail(model=model))
 
     @classmethod
     def filtered(cls, reason: SafetyCategory) -> LlmProviderError:

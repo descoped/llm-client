@@ -93,8 +93,6 @@ pub(crate) fn gemini_text_too_long(
 fn context_exceeded(model: &str) -> LlmProviderError {
     LlmProviderError::ContextExceeded {
         model: model.to_string(),
-        limit_tokens: None,
-        requested_tokens: None,
     }
 }
 

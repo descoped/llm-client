@@ -4,6 +4,7 @@ import io.descoped.llm.client.Decisions;
 import io.descoped.llm.client.json.JsonValue;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.CharacterCodingException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,6 +47,65 @@ public final class JacksonBridge {
     private JacksonBridge() {}
 
     /**
+     * The text of JSON bytes: UTF-8, which Jackson does not insist on (it reads UTF-16 and UTF-32 too),
+     * and without a lone surrogate (spec §7, "Encoding of vendor JSON", "Text in vendor JSON").
+     */
+    private static String vendorText(byte[] bytes) {
+        String text;
+        try {
+            text = Utf8.decodeStrict(bytes);
+        } catch (CharacterCodingException ex) {
+            throw new IllegalArgumentException("Invalid JSON: the bytes are not UTF-8", ex);
+        }
+        if (text.startsWith("\uFEFF")) {
+            throw new IllegalArgumentException("Invalid JSON: it starts with a byte order mark");
+        }
+        requireNoLoneSurrogate(text);
+        return text;
+    }
+
+    /**
+     * Refuses JSON text that writes a lone surrogate as an escape: no UTF-8 text can hold the string,
+     * and Jackson reads it without a word.
+     */
+    private static void requireNoLoneSurrogate(String json) {
+        // Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+        if (!json.contains("\\ud") && !json.contains("\\uD")) {
+            return;
+        }
+        boolean high = false;
+        for (int i = 0; i < json.length(); i++) {
+            // What the escape at i is: a high surrogate is lone unless a low one follows it at once.
+            int unit = -1;
+            if (json.charAt(i) == '\\') {
+                unit = escapedUnit(json, i);
+                i += unit < 0 ? 1 : 5;
+            }
+            boolean low = unit >= Character.MIN_LOW_SURROGATE && unit <= Character.MAX_LOW_SURROGATE;
+            if (high != low) {
+                throw new IllegalArgumentException("Invalid JSON: a string holds a lone surrogate");
+            }
+            high = unit >= Character.MIN_HIGH_SURROGATE && unit <= Character.MAX_HIGH_SURROGATE;
+        }
+    }
+
+    /** The code unit that the escape {@code \\uXXXX} at {@code at} writes, or -1 for any other escape. */
+    private static int escapedUnit(String json, int at) {
+        if (at + 6 > json.length() || json.charAt(at + 1) != 'u') {
+            return -1;
+        }
+        int unit = 0;
+        for (int i = at + 2; i < at + 6; i++) {
+            int digit = Character.digit(json.charAt(i), 16);
+            if (digit < 0) {
+                return -1;
+            }
+            unit = unit * 16 + digit;
+        }
+        return unit;
+    }
+
+    /**
      * Parses a UTF-8 JSON string into a {@link JsonValue}.
      *
      * @param json JSON text
@@ -53,6 +113,7 @@ public final class JacksonBridge {
      * @throws IllegalArgumentException on malformed JSON
      */
     public static JsonValue parse(String json) {
+        requireNoLoneSurrogate(json);
         try {
             JsonNode node = MAPPER.readTree(json);
             if (node == null || node.isMissingNode()) {
@@ -72,8 +133,9 @@ public final class JacksonBridge {
      * @throws IllegalArgumentException on malformed JSON
      */
     public static JsonValue parse(byte[] bytes) {
+        String text = vendorText(bytes);
         try {
-            JsonNode node = MAPPER.readTree(bytes);
+            JsonNode node = MAPPER.readTree(text);
             if (node == null || node.isMissingNode()) {
                 throw new IllegalArgumentException("Empty JSON input");
             }
@@ -94,8 +156,9 @@ public final class JacksonBridge {
      * @throws IllegalArgumentException on malformed JSON, a key given twice or nesting too deep
      */
     public static JsonValue parseDecisionBody(byte[] bytes) {
+        String text = vendorText(bytes);
         try {
-            JsonNode node = DECISION_BODY_MAPPER.readTree(bytes);
+            JsonNode node = DECISION_BODY_MAPPER.readTree(text);
             if (node == null || node.isMissingNode()) {
                 throw new IllegalArgumentException("Empty JSON input");
             }
@@ -123,8 +186,9 @@ public final class JacksonBridge {
      * @throws IllegalArgumentException on malformed JSON or anything but an object
      */
     public static Apart parseApart(byte[] bytes, String key) {
+        String text = vendorText(bytes);
         try {
-            if (!(MAPPER.readTree(bytes) instanceof ObjectNode object)) {
+            if (!(MAPPER.readTree(text) instanceof ObjectNode object)) {
                 throw new IllegalArgumentException("not a JSON object");
             }
             JsonNode taken = object.remove(key);

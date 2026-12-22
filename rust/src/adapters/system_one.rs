@@ -385,8 +385,6 @@ pub(crate) fn read_decision(
     if body.get("truncated") == Some(&Value::Bool(true)) {
         return Err(LlmProviderError::ContextExceeded {
             model: request.model.clone(),
-            limit_tokens: None,
-            requested_tokens: None,
         });
     }
     let model = match body.shift_remove("model") {
@@ -745,8 +743,6 @@ pub(crate) fn context_exceeded(status: u16, text: &str, model: &str) -> Option<L
             .any(|phrase| lower.contains(phrase)))
     .then(|| LlmProviderError::ContextExceeded {
         model: model.to_owned(),
-        limit_tokens: None,
-        requested_tokens: None,
     })
 }
 

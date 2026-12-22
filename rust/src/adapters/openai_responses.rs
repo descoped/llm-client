@@ -1098,8 +1098,6 @@ fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
     if is_openai_context_overflow(code, ty, msg) {
         return LlmProviderError::ContextExceeded {
             model: model.to_string(),
-            limit_tokens: None,
-            requested_tokens: None,
         };
     }
     let quota = code.is_some_and(is_openai_quota_code);

@@ -45,7 +45,9 @@ type DecisionRequest struct {
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
-func (r *DecisionRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *DecisionRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("DecisionRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys("model", "state", "questions", "provider_options"))
 	if err != nil {
 		return err

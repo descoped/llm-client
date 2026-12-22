@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 const GeminiDefaultBaseURL = "https://generativelanguage.googleapis.com"
@@ -393,7 +392,7 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	call := listModelsCall()
 
 	for page := 1; page <= MaxModelListPages; page++ {
-		pageBody, err := unaryCall(p.egress, ctx, call,
+		val, err := unaryCall(p.egress, ctx, call,
 			func(reqCtx context.Context) (*http.Request, error) {
 				endpoint := p.modelsURL(pageToken)
 				httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
@@ -407,12 +406,11 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 			},
 			func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, "") },
 			parseModelsPage("Gemini"),
-			noUsage[modelsPage],
+			noUsage[map[string]any],
 		)
 		if err != nil {
 			return nil, err
 		}
-		val, rawBody := pageBody.val, pageBody.raw
 		pageModels, err := geminiPageModels(val)
 		if err != nil {
 			return nil, err
@@ -422,9 +420,6 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 		next, ok := jsonString(val, "nextPageToken")
 		if !ok || next == "" {
 			return models, nil
-		}
-		if !rawJSONWellFormed(rawBody) && strings.ContainsRune(next, utf8.RuneError) {
-			return nil, NewParseError("Gemini models list nextPageToken is not well-formed Unicode")
 		}
 		if _, dup := seenTokens[next]; dup {
 			return nil, NewParseError("Gemini models list repeated nextPageToken")
@@ -1226,7 +1221,7 @@ func classifyGeminiError(r errorResponse, model string) *LlmProviderError {
 				errStatus == "INVALID_ARGUMENT" &&
 				strings.Contains(lower, "input token count") &&
 				strings.Contains(lower, "exceeds the maximum number of tokens") {
-				return NewContextExceededError(model, nil, nil)
+				return NewContextExceededError(model)
 			}
 			if errStatus != "" {
 				return classifyGenericStatus(r, errStatus+": "+msg)

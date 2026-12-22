@@ -10,6 +10,8 @@ import {
   type JsonObject,
   type Message,
   type ModelInfo,
+  hasLoneSurrogate,
+  JSON_ESCAPES,
   parseWireJson,
   type StreamingChunk,
   type UserLocation,
@@ -20,22 +22,8 @@ import {
   type FinishReason,
 } from "../types.js";
 
-const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
-const strictDecoder = new TextDecoder("utf-8", { fatal: true });
-
-/**
- * The JSON of a list-models page (spec §7, "Well-formed text"): bytes that are not UTF-8 fail as `parse`, as text that
- * is not JSON does, its message naming `what` was read.
- */
-export function modelsPageJson(raw: Uint8Array, what: string): unknown {
-  let text: string;
-  try {
-    text = strictDecoder.decode(raw);
-  } catch (err) {
-    throw invalidJson(what, err);
-  }
-  return parseVendorJson(text, what);
-}
+const lossyDecoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
+const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
 export function compareCodePoints(a: string, b: string): number {
@@ -55,23 +43,6 @@ export function compareCodePoints(a: string, b: string): number {
 }
 
 const NOT_WELL_FORMED = "request is not encodable: a string is not well-formed Unicode";
-
-/**
- * Each escape of JSON text, read from the left: a backslash and the character it escapes, so an
- * escaped backslash is passed whole and never starts a `\u`. A lone surrogate is the one escape
- * `JSON.stringify` writes as `\udxxx` (a pair is written as itself); its four hex digits are group 1.
- */
-const JSON_ESCAPES = /\\(?:u(d[89a-f][0-9a-f]{2})|[^])/g;
-
-/** Whether JSON text holds a string with a lone surrogate. */
-function hasLoneSurrogate(text: string): boolean {
-  for (const [, hex] of text.matchAll(JSON_ESCAPES)) {
-    if (hex !== undefined) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /** Refuses JSON text that holds a string with a lone surrogate (spec §7, "Well-formed text"). */
 export function requireWellFormedJson(text: string): string {
@@ -129,6 +100,11 @@ function writeInString(value: unknown): string {
   return text;
 }
 
+/** An error body with the bytes that are not UTF-8 replaced (spec §7, "Encoding of vendor JSON"). */
+export function readableBody(body: Uint8Array): Uint8Array {
+  return utf8Encoder.encode(decodeUtf8Lossy(body));
+}
+
 export function decodeUtf8Lossy(bytes: Uint8Array): string {
   return lossyDecoder.decode(bytes);
 }
@@ -173,6 +149,23 @@ export function sumTokenCounts(...counts: number[]): number {
 }
 
 /**
+ * The JSON of the body of a `2xx` answer: bytes that are not UTF-8, or that start with a byte order mark, fail as
+ * `parse`, as text that is not JSON does (spec §7, "Encoding of vendor JSON"). `what` names the answer.
+ */
+export function parseVendorBody(raw: Uint8Array, what: string): unknown {
+  return parseVendorJson(vendorText(raw, what), what);
+}
+
+/** The text of the body of a `2xx` answer; bytes that are not UTF-8 fail as `parse`. */
+export function vendorText(raw: Uint8Array, what: string): string {
+  try {
+    return strictDecoder.decode(raw);
+  } catch (err) {
+    throw invalidJson(what, err);
+  }
+}
+
+/**
  * The JSON of a vendor's answer, page or stream event, read by `parseWireJson` (spec §7, common response rules): text
  * that is not JSON fails as `parse`, its message naming `what` was read.
  */
@@ -193,7 +186,7 @@ export function parseOpenAiModelsList(
   rawBody: Uint8Array,
   includeOpenRouterFields: boolean,
 ): ModelInfo[] {
-  const val = modelsPageJson(rawBody, "models list");
+  const val = parseVendorBody(rawBody, "models list");
   const root = asRecord(val);
   const data = root?.["data"];
   if (!Array.isArray(data)) {
@@ -828,7 +821,7 @@ export function finishedGeminiCandidate(
 
 /** The JSON object of an answer; `what` names the answer. */
 export function jsonAnswer(raw: Uint8Array, what: string): Record<string, unknown> {
-  const val = parseVendorJson(decodeUtf8Lossy(raw), what);
+  const val = parseVendorBody(raw, what);
   const root = asRecord(val);
   if (root === undefined) {
     throw LlmClientError.parse(`the ${what} answer is not a JSON object`);

@@ -341,7 +341,9 @@ type LlmCassette struct {
 	Entries      []CassetteEntry   `json:"entries"`
 }
 
-func (c *LlmCassette) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (c *LlmCassette) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("LlmCassette", &err)
 	raw, err := decodeStrictObject(data, allowedKeys("scenario", "capabilities", "entries"))
 	if err != nil {
 		return err

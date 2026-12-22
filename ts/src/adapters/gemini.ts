@@ -61,7 +61,7 @@ import {
   jsonBody,
   jsonInString,
   nonNegIntField,
-  modelsPageJson,
+  parseVendorBody,
   parseVendorJson,
   publishedFacts,
   sumTokenCounts,
@@ -238,7 +238,7 @@ export class GeminiProvider implements Provider {
       }),
       (resp) => classifyGeminiError(resp, request.model),
       (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Gemini");
+        const val = parseVendorBody(raw, "Gemini");
         return parseGeminiBody(val, request.model);
       },
       (response) => response.usage,
@@ -324,7 +324,7 @@ export class GeminiProvider implements Provider {
         headers: this.#buildAuthHeaders(),
       }),
       (resp) => classifyGeminiError(resp, ""),
-      (raw) => modelsPageJson(raw, "Gemini models"),
+      (raw) => parseVendorBody(raw, "Gemini models"),
       () => undefined,
     );
     return asRecord(val);
@@ -438,11 +438,8 @@ function parseModelEntry(item: unknown): ModelInfo {
   };
 }
 
-/** Refuses a `nextPageToken` that is not well-formed or was seen before, then holds it as seen. */
+/** Refuses a `nextPageToken` that was seen before, then holds it as seen. */
 function checkPageToken(nextToken: string, seenTokens: Set<string>): void {
-  if (!nextToken.isWellFormed()) {
-    throw LlmClientError.parse("Gemini models list nextPageToken is not well-formed Unicode");
-  }
   if (seenTokens.has(nextToken)) {
     throw LlmClientError.parse("Gemini models list repeated nextPageToken");
   }

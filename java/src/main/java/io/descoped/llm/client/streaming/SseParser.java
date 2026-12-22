@@ -1,6 +1,7 @@
 package io.descoped.llm.client.streaming;
 
 import io.descoped.llm.client.error.SseParseError;
+import io.descoped.llm.client.internal.json.Utf8;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -109,7 +110,7 @@ public final class SseParser {
         if (len > MAX_SSE_LINE_BYTES) {
             throw SseParseError.LINE_TOO_LONG.toException();
         }
-        String line = new String(raw, 0, len, StandardCharsets.UTF_8);
+        String line = Utf8.decodeReplacing(raw, len);
         lineBuf.reset();
         lastByte = 0;
         return processLine(line);

@@ -3889,6 +3889,112 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/images/err-body-not-utf8",
+      "description": "An image answer whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openrouter-image",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "openrouter_provider_preferences": {
+          "data_collection": "deny"
+        }
+      },
+      "request": {
+        "model": "recraft/recraft-v4-vector",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/images",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "recraft/recraft-v4-vector",
+              "prompt": "a red circle on white",
+              "provider": {
+                "data_collection": "deny"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJjcmVhdGVkIjogMTc5Nzc2OTgzMSwgImRhdGEiOiBbeyJiNjRfanNvbiI6ICJQSE4yWnlCNGJXeHVjejBpYUhSMGNEb3ZMM2QzZHk1M015NXZjbWN2TWpBd01DOXpkbWNpTHo0PSIsICJtZWRpYV90eXBlIjogImltYWdlL3N2Zyt4bWwiLCAicmV2aXNlZF9wcm9tcHQiOiAiY2Fm6SJ9XSwgInVzYWdlIjogeyJwcm9tcHRfdG9rZW5zIjogMTIsICJjb21wbGV0aW9uX3Rva2VucyI6IDE5NiwgInRvdGFsX3Rva2VucyI6IDIwOCwgImNvc3QiOiAwLjAwNTk0fX0="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-lone-surrogate",
+      "description": "An image answer that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "generate_image",
+      "profile": {
+        "id": "openrouter-image",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "client_options": {
+        "openrouter_provider_preferences": {
+          "data_collection": "deny"
+        }
+      },
+      "request": {
+        "model": "recraft/recraft-v4-vector",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/images",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck"
+            },
+            "body": {
+              "model": "recraft/recraft-v4-vector",
+              "prompt": "a red circle on white",
+              "provider": {
+                "data_collection": "deny"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"created\": 1797769831, \"data\": [{\"b64_json\": \"PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=\", \"media_type\": \"image/svg+xml\", \"revised_prompt\": \"a\\ud800b\"}], \"usage\": {\"prompt_tokens\": 12, \"completion_tokens\": 196, \"total_tokens\": 208, \"cost\": 0.00594}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

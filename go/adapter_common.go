@@ -716,12 +716,17 @@ func formatProviderSummary(profile *ProviderProfile, kind ProviderKind, authMode
 	return fmt.Sprintf("<provider id=%s kind=%s auth_mode=%s>", id, kind, authMode)
 }
 
+var errIllFormedJSON = errors.New("the text is not well-formed Unicode")
+
 // rawJSONWellFormed reports whether JSON text holds only well-formed Unicode: valid UTF-8 and no
-// \u escape of a lone surrogate. encoding/json decodes either into U+FFFD without a word, so a
-// vendor's pagination cursor is checked against the raw body it came in.
+// \u escape of a lone surrogate. encoding/json decodes either into U+FFFD without a word.
 func rawJSONWellFormed(b []byte) bool {
 	if !utf8.Valid(b) {
 		return false
+	}
+	// Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+	if !bytes.Contains(b, []byte(`\ud`)) && !bytes.Contains(b, []byte(`\uD`)) {
+		return true
 	}
 	for i := 0; i < len(b); i++ {
 		if b[i] != '\\' || i+1 >= len(b) {
@@ -820,7 +825,7 @@ func parseOpenAIError(status int, body []byte, model string) (*LlmProviderError,
 	}
 
 	if status == 400 && isOpenAIContextOverflow(code, ty, msg) {
-		return NewContextExceededError(model, nil, nil), "", true
+		return NewContextExceededError(model), "", true
 	}
 
 	if code != "" {
@@ -881,23 +886,14 @@ func marshalJSONNoEscape(v any) ([]byte, error) {
 	return b, nil
 }
 
-// modelsPage is one decoded list_models page with the raw body it came from.
-type modelsPage struct {
-	raw []byte
-	val map[string]any
-}
-
-// parseModelsPage decodes a list_models page of vendor: the body must be UTF-8 and one JSON object.
-func parseModelsPage(vendor string) func([]byte) (modelsPage, error) {
-	return func(raw []byte) (modelsPage, error) {
-		if !utf8.Valid(raw) {
-			return modelsPage{}, NewParseError("invalid " + vendor + " models JSON: the body is not UTF-8")
-		}
+// parseModelsPage decodes a list_models page of vendor: one JSON object.
+func parseModelsPage(vendor string) func([]byte) (map[string]any, error) {
+	return func(raw []byte) (map[string]any, error) {
 		val, err := decodeJSONMap(raw)
 		if err != nil {
-			return modelsPage{}, NewParseError(fmt.Sprintf("invalid %s models JSON: %v", vendor, err))
+			return nil, NewParseError(fmt.Sprintf("invalid %s models JSON: %v", vendor, err))
 		}
-		return modelsPage{raw: raw, val: val}, nil
+		return val, nil
 	}
 }
 
@@ -907,7 +903,12 @@ func responseUsage(resp *LlmResponse) *TokenUsage {
 	return &u
 }
 
+// decodeJSONMap decodes a vendor's JSON object. The text must be well-formed Unicode, which encoding/json does not
+// check: it would put U+FFFD in place of what is not (spec §7, "Encoding of vendor JSON", "Text in vendor JSON").
 func decodeJSONMap(data []byte) (map[string]any, error) {
+	if !rawJSONWellFormed(data) {
+		return nil, errIllFormedJSON
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var m map[string]any

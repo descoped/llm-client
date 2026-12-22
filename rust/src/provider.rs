@@ -10,7 +10,7 @@ use crate::schema::validate_dialect;
 use crate::types::{
     ChatCapability, CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest,
     EmbeddingResponse, FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest,
-    LlmResponse, Mcp, MediaSource, Message, ModelInfo, ProviderTool, ReasoningEffort,
+    LlmResponse, MAX_COUNT, Mcp, MediaSource, Message, ModelInfo, ProviderTool, ReasoningEffort,
     ResponseFormat, Role, SpeechChunk, SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice,
     TranscriptionRequest, TranscriptionResponse, UserLocation,
 };
@@ -301,6 +301,35 @@ fn check_tool_definitions(request: &LlmRequest) -> Result<(), LlmProviderError> 
     Ok(())
 }
 
+/// Pre-flight step 3 (`spec/v0.1.md` §2.5): no count is above the largest every language can hold.
+fn check_counts(request: &LlmRequest) -> Result<(), LlmProviderError> {
+    let mut counts = vec![
+        ("max_tokens", Some(request.max_tokens)),
+        ("sampling.top_k", request.sampling.top_k),
+    ];
+    for tool in &request.provider_tools {
+        match tool {
+            ProviderTool::WebSearch(search) => counts.push(("max_uses", search.max_uses)),
+            ProviderTool::WebFetch(fetch) => counts.extend([
+                ("max_uses", fetch.max_uses),
+                ("max_content_tokens", fetch.max_content_tokens),
+            ]),
+            ProviderTool::FileSearch(search) => counts.push(("max_results", search.max_results)),
+            ProviderTool::CodeExecution(_) | ProviderTool::Mcp(_) | ProviderTool::ToolSearch(_) => {
+            }
+        }
+    }
+    match counts
+        .into_iter()
+        .find(|(_, n)| n.is_some_and(|n| n > MAX_COUNT))
+    {
+        Some((field, _)) => Err(LlmProviderError::configuration(format!(
+            "request {field} must not be above {MAX_COUNT}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Pre-flight step 7 (`spec/v0.1.md` §2.5): the sampling values are finite, and `top_k` goes only to
 /// a provider kind that has it.
 fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
@@ -357,6 +386,7 @@ pub fn preflight_check(
             request.max_tokens
         )));
     }
+    check_counts(request)?;
     check_tool_definitions(request)?;
     let caps = chat.capabilities();
     let needed = [

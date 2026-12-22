@@ -791,8 +791,6 @@ pub(crate) fn parse_openai_error(
     if status == 400 && is_openai_context_overflow(code, ty, message) {
         return Ok(LlmProviderError::ContextExceeded {
             model: model.to_string(),
-            limit_tokens: None,
-            requested_tokens: None,
         });
     }
 

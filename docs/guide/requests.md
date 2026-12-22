@@ -17,7 +17,7 @@ constructors in each language.
 |---|---|---|---|
 | `model` | Yes | None | Target model identifier sent to the adapter |
 | `messages` | Yes | None | Ordered conversation turns (`Message` list) |
-| `max_tokens` | Yes | None | Output token limit; must meet `min_output_tokens()` |
+| `max_tokens` | Yes | None | Output token limit; must meet `min_output_tokens()` and, like every count in a request, not exceed 2147483647 |
 | `tools` | No | Empty | Available `ToolDefinition` items; see [Tool use](tool-use.md) |
 | `tool_choice` | No | Absent | `ToolChoice` (`auto`, `none`, `required`, or `tool`); see [Tool use](tool-use.md) |
 | `response_format` | No | `auto` | `ResponseFormat` (`auto` or `json_schema`); see [Structured output](structured-output.md) |

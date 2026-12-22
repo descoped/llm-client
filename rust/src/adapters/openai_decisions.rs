@@ -336,8 +336,6 @@ pub(crate) fn over_context(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmP
             .contains(OVER_CONTEXT_PHRASE);
     over.then(|| LlmProviderError::ContextExceeded {
         model: model.to_owned(),
-        limit_tokens: None,
-        requested_tokens: None,
     })
 }
 

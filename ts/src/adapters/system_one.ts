@@ -49,10 +49,11 @@ import {
   asRecord,
   decodeUtf8Lossy,
   jsonInString,
-  modelsPageJson,
+  parseVendorBody,
   nonNegIntField,
   parseVendorJson,
   requireWellFormedJson,
+  vendorText,
 } from "./shared.js";
 import { withOptions } from "./provider_options.js";
 
@@ -72,9 +73,6 @@ const CONTEXT_EXCEEDED_PHRASES = [
   "the prompt is longer than the context length",
   "prompt tokens exceed max_num_batched_tokens",
 ] as const;
-
-/** A JSON body is read as UTF-8 as it is: a byte order mark is not JSON (RFC 8259 §8.1). */
-const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export class SystemOneProvider implements Provider {
   readonly #profile: ProviderProfile;
@@ -393,14 +391,7 @@ function readAnswers(request: DecisionRequest, answers: unknown): Answer[] {
  * is nested no more than `MAX_STATE_DEPTH` levels deep (`spec/v0.1.md` §7.6).
  */
 function readUniqueKeys(raw: Uint8Array): unknown {
-  let text: string;
-  try {
-    text = strictDecoder.decode(raw);
-  } catch (err) {
-    throw LlmClientError.parse(
-      `invalid decision JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  const text = vendorText(raw, "decision");
   // The scan comes first, so that JSON.parse never descends into a body nested deeper than the bound.
   const fault = structureFault(text);
   if (fault !== undefined) {
@@ -712,7 +703,7 @@ export function requireSumOfOne(
 
 /** `GET /v1/models` in TypeSafe's shape: `models[].name`, read for the id alone (spec §7.1). */
 export function parseSystemOneModels(raw: Uint8Array): ModelInfo[] {
-  const models = asRecord(modelsPageJson(raw, "models list"))?.["models"];
+  const models = asRecord(parseVendorBody(raw, "models list"))?.["models"];
   if (!Array.isArray(models)) {
     throw LlmClientError.parse("models list response missing 'models' array");
   }
@@ -752,7 +743,7 @@ export function systemOneContextExceeded(
 export function errorText(body: Uint8Array): string {
   let fields: Record<string, unknown> | undefined;
   try {
-    fields = asRecord(parseWireJson(strictDecoder.decode(body)));
+    fields = asRecord(parseWireJson(decodeUtf8Lossy(body)));
   } catch {
     fields = undefined;
   }

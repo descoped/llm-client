@@ -1333,6 +1333,9 @@ final class TckConformanceTest {
                 }
                 decoded = true;
             } catch (LlmProviderException ex) {
+                if (!(ex.error() instanceof LlmProviderError.Configuration)) {
+                    throw new AssertionError(id + ": refused as " + ex.error());
+                }
                 decoded = false;
             }
             boolean ok =
@@ -2007,13 +2010,13 @@ final class TckConformanceTest {
                 if (embedder.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("embedder: " + embedder);
                 }
-                if (embedder.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (embedder.isPresent()) {
+                    closeAfter(provider, closeAfterMs);
+                    embedded =
+                            embedder.get()
+                                    .embed(EmbeddingRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                embedded =
-                        embedder.get()
-                                .embed(EmbeddingRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 embedErr = ex.error();
             } finally {
@@ -2042,6 +2045,9 @@ final class TckConformanceTest {
                     }
                     verifyExpectedError(embedErr, exp.getObject("error").orElseThrow());
                 }
+                case "absent" -> {
+                    // The part is not there, checked above.
+                }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
@@ -2061,13 +2067,13 @@ final class TckConformanceTest {
                 if (transcriber.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("transcriber: " + transcriber);
                 }
-                if (transcriber.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (transcriber.isPresent()) {
+                    closeAfter(provider, closeAfterMs);
+                    transcript =
+                            transcriber.get()
+                                    .transcribe(TranscriptionRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                transcript =
-                        transcriber.get()
-                                .transcribe(TranscriptionRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 transcribeErr = ex.error();
             } finally {
@@ -2096,6 +2102,9 @@ final class TckConformanceTest {
                     }
                     verifyExpectedError(transcribeErr, exp.getObject("error").orElseThrow());
                 }
+                case "absent" -> {
+                    // The part is not there, checked above.
+                }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
@@ -2115,13 +2124,13 @@ final class TckConformanceTest {
                 if (generator.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("image generator: " + generator);
                 }
-                if (generator.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (generator.isPresent()) {
+                    closeAfter(provider, closeAfterMs);
+                    drawn =
+                            generator.get()
+                                    .generateImage(ImageRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                drawn =
-                        generator.get()
-                                .generateImage(ImageRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 imageErr = ex.error();
             } finally {
@@ -2149,6 +2158,9 @@ final class TckConformanceTest {
                         throw new AssertionError("expected error, got " + imagesJson(drawn));
                     }
                     verifyExpectedError(imageErr, exp.getObject("error").orElseThrow());
+                }
+                case "absent" -> {
+                    // The part is not there, checked above.
                 }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
@@ -2231,13 +2243,13 @@ final class TckConformanceTest {
                 if (generator.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("speech generator: " + generator);
                 }
-                if (generator.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (generator.isPresent()) {
+                    closeAfter(provider, closeAfterMs);
+                    spoken =
+                            generator.get()
+                                    .generateSpeech(SpeechRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                spoken =
-                        generator.get()
-                                .generateSpeech(SpeechRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 speechErr = ex.error();
             } finally {
@@ -2266,6 +2278,9 @@ final class TckConformanceTest {
                     }
                     verifyExpectedError(speechErr, exp.getObject("error").orElseThrow());
                 }
+                case "absent" -> {
+                    // The part is not there, checked above.
+                }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
@@ -2285,11 +2300,11 @@ final class TckConformanceTest {
                 if (decider.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("decider: " + decider);
                 }
-                if (decider.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (decider.isPresent()) {
+                    closeAfter(provider, closeAfterMs);
+                    decided = decider.get().decide(DecisionRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                decided = decider.get().decide(DecisionRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 decideErr = ex.error();
             } finally {
@@ -2317,6 +2332,9 @@ final class TckConformanceTest {
                         throw new AssertionError("expected error, got " + decided);
                     }
                     verifyExpectedError(decideErr, exp.getObject("error").orElseThrow());
+                }
+                case "absent" -> {
+                    // The part is not there, checked above.
                 }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
@@ -2363,12 +2381,13 @@ final class TckConformanceTest {
             if (maybeChat.isEmpty() != "absent".equals(outcome)) {
                 throw new AssertionError("chat: " + maybeChat);
             }
-            if (maybeChat.isEmpty()) {
-                return;
+            if (maybeChat.isPresent()) {
+                closeAfter(provider, closeAfterMs);
             }
-            closeAfter(provider, closeAfterMs);
-            Chat chat = maybeChat.get();
-            if ("unary".equals(mode)) {
+            Chat chat = maybeChat.orElse(null);
+            if (chat == null) {
+                // An absent chat makes no call; what the scenario left is checked all the same.
+            } else if ("unary".equals(mode)) {
                 actualResp = chat.dispatch(request, cancel);
             } else if ("stream".equals(mode) && abandonAfterChunks != null) {
                 try (ChunkStream stream = chat.dispatchStream(request, cancel)) {
@@ -2434,14 +2453,17 @@ final class TckConformanceTest {
             if (actualErr != null) {
                 throw new AssertionError("expected ok, got error: " + actualErr);
             }
-            LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
-            if (!expResp.equals(actualResp)) {
+            // A case about something else (the limiter's events) may leave the response unstated.
+            if (exp.containsKey("response")
+                    && !LlmResponse.fromJson(exp.get("response")).equals(actualResp)) {
                 throw new AssertionError(
                         "response mismatch\ngot: "
                                 + JsonCodec.stringifyPretty(actualResp.toJson())
                                 + "\nexp: "
-                                + JsonCodec.stringifyPretty(expResp.toJson()));
+                                + JsonCodec.stringifyPretty(exp.get("response")));
             }
+        } else if ("absent".equals(outcome)) {
+            // The provider has no chat, checked above.
         } else if ("error".equals(outcome)) {
             if (actualErr == null) {
                 throw new AssertionError("expected error, got ok response: " + actualResp);
@@ -2940,7 +2962,7 @@ final class TckConformanceTest {
                             "capability mismatch: got " + cap + ", exp " + expCap);
                 }
             }
-            case LlmProviderError.ContextExceeded(var model, _, _) -> {
+            case LlmProviderError.ContextExceeded(var model) -> {
                 Optional<String> m = expErr.getString("model");
                 if (m.isPresent() && !model.equals(m.get())) {
                     throw new AssertionError("model mismatch: got " + model + ", exp " + m.get());

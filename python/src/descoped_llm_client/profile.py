@@ -4,8 +4,8 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from ipaddress import IPv4Address, IPv6Address
 from typing import Any, TypeVar, assert_never
-from urllib.parse import SplitResult, urlsplit
 
 from descoped_llm_client.error import ProfileError
 from descoped_llm_client.types import ProviderKind, ReasoningEffort, ReasoningField
@@ -46,65 +46,124 @@ def is_valid_identifier(value: str) -> bool:
     return bool(_IDENT_RE.fullmatch(value))
 
 
-def _is_loopback_authority(authority: str) -> bool:
-    """Exact loopback hosts only (spec §2.1), judged on the host as written.
-
-    `localhost` (case-insensitive), `127.0.0.1` and `[::1]`; the parser's normal forms (`127.1`,
-    `2130706433`, `0x7f.0.0.1`, `[0:0:0:0:0:0:0:1]`) are refused.
-    """
-    host = (
-        authority[: authority.find("]") + 1]
-        if authority.startswith("[")
-        else authority.split(":")[0]
-    )
+def _is_loopback_host(host: str) -> bool:
+    """Exact loopback hosts only (spec §2.3), judged on the host as written: ``localhost``
+    (case-insensitive), ``127.0.0.1`` and ``[::1]``, and no other spelling of them."""
     return host.lower() == "localhost" or host in ("127.0.0.1", "[::1]")
 
 
+_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
+#: A host, an IPv6 one with its brackets, and the port after it, if any.
+_HOST_PORT_RE = re.compile(r"(\[[^\]]*\]|[^:\[][^:]*)(?::([0-9]*))?")
+_LABEL_RE = re.compile(r"[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?")
+#: The last label of a host that URL parsers read as an IPv4 address (WHATWG URL, "ends in a
+#: number").
+_NUMBER_RE = re.compile(r"[0-9]+|0[xX][0-9A-Fa-f]*")
+#: The characters of an RFC 3986 path, each ``%`` with its two hexadecimal digits.
+_PATH_RE = re.compile(r"(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[0-9A-Fa-f]{2})*")
+
+
+#: The longest label and host name DNS carries (RFC 1035 section 2.3.4).
+_MAX_LABEL = 63
+_MAX_NAME = 253
+
+
+def _is_host(host: str) -> bool:
+    """Whether ``host`` is an IPv6 address in brackets, an IPv4 address, or a name (spec §2.3):
+    labels of letters, digits, ``-`` and ``_``, with no ``-`` at either end, and one trailing dot
+    allowed."""
+    if host.startswith("["):
+        return _is_address(IPv6Address, host[1:-1])
+    name = host.removesuffix(".")
+    labels = name.split(".")
+    if _NUMBER_RE.fullmatch(labels[-1]):
+        return _is_address(IPv4Address, host)
+    return len(name) <= _MAX_NAME and all(
+        len(label) <= _MAX_LABEL and _LABEL_RE.fullmatch(label) and _is_ascii_or_punycode(label)
+        for label in labels
+    )
+
+
+def _is_ascii_or_punycode(label: str) -> bool:
+    """Whether a host's label is what it says it is (spec §2.3): one that starts with ``xn--`` in
+    any case holds the Punycode (RFC 3492) of code points beyond ASCII, none of them a control. Any
+    other label is as it is."""
+    if label[:4].lower() != "xn--":
+        return True
+    encoded = label[4:]
+    # A ``-`` with nothing before it separates nothing, and it is no digit.
+    if encoded.rfind("-") == 0:
+        return False
+    try:
+        text = encoded.encode().decode("punycode")
+        text.encode()
+    except ValueError:
+        return False
+    return not text.isascii() and not any("\x80" <= ch <= "\x9f" for ch in text)
+
+
+def _is_address(address: type[IPv4Address | IPv6Address], text: str) -> bool:
+    try:
+        address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _host_of(authority: str) -> str:
+    """The host of an authority without userinfo, as written. An empty port is the scheme's own
+    (RFC 3986 §3.2.3); port 0 is reserved (RFC 6335 §6)."""
+    parts = _HOST_PORT_RE.fullmatch(authority)
+    if parts is None:
+        raise ProfileError.invalid_base_url("base_url must have a host and at most a port")
+    host, port = parts.group(1), (parts.group(2) or "")
+    # The length first: Python refuses to read a number of thousands of digits.
+    significant = port.lstrip("0")
+    if port and not (significant and len(significant) <= 5 and int(significant) <= 65535):
+        raise ProfileError.invalid_base_url("base_url port must be a number from 1 to 65535")
+    return host
+
+
 def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
-    if not raw or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):
-        # Messages never echo `raw`: it may carry `user:password@` userinfo.
-        raise ProfileError.invalid_base_url("malformed URL")
+    """Check a base URL as written (spec §2.3), so what is judged is what the request goes to, and
+    every language refuses the same ones. No message but ``insecure_base_url``'s echoes ``raw``: it
+    may carry ``user:password@`` userinfo."""
     if any(ch in WHITE_SPACE for ch in raw):
         raise ProfileError.invalid_base_url("base_url must not contain whitespace")
-    if "?" in raw or "#" in raw:
-        raise ProfileError.invalid_base_url("base_url must not contain query or fragment")
-    try:
-        parsed = urlsplit(raw)
-        # Validate port eagerly (raises ValueError on malformed or out-of-range port).
-        _ = parsed.port
-    except ValueError as exc:
-        raise ProfileError.invalid_base_url("malformed URL") from exc
-
-    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
-        raise ProfileError.invalid_base_url("base_url must not contain userinfo")
-    if parsed.query or parsed.fragment:
-        raise ProfileError.invalid_base_url("base_url must not contain query or fragment")
-
-    _check_authority(parsed)
-
-    loopback = _is_loopback_authority(parsed.netloc)
-    scheme = parsed.scheme.lower()
-    if scheme not in ("https", "http"):
-        raise ProfileError.invalid_base_url(f"unsupported scheme '{parsed.scheme}'")
-    if scheme == "http" and not loopback:
-        raise ProfileError.insecure_base_url(raw)
-
-    normalized = raw.rstrip("/")
-    return normalized, loopback
-
-
-def _check_authority(parsed: SplitResult) -> None:
-    """The authority (netloc, as written) must be what httpx connects to (spec §2.3): ASCII only,
-    since an IDNA mapping would turn it into another host, and no `\\` or `%`, which other URL
-    parsers read as a path delimiter or decode into the host."""
-    if not parsed.netloc.isascii():
+    if any(ch < " " or ch == "\x7f" for ch in raw):
+        raise ProfileError.invalid_base_url("base_url must not contain control characters")
+    # The scheme must be followed directly by `//`: the authority judged below is then the one the
+    # request connects to (`http:evil.example/://localhost` is refused).
+    scheme, separator, after_scheme = raw.partition("://")
+    if not separator or not _SCHEME_RE.fullmatch(scheme):
+        raise ProfileError.invalid_base_url(
+            "base_url must be an absolute URL with scheme://authority"
+        )
+    # ASCII only (an IDNA mapping would turn it into another host), and no `\\` (read as a path
+    # delimiter) or `%` (decoded into the host).
+    authority = re.split("[/?#]", after_scheme, maxsplit=1)[0]
+    path = after_scheme[len(authority) :]
+    if not authority.isascii():
         raise ProfileError.invalid_base_url(
             "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)"
         )
-    if "\\" in parsed.netloc or "%" in parsed.netloc:
+    if "\\" in authority or "%" in authority:
         raise ProfileError.invalid_base_url("base_url authority must not contain '\\' or '%'")
-    if not parsed.hostname:
-        raise ProfileError.invalid_base_url("base_url must have a host")
+    if "@" in authority:
+        raise ProfileError.invalid_base_url("base_url must not contain userinfo")
+    if "?" in path or "#" in path:
+        raise ProfileError.invalid_base_url("base_url must not contain query or fragment")
+    host = _host_of(authority)
+    loopback = _is_loopback_host(host)
+    if scheme.lower() not in ("https", "http"):
+        raise ProfileError.invalid_base_url(f"unsupported scheme '{scheme}'")
+    if scheme.lower() == "http" and not loopback:
+        raise ProfileError.insecure_base_url(raw)
+    if not _is_host(host):
+        raise ProfileError.invalid_base_url("base_url host is not a valid host name")
+    if not _PATH_RE.fullmatch(path):
+        raise ProfileError.invalid_base_url("base_url path must be percent-encoded (RFC 3986)")
+    return raw.rstrip("/"), loopback
 
 
 @dataclass(frozen=True, slots=True)

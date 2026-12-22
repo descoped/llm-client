@@ -29,12 +29,7 @@ export type LlmProviderError =
   | { readonly kind: "cancelled" }
   | { readonly kind: "configuration"; readonly message: string }
   | { readonly kind: "capability_unsupported"; readonly capability: ChatCapability }
-  | {
-      readonly kind: "context_exceeded";
-      readonly model: string;
-      readonly limit_tokens?: number;
-      readonly requested_tokens?: number;
-    }
+  | { readonly kind: "context_exceeded"; readonly model: string }
   | { readonly kind: "filtered"; readonly reason: SafetyCategory }
   | {
       readonly kind: "rate_limited";
@@ -106,17 +101,8 @@ export class LlmClientError extends Error {
     return new LlmClientError({ kind: "capability_unsupported", capability });
   }
 
-  static contextExceeded(
-    model: string,
-    limit_tokens?: number,
-    requested_tokens?: number,
-  ): LlmClientError {
-    return new LlmClientError({
-      kind: "context_exceeded",
-      model,
-      ...(limit_tokens !== undefined ? { limit_tokens } : {}),
-      ...(requested_tokens !== undefined ? { requested_tokens } : {}),
-    });
+  static contextExceeded(model: string): LlmClientError {
+    return new LlmClientError({ kind: "context_exceeded", model });
   }
 
   static filtered(reason: SafetyCategory): LlmClientError {

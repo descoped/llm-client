@@ -55,13 +55,13 @@ import {
   asNonEmptyString,
   asRecord,
   asString,
-  decodeUtf8Lossy,
   extractSingleSystemText,
   isOpenAiContextOverflow,
   isOpenAiQuotaCode,
   jsonBody,
   jsonInString,
   nonNegIntField,
+  parseVendorBody,
   parseVendorJson,
   parseOpenAiError,
   parseOpenAiModelsList,
@@ -227,7 +227,7 @@ export class OpenAiResponsesProvider implements Provider {
       }),
       (resp) => classifyResponsesError(resp, request.model),
       (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Responses");
+        const val = parseVendorBody(raw, "Responses");
         return parseResponsesBody(val, request.model);
       },
       (response) => response.usage,

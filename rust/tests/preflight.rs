@@ -2,8 +2,8 @@
 //! value (spec §2.5 step 7) would otherwise be sent by `serde_json` as `null`.
 
 use descoped_llm_client::{
-    CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, Sampling, anthropic,
-    openai_compatible, preflight_check,
+    CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, ProviderTool, Sampling,
+    WebFetch, WebSearch, anthropic, openai_compatible, preflight_check,
 };
 
 #[test]
@@ -88,4 +88,58 @@ fn a_text_block_in_the_media_of_a_tool_result_is_refused() {
         matches!(err, LlmProviderError::Configuration { .. }),
         "expected configuration, got {err:?}"
     );
+}
+
+/// The integers of a request are bounded alike in every language (spec §2.4), also when code sets
+/// them; the shared cases read them from JSON.
+#[test]
+fn a_count_above_the_bound_is_refused_as_configuration() {
+    const BOUND: u32 = i32::MAX as u32;
+    let provider = anthropic("sk-ant-preflight-test").expect("anthropic provider");
+    let chat = provider.chat().expect("a chat provider");
+    type SetCount<'a> = &'a dyn Fn(&mut LlmRequest, u32);
+    let check = |set: SetCount, value: u32| {
+        let mut request = LlmRequest::new("m", vec![Message::user("hi")], 16);
+        set(&mut request, value);
+        preflight_check(
+            chat.as_ref(),
+            provider.kind(),
+            provider.auth_mode(),
+            &request,
+            false,
+            &CancellationToken::new(),
+        )
+    };
+    let fields: [SetCount; 5] = [
+        &|request, n| request.max_tokens = n,
+        &|request, n| request.sampling.top_k = Some(n),
+        &|request, n| {
+            request.provider_tools = vec![ProviderTool::WebSearch(WebSearch {
+                max_uses: Some(n),
+                ..WebSearch::default()
+            })];
+        },
+        &|request, n| {
+            request.provider_tools = vec![ProviderTool::WebFetch(WebFetch {
+                max_uses: Some(n),
+                ..WebFetch::default()
+            })];
+        },
+        &|request, n| {
+            request.provider_tools = vec![ProviderTool::WebFetch(WebFetch {
+                max_content_tokens: Some(n),
+                ..WebFetch::default()
+            })];
+        },
+    ];
+    for (at, set) in fields.into_iter().enumerate() {
+        check(set, BOUND).unwrap_or_else(|e| panic!("field {at} at the bound: {e}"));
+        assert!(
+            matches!(
+                check(set, BOUND + 1),
+                Err(LlmProviderError::Configuration { .. })
+            ),
+            "field {at} above the bound"
+        );
+    }
 }

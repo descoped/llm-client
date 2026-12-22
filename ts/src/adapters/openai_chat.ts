@@ -73,6 +73,7 @@ import {
   jsonBody,
   jsonInString,
   nonNegIntField,
+  parseVendorBody,
   parseVendorJson,
   parseOpenAiError,
   parseOpenAiModelsList,
@@ -84,6 +85,7 @@ import {
   urlCitation,
   wireLocation,
   jsonAnswer,
+  requireWellFormed,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import {
@@ -337,7 +339,7 @@ export class OpenAiChatProvider implements Provider {
       }),
       (resp) => this.#classifyError(resp, request.model),
       (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Chat Completions");
+        const val = parseVendorBody(raw, "Chat Completions");
         const root = asRecord(val);
         const choices = root?.["choices"];
         // A provider that failed after part of the answer: OpenRouter puts the error on the choice.
@@ -1069,6 +1071,7 @@ function buildChatBody(
  * value; empty for another vendor's value.
  */
 function parseReasoningDetails(encrypted: string): readonly Record<string, unknown>[] {
+  requireWellFormed(encrypted);
   let items: unknown;
   try {
     items = parseJson(encrypted);

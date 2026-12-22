@@ -125,15 +125,35 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return found
 
 
-def _loads_strict_json(raw: str | bytes, *, unique_keys: bool = False) -> Any:
-    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity`` and numbers that overflow a double, and
-    with ``unique_keys`` an object anywhere that holds a key twice.
+#: An escape in JSON text, read from the left: a surrogate pair, a lone surrogate (group 1), or a
+#: backslash and the character it escapes, so that an escaped backslash never starts a ``\\u``.
+_JSON_ESCAPE = re.compile(
+    r"\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(u[dD][89a-fA-F])|.)",
+    re.DOTALL,
+)
 
-    The stdlib accepts those tokens, turns ``1e400`` into ``inf`` and keeps the last of a repeated
-    key; here they raise ValueError.
+
+def _refuse_lone_surrogates(text: str) -> None:
+    """Raise ValueError when JSON text holds a lone surrogate, itself or as an escape: no UTF-8
+    text can carry it (spec §7, "Text in vendor JSON")."""
+    text.encode()
+    # Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+    if ("\\ud" in text or "\\uD" in text) and any(m[1] for m in _JSON_ESCAPE.finditer(text)):
+        raise ValueError("a JSON string holds a lone surrogate")
+
+
+def _loads_strict_json(raw: str | bytes, *, unique_keys: bool = False) -> Any:
+    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity``, numbers that overflow a double, lone
+    surrogates and bytes that are not UTF-8 or start with a byte order mark, and with
+    ``unique_keys`` an object anywhere that holds a key twice.
+
+    The stdlib accepts them, UTF-16 and UTF-32 bytes included, turns ``1e400`` into ``inf`` and
+    keeps the last of a repeated key; here they raise ValueError.
     """
+    text = raw if isinstance(raw, str) else raw.decode()
+    _refuse_lone_surrogates(text)
     return json.loads(
-        raw,
+        text,
         parse_constant=_reject_non_finite_json_constant,
         parse_float=_finite_json_float,
         parse_int=_finite_json_int,
@@ -190,6 +210,22 @@ def _optional_nonneg_int(data: Mapping[str, Any], key: str, context: str) -> int
     if val is not None and val < 0:
         raise _config_error(f"{context}.{key} must be non-negative")
     return val
+
+
+#: The largest value of a count in an ``LlmRequest``, the same in every language (spec §2.4).
+MAX_COUNT = 2**31 - 1
+
+
+def _count(val: int, name: str) -> int:
+    """A count of a request: an integer from 0 to ``MAX_COUNT``."""
+    if not 0 <= val <= MAX_COUNT:
+        raise _config_error(f"{name} must be from 0 to {MAX_COUNT}")
+    return val
+
+
+def _optional_count(data: Mapping[str, Any], key: str, context: str) -> int | None:
+    val = _optional_int(data, key, context)
+    return None if val is None else _count(val, f"{context}.{key}")
 
 
 def _optional_list(data: Mapping[str, Any], key: str, context: str) -> Sequence[Any] | None:
@@ -1258,7 +1294,7 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
             _check_unknown_keys(data, common | {"user_location"}, "ProviderTool")
             raw_location = data.get("user_location")
             return WebSearch(
-                max_uses=_optional_nonneg_int(data, "max_uses", "ProviderTool"),
+                max_uses=_optional_count(data, "max_uses", "ProviderTool"),
                 allowed_domains=_strings(data, "allowed_domains"),
                 blocked_domains=_strings(data, "blocked_domains"),
                 user_location=(
@@ -1268,10 +1304,10 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
         case "web_fetch":
             _check_unknown_keys(data, common | {"max_content_tokens"}, "ProviderTool")
             return WebFetch(
-                max_uses=_optional_nonneg_int(data, "max_uses", "ProviderTool"),
+                max_uses=_optional_count(data, "max_uses", "ProviderTool"),
                 allowed_domains=_strings(data, "allowed_domains"),
                 blocked_domains=_strings(data, "blocked_domains"),
-                max_content_tokens=_optional_nonneg_int(data, "max_content_tokens", "ProviderTool"),
+                max_content_tokens=_optional_count(data, "max_content_tokens", "ProviderTool"),
             )
         case "code_execution":
             _check_unknown_keys(data, frozenset({"kind", "container"}), "ProviderTool")
@@ -1285,7 +1321,7 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
                 raise _config_error("ProviderTool.stores is required")
             return FileSearch(
                 stores=stores,
-                max_results=_optional_nonneg_int(data, "max_results", "ProviderTool"),
+                max_results=_optional_count(data, "max_results", "ProviderTool"),
                 filter=_file_filter(data.get("filter")),
             )
         case "mcp":
@@ -1424,9 +1460,7 @@ class Sampling:
     def from_dict(cls, value: Any) -> Sampling:
         data = _require_mapping(value, "Sampling")
         _check_unknown_keys(data, frozenset({"temperature", "top_p", "top_k"}), "Sampling")
-        top_k = _optional_int(data, "top_k", "Sampling")
-        if top_k is not None and top_k < 0:
-            raise _config_error("Sampling.top_k must be non-negative")
+        top_k = _optional_count(data, "top_k", "Sampling")
         return cls(
             temperature=_optional_number(data, "temperature", "Sampling"),
             top_p=_optional_number(data, "top_p", "Sampling"),
@@ -1513,9 +1547,7 @@ class LlmRequest:
         if not isinstance(raw_msgs, Sequence) or isinstance(raw_msgs, (str, bytes)):
             raise _config_error("LlmRequest.messages must be a list of Message")
         messages = tuple(Message.from_dict(m) for m in raw_msgs)
-        max_tokens = _require_int(data, "max_tokens", "LlmRequest")
-        if max_tokens < 0:
-            raise _config_error("LlmRequest.max_tokens must be non-negative")
+        max_tokens = _count(_require_int(data, "max_tokens", "LlmRequest"), "LlmRequest.max_tokens")
 
         raw_tools = data.get("tools")
         if raw_tools is None:

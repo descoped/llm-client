@@ -3,6 +3,7 @@ package llmclient
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 )
 
 // ProviderTool is a tool the provider runs itself: a closed sum type (WebSearchTool, WebFetchTool,
@@ -220,7 +221,7 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 			return nil, err
 		}
 		var t WebSearchTool
-		if t.MaxUses, err = decodeOptional[uint32](raw, "max_uses"); err != nil {
+		if t.MaxUses, err = decodeOptionalCount(raw, "max_uses"); err != nil {
 			return nil, err
 		}
 		if t.AllowedDomains, err = decodeOptionalStrings(raw, "allowed_domains"); err != nil {
@@ -238,7 +239,7 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 			return nil, err
 		}
 		var t WebFetchTool
-		if t.MaxUses, err = decodeOptional[uint32](raw, "max_uses"); err != nil {
+		if t.MaxUses, err = decodeOptionalCount(raw, "max_uses"); err != nil {
 			return nil, err
 		}
 		if t.AllowedDomains, err = decodeOptionalStrings(raw, "allowed_domains"); err != nil {
@@ -247,7 +248,7 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 		if t.BlockedDomains, err = decodeOptionalStrings(raw, "blocked_domains"); err != nil {
 			return nil, err
 		}
-		if t.MaxContentTokens, err = decodeOptional[uint32](raw, "max_content_tokens"); err != nil {
+		if t.MaxContentTokens, err = decodeOptionalCount(raw, "max_content_tokens"); err != nil {
 			return nil, err
 		}
 		return t, nil
@@ -271,7 +272,7 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 		if t.Stores == nil {
 			return nil, fmt.Errorf("file_search missing required field \"stores\"")
 		}
-		if t.MaxResults, err = decodeOptional[uint32](raw, "max_results"); err != nil {
+		if t.MaxResults, err = decodeOptionalCount(raw, "max_results"); err != nil {
 			return nil, err
 		}
 		if t.Filter, err = decodeFileFilter(raw["filter"]); err != nil {
@@ -415,6 +416,18 @@ func decodeOptional[T any](raw map[string]json.RawMessage, key string) (*T, erro
 		return nil, fmt.Errorf("field %q: %w", key, err)
 	}
 	return &out, nil
+}
+
+// maxCount is the largest value of a count in an LlmRequest, the same in every language (spec §2.4).
+const maxCount = math.MaxInt32
+
+// decodeOptionalCount decodes a count of a request, at most maxCount, nil when it is absent or null.
+func decodeOptionalCount(raw map[string]json.RawMessage, key string) (*uint32, error) {
+	count, err := decodeOptional[uint32](raw, key)
+	if err == nil && count != nil && *count > maxCount {
+		return nil, fmt.Errorf("field %q must not be above %d", key, maxCount)
+	}
+	return count, err
 }
 
 // decodeOptionalString decodes a string, nil when it is absent or null.

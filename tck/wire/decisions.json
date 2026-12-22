@@ -8503,6 +8503,329 @@
           "reason": "rate"
         }
       }
+    },
+    {
+      "id": "wire/decisions/err-system-one-body-not-utf8",
+      "description": "A decision answer whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?",
+            "true_means": "The customer asks for money back"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone",
+            "required_headers": {
+              "authorization": "Bearer ts-tck-key",
+              "content-type": "application/json"
+            },
+            "body": {
+              "model": "laya",
+              "state": "A customer writes: my parcel never arrived and I want my money back.",
+              "questions": {
+                "refund": {
+                  "type": "noul",
+                  "instructions": "Does the customer ask for a refund?",
+                  "criteria": {
+                    "true": "The customer asks for money back"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJtb2RlbCI6ICJjYWbpIiwgImFuc3dlcnMiOiB7InJlZnVuZCI6IHsidHlwZSI6ICJub3VsIiwgIm5vdWwiOiAwLjI1LCAiY29uZmlkZW5jZSI6IDAuNX19fQ=="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-system-one-lone-surrogate",
+      "description": "A decision answer that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "decide",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "ts-tck-key"
+      },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?",
+            "true_means": "The customer asks for money back"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/systemone",
+            "required_headers": {
+              "authorization": "Bearer ts-tck-key",
+              "content-type": "application/json"
+            },
+            "body": {
+              "model": "laya",
+              "state": "A customer writes: my parcel never arrived and I want my money back.",
+              "questions": {
+                "refund": {
+                  "type": "noul",
+                  "instructions": "Does the customer ask for a refund?",
+                  "criteria": {
+                    "true": "The customer asks for money back"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"model\": \"a\\ud800b\", \"answers\": {\"refund\": {\"type\": \"noul\", \"noul\": 0.25, \"confidence\": 0.5}}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-body-not-utf8",
+      "description": "A decision answer whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "json",
+          "value": []
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_json",
+                      "data": []
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_base64": "eyJtb2RlbCI6ICJjYWbpIiwgImFuc3dlcnMiOiBbeyJ0eXBlIjogInByZWRpY2F0ZSIsICJuYW1lIjogImRhbWFnZWQiLCAicHJvYmFiaWxpdHkiOiAxLjB9XSwgInVzYWdlIjogeyJpbnB1dF90b2tlbnMiOiAxODEsICJpbnB1dF90b2tlbnNfZGV0YWlscyI6IHsiY2FjaGVkX3Rva2VucyI6IDAsICJjYWNoZV93cml0ZV90b2tlbnMiOiAwfSwgIm91dHB1dF90b2tlbnMiOiAwLCAib3V0cHV0X3Rva2Vuc19kZXRhaWxzIjogeyJyZWFzb25pbmdfdG9rZW5zIjogMH0sICJ0b3RhbF90b2tlbnMiOiAxODF9fQ=="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-lone-surrogate",
+      "description": "A decision answer that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "decide",
+      "profile": {
+        "id": "openai-decide",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "json",
+          "value": []
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/decisions",
+            "required_headers": {
+              "authorization": "Bearer sk-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "input": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_json",
+                      "data": []
+                    }
+                  ]
+                }
+              ],
+              "questions": [
+                {
+                  "type": "predicate",
+                  "name": "damaged",
+                  "instructions": "The customer reports a damaged product."
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "x-request-id": "req_tck_decision_1"
+            },
+            "body_text": "{\"model\": \"a\\ud800b\", \"answers\": [{\"type\": \"predicate\", \"name\": \"damaged\", \"probability\": 1.0}], \"usage\": {\"input_tokens\": 181, \"input_tokens_details\": {\"cached_tokens\": 0, \"cache_write_tokens\": 0}, \"output_tokens\": 0, \"output_tokens_details\": {\"reasoning_tokens\": 0}, \"total_tokens\": 181}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-list-models-body-not-utf8",
+      "description": "A models page whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "list_models",
+      "profile": {
+        "id": "system-one",
+        "kind": "system_one"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "forbidden_headers": [
+              "authorization"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJtb2RlbHMiOiBbeyJuYW1lIjogImNhZukiLCAibW9kZWwiOiAibGF5YS5nZ3VmIiwgImRlc2NyaXB0aW9uIjogIiIsICJ0eXBlIjogIm1vZGVsIn1dLCAib2JqZWN0IjogImxpc3QiLCAiZGF0YSI6IFt7ImlkIjogIm90aGVyLWlkIiwgIm9iamVjdCI6ICJtb2RlbCJ9XX0="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

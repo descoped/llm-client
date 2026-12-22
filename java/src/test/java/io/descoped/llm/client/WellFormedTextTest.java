@@ -332,4 +332,24 @@ class WellFormedTextTest {
             socket.close();
         }
     }
+
+    /** An int holds no count above the bound of spec §2.4, but a negative one. */
+    @Test
+    void aNegativeCountOfAProviderToolIsConfiguration() {
+        try (Provider provider = LlmProviders.anthropic("sk-test", CLOSED, null)) {
+            for (ProviderTool tool :
+                    List.of(
+                            new ProviderTool.WebSearch(-1, null, null, null),
+                            new ProviderTool.WebFetch(-1, null, null, null),
+                            new ProviderTool.WebFetch(null, null, null, -1))) {
+                LlmRequest request =
+                        LlmRequest.builder("m", List.of(Message.user("hi")), 16)
+                                .providerTools(List.of(tool))
+                                .build();
+                assertInstanceOf(
+                        LlmProviderError.Configuration.class,
+                        errorOf(() -> provider.chat().orElseThrow().dispatch(request)));
+            }
+        }
+    }
 }

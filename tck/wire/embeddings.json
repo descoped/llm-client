@@ -2844,6 +2844,126 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/embeddings/err-body-not-utf8",
+      "description": "An embeddings answer whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "mistralai/mistral-embed-2312",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJpZCI6ICJnZW4tZW1iLTIiLCAib2JqZWN0IjogImxpc3QiLCAiZGF0YSI6IFt7Im9iamVjdCI6ICJlbWJlZGRpbmciLCAiaW5kZXgiOiAwLCAiZW1iZWRkaW5nIjogWzAuNSwgLTAuMjVdfV0sICJtb2RlbCI6ICJjYWbpIiwgInVzYWdlIjogeyJwcm9tcHRfdG9rZW5zIjogMywgInRvdGFsX3Rva2VucyI6IDN9LCAicHJvdmlkZXIiOiAiTWlzdHJhbCJ9"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-lone-surrogate",
+      "description": "An embeddings answer that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "mistralai/mistral-embed-2312",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"gen-emb-2\", \"object\": \"list\", \"data\": [{\"object\": \"embedding\", \"index\": 0, \"embedding\": [0.5, -0.25]}], \"model\": \"a\\ud800b\", \"usage\": {\"prompt_tokens\": 3, \"total_tokens\": 3}, \"provider\": \"Mistral\"}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-lone-surrogate-in-a-vector-entry",
+      "description": "A lone surrogate written as an escape beside a vector makes the whole answer parse",
+      "mode": "embed",
+      "profile": {
+        "id": "openrouter-embed",
+        "kind": "openrouter"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "mistralai/mistral-embed-2312",
+        "inputs": [
+          "a"
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/embeddings"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"gen-emb-2\", \"object\": \"list\", \"data\": [{\"object\": \"a\\ud800b\", \"index\": 0, \"embedding\": [0.5, -0.25]}], \"model\": \"mistral-embed-2312\", \"usage\": {\"prompt_tokens\": 3, \"total_tokens\": 3}, \"provider\": \"Mistral\"}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

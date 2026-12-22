@@ -133,7 +133,7 @@ public final class StreamAggregator {
                 } else {
                     JsonValue parsed;
                     try {
-                        parsed = JsonCodec.parse(rawArgs);
+                        parsed = AdapterSupport.parseModelJson(rawArgs);
                     } catch (IllegalArgumentException ex) {
                         throw new AggregatorError.InvalidToolArgs(ex.getMessage()).toException();
                     }

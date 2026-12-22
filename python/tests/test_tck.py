@@ -1002,7 +1002,9 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
                 case other:
                     raise AssertionError(f"{cid}: unknown type {other!r}")
             decoded = True
-        except LlmProviderError:
+        except LlmProviderError as err:
+            if err.kind != "configuration":
+                raise
             decoded = False
         if decoded == case["expected"]["ok"]:
             passed.append(cid)
@@ -1717,15 +1719,14 @@ async def _execute_wire_scenario(
     if mode in media_calls:
         field_name, given, invoke = media_calls[mode]
         assert (given is None) == (exp["outcome"] == "absent"), f"{mode}: {given!r}"
-        if given is None:
-            await provider.aclose()
-            return
         answer: Any = None
         answer_err: LlmProviderError | None = None
         try:
             async with provider:
                 try:
-                    answer = await invoke(sc["request"], cancel=cancel)
+                    # An absent part makes no call; what the scenario left is checked all the same.
+                    if given is not None:
+                        answer = await invoke(sc["request"], cancel=cancel)
                 except LlmProviderError as err:
                     answer_err = err
         finally:
@@ -1742,6 +1743,8 @@ async def _execute_wire_scenario(
         elif exp["outcome"] == "error":
             assert answer_err is not None, f"expected error, got {answer!r}"
             _verify_expected_error(answer_err, exp["error"])
+        elif exp["outcome"] == "absent":
+            pass
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)
@@ -1752,10 +1755,7 @@ async def _execute_wire_scenario(
         assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
         return
 
-    if exp["outcome"] == "absent":
-        assert provider.chat() is None, f"{mode}: the provider gives out a chat"
-        await provider.aclose()
-        return
+    assert (provider.chat() is None) == (exp["outcome"] == "absent"), f"{mode}: {provider.chat()!r}"
 
     mcp_close_timers: list[asyncio.TimerHandle] = []
     request = _with_mcp_authorization(
@@ -1773,7 +1773,9 @@ async def _execute_wire_scenario(
 
     try:
         async with provider:
-            if mode == "unary":
+            if exp["outcome"] == "absent":
+                pass
+            elif mode == "unary":
                 try:
                     async with asyncio.timeout(drop_after):
                         call_resp = await _chat(provider).dispatch(request, cancel=cancel)
@@ -1818,7 +1820,7 @@ async def _execute_wire_scenario(
     exp_chunks = [streaming_chunk_from_dict(c) for c in exp.get("chunks", [])]
     assert received == exp_chunks, f"chunks mismatch\ngot: {received}\nexp: {exp_chunks}"
     assert abandoned == (exp["outcome"] == "abandoned"), f"abandoned: {abandoned}, expected {exp}"
-    if abandoned:
+    if abandoned or exp["outcome"] == "absent":
         pass
     elif exp["outcome"] == "ok":
         assert call_err is None, f"expected ok, got error: {call_err!r}"

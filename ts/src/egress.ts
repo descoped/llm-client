@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks";
 import { Readable, type Transform } from "node:stream";
 import { urlToHttpOptions } from "node:url";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-import { bodyDelayHint, rateLimitReason } from "./adapters/shared.js";
+import { bodyDelayHint, rateLimitReason, readableBody } from "./adapters/shared.js";
 import {
   LlmClientError,
   type LlmProviderError,
@@ -1221,7 +1221,7 @@ export class HttpEgress {
         : this.#options.awaitingResponseMs;
     let error: LlmClientError;
     try {
-      const body = await readBodyBounded(
+      const received = await readBodyBounded(
         response,
         controller,
         signal,
@@ -1230,6 +1230,7 @@ export class HttpEgress {
         MAX_ERROR_BODY_BYTES,
         { keepPartial: true },
       );
+      const body = readableBody(received);
       // A header hint wins; a 429's body may give one (spec §6.2.4).
       if (status === 429) {
         retryAfterMs ??= bodyDelayHint(this.#kind, body, Date.now());
