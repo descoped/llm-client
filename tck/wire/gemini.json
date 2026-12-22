@@ -10394,7 +10394,7 @@
         "docs": {
           "kind": "oauth_bearer",
           "token": "mcp-token-tck",
-          "close_after_ms": 200
+          "close_after_ms": 500
         }
       },
       "request": {
@@ -10473,7 +10473,7 @@
         "docs": {
           "kind": "oauth_bearer",
           "token": "mcp-token-tck",
-          "close_after_ms": 200
+          "close_after_ms": 500
         }
       },
       "request": {

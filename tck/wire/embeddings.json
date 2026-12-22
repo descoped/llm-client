@@ -3162,7 +3162,7 @@
         "key": "sk-tck-openai"
       },
       "client_options": {
-        "unary_deadline_ms": 150
+        "unary_deadline_ms": 500
       },
       "request": {
         "model": "text-embedding-3-small",
@@ -3179,7 +3179,7 @@
           },
           "response": {
             "status": 200,
-            "delay_headers_ms": 600,
+            "delay_headers_ms": 1500,
             "headers": {
               "content-type": "application/json"
             },
@@ -3222,7 +3222,7 @@
         "key": "sk-tck-openai"
       },
       "client_options": {
-        "cancel_after_ms": 200
+        "cancel_after_ms": 500
       },
       "request": {
         "model": "text-embedding-3-small",

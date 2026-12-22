@@ -2201,7 +2201,7 @@
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
         "awaiting_response_ms": 2000,
-        "stream_idle_ms": 200
+        "stream_idle_ms": 600
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -2218,10 +2218,10 @@
             "status": 200,
             "headers": { "content-type": "text/event-stream" },
             "stream_chunks": [
-              { "delay_ms": 80, "data": ": keepalive\n\n" },
-              { "delay_ms": 80, "data": ": keepalive\n\n" },
-              { "delay_ms": 80, "data": "event: response.output_text.delta\ndata: {\"delta\":\"Alive\"}\n\n" },
-              { "delay_ms": 80, "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.2-sol\",\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n" }
+              { "delay_ms": 200, "data": ": keepalive\n\n" },
+              { "delay_ms": 200, "data": ": keepalive\n\n" },
+              { "delay_ms": 200, "data": "event: response.output_text.delta\ndata: {\"delta\":\"Alive\"}\n\n" },
+              { "delay_ms": 200, "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.2-sol\",\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n" }
             ]
           }
         }
@@ -2548,7 +2548,7 @@
       "id": "wire/openai-responses/err-dropped-dispatch-reports-cancelled",
       "description": "A dispatch abandoned by the language's native task cancellation while awaiting headers reports its attempt and one call_end with error_kind cancelled",
       "mode": "unary",
-      "drop_after_ms": 100,
+      "drop_after_ms": 500,
       "profile": {
         "id": "openai-tck",
         "kind": "openai"
@@ -2596,7 +2596,7 @@
       "id": "wire/openai-responses/err-dropped-dispatch-stream-reports-cancelled",
       "description": "A dispatch_stream abandoned by the language's native task cancellation while awaiting headers reports its attempt and one call_end with error_kind cancelled",
       "mode": "stream",
-      "drop_after_ms": 100,
+      "drop_after_ms": 500,
       "profile": {
         "id": "openai-tck",
         "kind": "openai"
@@ -2651,7 +2651,7 @@
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
-        "awaiting_response_ms": 150,
+        "awaiting_response_ms": 500,
         "stream_idle_ms": 2000
       },
       "request": {
@@ -2667,7 +2667,7 @@
           "expect_request": { "method": "POST", "path": "/v1/responses" },
           "response": {
             "status": 200,
-            "delay_headers_ms": 600,
+            "delay_headers_ms": 1500,
             "headers": { "content-type": "text/event-stream" },
             "stream_chunks": [
               { "data": "event: response.completed\ndata: {\"response\":{\"status\":\"completed\"}}\n\n" }
@@ -2690,7 +2690,7 @@
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
-        "unary_deadline_ms": 150
+        "unary_deadline_ms": 500
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -2705,7 +2705,7 @@
           "expect_request": { "method": "POST", "path": "/v1/responses" },
           "response": {
             "status": 200,
-            "delay_headers_ms": 600,
+            "delay_headers_ms": 1500,
             "headers": { "content-type": "application/json" },
             "body_json": { "model": "gpt-6.2-sol", "status": "completed", "output": [] }
           }
@@ -2726,7 +2726,7 @@
       },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
       "client_options": {
-        "unary_deadline_ms": 150
+        "unary_deadline_ms": 500
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -2744,7 +2744,7 @@
             "headers": { "content-type": "application/json" },
             "stream_chunks": [
               { "data": "{\"model\":\"gpt-6.2-sol\",\"status\":" },
-              { "delay_ms": 600, "data": "\"completed\",\"output\":[]}" }
+              { "delay_ms": 1500, "data": "\"completed\",\"output\":[]}" }
             ]
           }
         }
@@ -8526,7 +8526,7 @@
           "kind": "aimd",
           "max_queue_wait_ms": 5000
         },
-        "close_after_ms": 200
+        "close_after_ms": 500
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -10580,11 +10580,11 @@
       },
       "client_options": {
         "unary_deadline_ms": 5000,
-        "cancel_after_ms": 200,
+        "cancel_after_ms": 500,
         "limiter": {
           "kind": "recording"
         },
-        "close_after_ms": 210
+        "close_after_ms": 510
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -16222,7 +16222,7 @@
         "docs": {
           "kind": "oauth_bearer",
           "token": "mcp-token-tck",
-          "close_after_ms": 200
+          "close_after_ms": 500
         }
       },
       "request": {
@@ -16301,7 +16301,7 @@
         "docs": {
           "kind": "oauth_bearer",
           "token": "mcp-token-tck",
-          "close_after_ms": 200
+          "close_after_ms": 500
         }
       },
       "request": {
@@ -17713,7 +17713,7 @@
       },
       "client_options": {
         "awaiting_response_ms": 2000,
-        "stream_idle_ms": 200
+        "stream_idle_ms": 2000
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -17906,7 +17906,7 @@
         "key": "sk-tck-openai"
       },
       "client_options": {
-        "cancel_after_ms": 200
+        "cancel_after_ms": 500
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -18049,7 +18049,7 @@
         "key": "sk-tck-openai"
       },
       "client_options": {
-        "cancel_after_ms": 200,
+        "cancel_after_ms": 500,
         "limiter": {
           "kind": "recording"
         }
@@ -18800,7 +18800,7 @@
         "key": "sk-tck-openai"
       },
       "client_options": {
-        "connect_timeout_ms": 150
+        "connect_timeout_ms": 500
       },
       "request": {
         "model": "gpt-6.2-sol",
@@ -18830,7 +18830,7 @@
           },
           "response": {
             "status": 200,
-            "delay_headers_ms": 400,
+            "delay_headers_ms": 1000,
             "headers": {
               "content-type": "application/json"
             },

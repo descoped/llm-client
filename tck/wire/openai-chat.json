@@ -9291,10 +9291,10 @@
         "key": "sk-compat"
       },
       "client_options": {
-        "awaiting_response_ms": 200,
+        "awaiting_response_ms": 600,
         "limiter": {
           "kind": "recording",
-          "wait_ms": 400
+          "wait_ms": 1000
         }
       },
       "request": {
@@ -9445,7 +9445,7 @@
         "key": "sk-compat"
       },
       "client_options": {
-        "awaiting_response_ms": 250,
+        "awaiting_response_ms": 500,
         "retry_policy": {
           "kind": "scripted",
           "decisions": [
@@ -9506,7 +9506,7 @@
                 "data": "data: [DONE]\n\n"
               }
             ],
-            "delay_headers_ms": 600
+            "delay_headers_ms": 1500
           }
         },
         {

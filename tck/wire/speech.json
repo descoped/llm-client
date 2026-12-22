@@ -4498,7 +4498,7 @@
         "kind": "openai_compatible"
       },
       "client_options": {
-        "unary_deadline_ms": 150
+        "unary_deadline_ms": 500
       },
       "request": {
         "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
@@ -4513,7 +4513,7 @@
           },
           "response": {
             "status": 200,
-            "delay_headers_ms": 600,
+            "delay_headers_ms": 1500,
             "headers": {
               "content-type": "audio/wav"
             },
@@ -4538,7 +4538,7 @@
         "kind": "openai_compatible"
       },
       "client_options": {
-        "cancel_after_ms": 200
+        "cancel_after_ms": 500
       },
       "request": {
         "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
@@ -4829,7 +4829,7 @@
         "kind": "openai_compatible"
       },
       "client_options": {
-        "awaiting_response_ms": 150
+        "awaiting_response_ms": 500
       },
       "request": {
         "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
@@ -4844,7 +4844,7 @@
           },
           "response": {
             "status": 200,
-            "delay_headers_ms": 600,
+            "delay_headers_ms": 1500,
             "headers": {
               "content-type": "audio/pcm;rate=24000;encoding=signed-int;bits=16"
             },
