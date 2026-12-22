@@ -529,14 +529,12 @@ function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): vo
   }
   switch (kind) {
     case "openai":
-    case "openai_compatible":
-    case "openrouter":
       if (sampling.top_k !== undefined) {
-        throw LlmClientError.configuration(
-          "sampling.top_k is not supported by OpenAI-family providers",
-        );
+        throw LlmClientError.configuration("sampling.top_k is not supported by OpenAI");
       }
       return;
+    case "openai_compatible":
+    case "openrouter":
     case "gemini":
     case "anthropic":
     case "system_one":

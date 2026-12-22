@@ -538,20 +538,23 @@ def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> No
         if value is not None and not math.isfinite(value):
             raise LlmProviderError.configuration(f"sampling.{field} must be a finite number")
     match kind:
-        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+        case ProviderKind.OPENAI:
             if request.sampling.top_k is not None:
-                raise LlmProviderError.configuration(
-                    "sampling.top_k is not supported by OpenAI-family providers"
-                )
+                raise LlmProviderError.configuration("sampling.top_k is not supported by OpenAI")
         case ProviderKind.GEMINI:
             if request.reasoning is ReasoningEffort.NONE:
                 raise LlmProviderError.configuration(
                     "reasoning none is not supported by Gemini: "
                     "thinkingLevel cannot turn thinking off"
                 )
-        case ProviderKind.ANTHROPIC | ProviderKind.SYSTEM_ONE:
-            # Anthropic takes top_k and every reasoning effort, none included; system_one has no
-            # chat, which the first step refuses.
+        case (
+            ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.OPENROUTER
+            | ProviderKind.ANTHROPIC
+            | ProviderKind.SYSTEM_ONE
+        ):
+            # These take top_k and every reasoning effort, none included; system_one has no chat,
+            # which the first step refuses.
             pass
         case _:
             assert_never(kind)

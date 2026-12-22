@@ -138,8 +138,8 @@ Tokens consumed by images and PDFs are included in `input_tokens`.
 
 `Sampling` provides optional `temperature`, `top_p`, and `top_k` fields. `temperature` and `top_p` map natively across
 all provider kinds; preflight rejects `NaN` or infinite values with `configuration` (Java's `Sampling` validates at
-construction). `top_k` is supported on `gemini` and `anthropic` and rejected by preflight with `configuration` on
-`openai`, `openai_compatible`, and `openrouter`.
+construction). `top_k` goes to every kind but `openai`, whose API has none: preflight rejects it there with
+`configuration`. A server behind `openai_compatible` that has none, such as Azure OpenAI, answers with its own error.
 
 ## Provider options
 
@@ -215,7 +215,7 @@ flowchart LR
     MT --> TN["Non-empty unique tool names; each provider tool once"]
     TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, provider tools, computer_use"]
     CAP --> SD["Schema dialect (json_schema)"]
-    SD --> TK["Finite temperature/top_p; no top_k on OpenAI family"]
+    SD --> TK["Finite temperature/top_p; no top_k on openai"]
     TK --> RN["No reasoning none on Gemini"]
     RN --> MD["Images and PDFs the provider can be sent"]
     MD --> PT["Provider tool options the provider can be sent"]
@@ -296,7 +296,7 @@ Observed output from `uv --directory python run python`:
 
 ```text
 valid passed (min_output_tokens=16)
-top_k: configuration error: sampling.top_k is not supported by OpenAI-family providers
+top_k: configuration error: sampling.top_k is not supported by OpenAI
 max_tokens: configuration error: request.max_tokens (8) is below min_output_tokens (16)
 ```
 

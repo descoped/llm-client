@@ -1173,6 +1173,9 @@ fn build_chat_body(
     if let Some(top_p) = request.sampling.top_p {
         body.insert("top_p".into(), json!(top_p));
     }
+    if let Some(top_k) = request.sampling.top_k {
+        body.insert("top_k".into(), json!(top_k));
+    }
     if let Some(effort) = request.reasoning {
         match dialect {
             ChatDialect::OpenRouter => {

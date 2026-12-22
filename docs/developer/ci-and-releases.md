@@ -198,7 +198,7 @@ it runs only the first call of the `decisions` check, and token counts may be ab
 | `unicode` | Multi-script text, emoji, quotes, and backslashes round-trip intact. |
 | `reasoning` | Each reasoning effort from `none` to `high` (one call each); `none` returns no thinking (`gemini` rejects it in preflight). |
 | `max_tokens` | Output capped at `min_output_tokens` (1, or 16 on `openai` and `openrouter`) ends with finish reason `max_tokens`. |
-| `sampling` | `temperature`, `top_p`, and `top_k` (one call each); `openai` and `openrouter` reject `top_k` in preflight. |
+| `sampling` | `temperature`, `top_p`, and `top_k` (one call each); `openai` rejects `top_k` in preflight. |
 | `structured_reasoning` | JSON Schema output combined with `low` reasoning effort. |
 | `tool_choice_required` | Tool choice `required` returns a tool call. |
 | `tool_choice_named` | Named tool choice forces the specified tool even when the prompt asks for another. |

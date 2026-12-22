@@ -3482,6 +3482,121 @@
       }
     },
     {
+      "id": "wire/openrouter/request-top-k",
+      "description": "OpenRouter takes top_k and passes it to the models that have it",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "anthropic/claude-haiku-4.5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Say hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "top_k": 40
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "required_headers": {
+              "authorization": "Bearer sk-or-tck",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "x-api-key",
+              "api-key"
+            ],
+            "body": {
+              "model": "anthropic/claude-haiku-4.5",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Say hi"
+                }
+              ],
+              "max_tokens": 32,
+              "stream": false,
+              "temperature": 0.7,
+              "top_p": 0.9,
+              "top_k": 40
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-1",
+              "model": "anthropic/claude-haiku-4.5",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi!"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 9,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 9,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "anthropic/claude-haiku-4.5",
+          "upstream_route": {
+            "provider_receipt": "gen-1"
+          }
+        }
+      }
+    },
+    {
       "id": "wire/openrouter/schema-keys-in-the-given-order",
       "description": "The keys of a json_schema and of a tool's input_schema go out in the order given, at every level: a model writes its answer in that order",
       "mode": "unary",

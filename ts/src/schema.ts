@@ -9,9 +9,6 @@ import {
   type ToolDefinition,
 } from "./types.js";
 
-export const MAX_OPTIONAL_PARAMETERS = 24;
-export const MAX_ANY_OF_PARAMETERS = 16;
-
 const ALLOWED_FORMATS: ReadonlySet<string> = new Set([
   "date-time",
   "time",
@@ -44,9 +41,6 @@ const DISALLOWED_DIALECT_KEYWORDS: readonly string[] = [
   "exclusiveMinimum",
   "exclusiveMaximum",
   "multipleOf",
-  "minLength",
-  "maxLength",
-  "pattern",
   "maxItems",
   "uniqueItems",
 ];
@@ -147,16 +141,10 @@ function checkRefCycles(defs: ReadonlyMap<string, unknown>): void {
 /** A schema node: a JSON object, as `isPlainObject` finds one. */
 type SchemaNode = Readonly<Record<string, unknown>>;
 
-interface DialectCounters {
-  optionalCount: number;
-  anyOfCount: number;
-}
-
 function walkDialect(
   node: unknown,
   path: string,
   defs: ReadonlyMap<string, unknown>,
-  counters: DialectCounters,
 ): void {
   if (!isPlainObject(node)) {
     throw new SchemaDialectError({ path, reason: "schema node must be an object" });
@@ -172,6 +160,7 @@ function walkDialect(
   }
   checkRef(node, path, defs);
   checkFormat(node, path);
+  checkPattern(node, path);
   if (Object.hasOwn(node, "minItems") && node["minItems"] !== 0 && node["minItems"] !== 1) {
     throw new SchemaDialectError({
       path,
@@ -180,20 +169,19 @@ function walkDialect(
   }
   checkType(node, path);
 
-  walkProperties(node, path, defs, counters);
+  walkProperties(node, path, defs);
   if (Object.hasOwn(node, "items")) {
-    walkDialect(node["items"], childPointer(path, "items"), defs, counters);
+    walkDialect(node["items"], childPointer(path, "items"), defs);
   }
   const anyOf = node["anyOf"];
   if (Array.isArray(anyOf)) {
-    counters.anyOfCount += anyOf.length;
     for (let idx = 0; idx < anyOf.length; idx++) {
       const bPath = childPointer(childPointer(path, "anyOf"), String(idx));
-      walkDialect(anyOf[idx], bPath, defs, counters);
+      walkDialect(anyOf[idx], bPath, defs);
     }
   }
   if (path === "") {
-    walkDefinitions(node, defs, counters);
+    walkDefinitions(node, defs);
   }
 }
 
@@ -228,19 +216,27 @@ function checkFormat(node: SchemaNode, path: string): void {
   }
 }
 
-/** A `type` is one of the allowed types, and an object type closes with `additionalProperties: false`. */
+/** A `pattern` is a string without a lookaround, which no vendor takes. */
+function checkPattern(node: SchemaNode, path: string): void {
+  if (Object.hasOwn(node, "pattern") && !isPlainPattern(node["pattern"])) {
+    throw new SchemaDialectError({ path, reason: "pattern must be a string without a lookaround" });
+  }
+}
+
+function isPlainPattern(pattern: unknown): boolean {
+  return typeof pattern === "string" && !LOOKAROUND.test(pattern);
+}
+
+/** A `type` is one of the allowed types or a list of them, and an object type closes with `additionalProperties: false`. */
 function checkType(node: SchemaNode, path: string): void {
-  if (!Object.hasOwn(node, "type")) {
-    return;
+  const types = nodeTypes(node);
+  if (types === undefined) {
+    throw new SchemaDialectError({
+      path,
+      reason: "type must be a JSON Schema type or a list of them without a repeat",
+    });
   }
-  const ty = node["type"];
-  if (typeof ty !== "string") {
-    throw new SchemaDialectError({ path, reason: "type must be a string" });
-  }
-  if (!ALLOWED_SCHEMA_TYPES.has(ty)) {
-    throw new SchemaDialectError({ path, reason: `unsupported JSON Schema type '${ty}'` });
-  }
-  if (ty === "object" && node["additionalProperties"] !== false) {
+  if (types.includes("object") && node["additionalProperties"] !== false) {
     throw new SchemaDialectError({
       path,
       reason: "object schema must specify additionalProperties: false",
@@ -249,29 +245,20 @@ function checkType(node: SchemaNode, path: string): void {
 }
 
 /**
- * Walks the schemas of `properties`, whatever the node's `type` (or its absence), counting each
- * property that `required` does not name as optional.
+ * Walks the schemas of `properties`, whatever the node's `type` (or its absence).
  */
 function walkProperties(
   node: SchemaNode,
   path: string,
   defs: ReadonlyMap<string, unknown>,
-  counters: DialectCounters,
 ): void {
   const props = node["properties"];
   if (!isPlainObject(props)) {
     return;
   }
-  const rawReq = node["required"];
-  const required = new Set(
-    Array.isArray(rawReq) ? rawReq.filter((item) => typeof item === "string") : [],
-  );
   for (const propName of Object.keys(props).sort(compareCodePoints)) {
-    if (!required.has(propName)) {
-      counters.optionalCount += 1;
-    }
     const propPath = childPointer(childPointer(path, "properties"), propName);
-    walkDialect(props[propName], propPath, defs, counters);
+    walkDialect(props[propName], propPath, defs);
   }
 }
 
@@ -279,7 +266,6 @@ function walkProperties(
 function walkDefinitions(
   root: SchemaNode,
   defs: ReadonlyMap<string, unknown>,
-  counters: DialectCounters,
 ): void {
   for (const container of ["$defs", "definitions"] as const) {
     const map = root[container];
@@ -287,7 +273,7 @@ function walkDefinitions(
       continue;
     }
     for (const name of Object.keys(map).sort(compareCodePoints)) {
-      walkDialect(map[name], childPointer(childPointer("", container), name), defs, counters);
+      walkDialect(map[name], childPointer(childPointer("", container), name), defs);
     }
   }
 }
@@ -313,21 +299,7 @@ export function validateDialect(schema: JsonValue): void {
 
   checkRefCycles(defs);
 
-  const counters: DialectCounters = { optionalCount: 0, anyOfCount: 0 };
-  walkDialect(schema, "", defs, counters);
-
-  if (counters.optionalCount > MAX_OPTIONAL_PARAMETERS) {
-    throw new SchemaDialectError({
-      path: "",
-      reason: `optional parameter count ${counters.optionalCount} exceeds limit ${MAX_OPTIONAL_PARAMETERS}`,
-    });
-  }
-  if (counters.anyOfCount > MAX_ANY_OF_PARAMETERS) {
-    throw new SchemaDialectError({
-      path: "",
-      reason: `anyOf branch count ${counters.anyOfCount} exceeds limit ${MAX_ANY_OF_PARAMETERS}`,
-    });
-  }
+  walkDialect(schema, "", defs);
 }
 
 const OPENAI_ANY_KEYS: ReadonlySet<string> = new Set([
@@ -367,8 +339,8 @@ const OPENAI_TYPED_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 const OPENAI_MAX_OBJECT_LEVELS = 10;
 const LOOKAROUND = /\(\?<?[=!]/;
 
-/** The types a node names, none when it has no `type`; `undefined` for a `type` OpenAI refuses. */
-function strictTypes(node: SchemaNode): readonly string[] | undefined {
+/** The types a node names, none when it has no `type`; `undefined` for a `type` that is not one. */
+function nodeTypes(node: SchemaNode): readonly string[] | undefined {
   if (!Object.hasOwn(node, "type")) {
     return [];
   }
@@ -386,7 +358,7 @@ function isStrictNode(node: unknown, definitions: SchemaNode, level: number): bo
   if (Object.hasOwn(node, "$ref")) {
     return Object.keys(node).length === 1 && isStrictRef(node["$ref"], definitions);
   }
-  const types = strictTypes(node);
+  const types = nodeTypes(node);
   if (types === undefined) {
     return false;
   }
@@ -416,7 +388,7 @@ function isStrictValue(key: string, value: unknown, definitions: SchemaNode, lev
     case "format":
       return typeof value === "string" && OPENAI_STRICT_FORMATS.has(value);
     case "pattern":
-      return typeof value === "string" && !LOOKAROUND.test(value);
+      return isPlainPattern(value);
     case "items":
       return isStrictNode(value, definitions, level);
     case "anyOf":

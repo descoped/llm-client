@@ -182,8 +182,6 @@ export {
   coerceViaToolUse,
   extractCoercedResponse,
   isStrictConformant,
-  MAX_ANY_OF_PARAMETERS,
-  MAX_OPTIONAL_PARAMETERS,
   SchemaDialectError,
   validateDialect,
   type DialectViolation,

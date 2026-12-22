@@ -16,14 +16,11 @@ import {
   RecordingProvider,
   ReplayProvider,
   resolveClientOptions,
-  SchemaDialectError,
   StreamAggregator,
   toolResultMessage,
   openaiCompatible,
   userMessage,
-  validateDialect,
   type ClientOptions,
-  type JsonValue,
   type Provider,
   type ReasoningField,
   type ImageRequest,
@@ -611,37 +608,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         }
       },
     );
-  });
-
-  it("enforces schema dialect limits (>24 optional props, >16 anyOf branches, external $ref)", () => {
-    const tooManyOptional: Record<string, JsonValue> = {};
-    for (let i = 0; i < 25; i++) {
-      tooManyOptional[`p${i}`] = { type: "string" };
-    }
-    expect(() =>
-      validateDialect({
-        type: "object",
-        additionalProperties: false,
-        properties: tooManyOptional,
-      }),
-    ).toThrow(SchemaDialectError);
-
-    const tooManyAnyOf: JsonValue[] = [];
-    for (let i = 0; i < 17; i++) {
-      tooManyAnyOf.push({ type: "string", const: `v${i}` });
-    }
-    expect(() => validateDialect({ anyOf: tooManyAnyOf })).toThrow(SchemaDialectError);
-
-    expect(() =>
-      validateDialect({
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          ext: { $ref: "https://example.com/schema.json" },
-        },
-        required: ["ext"],
-      }),
-    ).toThrow(SchemaDialectError);
   });
 
   it("supports Symbol.dispose on ProviderCredential", () => {

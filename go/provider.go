@@ -630,8 +630,8 @@ func preflightSchemaDialect(req LlmRequest) error {
 	return nil
 }
 
-// preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on the OpenAI
-// family and reasoning none on Gemini (spec §2.5, steps 7 and 8).
+// preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on OpenAI and
+// reasoning none on Gemini (spec §2.5, steps 7 and 8).
 func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 	if v := req.Sampling.Temperature; v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 		return NewConfigurationError("sampling.temperature must be a finite number")
@@ -640,15 +640,15 @@ func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 		return NewConfigurationError("sampling.top_p must be a finite number")
 	}
 	switch kind {
-	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter:
+	case ProviderKindOpenAI:
 		if req.Sampling.TopK != nil {
-			return NewConfigurationError("sampling.top_k is not supported by OpenAI-family providers")
+			return NewConfigurationError("sampling.top_k is not supported by OpenAI")
 		}
 	case ProviderKindGemini:
 		if req.Reasoning != nil && *req.Reasoning == ReasoningNone {
 			return NewConfigurationError("reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
 		}
-	case ProviderKindAnthropic, ProviderKindSystemOne:
+	case ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic, ProviderKindSystemOne:
 	}
 	return nil
 }

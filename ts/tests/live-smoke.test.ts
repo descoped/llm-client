@@ -271,7 +271,7 @@ const OPENROUTER_EDGES: EdgeVendor = {
   badKey: "sk-or-v1-not-a-real-key",
   unknownModel: "openai/no-such-model",
   minTokens: 16,
-  topKPreflight: true,
+  topKPreflight: false,
   nonePreflight: false,
   thinkingProof: "encrypted",
   badKeyStatus: 401,

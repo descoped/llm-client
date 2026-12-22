@@ -95,6 +95,15 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Fixed
 
+- **All five languages:** `validate_dialect`, which every `json_schema` answer format passes before the call, takes what
+  OpenAI, Anthropic and Gemini all take. Checked against the three APIs.
+  - `type` may be a list, such as `["string", "null"]`, and `minLength`, `maxLength` and a `pattern` without a
+    lookaround are allowed. They were refused.
+  - The limits of 24 optional properties and 16 `anyOf` branches are gone, with their constants. They hold for some
+    models of one vendor, which counts properties with a union and not branches. A vendor that refuses the size of a
+    schema answers with its own `400`.
+- **All five languages:** `sampling.top_k` is sent to `openrouter` and `openai_compatible`, which have it (vLLM, SGLang,
+  llama.cpp and LM Studio among the servers). It was refused before the call; only `openai` has none and still refuses it.
 - **All five languages:** four answers that vendors document are read as the vendor means them.
   - A response with `x-should-retry: false`, which OpenAI and Anthropic send when the same request must not be sent
     again, ends the call. The policies that retry repeated it before.

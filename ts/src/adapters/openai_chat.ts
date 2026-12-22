@@ -1052,6 +1052,9 @@ function buildChatBody(
   if (request.sampling.top_p !== undefined) {
     body["top_p"] = request.sampling.top_p;
   }
+  if (request.sampling.top_k !== undefined) {
+    body["top_k"] = request.sampling.top_k;
+  }
 
   if (request.reasoning !== undefined) {
     switch (dialect) {

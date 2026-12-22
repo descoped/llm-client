@@ -30,19 +30,20 @@ preflight runs `validate_dialect` on `schema` and maps any violation to `configu
 polyfilling the schema. It checks the following rules:
 
 - The root schema and every nested schema node must be a JSON object.
-- `type`, when present, must be a single string from `object`, `array`, `string`, `integer`, `number`, `boolean`, or
-  `null`.
-- Every node with `type: "object"` must set `additionalProperties: false`.
-- Total optional object properties across the schema (keys in `properties` omitted from `required`) cannot exceed `24`
-  (`MAX_OPTIONAL_PARAMETERS`).
-- Total `anyOf` branches across the schema cannot exceed `16` (`MAX_ANY_OF_PARAMETERS`).
+- `type`, when present, must be `object`, `array`, `string`, `integer`, `number`, `boolean` or `null`, or a list of them
+  without a repeat. Write a value that may be missing as `["string", "null"]`.
+- Every node whose `type` is or lists `object` must set `additionalProperties: false`.
+- `pattern`, when present, must be a string without a lookaround (`(?=`, `(?!`, `(?<=`, `(?<!`).
 - `$ref` must be a string starting with `#/` that resolves to an entry in root `$defs` or `definitions`. External
   `$ref` targets, unresolved internal `$ref` targets, and recursive `$ref` cycles are refused.
 - String `format`, when present, must be one of `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `uri`,
   `ipv4`, `ipv6`, or `uuid`.
 - Array `minItems`, when present, must be `0` or `1`.
 - Disallowed keywords anywhere in the schema are `oneOf`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
-  `multipleOf`, `minLength`, `maxLength`, `pattern`, `maxItems`, and `uniqueItems`.
+  `multipleOf`, `maxItems`, and `uniqueItems`.
+
+How large a schema may be is left to the vendor, since it differs between the models of one vendor. One that refuses the
+size answers with a `400`, which is a `status` error.
 
 On failure, `validate_dialect` reports the first depth-first `DialectViolation` containing `path` (an RFC 6901 JSON
 Pointer, or `""` for the root) and `reason`. Properties and root `$defs` entries are walked in code-point order of their

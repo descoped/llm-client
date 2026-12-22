@@ -142,10 +142,10 @@ public final class Preflight {
             }
         }
         switch (kind) {
-            case OPENAI, OPENAI_COMPATIBLE, OPENROUTER -> {
+            case OPENAI -> {
                 if (request.sampling().topK() != null) {
                     throw new LlmProviderError.Configuration(
-                                    "sampling.top_k is not supported by OpenAI-family providers")
+                                    "sampling.top_k is not supported by OpenAI")
                             .toException();
                 }
             }
@@ -156,7 +156,7 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case ANTHROPIC, SYSTEM_ONE -> {}
+            case OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC, SYSTEM_ONE -> {}
         }
         for (Message message : request.messages()) {
             for (ContentBlock block : message.content()) {
