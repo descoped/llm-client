@@ -135,6 +135,10 @@ site-build:
     pnpm --dir site build
     pnpm --dir site check-links
 
+# Say which packages the next release publishes: what changed in each since the version last published.
+release-changes:
+    .github/scripts/release-changes.sh
+
 # Check a release before release:prepare: every package at the version, and CHANGELOG.md names what it publishes.
 release-check version:
     .github/scripts/check-release.sh {{version}}
