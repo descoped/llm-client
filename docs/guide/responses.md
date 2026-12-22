@@ -43,8 +43,7 @@ and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message 
 ## Finish reasons and safety categories
 
 `finish_reason` is a closed `FinishReason` union (see [Finish reason](../glossary.md#finish-reason)). A response ending
-in `end_turn` that contains a `tool_use` block normalizes to `tool_use` in the streaming aggregator for all kinds, and
-in `dispatch` for every kind except `anthropic` (which already reports `tool_use`).
+in `end_turn` that contains a `tool_use` block normalizes to `tool_use`, in `dispatch` and on a stream.
 
 | Variant | Meaning |
 | --- | --- |

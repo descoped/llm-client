@@ -197,6 +197,8 @@ const CASES: [name: string, kind: ProviderKind, stream: boolean, body: string, e
   ["a cost of '', in a stream", "openrouter", true, "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":\"\"}}\n[DONE]", "ok end_turn 5/1 []"],
   ["a cost of None", "openrouter", false, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}`, "ok end_turn 5/1 []"],
   ["a cost of None, in a stream", "openrouter", true, "{\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"cost\":null}}\n[DONE]", "ok end_turn 5/1 []"],
+  ["a call in an answer that ends as end_turn", "anthropic", false, `{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}}],"stop_reason":"end_turn"}`, "ok tool_use 0/0 [tool_use t]"],
+  ["a call in an answer that ends as end_turn, in a stream", "anthropic", true, "{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n{\"type\":\"message_stop\"}", "ok tool_use 7/2 [tool_use t]"],
 ];
 
 function describeError(err: unknown): string {

@@ -808,6 +808,10 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     if stop_reason is None:
         raise no_answer("Anthropic", "stop_reason")
     finish_reason = _map_anthropic_stop_reason(stop_reason, val.get("stop_details"))
+    # As the stream aggregator does (spec §4.2).
+    called = any(isinstance(block, ToolUseBlock) for block in content)
+    if called and isinstance(finish_reason, FinishReasonEndTurn):
+        finish_reason = FinishReasonToolUse()
     # A call cut off by the token limit: a stream never closes its block (spec §7).
     if isinstance(finish_reason, FinishReasonMaxTokens) and content and _is_call(content[-1]):
         content.pop()

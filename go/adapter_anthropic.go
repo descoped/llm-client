@@ -956,6 +956,14 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	}
 	stopDetails, _ := jsonMap(val, "stop_details")
 	finishReason := mapAnthropicStopReason(*stopReason, stopDetails)
+	// As the stream aggregator does (spec §4.2).
+	called := slices.ContainsFunc(content, func(block ContentBlock) bool {
+		_, ok := block.(ToolUseBlock)
+		return ok
+	})
+	if _, ended := finishReason.(FinishReasonEndTurn); ended && called {
+		finishReason = FinishReasonToolUse{}
+	}
 
 	if _, cut := finishReason.(FinishReasonMaxTokens); cut {
 		content = withoutAnthropicCutOffCall(content)

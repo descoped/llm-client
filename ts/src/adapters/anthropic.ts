@@ -930,7 +930,11 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
   if (stopReason === undefined) {
     throw noAnswer("Anthropic", "stop_reason");
   }
-  const finishReason = mapAnthropicStopReason(stopReason, root["stop_details"]);
+  let finishReason = mapAnthropicStopReason(stopReason, root["stop_details"]);
+  // As the stream aggregator does (spec §4.2).
+  if (finishReason.kind === "end_turn" && content.some((block) => block.kind === "tool_use")) {
+    finishReason = { kind: "tool_use" };
+  }
   // A call cut off by the token limit: a stream never closes its block (spec §7).
   const last = content.at(-1);
   if (

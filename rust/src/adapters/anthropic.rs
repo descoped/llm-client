@@ -1004,7 +1004,13 @@ fn parse_anthropic_body(
 
     let stop_reason =
         non_empty(val, "stop_reason").ok_or_else(|| no_answer("Anthropic", "stop_reason"))?;
-    let finish_reason = map_anthropic_stop_reason(&stop_reason, val.get("stop_details"));
+    let mut finish_reason = map_anthropic_stop_reason(&stop_reason, val.get("stop_details"));
+    let is_called = content
+        .iter()
+        .any(|block| matches!(block, ContentBlock::ToolUse { .. }));
+    if is_called && finish_reason == FinishReason::EndTurn {
+        finish_reason = FinishReason::ToolUse;
+    }
     // A call cut off by the token limit: a stream never closes its block (spec §7).
     if finish_reason == FinishReason::MaxTokens
         && match content.last() {

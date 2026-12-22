@@ -919,6 +919,11 @@ public final class AnthropicProvider implements Provider {
                                 .orElseThrow(
                                         () -> AdapterSupport.noAnswer("Anthropic", "stop_reason")),
                         obj.getObject("stop_details"));
+        // As the stream aggregator does (spec §4.2).
+        if (finishReason instanceof FinishReason.EndTurn
+                && content.stream().anyMatch(ContentBlock.ToolUse.class::isInstance)) {
+            finishReason = FinishReason.TOOL_USE;
+        }
         // A call cut off by the token limit: a stream never closes its block (spec §7).
         if (finishReason instanceof FinishReason.MaxTokens
                 && !content.isEmpty()
