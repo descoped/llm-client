@@ -80,7 +80,7 @@ final class LiveSmokeTest {
      * @param unknownModel a model the vendor does not have, for {@code error_unknown_model}
      * @param minTokens the adapter's {@code min_output_tokens}: the smallest {@code max_tokens} a
      *     request may carry
-     * @param topKPreflight {@code top_k} is refused before the network (the adapter has no such
+     * @param samplingPreflight the sampling values refused before the network (the API has no such
      *     parameter), not sent
      * @param nonePreflight reasoning {@code none} is refused before the network (Gemini: no level
      *     turns thinking off)
@@ -118,7 +118,7 @@ final class LiveSmokeTest {
             String badKey,
             String unknownModel,
             int minTokens,
-            boolean topKPreflight,
+            Set<String> samplingPreflight,
             boolean nonePreflight,
             ThinkingProof thinkingProof,
             int badKeyStatus,
@@ -156,7 +156,7 @@ final class LiveSmokeTest {
                     "sk-ant-api03-not-a-real-key",
                     "claude-no-such-model",
                     1,
-                    false,
+                    Set.of("temperature", "top_p", "top_k"),
                     false,
                     ThinkingProof.SIGNATURE,
                     401,
@@ -181,7 +181,7 @@ final class LiveSmokeTest {
                     "sk-proj-not-a-real-key",
                     "gpt-no-such-model",
                     16,
-                    true,
+                    Set.of("top_k"),
                     false,
                     ThinkingProof.ENCRYPTED,
                     401,
@@ -206,7 +206,7 @@ final class LiveSmokeTest {
                     "AIza-not-a-real-key",
                     "gemini-no-such-model",
                     1,
-                    false,
+                    Set.of(),
                     true,
                     ThinkingProof.TOOL_SIGNATURE,
                     // Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
@@ -232,7 +232,7 @@ final class LiveSmokeTest {
                     "sk-or-v1-not-a-real-key",
                     "openai/no-such-model",
                     16,
-                    false,
+                    Set.of(),
                     false,
                     ThinkingProof.ENCRYPTED,
                     401,
@@ -1697,7 +1697,7 @@ final class LiveSmokeTest {
         List<TokenUsage> samplingUsage = new ArrayList<>();
         List<String> samplingSeen = new ArrayList<>();
         for (SamplingCase sc : samplingCases) {
-            boolean preflight = sc.name().equals("top_k") && vendor.topKPreflight();
+            boolean preflight = vendor.samplingPreflight().contains(sc.name());
             LlmResponse resp;
             try {
                 resp = recordedChat.dispatch(pongRequest(model).sampling(sc.sampling()).build(), cancel);

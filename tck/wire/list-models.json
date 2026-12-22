@@ -727,7 +727,7 @@
             },
             "required_headers": {
               "authorization": "Bearer ant-oauth-tok",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "anthropic-beta": "oauth-2025-04-20"
             },
             "forbidden_headers": [
@@ -761,7 +761,7 @@
             },
             "required_headers": {
               "authorization": "Bearer ant-oauth-tok",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "anthropic-beta": "oauth-2025-04-20"
             },
             "forbidden_headers": [
@@ -826,7 +826,7 @@
             },
             "required_headers": {
               "authorization": "Bearer ant-oauth-tok",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "anthropic-beta": "oauth-2025-04-20"
             },
             "forbidden_headers": [
@@ -864,7 +864,7 @@
             },
             "required_headers": {
               "authorization": "Bearer ant-oauth-tok",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "anthropic-beta": "oauth-2025-04-20"
             },
             "forbidden_headers": [
@@ -1180,7 +1180,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-bad",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1300,7 +1300,7 @@
             "path": "/v1/models",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             },
             "forbidden_headers": [
               "content-type"
@@ -1333,7 +1333,7 @@
             "path": "/v1/models",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             },
             "forbidden_headers": [
               "content-type"
@@ -1391,7 +1391,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1421,7 +1421,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1451,7 +1451,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1481,7 +1481,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1511,7 +1511,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1541,7 +1541,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1571,7 +1571,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1601,7 +1601,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1631,7 +1631,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1661,7 +1661,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1691,7 +1691,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1721,7 +1721,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1751,7 +1751,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1781,7 +1781,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1811,7 +1811,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1841,7 +1841,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1871,7 +1871,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1901,7 +1901,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1931,7 +1931,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -1961,7 +1961,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -2719,7 +2719,7 @@
             "method": "GET",
             "path": "/v1/models",
             "query": { "limit": "1000" },
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" }
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" }
           },
           "response": {
             "status": 200,
@@ -3244,7 +3244,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -3285,7 +3285,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -3845,7 +3845,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -3875,7 +3875,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -3905,7 +3905,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -3935,7 +3935,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -3965,7 +3965,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -3995,7 +3995,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4025,7 +4025,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4055,7 +4055,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4085,7 +4085,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4115,7 +4115,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4145,7 +4145,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4175,7 +4175,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4205,7 +4205,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4235,7 +4235,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4265,7 +4265,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4295,7 +4295,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4325,7 +4325,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4355,7 +4355,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4385,7 +4385,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4415,7 +4415,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4648,7 +4648,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -4679,7 +4679,7 @@
             },
             "required_headers": {
               "x-api-key": "sk-ant-cap",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {

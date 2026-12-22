@@ -14,7 +14,7 @@ import (
 
 const (
 	AnthropicDefaultBaseURL = "https://api.anthropic.com"
-	AnthropicVersion        = "2023-06-01"
+	AnthropicVersion        = "2026-10-21"
 	AnthropicOAuthBeta      = "oauth-2025-04-20"
 	// AnthropicMCPBeta is the beta of Anthropic's MCP connector, sent when a request has MCP servers
 	// (spec §7).
@@ -630,7 +630,6 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	if len(outputConfig) > 0 {
 		body["output_config"] = outputConfig
 	}
-	setAnthropicSampling(body, req.Sampling)
 	return withProviderOptions(body, req.ProviderOptions)
 }
 
@@ -667,19 +666,6 @@ func anthropicMessages(conversation []Message, toolsets map[string]string) ([]an
 	return messages, nil
 }
 
-// setAnthropicSampling sets the sampling parameters the caller gave.
-func setAnthropicSampling(body map[string]any, sampling Sampling) {
-	if sampling.Temperature != nil {
-		body["temperature"] = *sampling.Temperature
-	}
-	if sampling.TopP != nil {
-		body["top_p"] = *sampling.TopP
-	}
-	if sampling.TopK != nil {
-		body["top_k"] = *sampling.TopK
-	}
-}
-
 // anthropicMessageContent is the content of one message as Anthropic's blocks.
 func anthropicMessageContent(msg Message, toolsets map[string]string) ([]any, error) {
 	blocks := make([]any, 0, len(msg.Content))
@@ -687,7 +673,8 @@ func anthropicMessageContent(msg Message, toolsets map[string]string) ([]any, er
 		switch b := block.(type) {
 		case TextBlock:
 			wire := map[string]any{"type": "text", "text": b.Text}
-			if citations := anthropicCitations(b.Citations); len(citations) > 0 {
+			// Anthropic refuses citations in a user message (spec §7).
+			if citations := anthropicCitations(b.Citations); msg.Role == RoleAssistant && len(citations) > 0 {
 				wire["citations"] = citations
 			}
 			blocks = append(blocks, wire)

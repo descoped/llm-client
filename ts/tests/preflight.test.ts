@@ -8,6 +8,7 @@ import {
   type LlmRequest,
   type MediaBlock,
   openaiCompatible,
+  openrouter,
   preflightCheck,
   type Provider,
   RecordingProvider,
@@ -27,7 +28,7 @@ function preflightFor(provider: Provider, request: LlmRequest, streaming: boolea
 describe("pre-flight sampling values", () => {
   const providers = [
     ["openai_compatible", openaiCompatible("http://127.0.0.1:1")],
-    ["anthropic", anthropic("sk-ant-preflight-test")],
+    ["openrouter", openrouter("sk-or-preflight-test")],
   ] as const;
   const invalid: Sampling[] = [
     { temperature: Number.NaN },
@@ -123,6 +124,7 @@ describe("pre-flight MCP server URL", () => {
 // the shared cases read them from JSON.
 describe("pre-flight counts", () => {
   const BOUND = 2_147_483_647;
+  // Anthropic has every counted option of the provider tools, and no top_k.
   const counts: ReadonlyArray<readonly [string, (n: number) => Partial<LlmRequest>]> = [
     ["max_tokens", (max_tokens) => ({ max_tokens })],
     ["top_k", (top_k) => ({ sampling: { top_k } })],
@@ -134,8 +136,8 @@ describe("pre-flight counts", () => {
     ],
   ];
 
-  it.each(counts)("%s is an integer from 0 to the bound", (_, fields) => {
-    const provider = anthropic("sk-ant-preflight-test");
+  it.each(counts)("%s is an integer from 0 to the bound", (name, fields) => {
+    const provider = name === "top_k" ? openrouter("sk-or-preflight-test") : anthropic("sk-ant-preflight-test");
     const check = (n: number) => () =>
       preflightFor(
         provider,

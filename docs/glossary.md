@@ -136,13 +136,13 @@ each language's report against the manifest in CI. See [TCK](developer/tck.md).
 
 The local validation pass (`preflight_check`) executed before any network I/O. It validates cancellation state, `model`,
 `max_tokens`, unique non-empty tool names, advertised capabilities, finite `temperature` and `top_p`,
-`sampling.top_k`, `reasoning: none` on Gemini, image and PDF inputs, provider-tool options, `strict` tools on
+sampling fields the API has, `reasoning: none` on Gemini, image and PDF inputs, provider-tool options, `strict` tools on
 Gemini, and computer use. See [Requests](guide/requests.md).
 
 ## Profile
 
 A validated, immutable, secret-free `ProviderProfile` describing one configured endpoint (`id`, `kind`, optional
-`base_url`, Azure fields, `reasoning_field`, `serves`, and defaults). Construction rejects unknown fields and invalid or
+`base_url`, Azure fields, and `serves`). Construction rejects unknown fields and invalid or
 non-loopback `http://` URLs with `ProfileError`. See [Providers](guide/providers.md).
 
 ## Provider

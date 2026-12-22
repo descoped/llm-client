@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
-pub const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 pub const ANTHROPIC_OAUTH_BETA: &str = "oauth-2025-04-20";
 /// The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).
 pub const ANTHROPIC_MCP_BETA: &str = "mcp-client-2026-11-21";
@@ -617,6 +617,7 @@ fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderErr
 /// The Anthropic form of one content block, `None` for a block that has none (another vendor's
 /// provider tool block).
 fn wire_block(
+    role: Role,
     block: &ContentBlock,
     toolsets: &HashMap<&str, &str>,
 ) -> Result<Option<Value>, LlmProviderError> {
@@ -624,7 +625,8 @@ fn wire_block(
         ContentBlock::Text { text, citations } => {
             let mut wire = json!({ "type": "text", "text": text });
             let citations = wire_citations(citations);
-            if !citations.is_empty() {
+            // Anthropic refuses citations in a user message (spec §7).
+            if role == Role::Assistant && !citations.is_empty() {
                 wire["citations"] = Value::Array(citations);
             }
             Some(wire)
@@ -725,7 +727,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         };
         let mut blocks = Vec::new();
         for block in &msg.content {
-            blocks.extend(wire_block(block, &toolsets)?);
+            blocks.extend(wire_block(msg.role, block, &toolsets)?);
         }
         messages.push(json!({ "role": role, "content": blocks }));
     }
@@ -793,13 +795,6 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     if !output_config.is_empty() {
         body.insert("output_config".into(), Value::Object(output_config));
     }
-    put(
-        &mut body,
-        "temperature",
-        request.sampling.temperature.as_ref(),
-    );
-    put(&mut body, "top_p", request.sampling.top_p.as_ref());
-    put(&mut body, "top_k", request.sampling.top_k.as_ref());
 
     with_options(Value::Object(body), &request.provider_options)
 }

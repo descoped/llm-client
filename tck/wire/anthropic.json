@@ -29,7 +29,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -118,7 +118,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -164,7 +164,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [
@@ -288,7 +288,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -370,7 +370,7 @@
             "required_headers": {
               "authorization": "Bearer oauth-tck-token",
               "anthropic-beta": "oauth-2025-04-20",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             },
             "forbidden_headers": [
               "x-api-key"
@@ -473,7 +473,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             },
@@ -765,7 +765,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             },
@@ -855,7 +855,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             }
@@ -917,7 +917,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -1010,7 +1010,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -1210,7 +1210,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -1315,7 +1315,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -1419,7 +1419,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-sonnet-4-5",
               "max_tokens": 4096,
@@ -1743,7 +1743,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" }
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" }
           },
           "response": {
             "status": 429,
@@ -1834,7 +1834,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             }
           },
           "response": {
@@ -2702,7 +2702,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -2759,7 +2759,7 @@
     },
     {
       "id": "wire/anthropic/request-required-tool",
-      "description": "A required tool call, with a system text, a strict and a non-strict tool schema, and temperature",
+      "description": "A required tool call, with a system text, a strict and a non-strict tool schema",
       "mode": "unary",
       "profile": { "id": "anthropic-tck", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
@@ -2792,7 +2792,7 @@
           }
         ],
         "response_format": { "kind": "auto" },
-        "sampling": { "temperature": 0.5 },
+        "sampling": {},
         "tool_choice": { "kind": "required" }
       },
       "exchanges": [
@@ -2828,8 +2828,7 @@
                 }
               ],
               "system": "Be brief.",
-              "tool_choice": { "type": "any" },
-              "temperature": 0.5
+              "tool_choice": { "type": "any" }
             }
           },
           "response": {
@@ -3014,7 +3013,7 @@
     },
     {
       "id": "wire/anthropic/request-named-tool-after-tool-results",
-      "description": "One named tool is forced after two tool results, one of them an error, with top_p",
+      "description": "One named tool is forced after two tool results, one of them an error",
       "mode": "unary",
       "profile": { "id": "anthropic-tck", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
@@ -3061,7 +3060,7 @@
           }
         ],
         "response_format": { "kind": "auto" },
-        "sampling": { "top_p": 0.9 },
+        "sampling": {},
         "tool_choice": { "kind": "tool", "name": "find_places" }
       },
       "exchanges": [
@@ -3111,8 +3110,7 @@
                   }
                 }
               ],
-              "tool_choice": { "type": "tool", "name": "find_places" },
-              "top_p": 0.9
+              "tool_choice": { "type": "tool", "name": "find_places" }
             }
           },
           "response": {
@@ -3142,7 +3140,7 @@
     },
     {
       "id": "wire/anthropic/request-no-tool-json-schema",
-      "description": "Tools that may not be called, with a JSON schema for the answer, and top_k",
+      "description": "Tools that may not be called, with a JSON schema for the answer",
       "mode": "unary",
       "profile": { "id": "anthropic-tck", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
@@ -3181,7 +3179,7 @@
             "additionalProperties": false
           }
         },
-        "sampling": { "top_k": 40 },
+        "sampling": {},
         "tool_choice": { "kind": "none" }
       },
       "exchanges": [
@@ -3227,8 +3225,7 @@
                     "additionalProperties": false
                   }
                 }
-              },
-              "top_k": 40
+              }
             }
           },
           "response": {
@@ -3351,9 +3348,7 @@
             "additionalProperties": false
           }
         },
-        "sampling": {
-          "top_k": 40
-        },
+        "sampling": {},
         "tool_choice": {
           "kind": "none"
         }
@@ -3449,8 +3444,7 @@
                     "additionalProperties": false
                   }
                 }
-              },
-              "top_k": 40
+              }
             },
             "key_order": {
               "output_config.format.schema": [
@@ -5625,6 +5619,121 @@
           "content": [{ "kind": "text", "text": "Any time." }],
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 9000, "output_tokens": 4, "cached_tokens": 0 },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/user-text-with-citations",
+      "description": "The text of an answer in a user message goes out without its citations, which Anthropic refuses there",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "1.100.1",
+                "citations": [
+                  {
+                    "url": "https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/",
+                    "title": "Announcing Rust 1.100.1",
+                    "cited_text": "The Rust team has published a new point release",
+                    "encrypted": "Eo8BCioIFxgC=="
+                  }
+                ]
+              },
+              {
+                "kind": "text",
+                "text": "Is this the newest stable Rust?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "1.100.1"
+                    },
+                    {
+                      "type": "text",
+                      "text": "Is this the newest stable Rust?"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_ws",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Any time."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 9000,
+                "output_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Any time."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 9000,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
           "model_id": "claude-haiku-5-5"
         }
       }
@@ -10603,7 +10712,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": [

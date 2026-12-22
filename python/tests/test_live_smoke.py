@@ -150,8 +150,8 @@ class _EdgeVendor:
     unknown_model: str
     # The adapter's min_output_tokens: the smallest max_tokens a request may carry.
     min_tokens: int
-    # top_k is refused before the network (the adapter has no such parameter), not sent.
-    top_k_preflight: bool
+    # The sampling values refused before the network (the API has no such parameter), not sent.
+    sampling_preflight: tuple[str, ...]
     # Reasoning `none` is refused before the network (Gemini: no level turns thinking off).
     none_preflight: bool
     # What proves that a reply's reasoning can be replayed.
@@ -194,7 +194,7 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     bad_key="sk-ant-api03-not-a-real-key",
     unknown_model="claude-no-such-model",
     min_tokens=1,
-    top_k_preflight=False,
+    sampling_preflight=("temperature", "top_p", "top_k"),
     none_preflight=False,
     thinking_proof=_ThinkingProof.SIGNATURE,
     bad_key_status=401,
@@ -216,7 +216,7 @@ _OPENAI_EDGES = _EdgeVendor(
     bad_key="sk-proj-not-a-real-key",
     unknown_model="gpt-no-such-model",
     min_tokens=16,
-    top_k_preflight=True,
+    sampling_preflight=("top_k",),
     none_preflight=False,
     thinking_proof=_ThinkingProof.ENCRYPTED,
     bad_key_status=401,
@@ -239,7 +239,7 @@ _GEMINI_EDGES = _EdgeVendor(
     bad_key="AIza-not-a-real-key",
     unknown_model="gemini-no-such-model",
     min_tokens=1,
-    top_k_preflight=False,
+    sampling_preflight=(),
     none_preflight=True,
     thinking_proof=_ThinkingProof.TOOL_SIGNATURE,
     # Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
@@ -263,7 +263,7 @@ _OPENROUTER_EDGES = _EdgeVendor(
     bad_key="sk-or-v1-not-a-real-key",
     unknown_model="openai/no-such-model",
     min_tokens=16,
-    top_k_preflight=False,
+    sampling_preflight=(),
     none_preflight=False,
     thinking_proof=_ThinkingProof.ENCRYPTED,
     bad_key_status=401,
@@ -1173,7 +1173,7 @@ async def run_edges(
         ("top_p", Sampling(top_p=0.9)),
         ("top_k", Sampling(top_k=1)),
     ):
-        preflight = name == "top_k" and vendor.top_k_preflight
+        preflight = name in vendor.sampling_preflight
         req = LlmRequest(
             model=model,
             messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),

@@ -994,10 +994,10 @@
     { "section": "2.5", "digest": "8c25388b8499", "text": "- If `request.computer_use` is set and `capabilities()` lacks `\"computer_use\"`, ", "rules": [
       {"rule": "If `request.computer_use` is set and `capabilities()` lacks `\"computer_use\"`, return `LlmProviderError.capability_unsupported", "cases": ["wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-openai-compatible-has-no-computer-use", "wire/preflight/err-openrouter-computer-use-despite-override", "wire/preflight/err-computer-use-without-wire-form-despite-override", "wire/preflight/order-capability-code-execution-before-computer-use"]}
     ] },
-    { "section": "2.5", "digest": "59477a944035", "text": "6. **Sampling support:** If `request.sampling.temperature` or `request.sampling.", "rules": [
+    { "section": "2.5", "digest": "5c8436ef1065", "text": "6. **Sampling support:** If `request.sampling.temperature` or `request.sampling.", "rules": [
       {"rule": "is not a finite number (NaN or an infinity, which JSON cannot carry)", "tests": ["non-finite-sampling-is-refused-as-configuration"]},
       {"rule": "If `request.sampling.top_k` is set and the provider kind is `openai`,", "cases": ["wire/preflight/err-openai-unsupported-top-k"]},
-      {"rule": "is not a finite number (NaN or an infinity, which JSON cannot carry), return `LlmProviderError.configuration`. If `request.sampling.top_k` is set and the provider kind is `openai`", "cases": ["wire/preflight/err-openai-unsupported-top-k"]}
+      {"rule": "If `temperature`, `top_p` or `top_k` is set and the provider kind is `anthropic`", "cases": ["wire/preflight/err-anthropic-temperature", "wire/preflight/err-anthropic-top-p", "wire/preflight/err-anthropic-top-k"]}
     ] },
     { "section": "2.5", "digest": "b239ab5945ac", "text": "7. **Reasoning support:** If `request.reasoning` is `\"none\"` and the provider ki", "rules": [
       {"rule": "If `request.reasoning` is `\"none\"` and the provider kind is `gemini`,", "cases": ["wire/preflight/err-gemini-reasoning-none"]}
@@ -2031,9 +2031,9 @@
       {"rule": "publishers/google/models/{model}:generateContent` and `:streamGenerateContent?alt=sse` | `Authorization: Bearer <token>` (`gcp_adc`) | `1`", "cases": ["wire/gemini/vertex-gcp-adc-streaming-path-and-bearer"]},
       {"rule": "| `gemini` (Vertex / `gcp_adc`) | `https://{location}-aiplatform.googleapis.com` (or `https://aiplatform.googleapis.com` for", "cases": ["wire/gemini/vertex-gcp-adc-streaming-path-and-bearer", "wire/gemini/vertex-global-location", "wire/gemini/vertex-unary"]}
     ] },
-    { "section": "7", "digest": "13b46434e568", "text": "| `anthropic` | `https://api.anthropic.com` | `POST {base}/v1/messages` | `x-api", "rules": [
+    { "section": "7", "digest": "f046d5f0fa01", "text": "| `anthropic` | `https://api.anthropic.com` | `POST {base}/v1/messages` | `x-api", "rules": [
       {"rule": "| `anthropic` | `https://api.anthropic.com` | `POST {base}/v1/messages` | `x-api-key: <key>`", "tests": ["default-hosts"]},
-      {"rule": "always `anthropic-version: 2023-06-01` | `1` |", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage", "wire/anthropic/oauth-bearer-beta-and-refusal-category", "wire/anthropic/streaming-thinking-and-truncated-tool"]}
+      {"rule": "always `anthropic-version: 2026-10-21` | `1` |", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage", "wire/anthropic/oauth-bearer-beta-and-refusal-category", "wire/anthropic/streaming-thinking-and-truncated-tool"]}
     ] },
     { "section": "7", "digest": "708777cda63f", "text": "| `openrouter` | `https://openrouter.ai/api/v1` | `POST {base}/chat/completions`", "rules": [
       {"rule": "| `openrouter` | `https://openrouter.ai/api/v1` | `POST {base}/chat/completions`; `POST {base}/decisions` (`decide`,", "tests": ["default-hosts"]},
@@ -2053,9 +2053,9 @@
       {"rule": "every `dispatch_stream` request also sends `Accept: text/event-stream`. Every request of", "cases": ["wire/anthropic/streaming-thinking-and-truncated-tool", "wire/gemini/streaming-sse-empty-signed-thought-and-tool", "wire/openai-chat/streaming-usage-and-done", "wire/openai-responses/streaming-tool-call-parity", "wire/openrouter/err-stream-provider-message"]},
       {"rule": "`list_models` `GET` requests do not send `Content-Type`.", "cases": ["wire/list-models/err-compat-data-null", "wire/list-models/err-anthropic-repeated-last-id"]}
     ] },
-    { "section": "7", "digest": "1df31f530618", "text": "- **Sampling:** `temperature` and `top_p` map natively on all providers (under `", "rules": [
-      {"rule": "map natively on all providers (under `generationConfig.{temperature, topP, topK}` on", "cases": ["wire/anthropic/request-required-tool", "wire/anthropic/request-named-tool-after-tool-results", "wire/anthropic/request-no-tool-json-schema", "wire/gemini/request-required-tool", "wire/gemini/request-named-tool-after-tool-results", "wire/gemini/request-no-tool-json-schema", "wire/openai-chat/request-required-tool", "wire/openai-chat/request-named-tool-after-tool-results", "wire/openai-responses/request-required-tool", "wire/openai-responses/request-named-tool-after-tool-results", "wire/openrouter/request-named-tool-after-tool-results"]},
-      {"rule": "`top_k` is sent under that name on `anthropic`, `openrouter` and `openai_compatible`", "cases": ["wire/openrouter/request-top-k", "wire/openai-chat/request-top-k"]}
+    { "section": "7", "digest": "de99d3d4317d", "text": "- **Sampling:** `temperature` and `top_p` map natively on every provider but `an", "rules": [
+      {"rule": "map natively on every provider but `anthropic` (under `generationConfig.{temperature, topP, topK}` on", "cases": ["wire/gemini/request-required-tool", "wire/gemini/request-named-tool-after-tool-results", "wire/gemini/request-no-tool-json-schema", "wire/openai-chat/request-required-tool", "wire/openai-chat/request-named-tool-after-tool-results", "wire/openai-responses/request-required-tool", "wire/openai-responses/request-named-tool-after-tool-results", "wire/openrouter/request-named-tool-after-tool-results"]},
+      {"rule": "`top_k` is sent under that name on `openrouter` and `openai_compatible`", "cases": ["wire/openrouter/request-top-k", "wire/openai-chat/request-top-k"]}
     ] },
     { "section": "7", "digest": "749efd74a496", "text": "- **`tool_choice`:** Sent only when the request sets it, as the vendor's own for", "rules": [
       {"rule": "Sent only when the request sets it, as the vendor's own form", "cases": ["wire/anthropic/mcp-unary", "wire/gemini/request-tool-strict-off", "wire/openai-responses/request-tool-strict-off"]}
@@ -2525,9 +2525,10 @@
     { "section": "7", "digest": "d79f0bc3aa95", "text": "- A `tool_use` block's `toolset_name` is its `toolset`. On replay a `toolset` of", "rules": [
       {"rule": "On replay a `toolset` of `computer` or `browser` goes back", "cases": ["wire/anthropic/computer-use-replayed", "wire/anthropic/computer-use-desktop-replayed"]}
     ] },
-    { "section": "7", "digest": "4705d9687155", "text": "- A `web_search_result_location` in a text block's `citations` becomes a `Citati", "rules": [
+    { "section": "7", "digest": "c46bfbe48333", "text": "- A `web_search_result_location` in a text block's `citations` becomes a `Citati", "rules": [
       {"rule": "A stream receives it as a `citations_delta`, before the block's text", "cases": ["wire/anthropic/web-search-unary", "wire/anthropic/web-search-stream"]},
-      {"rule": "the citations that have `encrypted` are sent back as the", "cases": ["wire/anthropic/web-search-replayed"]}
+      {"rule": "the citations that have `encrypted` are sent back as the", "cases": ["wire/anthropic/web-search-replayed"]},
+      {"rule": "In a `user` message Anthropic refuses citations, so all are left out.", "cases": ["wire/anthropic/user-text-with-citations"]}
     ] },
     { "section": "7", "digest": "a82321925a34", "text": "- In a stream, a count that the `usage` of `message_delta` carries replaces the ", "rules": [
       {"rule": "replaces the one from `message_start`: the searches of the answer", "cases": ["wire/anthropic/web-search-stream", "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored"]}
@@ -2594,7 +2595,7 @@
     { "section": "7.1", "digest": "67ad20346623", "text": "| `system_one` | `GET {base}/v1/models` | `Authorization: Bearer <secret>` (omit", "rules": [
       {"rule": "| `system_one` | `GET {base}/v1/models` | `Authorization: Bearer <secret>` (omitted", "cases": ["wire/decisions/list-models", "wire/decisions/list-models-llamacpp"]}
     ] },
-    { "section": "7.1", "digest": "cc93600ecdd5", "text": "| `anthropic` | `GET {base}/v1/models?limit=1000` | `x-api-key: <key>` or `Autho", "rules": [
+    { "section": "7.1", "digest": "3f942a219cc4", "text": "| `anthropic` | `GET {base}/v1/models?limit=1000` | `x-api-key: <key>` or `Autho", "rules": [
       {"rule": "| `anthropic` | `GET {base}/v1/models?limit=1000` | `x-api-key: <key>` or `Authorization:", "cases": ["wire/list-models/anthropic-oauth-paginated", "wire/list-models/anthropic-published-facts"]}
     ] },
     { "section": "7.1", "digest": "288dc8790751", "text": "**Published facts per entry.** Anthropic, Gemini and OpenRouter publish facts ab", "rules": [

@@ -43,7 +43,7 @@ an incompatible variant, omitting a required credential, passing a closed creden
 | `openai_compatible` (Azure: `deployment` and `api_version` set) | `api_key` | `api-key: <key>` | `None` (even on loopback), `oauth_bearer`, `gcp_adc` |
 | `openrouter` | `api_key` | `Authorization: Bearer <key>` | `None`, `oauth_bearer`, `gcp_adc` |
 | `system_one` | `api_key`, `oauth_bearer`, or `None` on exact loopback | `Authorization: Bearer <secret>` (omitted when `None`) | `None` on non-loopback hosts, `gcp_adc` |
-| `anthropic` | `api_key`, `oauth_bearer` | Always `anthropic-version: 2023-06-01`; `x-api-key: <key>` for `api_key`, or `Authorization: Bearer <token>` and `anthropic-beta: oauth-2025-04-20` for `oauth_bearer` | `None`, `gcp_adc` |
+| `anthropic` | `api_key`, `oauth_bearer` | Always `anthropic-version: 2026-10-21`; `x-api-key: <key>` for `api_key`, or `Authorization: Bearer <token>` and `anthropic-beta: oauth-2025-04-20` for `oauth_bearer` | `None`, `gcp_adc` |
 | `gemini` | `api_key`, `oauth_bearer`, `gcp_adc` (with `access_token`) | `x-goog-api-key: <key>` for `api_key`; `Authorization: Bearer <token>` for `oauth_bearer`; `Authorization: Bearer <access_token>` to Vertex AI for `gcp_adc` | `None`, `gcp_adc` without `access_token` |
 
 For `gemini`, `api_key` and `oauth_bearer` target the Gemini Developer API. `gcp_adc` targets Vertex AI using the

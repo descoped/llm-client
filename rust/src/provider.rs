@@ -330,8 +330,8 @@ fn check_counts(request: &LlmRequest) -> Result<(), LlmProviderError> {
     }
 }
 
-/// Pre-flight step 6 (`spec/v0.3.md` §2.5): the sampling values are finite, and `top_k` goes only to
-/// a provider kind that has it.
+/// Pre-flight step 6 (`spec/v0.3.md` §2.5): the sampling values are finite, and each goes only to a
+/// provider kind that has it.
 fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
     for (field, value) in [
         ("temperature", request.sampling.temperature),
@@ -351,10 +351,16 @@ fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmPro
                 ));
             }
         }
+        ProviderKind::Anthropic => {
+            if request.sampling != crate::Sampling::default() {
+                return Err(LlmProviderError::configuration(
+                    "Anthropic's API has no temperature, top_p or top_k",
+                ));
+            }
+        }
         ProviderKind::OpenaiCompatible
         | ProviderKind::Openrouter
         | ProviderKind::Gemini
-        | ProviderKind::Anthropic
         | ProviderKind::SystemOne => {}
     }
     Ok(())

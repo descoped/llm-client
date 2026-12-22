@@ -199,7 +199,7 @@ it runs only the first call of the `decisions` check, and token counts may be ab
 | `unicode` | Multi-script text, emoji, quotes, and backslashes round-trip intact. |
 | `reasoning` | Each reasoning effort from `none` to `high` (one call each); `none` returns no thinking (`gemini` rejects it in preflight). |
 | `max_tokens` | Output capped at `min_output_tokens` (1, or 16 on `openai` and `openrouter`) ends with finish reason `max_tokens`. |
-| `sampling` | `temperature`, `top_p`, and `top_k` (one call each); `openai` rejects `top_k` in preflight. |
+| `sampling` | `temperature`, `top_p`, and `top_k` (one call each); preflight rejects `top_k` on `openai` and all three on `anthropic`. |
 | `structured_reasoning` | JSON Schema output combined with `low` reasoning effort. |
 | `tool_choice_required` | Tool choice `required` returns a tool call. |
 | `tool_choice_named` | Named tool choice forces the specified tool even when the prompt asks for another. |
@@ -225,7 +225,7 @@ it runs only the first call of the `decisions` check, and token counts may be ab
 | `error_unknown_model`, `error_bad_key` | Vendor rejections surface as status `404` (`400` on `openrouter`) and `401` (`400` for invalid key on `gemini`). |
 
 Models may reject specific request features with HTTP `400` (Opus 5.5 and Fable 5.2 reject `reasoning: none`; those
-two and Sonnet 5.5 reject forced tool choice; current Claude models reject sampling parameters; OpenAI reasoning models
+two and Sonnet 5.5 reject forced tool choice; OpenAI reasoning models
 reject sampling parameters and some reasoning levels, while non-reasoning models reject all reasoning levels and
 `structured_reasoning`; Gemini Pro models reject `reasoning: minimal`), and OpenRouter returns `404` for image inputs
 on text-only models. Those checks record `refused_by_model` (or list the rejected parameter in `reasoning`/`sampling`
