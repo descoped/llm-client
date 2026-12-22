@@ -20,6 +20,7 @@ from descoped_llm_client import (
     CancellationToken,
     Chat,
     ClientOptions,
+    DecisionRequest,
     EmbeddingRequest,
     ImageRequest,
     LlmProviderError,
@@ -31,14 +32,17 @@ from descoped_llm_client import (
     Role,
     SpeechFormat,
     SpeechRequest,
+    TextState,
     ToolResultBlock,
     ToolUseBlock,
     TranscriptionRequest,
+    YesNoQuestion,
     anthropic,
     azure_openai,
     gemini,
     openai,
     openai_compatible,
+    openrouter,
 )
 
 
@@ -96,6 +100,38 @@ async def test_lone_surrogate_in_a_path_segment_or_query_value_is_configuration(
         req = _request("m", Message.user("hi"))
         assert await _kind(lambda: _chat(provider).dispatch(req)) == "configuration"
         assert await _kind(provider.list_models) == "configuration"
+
+
+async def test_lone_surrogate_in_openrouter_preferences_is_configuration() -> None:
+    options = ClientOptions(openrouter_provider_preferences={"order": [LONE]})
+    async with openrouter("sk-test", base_url=CLOSED, options=options) as provider:
+        embedder, transcriber = provider.embedder(), provider.transcriber()
+        generator, speaker = provider.image_generator(), provider.speech_generator()
+        decider = provider.decider()
+        assert embedder and transcriber and generator and speaker and decider
+        chat = _request("m", Message.user("hi"))
+        audio = Base64Source("audio/wav", "UklGRg==")
+        speech = SpeechRequest("m", "hi", SpeechFormat.MP3)
+        question = DecisionRequest("m", TextState("s"), [YesNoQuestion("q", "x")])
+        calls: list[Callable[[], Awaitable[Any]]] = [
+            lambda: _chat(provider).dispatch(chat),
+            lambda: _chat(provider).dispatch_stream(chat),
+            lambda: embedder.embed(EmbeddingRequest("m", ["ok"])),
+            lambda: transcriber.transcribe(TranscriptionRequest("m", audio)),
+            lambda: generator.generate_image(ImageRequest("m", "a cat")),
+            lambda: speaker.generate_speech(speech),
+            lambda: decider.decide(question),
+        ]
+        assert [await _kind(call) for call in calls] == ["configuration"] * len(calls)
+
+
+async def test_a_request_from_json_with_a_lone_surrogate_escape_is_configuration() -> None:
+    text = (
+        '{"model":"m","max_tokens":1,"messages":'
+        '[{"role":"user","content":[{"kind":"text","text":"a\\ud800b"}]}]}'
+    )
+    async with openai_compatible(CLOSED) as provider:
+        assert await _kind(lambda: _chat(provider).dispatch(json.loads(text))) == "configuration"
 
 
 @pytest.mark.parametrize("text", ["back\\ud800slash", "\\\\ud800", "pair \U0001f600"])

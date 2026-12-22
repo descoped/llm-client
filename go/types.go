@@ -19,8 +19,12 @@ func (e *unknownFieldError) Error() string {
 }
 
 // decodeStrictObjectRaw parses a JSON object strictly using a dec.Token() loop:
-// rejects non-objects, duplicate keys, malformed tokens, and trailing tokens.
+// rejects non-objects, duplicate keys, malformed tokens, trailing tokens, and text that is not
+// well-formed Unicode, which encoding/json would read as other text.
 func decodeStrictObjectRaw(data []byte) (map[string]json.RawMessage, error) {
+	if !rawJSONWellFormed(data) {
+		return nil, errIllFormedJSON
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	tok, err := dec.Token()
 	if err != nil {

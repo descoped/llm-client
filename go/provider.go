@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1032,6 +1033,9 @@ type visit struct {
 // credentialPointer is the type wellFormedText does not enter.
 var credentialPointer = reflect.TypeFor[*ProviderCredential]()
 
+// rawJSON is the byte slice wellFormedText reads as JSON text.
+var rawJSON = reflect.TypeFor[json.RawMessage]()
+
 // errProviderClosed is the configuration error for any operation on a closed provider (spec §2.5, step 2).
 const errProviderClosed = "provider has been closed"
 
@@ -1041,7 +1045,7 @@ const errNotWellFormed = "request is not encodable: a string is not well-formed 
 // wellFormedText reports whether every string reachable from v is valid UTF-8 (spec §7,
 // "Well-formed text"): encoding/json would send each invalid byte as U+FFFD without a word. Every
 // string of a request goes through here, in one pass as the request is built for an attempt; byte slices are
-// opaque values, not text. It reads values only, never through Interface, so unexported fields
+// opaque values, not text, but for json.RawMessage, which is JSON text. It reads values only, never through Interface, so unexported fields
 // are read too. seen holds the maps, slices and pointers already entered, so that a value that
 // contains itself ends the walk; encoding/json then reports the cycle. A credential, such as an MCP
 // server's authorization, is not entered: it holds a secret, not text of the request, its token is
@@ -1096,8 +1100,11 @@ func skipsWellFormedWalk(v reflect.Value, seen map[visit]bool) bool {
 }
 
 // wellFormedElements reports whether every element of the slice or array v is well-formed text; a
-// byte slice is an opaque value, not text.
+// byte slice is an opaque value, not text, and a json.RawMessage is JSON text.
 func wellFormedElements(v reflect.Value, seen map[visit]bool) bool {
+	if v.Type() == rawJSON {
+		return rawJSONWellFormed(v.Bytes())
+	}
 	if v.Type().Elem().Kind() == reflect.Uint8 {
 		return true
 	}

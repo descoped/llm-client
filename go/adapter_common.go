@@ -622,19 +622,35 @@ func requireWellFormed(request any) error {
 	return nil
 }
 
+// wellFormedJSON is a caller's value in a request body that is not part of the request, whose text attemptPost
+// checks: its own text is checked as it is encoded.
+type wellFormedJSON struct{ value any }
+
+func (j wellFormedJSON) MarshalJSON() ([]byte, error) {
+	if err := requireWellFormed(j.value); err != nil {
+		return nil, err
+	}
+	return marshalJSONNoEscape(j.value)
+}
+
 // attemptBody encodes a request body for one attempt and reads each MCP server's token as it does: a
-// credential closed by then fails with the configuration error of its mcpToken, and any other failure
-// to encode is internal, named after what, the kind of request.
+// credential closed by then, or preferences that are not well-formed text, fail with their own configuration
+// error, and any other failure to encode is internal, named after what, the kind of request.
 func attemptBody(body map[string]any, what string) ([]byte, error) {
 	encoded, err := marshalJSONNoEscape(body)
 	if err != nil {
-		var providerErr *LlmProviderError
-		if errors.As(err, &providerErr) {
-			return nil, providerErr
-		}
-		return nil, NewInternalError(fmt.Sprintf("marshal %s: %v", what, err))
+		return nil, encodeError(what, err)
 	}
 	return encoded, nil
+}
+
+// encodeError is the error of a value that failed to encode: its own, or internal, named after what.
+func encodeError(what string, err error) error {
+	var providerErr *LlmProviderError
+	if errors.As(err, &providerErr) {
+		return providerErr
+	}
+	return NewInternalError(fmt.Sprintf("marshal %s: %v", what, err))
 }
 
 // setToolOptions adds the options of a web tool that are set to wire, as Anthropic and OpenRouter name

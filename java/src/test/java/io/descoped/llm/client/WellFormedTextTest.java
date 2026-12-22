@@ -139,6 +139,49 @@ class WellFormedTextTest {
         }
     }
 
+    @Test
+    void loneSurrogateInOpenRoutersPreferencesIsConfigurationOnEveryOperation() {
+        ClientOptions options =
+                ClientOptions.builder()
+                        .openrouterProviderPreferences(
+                                JsonValue.fromJava(Map.of("order", List.of(LONE))))
+                        .build();
+        LlmRequest chat = request("m", Message.user("hi"));
+        Map<String, Call> calls =
+                Map.of(
+                        "dispatch", p -> p.chat().orElseThrow().dispatch(chat),
+                        "dispatch_stream", p -> p.chat().orElseThrow().dispatchStream(chat),
+                        "embed",
+                                p -> p.embedder().orElseThrow()
+                                        .embed(new EmbeddingRequest("m", List.of("ok"))),
+                        "transcribe",
+                                p -> p.transcriber().orElseThrow()
+                                        .transcribe(
+                                                new TranscriptionRequest(
+                                                        "m", MediaSource.base64("audio/wav", "UklGRg=="))),
+                        "generate_image",
+                                p -> p.imageGenerator().orElseThrow()
+                                        .generateImage(new ImageRequest("m", "a cat")),
+                        "generate_speech",
+                                p -> p.speechGenerator().orElseThrow()
+                                        .generateSpeech(new SpeechRequest("m", "hi", SpeechFormat.MP3)),
+                        "decide",
+                                p -> p.decider().orElseThrow()
+                                        .decide(
+                                                new DecisionRequest(
+                                                        "m",
+                                                        DecisionState.text("s"),
+                                                        List.of(Question.yesNo("q", "x")))));
+        try (Provider provider = LlmProviders.openrouter("sk-test", CLOSED, options)) {
+            calls.forEach(
+                    (operation, call) ->
+                            assertInstanceOf(
+                                    LlmProviderError.Configuration.class,
+                                    errorOf(() -> call.call(provider)),
+                                    operation));
+        }
+    }
+
     /**
      * spec §6.2.1, step 2: the request is built, its body encoded, once the attempt is admitted,
      * whichever operation it comes through. A limiter that refuses answers first; one that admits

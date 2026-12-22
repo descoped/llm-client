@@ -16,6 +16,7 @@ import {
   openai,
   openaiCompatible,
   openrouter,
+  parseLlmRequest,
   userMessage,
 } from "../src/index.js";
 
@@ -88,6 +89,39 @@ describe("well-formed request text", () => {
     const azure = azureOpenai(CLOSED, "dep", `2024-${LONE}`, "key");
     expect(await kindOf(() => azure.chat!.dispatch(request("m", [userMessage("hi")])))).toBe("configuration");
     expect(await kindOf(() => azure.listModels())).toBe("configuration");
+  });
+
+  it("refuses a lone surrogate in OpenRouter's preferences on every operation", async () => {
+    const provider = openrouter("sk-test", {
+      base_url: CLOSED,
+      openrouterProviderPreferences: { order: [LONE] },
+    });
+    const audio = { kind: "base64", media_type: "audio/wav", data: "UklGRg==" } as const;
+    const chat = request("m", [userMessage("hi")]);
+    for (const [operation, call] of Object.entries({
+      dispatch: () => provider.chat!.dispatch(chat),
+      dispatch_stream: () => provider.chat!.dispatchStream(chat),
+      embed: () => provider.embedder!.embed({ model: "m", inputs: ["ok"] }),
+      transcribe: () => provider.transcriber!.transcribe({ model: "m", audio }),
+      generate_image: () => provider.imageGenerator!.generateImage({ model: "m", prompt: "a cat" }),
+      generate_speech: () =>
+        provider.speechGenerator!.generateSpeech({ model: "m", input: "hi", format: "mp3" }),
+      decide: () =>
+        provider.decider!.decide({
+          model: "m",
+          state: { kind: "text", text: "s" },
+          questions: [{ kind: "yes_no", id: "q", instructions: "x" }],
+        }),
+    })) {
+      expect(await kindOf(call), operation).toBe("configuration");
+    }
+  });
+
+  it("refuses a request read from JSON that writes a lone surrogate as an escape", async () => {
+    const chat = parseLlmRequest(
+      JSON.parse('{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"kind":"text","text":"a\\ud800b"}]}]}'),
+    );
+    expect(await kindOf(() => openaiCompatible(CLOSED).chat!.dispatch(chat))).toBe("configuration");
   });
 
   it("sends well-formed text that only looks like an escape", async () => {

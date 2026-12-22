@@ -413,10 +413,18 @@ func (p *OpenAIChatProvider) chatRequest(req LlmRequest, body map[string]any, st
 	}.build
 }
 
+// openRouterPreferences is the provider object of OpenRouter's request bodies, or nil.
+func (p *OpenAIChatProvider) openRouterPreferences() any {
+	if preferences := p.egress.Options().OpenRouterProviderPreferences; preferences != nil {
+		return wellFormedJSON{preferences}
+	}
+	return nil
+}
+
 func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any, error) {
 	switch p.dialect {
 	case chatDialectOpenRouter:
-		return openAIEmbeddingBody(req, "base64", p.egress.Options().OpenRouterProviderPreferences)
+		return openAIEmbeddingBody(req, "base64", p.openRouterPreferences())
 	case chatDialectAzure, chatDialectGenericCompat:
 		return openAIEmbeddingBody(req, "float", nil)
 	}
@@ -442,7 +450,7 @@ func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
 func (p *OpenAIChatProvider) transcriptionBody(req TranscriptionRequest, audio recording) (callBody, error) {
 	switch p.dialect {
 	case chatDialectOpenRouter:
-		return openRouterTranscriptionBody(req, audio, p.egress.Options().OpenRouterProviderPreferences)
+		return openRouterTranscriptionBody(req, audio, p.openRouterPreferences())
 	case chatDialectAzure, chatDialectGenericCompat:
 		return openAITranscriptionBody(req, audio, "language")
 	}
@@ -477,7 +485,7 @@ func (p *OpenAIChatProvider) imageURL(req ImageRequest) (string, error) {
 func (p *OpenAIChatProvider) imageBody(req ImageRequest) (callBody, error) {
 	switch p.dialect {
 	case chatDialectOpenRouter:
-		return openRouterImageBody(req, p.egress.Options().OpenRouterProviderPreferences)
+		return openRouterImageBody(req, p.openRouterPreferences())
 	case chatDialectAzure:
 		return compatImageBody(req, false)
 	case chatDialectGenericCompat:
@@ -529,7 +537,7 @@ func (d openRouterDecider) Decide(ctx context.Context, req DecisionRequest) (*De
 	if err := CheckDecisionRequest(req, d.Capabilities()); err != nil {
 		return nil, err
 	}
-	body, err := systemOneBody(req, p.egress.Options().OpenRouterProviderPreferences)
+	body, err := systemOneBody(req, p.openRouterPreferences())
 	if err != nil {
 		return nil, err
 	}
@@ -538,7 +546,7 @@ func (d openRouterDecider) Decide(ctx context.Context, req DecisionRequest) (*De
 		attemptPost{
 			request: req,
 			url:     func() (string, error) { return p.endpointURL("decisions") },
-			encode:  func() ([]byte, error) { return body, nil },
+			encode:  func() ([]byte, error) { return attemptBody(body, "System One request") },
 			headers: func(r *http.Request) error { return p.applyHeaders(r, false) },
 		}.build,
 		func(r errorResponse) *LlmProviderError {
@@ -586,7 +594,7 @@ func openRouterErrorMessage(body []byte) string {
 func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
 	var preferences any
 	if p.dialect == chatDialectOpenRouter {
-		preferences = p.egress.Options().OpenRouterProviderPreferences
+		preferences = p.openRouterPreferences()
 	}
 	return &httpSpeechGenerator{
 		kind:          p.Kind(),
@@ -836,7 +844,7 @@ func buildChatBody(
 		}
 	}
 	if dialect == chatDialectOpenRouter && opts.OpenRouterProviderPreferences != nil {
-		body["provider"] = opts.OpenRouterProviderPreferences
+		body["provider"] = wellFormedJSON{opts.OpenRouterProviderPreferences}
 	}
 	return withProviderOptions(body, req.ProviderOptions)
 }
