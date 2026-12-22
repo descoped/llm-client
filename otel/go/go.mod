@@ -3,7 +3,7 @@ module github.com/descoped/llm-client/otel/go
 go 1.26.0
 
 require (
-	github.com/descoped/llm-client/go v0.2.0
+	github.com/descoped/llm-client/go v0.3.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
