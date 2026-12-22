@@ -245,9 +245,9 @@ func (c geminiChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse,
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := decodeJSONMap(rawBody)
+			val, err := readAnswer(rawBody, "Gemini")
 			if err != nil {
-				return nil, NewParseError(fmt.Sprintf("invalid Gemini JSON: %v", err))
+				return nil, err
 			}
 			return parseGeminiBody(val, req.Model)
 		},
@@ -913,6 +913,13 @@ func isGeminiProviderToolPart(part map[string]any) bool {
 }
 
 func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
+	if errObj, ok := jsonMap(val, "error"); ok {
+		return nil, geminiStreamError(errObj, fallbackModel)
+	}
+	_, hasCandidates := jsonSlice(val, "candidates")
+	if _, hasFeedback := jsonMap(val, "promptFeedback"); !hasCandidates && !hasFeedback {
+		return nil, noAnswer("Gemini", "candidates")
+	}
 	modelID, ok := jsonString(val, "modelVersion")
 	if !ok || modelID == "" {
 		modelID = fallbackModel
@@ -924,7 +931,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	if cand == nil {
 		fr := geminiBlockReason(val)
 		if fr == nil {
-			fr = FinishReasonEndTurn{}
+			return nil, noAnswer("Gemini", "candidate or blockReason")
 		}
 		return &LlmResponse{
 			Content:      []ContentBlock{},
@@ -948,7 +955,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 		if _, call := block.(ToolUseBlock); call {
 			sawToolCall = true
 		}
-		content = append(content, block)
+		content = addGeminiPiece(content, block, &grounding)
 	}
 	grounding.add(cand)
 	for _, citation := range grounding.citations() {
@@ -958,8 +965,11 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 		content = append(content, ProviderToolBlock{Provider: ProviderKindGemini, Data: data})
 	}
 
-	frRaw, hasFR := jsonString(cand, "finishReason")
-	finishReason := mapGeminiFinishReason(frRaw, hasFR)
+	frRaw := nonEmptyString(cand, "finishReason")
+	if frRaw == nil {
+		return nil, noAnswer("Gemini", "finishReason")
+	}
+	finishReason := mapGeminiFinishReason(*frRaw, true)
 	if _, isEndTurn := finishReason.(FinishReasonEndTurn); isEndTurn && sawToolCall {
 		finishReason = FinishReasonToolUse{}
 	}
@@ -1031,7 +1041,6 @@ func parseGeminiPart(p map[string]any, grounding *geminiGrounding) (ContentBlock
 		return parseGeminiFunctionCall(fc, sig)
 	}
 	if text, ok := jsonString(p, "text"); ok && text != "" {
-		grounding.closeText()
 		grounding.addText(text)
 		return TextBlock{Text: text}, nil
 	}
@@ -1039,6 +1048,30 @@ func parseGeminiPart(p map[string]any, grounding *geminiGrounding) (ContentBlock
 		return ProviderToolBlock{Provider: ProviderKindGemini, Data: p}, nil
 	}
 	return nil, nil
+}
+
+// addGeminiPiece adds the block of one part: parts are pieces, so text joins text, and a thought joins one
+// without a signature.
+func addGeminiPiece(content []ContentBlock, block ContentBlock, grounding *geminiGrounding) []ContentBlock {
+	var last ContentBlock
+	if len(content) > 0 {
+		last = content[len(content)-1]
+	}
+	if text, ok := block.(TextBlock); ok {
+		if open, ok := last.(TextBlock); ok {
+			content[len(content)-1] = TextBlock{Text: open.Text + text.Text}
+			return content
+		}
+		return append(content, block)
+	}
+	if thought, ok := block.(ThinkingBlock); ok {
+		if open, ok := last.(ThinkingBlock); ok && open.Signature == nil {
+			content[len(content)-1] = ThinkingBlock{Text: open.Text + thought.Text, Signature: thought.Signature}
+			return content
+		}
+	}
+	grounding.closeText()
+	return append(content, block)
 }
 
 // parseGeminiFunctionCall reads a call of a caller's tool; a call without args has empty input.
@@ -1060,19 +1093,24 @@ func parseGeminiFunctionCall(fc map[string]any, sig *string) (ContentBlock, erro
 	}, nil
 }
 
-// geminiStreamError is an error event after the 2xx head: it ends the stream as that body would end a non-2xx
+// geminiStreamError is an error object after the 2xx head: it ends the call as that body would end a non-2xx
 // response whose status is its code (spec §7), without a delay hint; nothing is retried.
-func geminiStreamError(errObj map[string]any, data, model string) *LlmProviderError {
+func geminiStreamError(errObj map[string]any, model string) *LlmProviderError {
 	status := http.StatusInternalServerError
 	if code, ok := jsonUint64(errObj, "code"); ok && code >= 400 && code <= 599 {
 		status = int(code)
 	}
-	return classifyGeminiError(errorResponse{status: status, body: []byte(data), kind: ProviderKindGemini}, model)
+	return classifyGeminiError(errorResponse{status: status, body: errorBody(errObj), kind: ProviderKindGemini}, model)
 }
 
 type geminiStreamTranslator struct {
 	model     string
 	grounding geminiGrounding
+	blocks    streamBlocks
+	// signatures is how many signatures the thoughts had: each ends a thinking block.
+	signatures uint64
+	// usage holds the counts of usageMetadata so far.
+	usage map[string]any
 }
 
 func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -1088,7 +1126,7 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 	// An error after the 2xx head ends the stream as that body would end a non-2xx response whose status
 	// is its code (spec §7), without a delay hint; nothing is retried.
 	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, geminiStreamError(errObj, data, t.model)
+		return nil, geminiStreamError(errObj, t.model)
 	}
 
 	var chunks []StreamingChunk
@@ -1109,7 +1147,8 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 
 	var usage *TokenUsage
 	if uMap, ok := jsonMap(val, "usageMetadata"); ok {
-		u := parseGeminiUsage(uMap)
+		t.usage = mergeCounts(t.usage, uMap)
+		u := parseGeminiUsage(t.usage)
 		usage = &u
 	}
 
@@ -1128,11 +1167,17 @@ func (t *geminiStreamTranslator) candidateChunks(
 	chunks []StreamingChunk, cand map[string]any,
 ) ([]StreamingChunk, FinishReason, error) {
 	for _, p := range geminiCandidateParts(cand) {
-		var err error
-		chunks, err = t.partChunks(chunks, p)
+		part, err := t.partChunks(nil, p)
 		if err != nil {
 			return nil, nil, err
 		}
+		part = t.blocks.after(part, t.signatures)
+		if len(part) > 0 {
+			if _, signed := part[len(part)-1].(ThinkingSignatureChunk); signed {
+				t.signatures++
+			}
+		}
+		chunks = append(chunks, part...)
 	}
 	t.grounding.add(cand)
 	frStr, ok := jsonString(cand, "finishReason")

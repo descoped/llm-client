@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
-    TextBlocks,
+    NO_ERROR_MESSAGE,
+    StreamBlocks,
     as_nonneg_int,
     as_token_count,
     as_token_count_or_none,
@@ -16,12 +18,18 @@ from descoped_llm_client.adapters._common import (
     extract_single_system_text,
     has_mcp,
     json_body,
+    json_in_string,
     mcp_token,
+    merge_counts,
+    no_answer,
     non_empty_str,
     rate_limit_reason,
+    read_answer,
+    read_event,
     set_options,
     sum_token_counts,
     text_and_media,
+    tool_arguments,
     wire_domains,
     wire_location,
 )
@@ -248,13 +256,7 @@ class AnthropicProvider(Provider):
         model = req.model
 
         def parse(raw_body: bytes) -> LlmResponse:
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
-            if not isinstance(val, dict):
-                raise LlmProviderError.parse("invalid Anthropic JSON: root must be object")
-            return _parse_anthropic_body(val, model)
+            return _parse_anthropic_body(read_answer(raw_body, "Anthropic"), model)
 
         return await self._egress.unary(
             cancel,
@@ -757,8 +759,8 @@ def _container_data(obj: Any) -> dict[str, Any] | None:
     return {"container": container} if isinstance(container, dict) else None
 
 
-def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishReason:
-    if stop_reason is None or stop_reason == "end_turn":
+def _map_anthropic_stop_reason(stop_reason: str, stop_details: Any) -> FinishReason:
+    if stop_reason == "end_turn":
         return FinishReasonEndTurn()
     if stop_reason in ("max_tokens", "model_context_window_exceeded"):
         return FinishReasonMaxTokens()
@@ -770,9 +772,7 @@ def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishRea
         return FinishReasonPaused()
     if stop_reason == "refusal":
         return FinishReasonFiltered(reason=_refusal_category(stop_details))
-    if isinstance(stop_reason, str):
-        return FinishReasonFiltered(reason=SafetyCategoryOther(reason=stop_reason))
-    return FinishReasonEndTurn()
+    return FinishReasonFiltered(reason=SafetyCategoryOther(reason=stop_reason))
 
 
 def _refusal_category(stop_details: Any) -> SafetyCategory:
@@ -792,10 +792,21 @@ def _refusal_category(stop_details: Any) -> SafetyCategory:
 
 
 def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
+    if isinstance(val.get("error"), dict):
+        raise _stream_error(val, fallback_model)
+    if not isinstance(val.get("content"), list):
+        raise no_answer("Anthropic", "content")
     parsed = (_content_block(b) for b in entries(val.get("content")))
     content = [block for block in parsed if block is not None]
 
-    finish_reason = _map_anthropic_stop_reason(val.get("stop_reason"), val.get("stop_details"))
+    stop_reason = non_empty_str(val.get("stop_reason"))
+    if stop_reason is None:
+        raise no_answer("Anthropic", "stop_reason")
+    finish_reason = _map_anthropic_stop_reason(stop_reason, val.get("stop_details"))
+    # As the stream aggregator does (spec §4.2).
+    called = any(isinstance(block, ToolUseBlock) for block in content)
+    if called and isinstance(finish_reason, FinishReasonEndTurn):
+        finish_reason = FinishReasonToolUse()
     # A call cut off by the token limit: a stream never closes its block (spec §7).
     if isinstance(finish_reason, FinishReasonMaxTokens) and content and _is_call(content[-1]):
         content.pop()
@@ -824,7 +835,10 @@ def _content_block(b: dict[str, Any]) -> ContentBlock | None:
     if btype == "thinking":
         raw_t = b.get("thinking")
         text = raw_t if isinstance(raw_t, str) else ""
-        return ThinkingBlock(text=text, signature=non_empty_str(b.get("signature")), encrypted=None)
+        signature = non_empty_str(b.get("signature"))
+        if not text and signature is None:
+            return None
+        return ThinkingBlock(text=text, signature=signature, encrypted=None)
     if btype == "redacted_thinking":
         d = b.get("data")
         return RedactedThinkingBlock(data=d) if isinstance(d, str) else None
@@ -877,20 +891,13 @@ class _AnthropicStreamTranslator:
         # The `usage` object so far: counts of `message_delta` replace those of `message_start`.
         self._usage: dict[str, Any] = {}
         self._block_kinds: dict[int, str] = {}
-        self._text = TextBlocks()
+        self._blocks = StreamBlocks()
         # The citations of the open text block, which arrive before its text.
         self._citations: list[Citation] = []
         # The open provider tool block and the fragments of its input.
         self._provider_tool: tuple[dict[str, Any], list[str]] | None = None
-
-    def _add_usage(self, usage: Any) -> None:
-        """Take over the counts ``usage`` reports; one that is no token count is unreported."""
-        if not isinstance(usage, dict):
-            return
-        for name, value in usage.items():
-            reported = _web_searches(usage) if name == "server_tool_use" else value
-            if as_token_count_or_none(reported) is not None:
-                self._usage[name] = value
+        # The input a tool_use block opened with, until a fragment of it comes.
+        self._tool_input: Mapping[str, Any] = {}
 
     def _close_provider_tool(self, chunks: list[StreamingChunk]) -> None:
         if self._provider_tool is None:
@@ -913,12 +920,7 @@ class _AnthropicStreamTranslator:
         data = ev.data.strip()
         if not data:
             return []
-        try:
-            val = _loads_strict_json(data)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Anthropic SSE JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            return []
+        val = read_event(data, "Anthropic")
 
         raw_ty = val.get("type")
         ty = raw_ty if isinstance(raw_ty, str) else (ev.event or "")
@@ -935,8 +937,8 @@ class _AnthropicStreamTranslator:
         elif ty == "message_delta":
             self._message_delta(val, chunks)
         elif ty == "error":
-            raise _stream_error(val.get("error"), data, self._model)
-        self._text.after(chunks)
+            raise _stream_error(val, self._model)
+        self._blocks.after(chunks, as_nonneg_int(val.get("index")))
         return chunks
 
     def _message_start(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
@@ -947,7 +949,9 @@ class _AnthropicStreamTranslator:
         m = msg.get("model")
         if isinstance(m, str) and m:
             chunks.append(ModelIdChunk(model=m))
-        self._add_usage(msg.get("usage"))
+        usage = msg.get("usage")
+        if isinstance(usage, dict):
+            self._usage = merge_counts(self._usage, usage)
 
     def _block_start(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A block opens: a tool call starts, a redacted thinking comes whole, or a server tool
@@ -957,17 +961,22 @@ class _AnthropicStreamTranslator:
             return
         raw_kind = cb.get("type")
         kind = raw_kind if isinstance(raw_kind, str) else ""
-        self._block_kinds[as_nonneg_int(val.get("index"))] = kind
-        if kind == "tool_use":
-            raw_id = cb.get("id")
-            raw_name = cb.get("name")
-            chunks.append(
-                ToolUseStartChunk(
-                    id=raw_id if isinstance(raw_id, str) else "",
-                    name=raw_name if isinstance(raw_name, str) else "",
-                    toolset=non_empty_str(cb.get("toolset_name")),
-                )
-            )
+        idx = as_nonneg_int(val.get("index"))
+        self._block_kinds[idx] = kind
+        # What the start already has comes before the deltas (spec §7).
+        if kind == "text":
+            self._citations += citations_in(cb.get("citations"), _parse_citation)
+            if (text := non_empty_str(cb.get("text"))) is not None:
+                self._blocks.push(chunks, idx, text)
+        elif kind == "thinking":
+            if (thinking := non_empty_str(cb.get("thinking"))) is not None:
+                chunks.append(ThinkingDeltaChunk(text=thinking))
+            if (signature := non_empty_str(cb.get("signature"))) is not None:
+                chunks.append(ThinkingSignatureChunk(signature=signature))
+        elif kind == "tool_use":
+            call = _tool_use_block(cb)
+            self._tool_input = call.input
+            chunks.append(ToolUseStartChunk(id=call.id, name=call.name, toolset=call.toolset))
         elif kind == "redacted_thinking":
             d = cb.get("data")
             if isinstance(d, str):
@@ -983,7 +992,7 @@ class _AnthropicStreamTranslator:
         dtype = delta.get("type")
         if dtype == "text_delta":
             if (text := non_empty_str(delta.get("text"))) is not None:
-                self._text.push(chunks, as_nonneg_int(val.get("index")), text)
+                self._blocks.push(chunks, as_nonneg_int(val.get("index")), text)
         elif dtype == "citations_delta":
             self._citations += citations_in([delta.get("citation")], _parse_citation)
         elif dtype == "thinking_delta":
@@ -997,12 +1006,13 @@ class _AnthropicStreamTranslator:
 
     def _input_fragment(self, partial_json: Any, chunks: list[StreamingChunk]) -> None:
         """A piece of a call's input: the open server tool block keeps it, a call streams it."""
-        fragment = non_empty_str(partial_json)
-        if fragment is None:
+        fragment = tool_arguments(partial_json)
+        if not fragment:
             return
         if self._provider_tool is not None:
             self._provider_tool[1].append(fragment)
         else:
+            self._tool_input = {}
             chunks.append(ToolUseDeltaChunk(partial_args=fragment))
 
     def _block_stop(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
@@ -1010,8 +1020,11 @@ class _AnthropicStreamTranslator:
         whole call."""
         idx = as_nonneg_int(val.get("index"))
         if self._block_kinds.pop(idx, None) == "tool_use":
+            if self._tool_input:
+                chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(self._tool_input)))
+                self._tool_input = {}
             chunks.append(ToolUseStopChunk())
-        if self._text.is_open(idx):
+        if self._blocks.is_open(idx):
             chunks.extend(CitationChunk(citation=c) for c in self._citations)
         self._citations = []
         self._close_provider_tool(chunks)
@@ -1020,37 +1033,40 @@ class _AnthropicStreamTranslator:
         """The end of the answer: why it stopped, the counts so far and the container that ran
         code."""
         delta = val.get("delta")
-        stop_reason = delta.get("stop_reason") if isinstance(delta, dict) else None
+        stop_reason = non_empty_str(delta.get("stop_reason")) if isinstance(delta, dict) else None
         stop_details = delta.get("stop_details") if isinstance(delta, dict) else None
         finish_reason = (
             _map_anthropic_stop_reason(stop_reason, stop_details)
-            if isinstance(stop_reason, str)
+            if stop_reason is not None
             else None
         )
         usage_val = val.get("usage")
-        usage: TokenUsage | None = None
         if isinstance(usage_val, dict):
-            self._add_usage(usage_val)
-            usage = _parse_anthropic_usage(self._usage)
+            self._usage = merge_counts(self._usage, usage_val)
+        # Without a new count those of `message_start` stand (spec §7).
+        stated = isinstance(usage_val, dict) or self._usage
+        usage = _parse_anthropic_usage(self._usage) if stated else None
         if (container := _container_data(delta)) is not None:
             chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=container))
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
 
 
-def _stream_error(err_obj: Any, data: str, model: str) -> LlmProviderError:
-    """The error an ``error`` event of a stream reports; ``data`` is the event's JSON."""
+def _stream_error(val: dict[str, Any], model: str) -> LlmProviderError:
+    """The error of an ``error`` event, or of a unary ``2xx`` body with an ``error`` object
+    (spec §7)."""
+    err_obj = val.get("error")
     err = err_obj if isinstance(err_obj, dict) else {}
     raw_err_ty = err.get("type")
     err_ty = raw_err_ty if isinstance(raw_err_ty, str) else ""
     raw_msg = err.get("message")
-    msg = raw_msg if isinstance(raw_msg, str) else data
+    msg = raw_msg if isinstance(raw_msg, str) else NO_ERROR_MESSAGE
     if err_ty == "overloaded_error":
         return LlmProviderError.transient(status=529, detail=f"overloaded_error: {msg}")
     if err_ty == "api_error":
         return LlmProviderError.transient(status=500, detail=f"api_error: {msg}")
     if err_ty == "rate_limit_error":
         return LlmProviderError.rate_limited(
-            rate_limit_reason(ProviderKind.ANTHROPIC, data.encode("utf-8"))
+            rate_limit_reason(ProviderKind.ANTHROPIC, json.dumps(val).encode())
         )
     if err_ty == "invalid_request_error" and _is_anthropic_context_overflow(msg.lower()):
         return LlmProviderError.context_exceeded(model=model)

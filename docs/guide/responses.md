@@ -43,8 +43,7 @@ and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message 
 ## Finish reasons and safety categories
 
 `finish_reason` is a closed `FinishReason` union (see [Finish reason](../glossary.md#finish-reason)). A response ending
-in `end_turn` that contains a `tool_use` block normalizes to `tool_use` in the streaming aggregator for all kinds, and
-in `dispatch` for every kind except `anthropic` (which already reports `tool_use`).
+in `end_turn` that contains a `tool_use` block normalizes to `tool_use`, in `dispatch` and on a stream.
 
 | Variant | Meaning |
 | --- | --- |
@@ -61,8 +60,9 @@ chunks as arguments arrive, a truncated tool call remains open and is dropped by
 `filtered`.
 
 When OpenAI Responses or Chat Completions emits a `refusal` block, the adapter preserves the refusal text in `content`
-and sets `finish_reason` to `filtered` (`safety`). When Gemini returns `promptFeedback.blockReason` with no candidates,
-`content` is empty and `finish_reason` carries the mapped `SafetyCategory`.
+and sets `finish_reason` to `filtered` (`safety`); text and tool calls that come with the refusal are kept. When Gemini
+returns `promptFeedback.blockReason` with no candidates, `content` is empty and `finish_reason` carries the mapped
+`SafetyCategory`.
 
 `SafetyCategory` is the closed vocabulary shared by `FinishReason.filtered` and `LlmProviderError.filtered`.
 

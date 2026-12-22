@@ -84,6 +84,7 @@ Each vendor adapter maps wire SSE frames into a closed set of `StreamingChunk` k
 | --- | --- | --- |
 | `text_delta` | `TextDeltaChunk` | `text`; answer text fragment |
 | `text_stop` | `TextStopChunk` | Closes the open text block; emitted only when another text block follows directly |
+| `thinking_stop` | `ThinkingStopChunk` | Closes the open reasoning block; emitted only when another one follows directly |
 | `citation` | `CitationChunk` | `citation`; [citation source](provider-tools.md#citations-and-sources) attached to the open text block, or to the last text block when none is open |
 | `provider_tool` | `ProviderToolChunk` | `provider`, `data`; complete [`provider_tool` block](provider-tools.md#provider-tool-blocks-and-replay) |
 | `thinking_delta` | `ThinkingDeltaChunk` | `text`; reasoning text fragment |

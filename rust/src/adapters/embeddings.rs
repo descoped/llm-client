@@ -154,7 +154,6 @@ pub(crate) fn parse_openai(
     if rest.get("error").is_some_and(Value::is_object) {
         return Err(classify_chat_error_body(
             &rest,
-            raw,
             &request.model,
             is_openrouter,
         ));

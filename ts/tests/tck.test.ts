@@ -1797,6 +1797,72 @@ function checkRetryParts(
   }
 }
 
+/** The text form of RFC 9562 section 4. */
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `exp` with each received id in the place of the `{ minted: prefix }` that stands for it, when it is the prefix
+ * and a UUID, and those ids listed in `minted` (spec §8.2).
+ */
+function fillMinted(exp: unknown, got: unknown, minted: string[]): unknown {
+  if (Array.isArray(exp)) {
+    const items: unknown[] = Array.isArray(got) ? got : [];
+    return exp.map((item, i) => fillMinted(item, items[i], minted));
+  }
+  if (typeof exp !== "object" || exp === null) {
+    return exp;
+  }
+  const received = (typeof got === "object" && got !== null ? got : {}) as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(exp).map(([key, field]: [string, unknown]) => {
+      const id = received[key];
+      const prefix =
+        key === "id" && typeof field === "object" && field !== null && "minted" in field
+          ? field.minted
+          : undefined;
+      if (
+        typeof prefix === "string" &&
+        typeof id === "string" &&
+        id.startsWith(prefix) &&
+        UUID_TEXT.test(id.slice(prefix.length))
+      ) {
+        minted.push(id);
+        return [key, id];
+      }
+      return [key, fillMinted(field, id, minted)];
+    }),
+  );
+}
+
+/**
+ * A chat case's expectation with its minted ids filled in: all different, and the same in the chunks and the
+ * response of a stream.
+ */
+function withMintedIds(
+  exp: Record<string, unknown>,
+  chunks: readonly StreamingChunk[],
+  response: LlmResponse | undefined,
+): Record<string, unknown> {
+  const streamed: string[] = [];
+  const answered: string[] = [];
+  const filled = { ...exp };
+  if (exp["chunks"] !== undefined) {
+    filled["chunks"] = fillMinted(exp["chunks"], chunks, streamed);
+  }
+  if (exp["response"] !== undefined && response !== undefined) {
+    filled["response"] = fillMinted(exp["response"], response, answered);
+    if (chunks.length > 0 && !deepEqual(streamed, answered)) {
+      throw new Error(`minted ids of the chunks ${String(streamed)}, of the response ${String(answered)}`);
+    }
+  }
+  for (const ids of [streamed, answered]) {
+    if (new Set(ids).size !== ids.length) {
+      throw new Error(`a minted id twice: ${String(ids)}`);
+    }
+  }
+  return filled;
+}
+
 /** The kind of a refusal and every field the case states with it. */
 function checkError(caughtErr: LlmClientError, expErr: Record<string, unknown>): void {
   const expKind = String(expErr["kind"]);
@@ -2144,7 +2210,7 @@ async function executeWireScenario(
     credential?.close();
   }
 
-  const exp = sc["expected"] as Record<string, unknown>;
+  const exp = withMintedIds(sc["expected"] as Record<string, unknown>, received, response);
   // Exactly the chunks the caller received, before an error too; a case without any says so by
   // leaving `expected.chunks` out.
   const expChunks = ((exp["chunks"] as unknown[] | undefined) ?? []).map(parseStreamingChunk);

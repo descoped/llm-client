@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -8,6 +10,8 @@ from urllib.parse import quote
 
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
+    NO_ERROR_MESSAGE,
+    StreamBlocks,
     as_token_count,
     as_token_count_or_none,
     classify_generic_status,
@@ -17,8 +21,11 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     mcp_token,
+    merge_counts,
+    no_answer,
     non_empty_str,
     read_answer,
+    read_event,
     set_options,
     sum_token_counts,
 )
@@ -362,7 +369,7 @@ class GeminiProvider(Provider):
                     headers=lambda: {**self._auth_headers(), "accept": "text/event-stream"},
                     decoder=lambda _content_type, request: GeminiSpeechEvents(
                         _map_gemini_finish_reason,
-                        lambda error, data: _gemini_stream_error(error, data, request.model),
+                        lambda error: _gemini_stream_error(error, request.model),
                     ).decoder(),
                 ),
             )
@@ -374,13 +381,7 @@ class GeminiProvider(Provider):
         model = req.model
 
         def parse(raw_body: bytes) -> LlmResponse:
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Gemini JSON: {exc}") from exc
-            if not isinstance(val, dict):
-                raise LlmProviderError.parse("invalid Gemini JSON: root must be object")
-            return _parse_gemini_body(val, model)
+            return _parse_gemini_body(read_answer(raw_body, "Gemini"), model)
 
         return await self._egress.unary(
             cancel,
@@ -505,6 +506,12 @@ def _next_page_token(raw_next: Any, seen_tokens: set[str]) -> str | None:
     return next_token
 
 
+#: A UUID in the text form of RFC 9562 section 4.
+_UUID_TEXT = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE | re.ASCII
+)
+
+
 def _is_minted_gemini_id(id_: str) -> bool:
     """A minted id is ``gemini:<name>:<uuid>``.
 
@@ -514,13 +521,7 @@ def _is_minted_gemini_id(id_: str) -> bool:
     if not id_.startswith("gemini:"):
         return False
     name, sep, tail = id_.removeprefix("gemini:").rpartition(":")
-    if not sep or not name:
-        return False
-    try:
-        uuid.UUID(tail)
-    except ValueError:
-        return False
-    return True
+    return bool(sep and name) and _UUID_TEXT.fullmatch(tail) is not None
 
 
 def _outbound_call_id(id_: str) -> str | None:
@@ -993,15 +994,10 @@ def _candidate_parts(cand: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [p for p in parts if isinstance(p, dict)]
 
 
-def _block_reason(val: Mapping[str, Any]) -> Any:
-    """Why Gemini refused the prompt, when it gives no candidate."""
-    pf = val.get("promptFeedback")
-    return pf.get("blockReason") if isinstance(pf, dict) else None
-
-
 def _refused_prompt_finish(val: Mapping[str, Any]) -> FinishReason | None:
-    """In a stream, the end of a call whose prompt Gemini refused; None when it names no reason."""
-    block_reason = non_empty_str(_block_reason(val))
+    """The end of a call whose prompt Gemini refused; None when it names no reason."""
+    pf = val.get("promptFeedback")
+    block_reason = non_empty_str(pf.get("blockReason")) if isinstance(pf, dict) else None
     return None if block_reason is None else _map_gemini_finish_reason(block_reason)
 
 
@@ -1014,20 +1010,24 @@ def _call_identity(fc: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
+    error = val.get("error")
+    if isinstance(error, dict):
+        raise _gemini_stream_error(error, fallback_model)
+    if not isinstance(val.get("candidates"), list) and not isinstance(
+        val.get("promptFeedback"), dict
+    ):
+        raise no_answer("Gemini", "candidates")
     model_id = non_empty_str(val.get("modelVersion")) or fallback_model
     usage = _parse_gemini_usage(val.get("usageMetadata"))
 
     cand = _first_candidate(val)
     if cand is None:
-        block_reason = _block_reason(val)
-        finish_reason = (
-            _map_gemini_finish_reason(block_reason)
-            if isinstance(block_reason, str)
-            else FinishReasonEndTurn()
-        )
+        blocked = _refused_prompt_finish(val)
+        if blocked is None:
+            raise no_answer("Gemini", "candidate or blockReason")
         return LlmResponse(
             content=(),
-            finish_reason=finish_reason,
+            finish_reason=blocked,
             usage=usage,
             model_id=model_id,
             upstream_route=None,
@@ -1038,7 +1038,7 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     for p in _candidate_parts(cand):
         block = _part_block(p, grounding)
         if block is not None:
-            content.append(block)
+            _add_piece(content, block, grounding)
     grounding.add(cand)
     for citation in grounding.citations():
         cite_last_text(content, citation)
@@ -1046,7 +1046,10 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     if metadata is not None:
         content.append(ProviderToolBlock(provider=ProviderKind.GEMINI, data=metadata))
 
-    finish_reason = _map_gemini_finish_reason(cand.get("finishReason"))
+    raw_fr = non_empty_str(cand.get("finishReason"))
+    if raw_fr is None:
+        raise no_answer("Gemini", "finishReason")
+    finish_reason = _map_gemini_finish_reason(raw_fr)
     saw_tool_call = any(isinstance(block, ToolUseBlock) for block in content)
     if saw_tool_call and isinstance(finish_reason, FinishReasonEndTurn):
         finish_reason = FinishReasonToolUse()
@@ -1058,6 +1061,24 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
         model_id=model_id,
         upstream_route=None,
     )
+
+
+def _add_piece(content: list[ContentBlock], block: ContentBlock, grounding: _Grounding) -> None:
+    """Add the block of one part: parts are pieces, so text joins text, and a thought joins one
+    without a signature."""
+    last = content[-1] if content else None
+    if isinstance(block, TextBlock):
+        if isinstance(last, TextBlock):
+            content[-1] = TextBlock(text=last.text + block.text)
+            return
+    elif isinstance(block, ThinkingBlock) and (
+        isinstance(last, ThinkingBlock) and last.signature is None
+    ):
+        content[-1] = replace(block, text=last.text + block.text)
+        return
+    else:
+        grounding.close_text()
+    content.append(block)
 
 
 def _part_block(p: dict[str, Any], grounding: _Grounding) -> ContentBlock | None:
@@ -1074,7 +1095,6 @@ def _part_block(p: dict[str, Any], grounding: _Grounding) -> ContentBlock | None
         return _tool_use_block(fc, sig)
     text = non_empty_str(p.get("text"))
     if text is not None:
-        grounding.close_text()
         grounding.add_text(text)
         return TextBlock(text=text)
     if _is_provider_tool_part(p):
@@ -1098,21 +1118,21 @@ class _GeminiStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
         self._grounding = _Grounding()
+        self._blocks = StreamBlocks()
+        # How many signatures the thoughts had: each ends a thinking block.
+        self._signatures = 0
+        # The counts of `usageMetadata` so far.
+        self._usage: dict[str, Any] = {}
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
         if not data:
             return []
-        try:
-            val = _loads_strict_json(data)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            return []
+        val = read_event(data, "Gemini")
 
         err = val.get("error")
         if isinstance(err, dict):
-            raise _gemini_stream_error(err, data, self._model)
+            raise _gemini_stream_error(err, self._model)
 
         chunks: list[StreamingChunk] = []
         mv = non_empty_str(val.get("modelVersion"))
@@ -1123,17 +1143,24 @@ class _GeminiStreamTranslator:
         cand = _first_candidate(val)
         if cand is not None:
             for p in _candidate_parts(cand):
-                chunks.extend(self._part_chunks(p))
+                part = self._part_chunks(p)
+                self._blocks.after(part, self._signatures)
+                if part and isinstance(part[-1], ThinkingSignatureChunk):
+                    self._signatures += 1
+                chunks.extend(part)
             self._grounding.add(cand)
-            raw_fr = cand.get("finishReason")
-            if isinstance(raw_fr, str):
+            raw_fr = non_empty_str(cand.get("finishReason"))
+            if raw_fr is not None:
                 chunks.extend(self._source_chunks())
                 finish_reason = _map_gemini_finish_reason(raw_fr)
         else:
             finish_reason = _refused_prompt_finish(val)
 
         usage_val = val.get("usageMetadata")
-        usage = _parse_gemini_usage(usage_val) if usage_val is not None else None
+        usage: TokenUsage | None = None
+        if isinstance(usage_val, dict):
+            self._usage = merge_counts(self._usage, usage_val)
+            usage = _parse_gemini_usage(self._usage)
         if finish_reason is not None or usage is not None:
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
         return chunks
@@ -1201,16 +1228,17 @@ def _parse_models_page(raw_body: bytes) -> object:
         raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
 
 
-def _gemini_stream_error(err: dict[str, Any], data: str, model: str) -> LlmProviderError:
-    """An ``error`` event after the 2xx head: it ends the stream as that body would end a non-2xx
+def _gemini_stream_error(err: dict[str, Any], model: str) -> LlmProviderError:
+    """An ``error`` object after the 2xx head: it ends the call as that body would end a non-2xx
     response whose status is its code (spec §7), without a delay hint; nothing is retried."""
     code = err.get("code")
     status = (
         code if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599 else 500
     )
-    return _classify_gemini_error(
-        ErrorResponse(status, data.encode("utf-8"), None, ProviderKind.GEMINI), model
-    )
+    if not isinstance(err.get("message"), str):
+        err = {**err, "message": NO_ERROR_MESSAGE}
+    body = json.dumps({"error": err}).encode()
+    return _classify_gemini_error(ErrorResponse(status, body, None, ProviderKind.GEMINI), model)
 
 
 def _classify_gemini_error(resp: ErrorResponse, model: str) -> LlmProviderError:

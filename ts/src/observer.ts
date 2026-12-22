@@ -220,6 +220,7 @@ function isChatOutput(chunk: StreamingChunk): boolean {
     case "citation":
     case "thinking_signature":
     case "thinking_encrypted":
+    case "thinking_stop":
     case "tool_use_delta":
     case "tool_use_signature":
     case "tool_use_stop":

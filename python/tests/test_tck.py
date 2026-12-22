@@ -7,6 +7,7 @@ import dataclasses
 import json
 import pathlib
 import pickle
+import re
 import subprocess
 import sys
 import threading
@@ -1461,6 +1462,61 @@ def _with_mcp_authorization(
     return dataclasses.replace(request, provider_tools=tools)
 
 
+#: A UUID in the text form of RFC 9562 section 4.
+_UUID_TEXT = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE | re.ASCII
+)
+
+
+def _fill_minted(exp: Any, got: Any, minted: list[str]) -> Any:
+    """``exp`` with each received id in the place of the ``{"minted": prefix}`` that stands for
+    it, when it is the prefix and a UUID; lists those ids in ``minted`` (spec §8.2)."""
+    if isinstance(exp, list):
+        items = got if isinstance(got, list) else []
+        return [
+            _fill_minted(item, items[i] if i < len(items) else None, minted)
+            for i, item in enumerate(exp)
+        ]
+    if not isinstance(exp, dict):
+        return exp
+    filled: dict[str, Any] = {}
+    for key, field in exp.items():
+        value = got.get(key) if isinstance(got, dict) else None
+        prefix = field.get("minted") if key == "id" and isinstance(field, dict) else None
+        if (
+            isinstance(prefix, str)
+            and isinstance(value, str)
+            and value.startswith(prefix)
+            and _UUID_TEXT.fullmatch(value.removeprefix(prefix))
+        ):
+            minted.append(value)
+            filled[key] = value
+        else:
+            filled[key] = _fill_minted(field, value, minted)
+    return filled
+
+
+def _with_minted_ids(
+    exp: dict[str, Any], chunks: list[StreamingChunk], response: LlmResponse | None
+) -> dict[str, Any]:
+    """A chat case's expectation with its minted ids filled in: all different, and the same in the
+    chunks and the response of a stream."""
+    streamed: list[str] = []
+    answered: list[str] = []
+    filled = dict(exp)
+    if "chunks" in exp:
+        ids = [{"id": getattr(chunk, "id", None)} for chunk in chunks]
+        filled["chunks"] = _fill_minted(exp["chunks"], ids, streamed)
+    if "response" in exp and response is not None:
+        filled["response"] = _fill_minted(exp["response"], response.to_dict(), answered)
+        assert not chunks or streamed == answered, (
+            f"minted ids of the chunks {streamed}, of the response {answered}"
+        )
+    for ids_seen in (streamed, answered):
+        assert len(set(ids_seen)) == len(ids_seen), f"a minted id twice: {ids_seen}"
+    return filled
+
+
 async def _execute_wire_scenario(
     http: httpx.AsyncClient,
     server_url: str,
@@ -1815,6 +1871,7 @@ async def _execute_wire_scenario(
         for timer in mcp_close_timers:
             timer.cancel()
 
+    exp = _with_minted_ids(exp, received, call_resp)
     # Exactly the chunks the caller received, before an error too; a case without any says so by
     # leaving `expected.chunks` out.
     exp_chunks = [streaming_chunk_from_dict(c) for c in exp.get("chunks", [])]

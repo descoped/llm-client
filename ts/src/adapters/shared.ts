@@ -122,6 +122,25 @@ export function asNonEmptyString(val: unknown): string | undefined {
 }
 
 /**
+ * Tool arguments as a vendor sends them, JSON inside a string: `null` or nothing is empty, and anything
+ * else is `parse` (spec §7).
+ */
+export function toolArguments(val: unknown): string {
+  if (val === undefined || val === null) {
+    return "";
+  }
+  if (typeof val !== "string") {
+    throw LlmClientError.parse("tool arguments must be a string");
+  }
+  return val;
+}
+
+/** A piece of tool arguments for a call that has ended or never started (spec §7). */
+export function noOpenCall(): LlmClientError {
+  return LlmClientError.parse("a piece of tool arguments for a call that is not open");
+}
+
+/**
  * `obj[key]` as a non-negative safe integer, or `undefined` for anything else: a negative or
  * fractional number, or one written with a fraction or an exponent (`12.0`, `1e2`), is not an
  * integer (spec §7).
@@ -387,39 +406,65 @@ export function providerToolBlock(
 }
 
 /**
- * Keeps apart the text blocks of a stream that follow each other directly: it knows which block
- * the last text came from, until a block of another kind ends it (spec §7).
+ * The token counts of two `usage` objects of one stream: a count that `next`, the later one, leaves out, or
+ * that is no token count, keeps its earlier value (spec §7).
  */
-export class TextBlocks {
-  #open: string | undefined;
+export function mergeCounts(
+  held: Readonly<Record<string, unknown>>,
+  next: Record<string, unknown>,
+): Record<string, unknown> {
+  const counts: Record<string, unknown> = { ...held };
+  for (const [name, value] of Object.entries(next)) {
+    const nested = asRecord(value);
+    const count =
+      nested === undefined
+        ? nonNegIntField(next, name)
+        : mergeCounts(asRecord(held[name]) ?? {}, nested);
+    if (count !== undefined) {
+      counts[name] = count;
+    }
+  }
+  return counts;
+}
+
+/**
+ * Keeps apart the text blocks of a stream that follow each other directly, and its thinking blocks: it
+ * knows which block the last text or thinking came from, until another kind ends it (spec §7).
+ */
+export class StreamBlocks {
+  #text: string | undefined;
+  #thinking: number | undefined;
 
   /** Adds text of the block `key`, after a `text_stop` when another text block is still open. */
   push(chunks: StreamingChunk[], key: string, text: string): void {
-    if (this.#open !== undefined && this.#open !== key) {
+    this.#closeText(chunks);
+    if (this.#text !== undefined && this.#text !== key) {
       chunks.push({ kind: "text_stop" });
     }
-    this.#open = key;
+    this.#text = key;
     chunks.push({ kind: "text_delta", text });
   }
 
   isOpen(key: string): boolean {
-    return this.#open === key;
+    return this.#text === key;
   }
 
-  /** Looks at the chunks of one event: one that closes the text leaves no block open. */
-  after(chunks: readonly StreamingChunk[]): void {
-    for (const chunk of chunks) {
+  /** Leaves no text open when a chunk of another kind follows the last text among the event's `chunks`. */
+  #closeText(chunks: readonly StreamingChunk[]): void {
+    for (const chunk of chunks.toReversed()) {
       switch (chunk.kind) {
+        case "text_delta":
+          return;
         case "thinking_delta":
         case "thinking_signature":
         case "thinking_encrypted":
         case "redacted_thinking":
         case "provider_tool":
         case "tool_use_start":
-          this.#open = undefined;
-          break;
-        case "text_delta":
+          this.#text = undefined;
+          return;
         case "text_stop":
+        case "thinking_stop":
         case "citation":
         case "tool_use_delta":
         case "tool_use_signature":
@@ -431,6 +476,48 @@ export class TextBlocks {
         default:
           assertNever(chunk, "unhandled StreamingChunk");
       }
+    }
+  }
+
+  /**
+   * Looks at the chunks of one event, whose thinking is of the block `thinking`: a `thinking_stop` goes
+   * before it when another thinking block is still open, and a chunk of another kind leaves no block open.
+   */
+  after(chunks: StreamingChunk[], thinking: number): void {
+    this.#closeText(chunks);
+    let stopAt: number | undefined;
+    for (const [at, chunk] of chunks.entries()) {
+      switch (chunk.kind) {
+        case "thinking_delta":
+        case "thinking_signature":
+        case "thinking_encrypted":
+          if (this.#thinking !== undefined && this.#thinking !== thinking) {
+            stopAt = at;
+          }
+          this.#thinking = thinking;
+          break;
+        case "redacted_thinking":
+        case "provider_tool":
+        case "tool_use_start":
+        case "text_delta":
+          this.#thinking = undefined;
+          break;
+        case "text_stop":
+        case "thinking_stop":
+        case "citation":
+        case "tool_use_delta":
+        case "tool_use_signature":
+        case "tool_use_stop":
+        case "message_delta":
+        case "model_id":
+        case "upstream_route":
+          break;
+        default:
+          assertNever(chunk, "unhandled StreamingChunk");
+      }
+    }
+    if (stopAt !== undefined) {
+      chunks.splice(stopAt, 0, { kind: "thinking_stop" });
     }
   }
 }
@@ -692,13 +779,15 @@ const OPENAI_OVERFLOW_PHRASES = [
   "exceeds the available context size",
   "maximum context length",
   "maximum model length",
+  "longer than the model's context length",
   "context window",
   "n_ctx",
 ] as const;
 
 /**
  * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
- * `BadRequestError` is vLLM's type for every `400`, so there the message decides.
+ * `BadRequestError` is vLLM's type for every `400`, `invalid_request_error` older llama.cpp's, so there the
+ * message decides.
  */
 export function isOpenAiContextOverflow(
   code: string | undefined,
@@ -710,7 +799,7 @@ export function isOpenAiContextOverflow(
     code === "context_length_exceeded" ||
     type === "exceed_context_size_error" ||
     (code === undefined &&
-      (type === undefined || type === "BadRequestError") &&
+      (type === undefined || type === "BadRequestError" || type === "invalid_request_error") &&
       OPENAI_OVERFLOW_PHRASES.some((phrase) => lower.includes(phrase)))
   );
 }
@@ -817,6 +906,23 @@ export function finishedGeminiCandidate(
     throw LlmClientError.parse(`the ${what} answer has no candidate`);
   }
   return candidate;
+}
+
+/** The error text of an error object after a `2xx` head that has no message (spec §7). */
+export const NO_ERROR_MESSAGE = "upstream stream error";
+
+/** An SSE event's data as the JSON object it must be (spec §7). */
+export function eventObject(data: string, what: string): Record<string, unknown> {
+  const root = asRecord(parseVendorJson(data, `${what} SSE`));
+  if (root === undefined) {
+    throw LlmClientError.parse(`a ${what} SSE event is not a JSON object`);
+  }
+  return root;
+}
+
+/** The error of a `2xx` answer that lacks the field its content is in (spec §7). */
+export function noAnswer(what: string, field: string): LlmClientError {
+  return LlmClientError.parse(`the ${what} answer has no ${field}`);
 }
 
 /** The JSON object of an answer; `what` names the answer. */

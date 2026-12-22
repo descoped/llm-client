@@ -81,6 +81,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
@@ -1763,6 +1764,101 @@ final class TckConformanceTest {
         }
     }
 
+    /** A UUID in the text form of RFC 9562 section 4. */
+    private static final Pattern UUID_TEXT =
+            Pattern.compile(
+                    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
+    /**
+     * {@code exp} with each received id in the place of the {@code {"minted": prefix}} that stands
+     * for it, when it is the prefix and a UUID; lists those ids in {@code minted} (spec §8.2).
+     */
+    private static JsonValue fillMinted(
+            JsonValue exp, Optional<JsonValue> got, List<String> minted) {
+        if (exp instanceof JsonValue.JsonArray list) {
+            List<JsonValue> items =
+                    got.flatMap(JsonValue::asArray)
+                            .map(JsonValue.JsonArray::elements)
+                            .orElse(List.of());
+            List<JsonValue> filled = new ArrayList<>();
+            for (int i = 0; i < list.elements().size(); i++) {
+                Optional<JsonValue> item =
+                        i < items.size() ? Optional.of(items.get(i)) : Optional.empty();
+                filled.add(fillMinted(list.elements().get(i), item, minted));
+            }
+            return JsonValue.array(filled);
+        }
+        if (!(exp instanceof JsonValue.JsonObject object)) {
+            return exp;
+        }
+        Map<String, JsonValue> filled = new LinkedHashMap<>();
+        object.fields()
+                .forEach(
+                        (key, field) -> {
+                            Optional<JsonValue> value =
+                                    got.flatMap(JsonValue::asObject).flatMap(o -> o.optional(key));
+                            Optional<String> prefix =
+                                    "id".equals(key)
+                                            ? field.asObject().flatMap(o -> o.getString("minted"))
+                                            : Optional.empty();
+                            if (prefix.isPresent()
+                                    && value.orElse(null) instanceof JsonValue.JsonString(var id)
+                                    && id.startsWith(prefix.get())
+                                    && UUID_TEXT
+                                            .matcher(id.substring(prefix.get().length()))
+                                            .matches()) {
+                                minted.add(id);
+                                filled.put(key, value.get());
+                            } else {
+                                filled.put(key, fillMinted(field, value, minted));
+                            }
+                        });
+        return new JsonValue.JsonObject(filled);
+    }
+
+    /** A chunk as the JSON the minted ids are read from: only a call's start has an id. */
+    private static JsonValue callIdOf(StreamingChunk chunk) {
+        return chunk instanceof StreamingChunk.ToolUseStart start
+                ? JsonValue.objectBuilder().put("id", JsonValue.of(start.id())).build()
+                : JsonValue.emptyObject();
+    }
+
+    /**
+     * A chat case's expectation with its minted ids filled in: all different, and the same in the
+     * chunks and the response of a stream.
+     */
+    private static JsonValue.JsonObject withMintedIds(
+            JsonValue.JsonObject exp, List<StreamingChunk> chunks, LlmResponse response) {
+        List<String> streamed = new ArrayList<>();
+        List<String> answered = new ArrayList<>();
+        Map<String, JsonValue> filled = new LinkedHashMap<>(exp.fields());
+        exp.getArray("chunks")
+                .ifPresent(
+                        want -> {
+                            JsonValue got =
+                                    JsonValue.array(
+                                            chunks.stream()
+                                                    .map(TckConformanceTest::callIdOf)
+                                                    .toList());
+                            filled.put("chunks", fillMinted(want, Optional.of(got), streamed));
+                        });
+        if (response != null && exp.getObject("response").isPresent()) {
+            filled.put(
+                    "response",
+                    fillMinted(exp.get("response"), Optional.of(response.toJson()), answered));
+            if (!chunks.isEmpty() && !streamed.equals(answered)) {
+                throw new AssertionError(
+                        "minted ids of the chunks " + streamed + ", of the response " + answered);
+            }
+        }
+        for (List<String> ids : List.of(streamed, answered)) {
+            if (Set.copyOf(ids).size() != ids.size()) {
+                throw new AssertionError("a minted id twice: " + ids);
+            }
+        }
+        return new JsonValue.JsonObject(filled);
+    }
+
     private static void executeWireScenario(
             HttpClient controlHttp, String serverUrl, JsonValue.JsonObject sc) throws Exception {
         String id = sc.getString("id").orElseThrow();
@@ -2434,8 +2530,9 @@ final class TckConformanceTest {
 
         // Exactly the chunks the caller received, before an error too; a case without any says so
         // by leaving `expected.chunks` out.
+        JsonValue.JsonObject filled = withMintedIds(exp, received, actualResp);
         List<StreamingChunk> expChunks =
-                exp.getArray("chunks").stream()
+                filled.getArray("chunks").stream()
                         .flatMap(a -> a.elements().stream())
                         .map(StreamingChunk::fromJson)
                         .toList();
@@ -2455,7 +2552,7 @@ final class TckConformanceTest {
             }
             // A case about something else (the limiter's events) may leave the response unstated.
             if (exp.containsKey("response")
-                    && !LlmResponse.fromJson(exp.get("response")).equals(actualResp)) {
+                    && !LlmResponse.fromJson(filled.get("response")).equals(actualResp)) {
                 throw new AssertionError(
                         "response mismatch\ngot: "
                                 + JsonCodec.stringifyPretty(actualResp.toJson())

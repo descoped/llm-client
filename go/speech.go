@@ -450,7 +450,7 @@ func readAudio(contentType string, raw []byte, req SpeechRequest, isOpenRouter b
 	if essence := mediaEssence(contentType); !strings.HasPrefix(essence, "audio/") {
 		if answer, err := readAnswer(raw, "speech"); err == nil {
 			if errObj, ok := jsonMap(answer, "error"); ok {
-				return nil, classifyChatStreamError(answer, errObj, req.Model, isOpenRouter)
+				return nil, classifyChatStreamError(errObj, req.Model, isOpenRouter)
 			}
 		}
 	}
@@ -576,12 +576,12 @@ func geminiSpeechUsage(answer map[string]any) *SpeechUsage {
 }
 
 // geminiSpeechDecoder reads Gemini's streamGenerateContent events: each inlineData part is a piece of the audio,
-// and the last modelVersion and usageMetadata of the stream are the end chunk's.
+// and the last modelVersion and the counts of all usageMetadata are the end chunk's.
 type geminiSpeechDecoder struct {
 	parser      *SSEParser
 	model       string
 	answerModel *string
-	usage       *SpeechUsage
+	usage       map[string]any
 	heard       bool
 }
 
@@ -609,7 +609,8 @@ func (d *geminiSpeechDecoder) finish() ([]SpeechChunk, error) {
 	if !d.heard {
 		return out, NewParseError(errNoAudio)
 	}
-	return append(out, SpeechEndChunk{Model: d.answerModel, Usage: d.usage}), nil
+	usage := geminiSpeechUsage(map[string]any{"usageMetadata": d.usage})
+	return append(out, SpeechEndChunk{Model: d.answerModel, Usage: usage}), nil
 }
 
 // events reads events as an answer of generate_speech is read; an event that the answer's rules refuse ends the
@@ -626,13 +627,13 @@ func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 			return out, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
 		}
 		if errObj, ok := jsonMap(val, "error"); ok {
-			return out, geminiStreamError(errObj, data, d.model)
+			return out, geminiStreamError(errObj, d.model)
 		}
 		if model := nonEmptyString(val, "modelVersion"); model != nil {
 			d.answerModel = model
 		}
-		if _, ok := val["usageMetadata"]; ok {
-			d.usage = geminiSpeechUsage(val)
+		if usage, ok := jsonMap(val, "usageMetadata"); ok {
+			d.usage = mergeCounts(d.usage, usage)
 		}
 		_, hasCandidates := val["candidates"]
 		_, hasFeedback := val["promptFeedback"]

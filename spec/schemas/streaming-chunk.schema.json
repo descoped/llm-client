@@ -24,6 +24,14 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "thinking_stop" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["kind", "citation"],
       "properties": {
         "kind": { "const": "citation" },

@@ -394,6 +394,7 @@ final class LiveSmokeTest {
                             StreamingChunk.ThinkingDelta _,
                             StreamingChunk.ThinkingSignature _,
                             StreamingChunk.ThinkingEncrypted _,
+                            StreamingChunk.ThinkingStop _,
                             StreamingChunk.RedactedThinking _,
                             StreamingChunk.ToolUseStart _,
                             StreamingChunk.ToolUseDelta _,
@@ -1405,6 +1406,7 @@ final class LiveSmokeTest {
                             case StreamingChunk.ToolUseSignature _ -> "tool_use_signature";
                             case StreamingChunk.TextDelta _,
                                     StreamingChunk.TextStop _,
+                                    StreamingChunk.ThinkingStop _,
                                     StreamingChunk.CitationChunk _,
                                     StreamingChunk.ProviderTool _,
                                     StreamingChunk.RedactedThinking _,

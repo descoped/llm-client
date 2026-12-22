@@ -33,6 +33,7 @@ import {
   finishedGeminiCandidate,
   geminiTokenCounts,
   jsonAnswer,
+  mergeCounts,
   parseVendorBody,
   parseVendorJson,
   strictBase64,
@@ -378,19 +379,20 @@ export class AudioDecoder implements StreamDecoder<SpeechChunk> {
 
 /**
  * Reads Gemini's `streamGenerateContent` events: each `inlineData` part is a piece of the audio. An `error`
- * event is the error `upstreamError` makes of it and its data; `finishReason` maps Gemini's reasons (spec §7).
+ * event is the error `upstreamError` makes of it; `finishReason` maps Gemini's reasons (spec §7).
  */
 export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
   readonly #parser = new SseParser();
   readonly #finishReason: (reason: string | undefined) => FinishReason;
-  readonly #upstreamError: (error: Record<string, unknown>, data: string) => LlmClientError;
+  readonly #upstreamError: (error: Record<string, unknown>) => LlmClientError;
   #model: string | undefined;
-  #usage: SpeechUsage | undefined;
+  /** The counts of `usageMetadata` so far. */
+  #usage: Record<string, unknown> = {};
   #heard = false;
 
   constructor(
     finishReason: (reason: string | undefined) => FinishReason,
-    upstreamError: (error: Record<string, unknown>, data: string) => LlmClientError,
+    upstreamError: (error: Record<string, unknown>) => LlmClientError,
   ) {
     this.#finishReason = finishReason;
     this.#upstreamError = upstreamError;
@@ -408,7 +410,7 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     out.push({
       type: "end",
       ...defined("model", this.#model),
-      ...defined("usage", this.#usage),
+      ...defined("usage", speechUsage({ usageMetadata: this.#usage })),
     });
   }
 
@@ -430,12 +432,10 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     }
     const error = asRecord(root["error"]);
     if (error !== undefined) {
-      throw this.#upstreamError(error, data);
+      throw this.#upstreamError(error);
     }
     this.#model = asNonEmptyString(root["modelVersion"]) ?? this.#model;
-    if (root["usageMetadata"] !== undefined) {
-      this.#usage = speechUsage(root);
-    }
+    this.#usage = mergeCounts(this.#usage, asRecord(root["usageMetadata"]) ?? {});
     if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {
       return;
     }

@@ -759,6 +759,8 @@ export type StreamingChunk =
   | { readonly kind: "thinking_delta"; readonly text: string }
   | { readonly kind: "thinking_signature"; readonly signature: string }
   | { readonly kind: "thinking_encrypted"; readonly encrypted: string }
+  /** Closes the current reasoning block; sent only when another one follows directly. */
+  | { readonly kind: "thinking_stop" }
   | { readonly kind: "redacted_thinking"; readonly data: string }
   /** A whole `provider_tool` block. */
   | {
@@ -2052,6 +2054,9 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
     case "text_stop":
       rejectUnknownKeys(obj, CHUNK_STOP_KEYS, "StreamingChunk.text_stop");
       return { kind: "text_stop" };
+    case "thinking_stop":
+      rejectUnknownKeys(obj, CHUNK_STOP_KEYS, "StreamingChunk.thinking_stop");
+      return { kind: "thinking_stop" };
     case "citation":
       rejectUnknownKeys(obj, CHUNK_CITATION_KEYS, "StreamingChunk.citation");
       return { kind: "citation", citation: parseCitation(obj["citation"]) };

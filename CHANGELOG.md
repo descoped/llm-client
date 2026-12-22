@@ -53,6 +53,10 @@ All notable changes to `descoped/llm-client` are documented here.
   a new target, `system_one`, for a decision server of one's own (`SMOKE_SYSTEM_ONE_BASE_URL` and
   `SMOKE_SYSTEM_ONE_MODEL`).
 
+- **All five languages:** `StreamingChunk` has a new variant, `thinking_stop`, which has no fields and closes the open
+  reasoning block ([the specification](spec/v0.1.md#41-streamingchunk-16-variants)). A stream has it only when another
+  reasoning block follows directly. Code that matches on every variant needs a branch for it.
+
 ### Changed
 
 - **Breaking, all five languages:** the provider is the connection, and chat is one of the calls it gives out, as
@@ -119,6 +123,59 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Python:** a speech answer nested deeper than the interpreter's parser goes is `parse`. It raised `RecursionError`.
 - An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
   event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.
+- **All five languages:** the chat adapters read an answer by the same rules
+  ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)). Before, some of them, or
+  `dispatch` and a stream of one adapter, gave different results.
+  - `data: [DONE]` at the end of a Responses stream, as OpenRouter sends it, is passed over. It was `parse`.
+  - A tool call that comes without an id gets one in `dispatch` too, on Chat Completions and Responses. llama.cpp sends
+    such calls, and each had an empty id, so no result could name its call. A computer call without a `call_id` takes
+    its item's `id`.
+  - A streamed Chat Completions call starts at its name. An id that came in an earlier chunk is kept for it; Go started
+    a call without a name there.
+  - A `2xx` body or a stream event that is not a JSON object, and a `2xx` body without `choices`, `output`, `content`
+    or Gemini's `candidates` and `promptFeedback`, is `parse`. A missing field gave an empty answer.
+  - An `error` object in a `2xx` body is that error on `openai`, `gemini` and `anthropic` too, classified as on a
+    stream.
+  - An error object after a `2xx` head that has no message says `upstream stream error`, and a `transient` error of
+    Chat Completions names the vendor's code, or else its type. An integer code outside 400 to 599 is not read as a
+    status.
+  - A prompt that is too long is `context_exceeded` also in SGLang's words and with the error type older llama.cpp
+    sends, and OpenRouter's `context_length_exceeded` is one whatever the code and the message say.
+  - A `usage` that is `null` counts as absent, and an Anthropic `message_delta` without one keeps the counts of
+    `message_start`.
+  - A Responses stream whose last event has no `status` takes it from the event's name, so an answer with a tool call
+    ends as `tool_use`, and the item of a tool that OpenAI runs is passed on also when no event had added it.
+  - Gemini gets back an id of the caller's that starts with `gemini:` but does not end in a UUID in its usual text form.
+    Some languages took it for a minted one and left it out.
+- **All five languages:** a stream gives the same blocks as `dispatch` for the same answer
+  ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)).
+  - Reasoning blocks that follow each other directly stay apart on a stream, with a `thinking_stop` between them. Two
+    `reasoning` items of the Responses API became one block when the first had no encrypted value, and the encrypted
+    values of two items without a summary were glued into one that OpenAI cannot read.
+  - Gemini's `text` parts that follow each other are one text block in `dispatch` too, and so are its `thought` parts
+    up to a signature.
+  - An Anthropic thinking block with no text and no signature is left out in `dispatch` too.
+  - Tool arguments that are neither a string, `null` nor absent are `parse`. They became an empty input, in `dispatch`
+    and on a stream.
+  - A piece of tool arguments for a call that has ended, or never started, is `parse` on Chat Completions and
+    Responses. It was dropped or added to another call. A Chat Completions call without a name is no longer a call
+    with an empty name: it is left out, or `parse` when it has arguments.
+  - A Responses stream that brings no delta for a call's arguments, a text, a refusal or a reasoning summary takes them
+    from the event that ends them, and an item that no event announced is read there too. The arguments became an empty
+    input, and the rest was lost.
+  - What an Anthropic stream already has at a block's start, a text, a thinking or a tool's input, is kept. An `input`
+    there that is not an object is `parse`.
+  - A Chat Completions refusal no longer hides the content and the tool calls that come with it: `dispatch` left them
+    out, and a stream joined refusal and content into one text.
+  - An Anthropic answer without a `stop_reason`, a Gemini one without a `finishReason`, and a Gemini one with neither a
+    candidate nor a `blockReason` is `parse` in `dispatch` too, also when the field is empty. They were `end_turn`: both
+    vendors leave the field out only of an answer that is not finished.
+  - An Anthropic answer with a tool call whose `stop_reason` is `end_turn` ends as `tool_use` in `dispatch` too.
+  - A token count that a later `usage` of a Gemini or Chat Completions stream, Gemini's speech stream too, leaves out
+    keeps its value. It became zero, or absent on the speech stream.
+  - An empty `cost` from OpenRouter counts as absent; it was an empty `settled_cost_usd`, except in Go.
+  - A Responses answer whose status is `queued`, `in_progress`, `cancelled` or unknown is `parse`. It was an empty or
+    partial answer that ended as `end_turn`, also with `background: true` in the provider options.
 - **TypeScript, Python, Java and Go:** a vendor's JSON that writes a lone surrogate as an escape (`"\ud800"`) anywhere
   is malformed, as in Rust: an answer or a stream event is `parse`, a tool call's arguments are `invalid_tool_args` or
   `parse`, `parse_json` refuses it, and an error body is taken as text

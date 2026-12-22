@@ -12,7 +12,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 15-variant streaming chunk sum type ({@code spec/v0.1.md} §4.1).
+ * Closed 16-variant streaming chunk sum type ({@code spec/v0.1.md} §4.1).
  */
 public sealed interface StreamingChunk
         permits StreamingChunk.TextDelta,
@@ -21,6 +21,7 @@ public sealed interface StreamingChunk
                 StreamingChunk.ThinkingDelta,
                 StreamingChunk.ThinkingSignature,
                 StreamingChunk.ThinkingEncrypted,
+                StreamingChunk.ThinkingStop,
                 StreamingChunk.RedactedThinking,
                 StreamingChunk.ProviderTool,
                 StreamingChunk.ToolUseStart,
@@ -33,6 +34,9 @@ public sealed interface StreamingChunk
 
     /** Singleton text stop marker. */
     TextStop TEXT_STOP = new TextStop();
+
+    /** Canonical {@code thinking_stop} singleton chunk. */
+    ThinkingStop THINKING_STOP = new ThinkingStop();
 
     /** Singleton tool-use stop marker. */
     ToolUseStop TOOL_USE_STOP = new ToolUseStop();
@@ -66,6 +70,10 @@ public sealed interface StreamingChunk
             case "text_stop" -> {
                 rejectUnknown(obj, Set.of("kind"), kind);
                 yield TEXT_STOP;
+            }
+            case "thinking_stop" -> {
+                rejectUnknown(obj, Set.of("kind"), kind);
+                yield THINKING_STOP;
             }
             case "citation" -> {
                 rejectUnknown(obj, Set.of("kind", CitationChunk.CITATION_KEY), kind);
@@ -220,6 +228,9 @@ public sealed interface StreamingChunk
 
     /** Closes the current text block; sent only when another one follows directly. */
     record TextStop() implements StreamingChunk {}
+
+    /** Closes the current reasoning block; sent only when another one follows directly. */
+    record ThinkingStop() implements StreamingChunk {}
 
     /**
      * A source of the current text block, or of the last one when none is open.

@@ -388,7 +388,7 @@ func parseOpenAITranscript(raw []byte, model string, isOpenRouter bool) (*Transc
 		return nil, err
 	}
 	if errObj, ok := jsonMap(answer, "error"); ok {
-		return nil, classifyChatStreamError(answer, errObj, model, isOpenRouter)
+		return nil, classifyChatStreamError(errObj, model, isOpenRouter)
 	}
 	text, ok := jsonString(answer, "text")
 	if !ok {

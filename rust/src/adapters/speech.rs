@@ -2,9 +2,9 @@
 //! and the answer.
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts, stream_error};
-use crate::adapters::non_empty;
 use crate::adapters::openai_chat::classify_chat_error_body;
 use crate::adapters::provider_options::with_options;
+use crate::adapters::{merge_counts, non_empty};
 use crate::egress::Decoder;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -146,7 +146,6 @@ pub(crate) fn parse_audio(
     {
         return Err(classify_chat_error_body(
             &answer,
-            body,
             &request.model,
             is_openrouter,
         ));
@@ -280,7 +279,8 @@ pub(crate) struct GeminiSpeechDecoder {
     parser: SseParser,
     model: String,
     answer_model: Option<String>,
-    usage: Option<SpeechUsage>,
+    /// The counts of `usageMetadata` so far.
+    usage: Map<String, Value>,
     heard: bool,
 }
 
@@ -290,7 +290,7 @@ impl GeminiSpeechDecoder {
             parser: SseParser::new(),
             model,
             answer_model: None,
-            usage: None,
+            usage: Map::new(),
             heard: false,
         }
     }
@@ -313,13 +313,13 @@ impl GeminiSpeechDecoder {
                 ));
             }
             if let Some(err) = val.get("error").and_then(Value::as_object) {
-                return Err(stream_error(err, data, &self.model));
+                return Err(stream_error(err, &self.model));
             }
             if let Some(model) = non_empty(&val, "modelVersion") {
                 self.answer_model = Some(model);
             }
-            if val.get("usageMetadata").is_some() {
-                self.usage = speech_usage(&val);
+            if let Some(usage) = val.get("usageMetadata").and_then(Value::as_object) {
+                merge_counts(&mut self.usage, usage);
             }
             if val.get("candidates").is_none() && val.get("promptFeedback").is_none() {
                 continue;
@@ -349,7 +349,7 @@ impl Decoder<SpeechChunk> for GeminiSpeechDecoder {
         }
         out.push(SpeechChunk::End {
             model: self.answer_model,
-            usage: self.usage,
+            usage: speech_usage(&json!({ "usageMetadata": self.usage })),
         });
         Ok(())
     }

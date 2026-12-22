@@ -56,16 +56,22 @@ import {
   jsonBody,
   nonNegIntField,
   parseVendorBody,
-  parseVendorJson,
+  eventObject,
+  jsonAnswer,
+  noAnswer,
+  NO_ERROR_MESSAGE,
   mcpToken,
   providerToolBlock,
   publishedFacts,
   rateLimitReason,
   setOptions,
   sumTokenCounts,
-  TextBlocks,
+  StreamBlocks,
   wireLocation,
   textAndMedia,
+  jsonInString,
+  toolArguments,
+  mergeCounts,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -172,10 +178,7 @@ export class AnthropicProvider implements Provider {
         body: jsonBody(body),
       }),
       (resp) => classifyAnthropicError(resp, request.model),
-      (raw) => {
-        const val = parseVendorBody(raw, "Anthropic");
-        return parseAnthropicBody(val, request.model);
-      },
+      (raw) => parseAnthropicBody(jsonAnswer(raw, "Anthropic"), request.model),
       (response) => response.usage,
     );
   }
@@ -763,17 +766,6 @@ function readCounts(usageVal: unknown): AnthropicCounts {
   };
 }
 
-/** The counts of `message_delta` in place of those of `message_start`, where it reports them. */
-function updateCounts(held: AnthropicCounts, later: AnthropicCounts): AnthropicCounts {
-  return {
-    input: later.input ?? held.input,
-    cacheCreation: later.cacheCreation ?? held.cacheCreation,
-    cacheRead: later.cacheRead ?? held.cacheRead,
-    output: later.output ?? held.output,
-    searches: later.searches ?? held.searches,
-  };
-}
-
 function tokenUsage(counts: AnthropicCounts): TokenUsage {
   const cacheRead = counts.cacheRead ?? 0;
   return {
@@ -814,11 +806,10 @@ const PROVIDER_TOOL_BLOCKS: ReadonlySet<string | undefined> = new Set([
 const SERVER_CALL_BLOCKS: ReadonlySet<unknown> = new Set(["server_tool_use", "mcp_tool_use"]);
 
 function mapAnthropicStopReason(
-  stopReason: string | undefined,
+  stopReason: string,
   stopDetails: unknown,
 ): FinishReason {
   switch (stopReason) {
-    case undefined:
     case "end_turn":
       return { kind: "end_turn" };
     case "max_tokens":
@@ -871,6 +862,9 @@ function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined
     case "thinking": {
       const text = asString(b["thinking"]) ?? "";
       const signature = asNonEmptyString(b["signature"]);
+      if (text.length === 0 && signature === undefined) {
+        return undefined;
+      }
       return {
         kind: "thinking",
         text,
@@ -889,7 +883,7 @@ function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined
 }
 
 /** A `tool_use` block, whose `input` is an object or absent. */
-function parseToolUse(b: Record<string, unknown>): ContentBlock {
+function parseToolUse(b: Record<string, unknown>): Extract<ContentBlock, { kind: "tool_use" }> {
   const id = asString(b["id"]) ?? "";
   const name = asString(b["name"]) ?? "";
   const rawInput = b["input"];
@@ -911,15 +905,17 @@ function parseToolUse(b: Record<string, unknown>): ContentBlock {
   };
 }
 
-function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("Anthropic response body must be a JSON object");
+function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
+  if (asRecord(root["error"]) !== undefined) {
+    throw anthropicStreamError(root, fallbackModel);
   }
 
   const content: ContentBlock[] = [];
   const blocks = root["content"];
-  for (const rawBlock of Array.isArray(blocks) ? blocks : []) {
+  if (!Array.isArray(blocks)) {
+    throw noAnswer("Anthropic", "content");
+  }
+  for (const rawBlock of blocks) {
     const b = asRecord(rawBlock);
     const block = b === undefined ? undefined : parseContentBlock(b);
     if (block !== undefined) {
@@ -927,10 +923,15 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
     }
   }
 
-  const finishReason = mapAnthropicStopReason(
-    asString(root["stop_reason"]),
-    root["stop_details"],
-  );
+  const stopReason = asNonEmptyString(root["stop_reason"]);
+  if (stopReason === undefined) {
+    throw noAnswer("Anthropic", "stop_reason");
+  }
+  let finishReason = mapAnthropicStopReason(stopReason, root["stop_details"]);
+  // As the stream aggregator does (spec §4.2).
+  if (finishReason.kind === "end_turn" && content.some((block) => block.kind === "tool_use")) {
+    finishReason = { kind: "tool_use" };
+  }
   // A call cut off by the token limit: a stream never closes its block (spec §7).
   const last = content.at(-1);
   if (
@@ -971,12 +972,15 @@ function serverToolInput(json: string): JsonObject {
 
 class AnthropicStreamTranslator {
   readonly #model: string;
-  #counts: AnthropicCounts = {};
-  readonly #text = new TextBlocks();
+  /** The counts of `usage` so far. */
+  #counts: Record<string, unknown> = {};
+  readonly #blocks = new StreamBlocks();
   /** The citations of the open text block, which arrive before its text. */
   #citations: Citation[] = [];
   /** The open provider tool block and the joined fragments of its input. */
   #providerTool: { readonly data: Record<string, unknown>; input: string } | undefined;
+  /** The input a `tool_use` block opened with, until a fragment of it comes. */
+  #toolInput: JsonObject = {};
   readonly #blockKinds = new Map<number, string>();
 
   constructor(model: string) {
@@ -988,11 +992,7 @@ class AnthropicStreamTranslator {
     if (data.length === 0) {
       return [];
     }
-    const val = parseVendorJson(data, "Anthropic SSE");
-    const root = asRecord(val);
-    if (root === undefined) {
-      return [];
-    }
+    const root = eventObject(data, "Anthropic");
 
     const ty = asString(root["type"]) ?? ev.event ?? "";
     const chunks: StreamingChunk[] = [];
@@ -1014,12 +1014,12 @@ class AnthropicStreamTranslator {
         this.#messageDelta(root, chunks);
         break;
       case "error":
-        throw anthropicStreamError(root, data, this.#model);
+        throw anthropicStreamError(root, this.#model);
       default:
         break;
     }
 
-    this.#text.after(chunks);
+    this.#blocks.after(chunks, nonNegIntField(root, "index") ?? 0);
     return chunks;
   }
 
@@ -1033,7 +1033,7 @@ class AnthropicStreamTranslator {
     if (m !== undefined) {
       chunks.push({ kind: "model_id", model: m });
     }
-    this.#counts = readCounts(msg["usage"]);
+    this.#counts = mergeCounts(this.#counts, asRecord(msg["usage"]) ?? {});
   }
 
   /** `content_block_start`: a tool call begins, a redacted thinking block arrives whole, or a provider tool block opens. */
@@ -1045,10 +1045,16 @@ class AnthropicStreamTranslator {
     }
     const kind = asString(cb["type"]) ?? "";
     this.#blockKinds.set(idx, kind);
-    if (kind === "tool_use") {
-      const id = asString(cb["id"]) ?? "";
-      const name = asString(cb["name"]) ?? "";
-      const toolset = asNonEmptyString(cb["toolset_name"]);
+    // What the start already has comes before the deltas (spec §7).
+    if (kind === "text") {
+      this.#citations.push(...citationsIn(cb["citations"], parseCitation));
+      this.#blockDelta(idx, { type: "text_delta", text: cb["text"] }, chunks);
+    } else if (kind === "thinking") {
+      this.#blockDelta(idx, { type: "thinking_delta", thinking: cb["thinking"] }, chunks);
+      this.#blockDelta(idx, { type: "signature_delta", signature: cb["signature"] }, chunks);
+    } else if (kind === "tool_use") {
+      const { id, name, input, toolset } = parseToolUse(cb);
+      this.#toolInput = input;
       chunks.push({
         kind: "tool_use_start",
         id,
@@ -1068,14 +1074,18 @@ class AnthropicStreamTranslator {
   /** `content_block_delta`: a fragment of text, a citation, thinking, a signature or a call's input. */
   #contentBlockDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asRecord(root["delta"]);
-    if (delta === undefined) {
-      return;
+    if (delta !== undefined) {
+      this.#blockDelta(nonNegIntField(root, "index") ?? 0, delta, chunks);
     }
+  }
+
+  /** One delta of the block at `idx`, by its type. */
+  #blockDelta(idx: number, delta: Record<string, unknown>, chunks: StreamingChunk[]): void {
     switch (asString(delta["type"])) {
       case "text_delta": {
         const t = asNonEmptyString(delta["text"]);
         if (t !== undefined) {
-          this.#text.push(chunks, String(nonNegIntField(root, "index") ?? 0), t);
+          this.#blocks.push(chunks, String(idx), t);
         }
         break;
       }
@@ -1097,7 +1107,7 @@ class AnthropicStreamTranslator {
         break;
       }
       case "input_json_delta":
-        this.#inputJsonDelta(asNonEmptyString(delta["partial_json"]), chunks);
+        this.#inputJsonDelta(toolArguments(delta["partial_json"]), chunks);
         break;
       default:
         break;
@@ -1105,13 +1115,14 @@ class AnthropicStreamTranslator {
   }
 
   /** A fragment of a call's input: held for the open provider tool block, else sent on as the caller's tool's arguments. */
-  #inputJsonDelta(partial: string | undefined, chunks: StreamingChunk[]): void {
-    if (partial === undefined) {
+  #inputJsonDelta(partial: string, chunks: StreamingChunk[]): void {
+    if (partial === "") {
       return;
     }
     if (this.#providerTool !== undefined) {
       this.#providerTool.input += partial;
     } else {
+      this.#toolInput = {};
       chunks.push({ kind: "tool_use_delta", partial_args: partial });
     }
   }
@@ -1122,9 +1133,13 @@ class AnthropicStreamTranslator {
     const kind = this.#blockKinds.get(idx);
     this.#blockKinds.delete(idx);
     if (kind === "tool_use") {
+      if (Object.keys(this.#toolInput).length > 0) {
+        chunks.push({ kind: "tool_use_delta", partial_args: jsonInString(this.#toolInput) });
+        this.#toolInput = {};
+      }
       chunks.push({ kind: "tool_use_stop" });
     }
-    if (this.#text.isOpen(String(idx))) {
+    if (this.#blocks.isOpen(String(idx))) {
       for (const held of this.#citations) {
         chunks.push({ kind: "citation", citation: held });
       }
@@ -1149,16 +1164,16 @@ class AnthropicStreamTranslator {
     if (container !== undefined) {
       chunks.push(providerToolBlock("anthropic", { container }));
     }
-    const stopReason = asString(delta?.["stop_reason"]);
+    const stopReason = asNonEmptyString(delta?.["stop_reason"]);
     const stopDetails = delta?.["stop_details"];
     const finishReason =
       stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;
-    let usage: TokenUsage | undefined;
     const rawUsage = asRecord(root["usage"]);
-    if (rawUsage !== undefined) {
-      this.#counts = updateCounts(this.#counts, readCounts(rawUsage));
-      usage = tokenUsage(this.#counts);
-    }
+    this.#counts = mergeCounts(this.#counts, rawUsage ?? {});
+    // Without a new count those of `message_start` stand (spec §7).
+    const held = Object.keys(this.#counts).length > 0;
+    const usage =
+      rawUsage !== undefined || held ? tokenUsage(readCounts(this.#counts)) : undefined;
     chunks.push({
       kind: "message_delta",
       ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
@@ -1167,15 +1182,11 @@ class AnthropicStreamTranslator {
   }
 }
 
-/** An `error` event after the `2xx` head, as the error its type names. */
-function anthropicStreamError(
-  root: Record<string, unknown>,
-  data: string,
-  model: string,
-): LlmClientError {
-  const errObj = asRecord(root["error"]) ?? root;
-  const errType = asString(errObj["type"]) ?? "";
-  const msg = asString(errObj["message"]) ?? "upstream stream error";
+/** An `error` event, or a unary `2xx` body with an `error` object, as the error its type names (spec §7). */
+function anthropicStreamError(root: Record<string, unknown>, model: string): LlmClientError {
+  const errObj = asRecord(root["error"]);
+  const errType = asString(errObj?.["type"]) ?? "";
+  const msg = asString(errObj?.["message"]) ?? NO_ERROR_MESSAGE;
   const formatted = errType.length === 0 ? msg : `${errType}: ${msg}`;
   if (errType === "overloaded_error") {
     return LlmClientError.transient(529, formatted);
@@ -1184,7 +1195,7 @@ function anthropicStreamError(
     return LlmClientError.transient(500, formatted);
   }
   if (errType === "rate_limit_error") {
-    return LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(data)));
+    return LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(JSON.stringify(root))));
   }
   if (isContextExceeded(errType, msg)) {
     return LlmClientError.contextExceeded(model);

@@ -1797,6 +1797,9 @@ pub enum StreamingChunk {
     ThinkingEncrypted {
         encrypted: String,
     },
+    /// Closes the current reasoning block; sent only when another one follows directly.
+    #[serde(deserialize_with = "no_fields")]
+    ThinkingStop,
     RedactedThinking {
         data: String,
     },

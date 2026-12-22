@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -346,21 +347,21 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 		p.chatRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return p.classifyError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := decodeJSONMap(rawBody)
+			val, err := readAnswer(rawBody, "Chat Completions")
 			if err != nil {
-				return nil, NewParseError(fmt.Sprintf("invalid Chat Completions JSON: %v", err))
+				return nil, err
 			}
 			// A 2xx body can carry a top-level error instead of a completion (OpenRouter sends one when the
 			// upstream provider fails after the headers went out); it is classified like the same error in a
 			// stream chunk.
 			if errObj, ok := jsonMap(val, "error"); ok {
-				return nil, classifyChatStreamError(val, errObj, req.Model, p.dialect == chatDialectOpenRouter)
+				return nil, classifyChatStreamError(errObj, req.Model, p.dialect == chatDialectOpenRouter)
 			}
 			// A provider that failed after part of the answer: OpenRouter puts the error on the choice.
 			if choices, _ := jsonSlice(val, "choices"); p.dialect == chatDialectOpenRouter && len(choices) > 0 {
 				choice, _ := choices[0].(map[string]any)
 				if errObj, ok := jsonMap(choice, "error"); ok {
-					return nil, classifyChatStreamError(map[string]any{"error": errObj}, errObj, req.Model, true)
+					return nil, classifyChatStreamError(errObj, req.Model, true)
 				}
 			}
 			return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
@@ -1262,6 +1263,9 @@ func mapChatFinishReason(raw string) FinishReason {
 }
 
 func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) (*LlmResponse, error) {
+	if _, ok := jsonSlice(val, "choices"); !ok {
+		return nil, noAnswer("Chat Completions", "choices")
+	}
 	firstChoice := chatFirstChoice(val)
 	frRaw, _ := jsonString(firstChoice, "finish_reason")
 
@@ -1320,6 +1324,13 @@ func chatFirstChoice(val map[string]any) map[string]any {
 	return choice
 }
 
+// isNamedChatCall reports whether an entry of tool_calls names a tool: one that does not is no call (spec §7).
+func isNamedChatCall(rawTC any) bool {
+	tc, _ := rawTC.(map[string]any)
+	fn, _ := jsonMap(tc, "function")
+	return nonEmptyString(fn, "name") != nil
+}
+
 // parseChatMessage is the content of an answer's message: its reasoning, then a refusal, or else its
 // text and tool calls, then OpenRouter's reasoning_details. refused and called say whether it held a
 // refusal or a tool call that was not cut off.
@@ -1331,20 +1342,19 @@ func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (cont
 	if refusal, ok := jsonString(msg, "refusal"); ok && refusal != "" {
 		refused = true
 		content = append(content, TextBlock{Text: refusal})
-	} else {
-		if text, ok := jsonString(msg, "content"); ok && text != "" {
-			content = append(content, TextBlock{
-				Text:      text,
-				Citations: citationsIn(msg, "annotations", parseChatAnnotation),
-			})
-		}
-		calls, err := parseChatToolCalls(msg, frRaw)
-		if err != nil {
-			return nil, false, false, err
-		}
-		called = len(calls) > 0
-		content = append(content, calls...)
 	}
+	if text, ok := jsonString(msg, "content"); ok && text != "" {
+		content = append(content, TextBlock{
+			Text:      text,
+			Citations: citationsIn(msg, "annotations", parseChatAnnotation),
+		})
+	}
+	calls, err := parseChatToolCalls(msg, frRaw)
+	if err != nil {
+		return nil, false, false, err
+	}
+	called = len(calls) > 0
+	content = append(content, calls...)
 	if isOpenRouter {
 		details := reasoningDetails{items: reasoningDetailItems(msg)}
 		encrypted, ok, err := details.take()
@@ -1353,10 +1363,15 @@ func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (cont
 		}
 		if ok {
 			toolCalls, _ := jsonSlice(msg, "tool_calls")
-			content = appendEncryptedReasoning(content, encrypted, len(toolCalls) > 0)
+			content = appendEncryptedReasoning(content, encrypted, slices.ContainsFunc(toolCalls, isNamedChatCall))
 		}
 	}
 	return content, refused, called, nil
+}
+
+// mintedChatCallID is the id of a call the server gave none (spec §7).
+func mintedChatCallID() string {
+	return "chat-call:" + mintUUIDv7()
 }
 
 // parseChatToolCalls is the tool calls of an answer's message, without a last call cut off.
@@ -1373,13 +1388,25 @@ func parseChatToolCalls(msg map[string]any, frRaw string) ([]ContentBlock, error
 		id, _ := jsonString(tc, "id")
 		fn, _ := jsonMap(tc, "function")
 		name, _ := jsonString(fn, "name")
-		argsStr, _ := jsonString(fn, "arguments")
+		argsStr, err := toolArguments(fn, "arguments")
+		if err != nil {
+			return nil, err
+		}
+		if name == "" {
+			if argsStr != "" {
+				return nil, noOpenCall()
+			}
+			continue
+		}
 		input, kept, err := chatToolCallInput(argsStr, cutOff)
 		if err != nil {
 			return nil, err
 		}
 		if !kept {
 			continue
+		}
+		if id == "" {
+			id = mintedChatCallID()
 		}
 		calls = append(calls, ToolUseBlock{
 			ID:    id,
@@ -1425,8 +1452,10 @@ func appendEncryptedReasoning(content []ContentBlock, encrypted string, called b
 	return append(content, ThinkingBlock{Encrypted: &encrypted})
 }
 
-func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRouter bool) *LlmProviderError {
-	rawBytes, _ := marshalJSONNoEscape(val)
+// classifyChatStreamError is the error an error object after a 2xx head gives, of a unary answer or a
+// stream (spec §7). A code that is no error status counts as absent.
+func classifyChatStreamError(errObj map[string]any, model string, isOpenRouter bool) *LlmProviderError {
+	rawBytes := errorBody(errObj)
 	status := 400
 	if codeNum, ok := jsonUint64(errObj, "code"); ok && codeNum >= 400 && codeNum <= 599 {
 		status = int(codeNum)
@@ -1447,32 +1476,39 @@ func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRou
 	if quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
 		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
 	}
-	// The detail names the error's type, then its message; the status is a field of its own.
-	if status >= 500 && status <= 599 {
-		if ty != "" {
-			return NewTransientError(uint16(status), fmt.Sprintf("%s: %s", ty, msg))
-		}
-		return NewTransientError(uint16(status), msg)
+	// The detail names the error's code, or else its type; the status is a field of its own.
+	detail := msg
+	if code == "" && ty != "" {
+		detail = fmt.Sprintf("%s: %s", ty, msg)
+	}
+	if status >= 500 {
+		return NewTransientError(uint16(status), detail)
 	}
 	switch ty {
 	case "overloaded_error":
-		return NewTransientError(529, fmt.Sprintf("%s: %s", ty, msg))
+		return NewTransientError(529, detail)
 	case "server_error", "api_error":
-		return NewTransientError(500, fmt.Sprintf("%s: %s", ty, msg))
+		return NewTransientError(500, detail)
 	}
 	return NewStatusError(uint16(status), msg)
 }
 
 type chatStreamTranslator struct {
-	isOpenRouter     bool
-	model            string
-	hasOpenTool      bool
-	openToolIndex    uint64
-	openToolID       string
-	openToolArgs     strings.Builder
+	isOpenRouter  bool
+	model         string
+	hasOpenTool   bool
+	openToolIndex uint64
+	openToolID    string
+	openToolArgs  strings.Builder
+	// earlyIDs holds the last id of each call that has no name yet, by index.
+	earlyIDs         map[uint64]string
 	sawRefusal       bool
 	finishEmitted    bool
 	reasoningDetails reasoningDetails
+	// blocks keeps apart the refusal (0) and the content (1) of the message.
+	blocks streamBlocks
+	// usage holds the counts of usage so far.
+	usage map[string]any
 }
 
 // appendReasoningDetails appends the collected reasoning_details, once the answer's last block has
@@ -1503,7 +1539,7 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	}
 
 	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, classifyChatStreamError(val, errObj, t.model, t.isOpenRouter)
+		return nil, classifyChatStreamError(errObj, t.model, t.isOpenRouter)
 	}
 
 	var chunks []StreamingChunk
@@ -1527,7 +1563,8 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	}
 
 	if uMap, ok := jsonMap(val, "usage"); ok {
-		u := parseChatUsage(uMap)
+		t.usage = mergeCounts(t.usage, uMap)
+		u := parseChatUsage(t.usage)
 		chunks = append(chunks, MessageDeltaChunk{Usage: &u})
 	}
 
@@ -1559,7 +1596,10 @@ func (t *chatStreamTranslator) translateDone() ([]StreamingChunk, error) {
 // translateChoice translates a chunk's first choice: its delta, then its finish reason.
 func (t *chatStreamTranslator) translateChoice(chunks []StreamingChunk, choice map[string]any) ([]StreamingChunk, error) {
 	if delta, ok := jsonMap(choice, "delta"); ok {
-		chunks = t.translateDelta(chunks, delta)
+		var err error
+		if chunks, err = t.translateDelta(chunks, delta); err != nil {
+			return nil, err
+		}
 	}
 	frStr, ok := jsonString(choice, "finish_reason")
 	if !ok || frStr == "" {
@@ -1569,7 +1609,7 @@ func (t *chatStreamTranslator) translateChoice(chunks []StreamingChunk, choice m
 }
 
 // translateDelta translates a choice's delta: reasoning, a refusal, text, citations and tool calls.
-func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map[string]any) []StreamingChunk {
+func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map[string]any) ([]StreamingChunk, error) {
 	if text := chatReasoningText(delta); text != "" {
 		chunks = append(chunks, ThinkingDeltaChunk{Text: text})
 	}
@@ -1578,10 +1618,10 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	}
 	if refusal, ok := jsonString(delta, "refusal"); ok && refusal != "" {
 		t.sawRefusal = true
-		chunks = append(chunks, TextDeltaChunk{Text: refusal})
+		chunks = t.blocks.push(chunks, textBlockKey{0}, refusal)
 	}
 	if text, ok := jsonString(delta, "content"); ok && text != "" {
-		chunks = append(chunks, TextDeltaChunk{Text: text})
+		chunks = t.blocks.push(chunks, textBlockKey{1}, text)
 	}
 	for _, citation := range citationsIn(delta, "annotations", parseChatAnnotation) {
 		chunks = append(chunks, CitationChunk{Citation: citation})
@@ -1589,43 +1629,65 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	tcs, _ := jsonSlice(delta, "tool_calls")
 	for _, rawTC := range tcs {
 		if tc, ok := rawTC.(map[string]any); ok {
-			chunks = t.translateToolCallDelta(chunks, tc)
+			var err error
+			if chunks, err = t.translateToolCallDelta(chunks, tc); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return chunks
+	return t.blocks.after(chunks, 0), nil
 }
 
-// translateToolCallDelta translates one tool call of a delta: a new index or id with a name or an id
-// starts a call, ending the one still open, and the open call's arguments go on.
-func (t *chatStreamTranslator) translateToolCallDelta(chunks []StreamingChunk, tc map[string]any) []StreamingChunk {
+// translateToolCallDelta translates one tool call of a delta: a name with a new index or id starts a
+// call, ending the one still open, with the last id its index had; the open call's arguments go on.
+func (t *chatStreamTranslator) translateToolCallDelta(
+	chunks []StreamingChunk, tc map[string]any,
+) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(tc, "index")
 	id, _ := jsonString(tc, "id")
 	fn, _ := jsonMap(tc, "function")
 	name, _ := jsonString(fn, "name")
 
 	sameOpenTool := t.hasOpenTool && t.openToolIndex == idx && (id == "" || id == t.openToolID)
-	if !sameOpenTool && (name != "" || id != "") {
+	if !sameOpenTool && name != "" {
 		if t.hasOpenTool {
 			chunks = append(chunks, ToolUseStopChunk{})
 		}
 		toolID := id
 		if toolID == "" {
-			toolID = "chat-call:" + mintUUIDv7()
+			toolID = t.earlyIDs[idx]
 		}
+		if toolID == "" {
+			toolID = mintedChatCallID()
+		}
+		delete(t.earlyIDs, idx)
 		t.hasOpenTool = true
 		t.openToolIndex = idx
 		t.openToolID = toolID
 		t.openToolArgs.Reset()
 		chunks = append(chunks, ToolUseStartChunk{ID: toolID, Name: name})
 	}
-	if !t.hasOpenTool || t.openToolIndex != idx {
-		return chunks
+	args, err := toolArguments(fn, "arguments")
+	if err != nil {
+		return nil, err
 	}
-	if args, ok := jsonString(fn, "arguments"); ok && args != "" {
+	if !t.hasOpenTool || t.openToolIndex != idx {
+		if args != "" {
+			return nil, noOpenCall()
+		}
+		if id != "" {
+			if t.earlyIDs == nil {
+				t.earlyIDs = map[uint64]string{}
+			}
+			t.earlyIDs[idx] = id
+		}
+		return chunks, nil
+	}
+	if args != "" {
 		t.openToolArgs.WriteString(args)
 		chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: args})
 	}
-	return chunks
+	return chunks, nil
 }
 
 // translateFinish translates a choice's finish reason: it ends the tool call still open, adds the

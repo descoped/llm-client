@@ -110,6 +110,9 @@ export class StreamAggregator {
         this.#flushText();
         this.#thinkingEncryptedBuf = (this.#thinkingEncryptedBuf ?? "") + chunk.encrypted;
         break;
+      case "thinking_stop":
+        this.#flushThinking();
+        break;
       case "redacted_thinking":
         this.#flushText();
         this.#flushThinking();

@@ -62,8 +62,11 @@ import {
   jsonInString,
   nonNegIntField,
   parseVendorBody,
-  parseVendorJson,
+  eventObject,
+  noAnswer,
+  NO_ERROR_MESSAGE,
   publishedFacts,
+  StreamBlocks,
   sumTokenCounts,
   citation,
   citationsIn,
@@ -71,6 +74,7 @@ import {
   setOptions,
   providerToolBlock,
   jsonAnswer,
+  mergeCounts,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -203,9 +207,7 @@ export class GeminiProvider implements Provider {
         classifyError: classifyGeminiError,
         read: (raw) => readGeminiSpeech(raw, mapGeminiFinishReason),
         decoder: (_contentType, { model }) =>
-          new GeminiSpeechDecoder(mapGeminiFinishReason, (error, data) =>
-            geminiStreamError(error, data, model),
-          ),
+          new GeminiSpeechDecoder(mapGeminiFinishReason, (error) => geminiStreamError(error, model)),
       });
     }
   }
@@ -237,10 +239,7 @@ export class GeminiProvider implements Provider {
         body: jsonBody(body),
       }),
       (resp) => classifyGeminiError(resp, request.model),
-      (raw) => {
-        const val = parseVendorBody(raw, "Gemini");
-        return parseGeminiBody(val, request.model);
-      },
+      (raw) => parseGeminiBody(jsonAnswer(raw, "Gemini"), request.model),
       (response) => response.usage,
     );
   }
@@ -981,7 +980,7 @@ function parseGeminiUsage(usageVal: unknown): TokenUsage {
 
 /** The finish reason of a prompt Gemini blocked, from `promptFeedback.blockReason`. */
 function promptBlockReason(root: Record<string, unknown>): FinishReason | undefined {
-  const blockReason = asString(asRecord(root["promptFeedback"])?.["blockReason"]);
+  const blockReason = asNonEmptyString(asRecord(root["promptFeedback"])?.["blockReason"]);
   return blockReason !== undefined ? mapGeminiFinishReason(blockReason) : undefined;
 }
 
@@ -1049,17 +1048,36 @@ function parsePart(p: Record<string, unknown>, grounding: Grounding): ContentBlo
   }
   const text = asNonEmptyString(p["text"]);
   if (text !== undefined) {
-    grounding.closeText();
     grounding.addText(text);
     return { kind: "text", text };
   }
   return isProviderToolPart(p) ? providerToolBlock("gemini", p) : undefined;
 }
 
-function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("Gemini response body must be a JSON object");
+/** Adds the block of one part: parts are pieces, so text joins text, and a thought one without a signature. */
+function addPiece(content: ContentBlock[], block: ContentBlock, grounding: Grounding): void {
+  const open = content.at(-1);
+  if (block.kind === "text" && open?.kind === "text") {
+    content[content.length - 1] = { kind: "text", text: open.text + block.text };
+    return;
+  }
+  if (block.kind === "thinking" && open?.kind === "thinking" && open.signature === undefined) {
+    content[content.length - 1] = { ...block, text: open.text + block.text };
+    return;
+  }
+  if (block.kind !== "text") {
+    grounding.closeText();
+  }
+  content.push(block);
+}
+
+function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw geminiStreamError(error, fallbackModel);
+  }
+  if (!Array.isArray(root["candidates"]) && asRecord(root["promptFeedback"]) === undefined) {
+    throw noAnswer("Gemini", "candidates");
   }
 
   const modelId = asNonEmptyString(root["modelVersion"]) ?? fallbackModel;
@@ -1067,9 +1085,13 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
 
   const cand = firstCandidate(root);
   if (cand === undefined) {
+    const blocked = promptBlockReason(root);
+    if (blocked === undefined) {
+      throw noAnswer("Gemini", "candidate or blockReason");
+    }
     return {
       content: [],
-      finish_reason: promptBlockReason(root) ?? { kind: "end_turn" },
+      finish_reason: blocked,
       usage,
       model_id: modelId,
     };
@@ -1080,7 +1102,7 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
   for (const p of candidateParts(cand)) {
     const block = parsePart(p, grounding);
     if (block !== undefined) {
-      content.push(block);
+      addPiece(content, block, grounding);
     }
   }
   grounding.add(cand);
@@ -1092,7 +1114,11 @@ function parseGeminiBody(val: unknown, fallbackModel: string): LlmResponse {
     content.push(providerToolBlock("gemini", metadata));
   }
 
-  let finishReason = mapGeminiFinishReason(asString(cand["finishReason"]));
+  const rawFinishReason = asNonEmptyString(cand["finishReason"]);
+  if (rawFinishReason === undefined) {
+    throw noAnswer("Gemini", "finishReason");
+  }
+  let finishReason = mapGeminiFinishReason(rawFinishReason);
   const sawToolCall = content.some((block) => block.kind === "tool_use");
   if (sawToolCall && finishReason.kind === "end_turn") {
     finishReason = { kind: "tool_use" };
@@ -1126,6 +1152,11 @@ function messageDelta(
 class GeminiStreamTranslator {
   readonly #model: string;
   readonly #grounding = new Grounding();
+  readonly #blocks = new StreamBlocks();
+  /** How many signatures the thoughts had: each ends a thinking block. */
+  #signatures = 0;
+  /** The counts of `usageMetadata` so far. */
+  #usage: Record<string, unknown> = {};
 
   constructor(model: string) {
     this.#model = model;
@@ -1136,15 +1167,11 @@ class GeminiStreamTranslator {
     if (data.length === 0) {
       return [];
     }
-    const val = parseVendorJson(data, "Gemini SSE");
-    const root = asRecord(val);
-    if (root === undefined) {
-      return [];
-    }
+    const root = eventObject(data, "Gemini");
 
     const err = asRecord(root["error"]);
     if (err !== undefined) {
-      throw geminiStreamError(err, data, this.#model);
+      throw geminiStreamError(err, this.#model);
     }
 
     const chunks: StreamingChunk[] = [];
@@ -1157,10 +1184,11 @@ class GeminiStreamTranslator {
     const finishReason =
       cand !== undefined ? this.#candidate(cand, chunks) : promptBlockReason(root);
 
-    const usage =
-      root["usageMetadata"] !== undefined && root["usageMetadata"] !== null
-        ? parseGeminiUsage(root["usageMetadata"])
-        : undefined;
+    const metadata = asRecord(root["usageMetadata"]);
+    if (metadata !== undefined) {
+      this.#usage = mergeCounts(this.#usage, metadata);
+    }
+    const usage = metadata !== undefined ? parseGeminiUsage(this.#usage) : undefined;
 
     chunks.push(...messageDelta(finishReason, usage));
     return chunks;
@@ -1172,10 +1200,16 @@ class GeminiStreamTranslator {
    */
   #candidate(cand: Record<string, unknown>, chunks: StreamingChunk[]): FinishReason | undefined {
     for (const p of candidateParts(cand)) {
-      this.#part(p, chunks);
+      const part: StreamingChunk[] = [];
+      this.#part(p, part);
+      this.#blocks.after(part, this.#signatures);
+      if (part.at(-1)?.kind === "thinking_signature") {
+        this.#signatures += 1;
+      }
+      chunks.push(...part);
     }
     this.#grounding.add(cand);
-    const fr = asString(cand["finishReason"]);
+    const fr = asNonEmptyString(cand["finishReason"]);
     if (fr === undefined) {
       return undefined;
     }
@@ -1240,14 +1274,15 @@ class GeminiStreamTranslator {
 }
 
 /**
- * An `error` event after the `2xx` head: it ends the stream as that body would end a non-`2xx` response whose
+ * An `error` object after the `2xx` head: it ends the call as that body would end a non-`2xx` response whose
  * status is its code (spec §7), without a delay hint; nothing is retried.
  */
-function geminiStreamError(err: Record<string, unknown>, data: string, model: string): LlmClientError {
+function geminiStreamError(err: Record<string, unknown>, model: string): LlmClientError {
+  const error = { ...err, message: asString(err["message"]) ?? NO_ERROR_MESSAGE };
   const code = nonNegIntField(err, "code");
   const status = code !== undefined && code >= 400 && code <= 599 ? code : 500;
   return classifyGeminiError(
-    { status, body: utf8Encoder.encode(data), retryAfterMs: undefined, kind: "gemini" },
+    { status, body: utf8Encoder.encode(JSON.stringify({ error })), retryAfterMs: undefined, kind: "gemini" },
     model,
   );
 }

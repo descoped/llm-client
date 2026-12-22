@@ -21,8 +21,10 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import java.net.URI;
 import java.net.http.HttpRequest;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
@@ -371,14 +373,14 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     /**
      * Reads Gemini's {@code streamGenerateContent} events: each {@code inlineData} part is a piece
      * of the audio, read as {@link #readGemini} reads the part, and the last {@code modelVersion}
-     * and {@code usageMetadata} are those of the end chunk.
+     * and the counts of all {@code usageMetadata} are those of the end chunk.
      *
      * @param finishReason maps Gemini's reasons, {@code null} included
-     * @param streamError the error of an {@code error} event: its object and the event's data
+     * @param streamError the error of an {@code error} event, from its object
      */
     static HttpEgress.StreamDecoder<SpeechChunk> geminiEvents(
             Function<@Nullable String, FinishReason> finishReason,
-            BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError) {
+            Function<JsonValue.JsonObject, LlmProviderError> streamError) {
         return new GeminiSpeechDecoder(finishReason, streamError);
     }
 
@@ -386,14 +388,15 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             implements HttpEgress.StreamDecoder<SpeechChunk> {
         private final SseParser parser = new SseParser();
         private final Function<@Nullable String, FinishReason> finishReason;
-        private final BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError;
+        private final Function<JsonValue.JsonObject, LlmProviderError> streamError;
         private @Nullable String model;
         private @Nullable SpeechUsage usage;
+        private final Map<String, JsonValue> counts = new HashMap<>();
         private boolean heard;
 
         GeminiSpeechDecoder(
                 Function<@Nullable String, FinishReason> finishReason,
-                BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError) {
+                Function<JsonValue.JsonObject, LlmProviderError> streamError) {
             this.finishReason = finishReason;
             this.streamError = streamError;
         }
@@ -446,12 +449,19 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                             .orElseThrow(() -> malformed("Gemini SSE frame must be a JSON object"));
             Optional<JsonValue.JsonObject> error = answer.getObject("error");
             if (error.isPresent()) {
-                throw streamError.apply(error.get(), data).toException();
+                throw streamError.apply(error.get()).toException();
             }
             AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
-            if (answer.containsKey("usageMetadata")) {
-                usage = speechUsage(answer);
-            }
+            answer.getObject("usageMetadata")
+                    .ifPresent(
+                            next -> {
+                                AdapterSupport.mergeCounts(counts, next);
+                                usage =
+                                        speechUsage(
+                                                object(
+                                                        "usageMetadata",
+                                                        new JsonValue.JsonObject(counts)));
+                            });
             if (!answer.containsKey("candidates") && !answer.containsKey("promptFeedback")) {
                 return;
             }

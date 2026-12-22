@@ -48,6 +48,7 @@ from descoped_llm_client.types import (
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    ThinkingStopChunk,
     TokenUsage,
     ToolUseDeltaChunk,
     ToolUseSignatureChunk,
@@ -112,6 +113,7 @@ def _is_output(chunk: StreamingChunk) -> bool:
             | CitationChunk()
             | ThinkingSignatureChunk()
             | ThinkingEncryptedChunk()
+            | ThinkingStopChunk()
             | ToolUseDeltaChunk()
             | ToolUseSignatureChunk()
             | ToolUseStopChunk()

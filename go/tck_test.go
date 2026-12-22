@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1962,11 +1963,15 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider Provider, mode 
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 
-	if err := sameWireChunks(result.received, r.exp); err != nil {
+	exp, err := withMintedIDs(r.exp, result.received, result.resp)
+	if err != nil {
+		return err
+	}
+	if err := sameWireChunks(result.received, exp); err != nil {
 		return err
 	}
 	err = r.checkOutcome(result.abandoned, result.err, func() string { return fmt.Sprintf("ok response: %+v", result.resp) },
-		func() error { return sameWireResponse(result.resp, r.exp) })
+		func() error { return sameWireResponse(result.resp, exp) })
 	if err != nil {
 		return err
 	}
@@ -2002,6 +2007,82 @@ func streamWireLlm(ctx context.Context, chat Chat, req LlmRequest, sc map[string
 		}
 	})
 	return nil
+}
+
+// fillMinted is exp with each received id in the place of the {"minted": prefix} that stands for it, when it is
+// the prefix and a UUID; it adds those ids to minted (spec §8.2).
+func fillMinted(exp, got any, minted *[]string) any {
+	switch e := exp.(type) {
+	case []any:
+		items, _ := got.([]any)
+		filled := make([]any, len(e))
+		for i, item := range e {
+			var gotItem any
+			if i < len(items) {
+				gotItem = items[i]
+			}
+			filled[i] = fillMinted(item, gotItem, minted)
+		}
+		return filled
+	case map[string]any:
+		object, _ := got.(map[string]any)
+		filled := make(map[string]any, len(e))
+		for key, field := range e {
+			filled[key] = fillMinted(field, object[key], minted)
+		}
+		stated, _ := jsonMap(e, "id")
+		prefix, isMinted := jsonString(stated, "minted")
+		if id, ok := jsonString(object, "id"); ok && isMinted {
+			if rest, found := strings.CutPrefix(id, prefix); found && isValidUUID(rest) {
+				*minted = append(*minted, id)
+				filled["id"] = id
+			}
+		}
+		return filled
+	default:
+		return exp
+	}
+}
+
+// withMintedIDs is a chat case's expectation with its minted ids filled in: all different, and the same in the
+// chunks and the response of a stream.
+func withMintedIDs(exp map[string]any, received []StreamingChunk, resp *LlmResponse) (map[string]any, error) {
+	filled := maps.Clone(exp)
+	var streamed, answered []string
+	if want, ok := jsonSlice(exp, "chunks"); ok {
+		got, err := asJSONValue(received)
+		if err != nil {
+			return nil, err
+		}
+		filled["chunks"] = fillMinted(want, got, &streamed)
+	}
+	if want, ok := jsonMap(exp, "response"); ok && resp != nil {
+		got, err := asJSONValue(resp)
+		if err != nil {
+			return nil, err
+		}
+		filled["response"] = fillMinted(want, got, &answered)
+		if len(received) > 0 && !slices.Equal(streamed, answered) {
+			return nil, fmt.Errorf("minted ids of the chunks %v, of the response %v", streamed, answered)
+		}
+	}
+	for _, ids := range [][]string{streamed, answered} {
+		if len(slices.Compact(slices.Sorted(slices.Values(ids)))) != len(ids) {
+			return nil, fmt.Errorf("a minted id twice: %v", ids)
+		}
+	}
+	return filled, nil
+}
+
+// asJSONValue is v as the JSON it is written as.
+func asJSONValue(v any) (any, error) {
+	raw, err := marshalJSONNoEscape(v)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	err = json.Unmarshal(raw, &out)
+	return out, err
 }
 
 // sameWireChunks compares exactly the chunks the caller received, before an error too, with
@@ -2522,6 +2603,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ThinkingDeltaChunk{Text: "t"},
 		ThinkingSignatureChunk{Signature: "s"},
 		ThinkingEncryptedChunk{Encrypted: "e"},
+		ThinkingStopChunk{},
 		RedactedThinkingChunk{Data: "d"},
 		ToolUseStartChunk{ID: "1", Name: "f"},
 		ToolUseDeltaChunk{PartialArgs: "{}"},
@@ -2534,7 +2616,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	requireCanaryHandlesVariants[StreamingChunk](t, "StreamingChunk", chunks,
 		TextDeltaChunk{}, TextStopChunk{}, CitationChunk{}, ProviderToolChunk{},
 		ThinkingDeltaChunk{}, ThinkingSignatureChunk{}, ThinkingEncryptedChunk{},
-		RedactedThinkingChunk{}, ToolUseStartChunk{}, ToolUseDeltaChunk{}, ToolUseSignatureChunk{},
+		ThinkingStopChunk{}, RedactedThinkingChunk{}, ToolUseStartChunk{}, ToolUseDeltaChunk{}, ToolUseSignatureChunk{},
 		ToolUseStopChunk{}, MessageDeltaChunk{}, ModelIDChunk{}, UpstreamRouteChunk{})
 
 	requireCanaryHandlesVariants[SpeechChunk](t, "SpeechChunk",

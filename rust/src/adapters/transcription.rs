@@ -239,7 +239,6 @@ pub(crate) fn parse_openai(
     if answer.get("error").is_some_and(Value::is_object) {
         return Err(classify_chat_error_body(
             &answer,
-            raw,
             &request.model,
             is_openrouter,
         ));

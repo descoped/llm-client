@@ -38,6 +38,23 @@ pub(crate) fn canonical_json(value: impl Into<Value>) -> String {
 /// I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
 pub(crate) const MAX_TOKEN_COUNT: u64 = (1 << 53) - 1;
 
+/// Takes the token counts of `next`, the later of two `usage` objects of one stream, into `counts`: a
+/// count it leaves out, or that is no token count, keeps its earlier value (spec §7).
+pub(crate) fn merge_counts(counts: &mut Map<String, Value>, next: &Map<String, Value>) {
+    for (name, value) in next {
+        if let Some(nested) = value.as_object() {
+            let mut held = match counts.remove(name) {
+                Some(Value::Object(held)) => held,
+                _ => Map::new(),
+            };
+            merge_counts(&mut held, nested);
+            counts.insert(name.clone(), Value::Object(held));
+        } else if token_count(value).is_some() {
+            counts.insert(name.clone(), value.clone());
+        }
+    }
+}
+
 /// A vendor usage count: a non-negative integer up to [`MAX_TOKEN_COUNT`], else unreported.
 pub(crate) fn token_count(v: &serde_json::Value) -> Option<u64> {
     v.as_u64().filter(|n| *n <= MAX_TOKEN_COUNT)
@@ -452,6 +469,21 @@ pub(crate) fn put<T: Into<Value> + Clone>(
     }
 }
 
+/// Tool arguments as a vendor sends them, JSON inside a string: `null` or nothing is empty, and
+/// anything else is `parse` (spec §7).
+pub(crate) fn tool_arguments(value: Option<&Value>) -> Result<&str, LlmProviderError> {
+    match value {
+        None | Some(Value::Null) => Ok(""),
+        Some(Value::String(args)) => Ok(args),
+        Some(_) => Err(LlmProviderError::parse("tool arguments must be a string")),
+    }
+}
+
+/// A piece of tool arguments for a call that has ended or never started (spec §7).
+pub(crate) fn no_open_call() -> LlmProviderError {
+    LlmProviderError::parse("a piece of tool arguments for a call that is not open")
+}
+
 /// A string field that is present and not empty.
 pub(crate) fn non_empty(obj: &Value, name: &str) -> Option<String> {
     obj.get(name)
@@ -481,45 +513,57 @@ pub(crate) fn url_citation(obj: &Value) -> Option<Citation> {
     })
 }
 
-/// Keeps apart the text blocks of a stream that follow each other directly: it knows which block
-/// the last text came from, until a block of another kind ends it (spec §7).
+/// Keeps apart the text blocks of a stream that follow each other directly, and its thinking blocks:
+/// it knows which block the last text or thinking came from, until another kind ends it (spec §7).
 #[derive(Debug)]
-pub(crate) struct TextBlocks<K>(Option<K>);
+pub(crate) struct StreamBlocks<K> {
+    text: Option<K>,
+    thinking: Option<u64>,
+}
 
-impl<K> Default for TextBlocks<K> {
+impl<K> Default for StreamBlocks<K> {
     fn default() -> Self {
-        Self(None)
+        Self {
+            text: None,
+            thinking: None,
+        }
     }
 }
 
-impl<K: PartialEq> TextBlocks<K> {
+impl<K: PartialEq> StreamBlocks<K> {
     /// Adds text of the block `key`, after a `text_stop` when another text block is still open.
     pub(crate) fn push(&mut self, chunks: &mut Vec<StreamingChunk>, key: K, text: &str) {
-        if self.0.as_ref().is_some_and(|open| *open != key) {
+        self.close_text(chunks);
+        if self.text.as_ref().is_some_and(|open| *open != key) {
             chunks.push(StreamingChunk::TextStop);
         }
-        self.0 = Some(key);
+        self.text = Some(key);
         chunks.push(StreamingChunk::TextDelta {
             text: text.to_string(),
         });
     }
 
     pub(crate) fn is_open(&self, key: &K) -> bool {
-        self.0.as_ref() == Some(key)
+        self.text.as_ref() == Some(key)
     }
 
-    /// Looks at the chunks of one event: one that closes the text leaves no block open.
-    pub(crate) fn after(&mut self, chunks: &[StreamingChunk]) {
-        for chunk in chunks {
+    /// Leaves no text open when a chunk of another kind follows the last text among the event's
+    /// `chunks`.
+    fn close_text(&mut self, chunks: &[StreamingChunk]) {
+        for chunk in chunks.iter().rev() {
             match chunk {
+                StreamingChunk::TextDelta { .. } => return,
                 StreamingChunk::ThinkingDelta { .. }
                 | StreamingChunk::ThinkingSignature { .. }
                 | StreamingChunk::ThinkingEncrypted { .. }
                 | StreamingChunk::RedactedThinking { .. }
                 | StreamingChunk::ProviderTool { .. }
-                | StreamingChunk::ToolUseStart { .. } => self.0 = None,
-                StreamingChunk::TextDelta { .. }
-                | StreamingChunk::TextStop
+                | StreamingChunk::ToolUseStart { .. } => {
+                    self.text = None;
+                    return;
+                }
+                StreamingChunk::TextStop
+                | StreamingChunk::ThinkingStop
                 | StreamingChunk::Citation { .. }
                 | StreamingChunk::ToolUseDelta { .. }
                 | StreamingChunk::ToolUseSignature { .. }
@@ -528,6 +572,42 @@ impl<K: PartialEq> TextBlocks<K> {
                 | StreamingChunk::ModelId { .. }
                 | StreamingChunk::UpstreamRoute { .. } => {}
             }
+        }
+    }
+
+    /// Looks at the chunks of one event, whose thinking is of the block `thinking`: a
+    /// `thinking_stop` goes before it when another thinking block is still open, and a chunk of
+    /// another kind leaves no block open.
+    pub(crate) fn after(&mut self, chunks: &mut Vec<StreamingChunk>, thinking: u64) {
+        self.close_text(chunks);
+        let mut stop_at = None;
+        for (at, chunk) in chunks.iter().enumerate() {
+            match chunk {
+                StreamingChunk::ThinkingDelta { .. }
+                | StreamingChunk::ThinkingSignature { .. }
+                | StreamingChunk::ThinkingEncrypted { .. } => {
+                    if self.thinking.is_some_and(|open| open != thinking) {
+                        stop_at = Some(at);
+                    }
+                    self.thinking = Some(thinking);
+                }
+                StreamingChunk::RedactedThinking { .. }
+                | StreamingChunk::ProviderTool { .. }
+                | StreamingChunk::ToolUseStart { .. }
+                | StreamingChunk::TextDelta { .. } => self.thinking = None,
+                StreamingChunk::TextStop
+                | StreamingChunk::ThinkingStop
+                | StreamingChunk::Citation { .. }
+                | StreamingChunk::ToolUseDelta { .. }
+                | StreamingChunk::ToolUseSignature { .. }
+                | StreamingChunk::ToolUseStop
+                | StreamingChunk::MessageDelta { .. }
+                | StreamingChunk::ModelId { .. }
+                | StreamingChunk::UpstreamRoute { .. } => {}
+            }
+        }
+        if let Some(at) = stop_at {
+            chunks.insert(at, StreamingChunk::ThinkingStop);
         }
     }
 }
@@ -721,17 +801,22 @@ fn parse_proto_duration(text: &str) -> Option<Duration> {
     Some(Duration::from_millis(millis))
 }
 
+/// The error text of an error object after a `2xx` head that has no message (spec §7).
+pub(crate) const NO_ERROR_MESSAGE: &str = "upstream stream error";
+
 /// The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
-/// `BadRequestError` is vLLM's type for every `400`, so there the message decides.
+/// `BadRequestError` is vLLM's type for every `400`, `invalid_request_error` older llama.cpp's, so there the
+/// message decides.
 pub(crate) fn is_openai_context_overflow(
     code: Option<&str>,
     ty: Option<&str>,
     message: &str,
 ) -> bool {
-    const PHRASES: [&str; 5] = [
+    const PHRASES: [&str; 6] = [
         "exceeds the available context size",
         "maximum context length",
         "maximum model length",
+        "longer than the model's context length",
         "context window",
         "n_ctx",
     ];
@@ -739,8 +824,26 @@ pub(crate) fn is_openai_context_overflow(
     code == Some("context_length_exceeded")
         || ty == Some("exceed_context_size_error")
         || (code.is_none()
-            && matches!(ty, None | Some("BadRequestError"))
+            && matches!(ty, None | Some("BadRequestError" | "invalid_request_error"))
             && PHRASES.iter().any(|phrase| lower.contains(phrase)))
+}
+
+/// An SSE event's data as the JSON object it must be (spec §7).
+pub(crate) fn event_object(data: &str, what: &str) -> Result<Value, LlmProviderError> {
+    let event: Value = serde_json::from_str(data)
+        .map_err(|e| LlmProviderError::parse(format!("invalid {what} SSE JSON: {e}")))?;
+    if event.is_object() {
+        Ok(event)
+    } else {
+        Err(LlmProviderError::parse(format!(
+            "a {what} SSE event is not a JSON object"
+        )))
+    }
+}
+
+/// The error of a `2xx` answer that lacks the field its content is in (spec §7).
+pub(crate) fn no_answer(what: &str, field: &str) -> LlmProviderError {
+    LlmProviderError::parse(format!("the {what} answer has no {field}"))
 }
 
 /// The JSON object an answer about `what` must be.

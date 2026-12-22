@@ -82,6 +82,9 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		a.hasThinkingEnc = true
 		a.thinkingEncBuf.WriteString(c.Encrypted)
 		return nil
+	case ThinkingStopChunk:
+		a.flushThinking()
+		return nil
 	case RedactedThinkingChunk:
 		a.flushText()
 		a.flushThinking()

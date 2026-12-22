@@ -1242,6 +1242,40 @@
       }
     },
     {
+      "id": "vectors/aggregator/thinking-stop",
+      "description": "thinking_stop keeps apart two reasoning blocks of which the first has no signature, and two that are a signature or an encrypted value alone; without a block it adds nothing",
+      "chunks": [
+        { "kind": "thinking_stop" },
+        { "kind": "thinking_delta", "text": "A" },
+        { "kind": "thinking_stop" },
+        { "kind": "thinking_delta", "text": "B" },
+        { "kind": "thinking_signature", "signature": "s1" },
+        { "kind": "thinking_stop" },
+        { "kind": "thinking_signature", "signature": "s2" },
+        { "kind": "thinking_stop" },
+        { "kind": "thinking_encrypted", "encrypted": "e1" },
+        {
+          "kind": "message_delta",
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 5, "output_tokens": 2, "cached_tokens": 0 }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "A" },
+            { "kind": "thinking", "text": "B", "signature": "s1" },
+            { "kind": "thinking", "text": "", "signature": "s2" },
+            { "kind": "thinking", "text": "", "encrypted": "e1" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 5, "output_tokens": 2, "cached_tokens": 0 },
+          "model_id": ""
+        }
+      }
+    },
+    {
       "id": "vectors/aggregator/tool-use-namespace",
       "description": "The namespace of a call is kept, and the next call without one has none",
       "chunks": [

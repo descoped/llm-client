@@ -1833,6 +1833,70 @@ fn check_stream_outcome<T>(
     check_outcome(outcome, exp, check)
 }
 
+/// Puts each received id in the place of the `{ "minted": prefix }` that stands for it in `exp`, when it is
+/// the prefix and a UUID, and lists those ids in `minted` (spec §8.2).
+fn fill_minted(exp: &mut Value, got: &Value, minted: &mut Vec<String>) {
+    match exp {
+        Value::Object(fields) => {
+            for (key, field) in fields {
+                let got = &got[key.as_str()];
+                match (field.get("minted").and_then(Value::as_str), got.as_str()) {
+                    (Some(prefix), Some(id)) if key == "id" => {
+                        if id.strip_prefix(prefix).is_some_and(is_uuid_text) {
+                            minted.push(id.to_owned());
+                            *field = got.clone();
+                        }
+                    }
+                    _ => fill_minted(field, got, minted),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter_mut().enumerate() {
+                fill_minted(item, &got[i], minted);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+/// Whether `text` is a UUID in the text form of RFC 9562 section 4.
+fn is_uuid_text(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// A chat case's expectation with its minted ids filled in: all different, and the same in the chunks and the
+/// response of a stream.
+fn with_minted_ids(
+    exp: &Value,
+    chunks: &[StreamingChunk],
+    outcome: &Result<LlmResponse, LlmProviderError>,
+) -> Result<Value, String> {
+    let mut exp = exp.clone();
+    let (mut streamed, mut answered) = (Vec::new(), Vec::new());
+    if let Some(want) = exp.get_mut("chunks") {
+        fill_minted(want, &json!(chunks), &mut streamed);
+    }
+    if let (Some(want), Ok(response)) = (exp.get_mut("response"), outcome) {
+        fill_minted(want, &json!(response), &mut answered);
+        if !chunks.is_empty() && streamed != answered {
+            return Err(format!(
+                "minted ids of the chunks {streamed:?}, of the response {answered:?}"
+            ));
+        }
+    }
+    for ids in [&streamed, &answered] {
+        if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err(format!("a minted id twice: {ids:?}"));
+        }
+    }
+    Ok(exp)
+}
+
 /// Checks a response against the case's `expected.<field>`.
 fn check_response<T>(response: &T, exp: &Value, field: &str) -> Result<(), String>
 where
@@ -1993,6 +2057,7 @@ async fn run_call(
         },
         other => return Err(format!("unknown mode {other}")),
     };
+    let exp = &with_minted_ids(exp, &received, &outcome)?;
     check_chunks(&received, exp, "chunks")?;
     check_stream_outcome(outcome, abandoned, exp, |resp| match exp.get("response") {
         Some(_) => check_response(&resp, exp, "response"),
