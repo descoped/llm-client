@@ -434,7 +434,14 @@ func TestCancelledStreamWithABacklogReleasesItsPermit(t *testing.T) {
 	if _, more, err := stream.Next(); err != nil || !more {
 		t.Fatalf("stream ended early: %v", err)
 	}
-	time.Sleep(200 * time.Millisecond) // the producer fills the channel and waits
+	// The producer fills the channel, and has more to hand over.
+	full := time.Now().Add(5 * time.Second)
+	for len(stream.r.ch) < cap(stream.r.ch) {
+		if time.Now().After(full) {
+			t.Fatalf("the channel holds %d of %d chunks", len(stream.r.ch), cap(stream.r.ch))
+		}
+		time.Sleep(time.Millisecond)
+	}
 	cancel()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
