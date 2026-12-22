@@ -129,7 +129,8 @@ publishing.
 - Dry-run the workflows of the packages the release publishes on `main` before cutting the tag (none uploads,
   publishes, or pushes a tag; the release check only warns there). The OpenTelemetry workflows' dry run checks what it
   can before the client is on its registry: the Rust one builds against the client beside it when crates.io has no
-  client it accepts, and the Go one only warns when the proxy does not serve the client yet.
+  client it accepts, and the Go one only warns when the client has no tag yet, without asking the proxy, which would
+  remember the missing version for up to 30 minutes.
 
 ```sh
 gh workflow run release.yml --ref main -f version=0.1.0 -f dry_run=true

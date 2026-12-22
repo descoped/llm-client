@@ -25,7 +25,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 ## Quickstart
 
-A provider is the connection to one provider instance. Each kind of call goes through a call interface it gives out: `provider.chat()` returns the `Chat` (`dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()`), and `embedder()`, `transcriber()`, `image_generator()` and `speech_generator()` return theirs, each `None` when the provider does not offer that kind of call. Every adapter has a chat; `list_models()` is on the provider itself.
+A provider is the connection to one provider instance. Each kind of call goes through a call interface it gives out: `provider.chat()` returns the `Chat` (`dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()`), and `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` return theirs, each `None` when the provider does not offer that kind of call. Every adapter but `system_one` has a chat; `list_models()` is on the provider itself.
 
 All snippets below are copied verbatim from [`tests/readme_quickstart.rs`](tests/readme_quickstart.rs), which is compile-checked in CI.
 
@@ -296,7 +296,7 @@ To keep the catalog in step with a platform, compare the output of `list_models(
 
 ### Observing calls (`ClientOptions.observer`)
 
-Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` receives one `CallEndEvent` per `dispatch`, `dispatch_stream` and `list_models` (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
+Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` receives one `CallEndEvent` per call of any kind, `list_models` included (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
 
 ### Deterministic cassette recording & replay
 

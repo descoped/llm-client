@@ -752,7 +752,8 @@ for {
 ## Custom providers
 
 A custom `Provider` (such as a test double or a wrapper) embeds `llmclient.NoCalls`, which returns `(nil, false)` from
-`Chat`, `Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator`, and defines the call interfaces it has.
+`Chat`, `Embedder`, `Transcriber`, `ImageGenerator`, `SpeechGenerator`, and `Decider`, and defines the call interfaces
+it has.
 
 A custom `Chat` returns `NewChunkStream(ctx, chunks)` from `DispatchStream`, where `chunks` is an
 `iter.Seq2[StreamingChunk, error]`. The returned stream pulls one chunk at a time, surfaces `ErrKindCancelled` when

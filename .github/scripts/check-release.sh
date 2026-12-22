@@ -100,6 +100,9 @@ check otel/java/pom.xml "$(pom_version otel/java/pom.xml)"
 # The Go module has no manifest version, but it reports one as its instrumentation scope.
 check otel/go/observer.go "$(sed -n 's/^[[:space:]]*Version = "\([^"]*\)"/\1/p' otel/go/observer.go)"
 
+# The Rust lock file also holds the client itself, which a publish with --locked refuses at another version.
+check otel/rust/Cargo.lock "$(locked otel/rust/Cargo.lock descoped-llm-client)"
+
 # The lowest client each OpenTelemetry package accepts, as the registries read it.
 floor() {
   local file="$1" found="$2" expected="$3"

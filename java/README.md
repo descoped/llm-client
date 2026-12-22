@@ -62,7 +62,7 @@ The snippets below are shortened from the scenarios that [ReadmeQuickstartTest.j
 
 ### 1. Unary Completion (Direct Vendor Factories)
 
-Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai` — each with `String` and auto-wiping `char[]` overloads) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the temporary credential immediately so only the returned `Provider` owns secret bytes. A `Provider` is the connection to the vendor; each kind of call goes through an interface it gives out — `chat()`, `embedder()`, `transcriber()`, `imageGenerator()` and `speechGenerator()` — as an `Optional` that is empty when the provider does not offer that call. Every built-in adapter has a chat; closing the provider ends everything it gave out:
+Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai` — each with `String` and auto-wiping `char[]` overloads) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the temporary credential immediately so only the returned `Provider` owns secret bytes. A `Provider` is the connection to the vendor; each kind of call goes through an interface it gives out — `chat()`, `embedder()`, `transcriber()`, `imageGenerator()`, `speechGenerator()` and `decider()` — as an `Optional` that is empty when the provider does not offer that call. Every built-in adapter but `systemOne`'s has a chat; closing the provider ends everything it gave out:
 
 ```java
 import io.descoped.llm.client.*;

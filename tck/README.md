@@ -12,6 +12,7 @@
    - `model-routing.json` — canonical/alias matching, explicit `serves` precedence, strict fail-closed ambiguity
    - `catalog-reconciliation.json` — a platform's listed models compared with the caller's catalog
    - `request-decoding.json` — the strict JSON form of `LlmRequest`, unknown keys refused
+   - `decisions.json` — the checks of a `DecisionRequest` and the reading of an answer's probabilities, picks and refusals
    - `safe-headers.json` — the response headers an event may carry, and how their values are cleaned
    - `sse-parser.json` — LF/CRLF framing, split chunks, multi-line `data:`, `:comment` keep-alives, EOF flush, `>32 MiB` line refusal (also unterminated), 32 MiB event cap
    - `stream-aggregator.json` — full `StreamAggregator` state machine and all 7 `AggregatorError` variants
