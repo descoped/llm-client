@@ -3,31 +3,48 @@
 # version last published, from the `Published:` lines of CHANGELOG.md, and the files its users get that changed since
 # that version's tag. A change of the version number alone is none. Changes nothing.
 #
-#   .github/scripts/release-changes.sh                 # the working tree against the tags
-#   .github/scripts/release-changes.sh v0.3.1 0.3.1    # a release that was made: its tag, and the version to leave out
+#   .github/scripts/release-changes.sh          # the working tree, for the next release
+#   .github/scripts/release-changes.sh 0.3.1    # the same for a release that was made, from its tag
 set -euo pipefail -o noglob
 cd "$(dirname "$0")/../.."
 
-to="${1:-}"
-leave_out="${2:-}"
-current="$(sed -n 's/^version = "\([^"]*\)"/\1/p' rust/Cargo.toml | head -n 1)"
+release="${1:-}"
+if [[ -n "$release" ]]; then
+  manifest="$(git show "v$release:rust/Cargo.toml")"
+else
+  manifest="$(cat rust/Cargo.toml)"
+fi
+current="$(sed -n 's/^version = "\([^"]*\)"/\1/p' <<< "$manifest" | head -n 1)"
 
-# The version of the latest CHANGELOG.md section that publishes the package $1.
+# The versions of CHANGELOG.md that were released before, newest first, each with its packages: "<version> <names>".
+# Before its tag is made, the section of the next release is there but not released.
+released="$(awk -v release="$release" '
+  /^## [0-9]/ { version = $2; if (version == release) { below = 1; version = "" } }
+  /^Published: / && version && (below || release == "") { sub(/^Published: /, ""); print version, $0 }
+' CHANGELOG.md | while IFS= read -r line; do
+  if git rev-parse -q --verify "refs/tags/v${line%% *}^{commit}" > /dev/null; then echo "$line"; fi
+done)"
+if [[ -z "$released" ]]; then
+  echo "::error::no release before this one has its tag in this clone: fetch the tags" >&2
+  exit 1
+fi
+
+# The version of the latest of them that published the package $1.
 last_published() {
-  awk -v name="$1" -v skip="$leave_out" '
-    /^## / { version = $2 }
-    /^Published: / && version != skip {
-      sub(/^Published: /, "")
+  awk -v name="$1" '
+    {
+      version = $1
+      sub(/^[^ ]* /, "")
       count = split($0, names, /[[:space:]]*,[[:space:]]*/)
       for (i = 1; i <= count; i++) if (names[i] == name) { print version; exit }
     }
-  ' CHANGELOG.md
+  ' <<< "$released"
 }
 
 published=""
 # $1 is the package, the rest what its users get: its code and its manifest.
 package() {
-  local name="$1" since numbers changed
+  local name="$1" since versions own changed
   shift
   since="$(last_published "$name")"
   if [[ -z "$since" ]]; then
@@ -35,13 +52,11 @@ package() {
     published="$published, $name"
     return
   fi
-  if ! git rev-parse -q --verify "refs/tags/v$since^{commit}" > /dev/null; then
-    echo "::error::the tag v$since is not in this clone: fetch the tags" >&2
-    exit 1
-  fi
-  # Lines a release alone changes: the old and the new version, and what release:prepare writes into java/pom.xml.
-  numbers="(${since//./\\.}|${current//./\\.}|-SNAPSHOT</version>|<tag>|<project\\.build\\.outputTimestamp>)"
-  changed="$(git diff --numstat -I"$numbers" "v$since" ${to:+"$to"} -- "$@" ':!*_test.go' | awk '$1 + $2 > 0')"
+  # The lines a release alone changes: the package's own version, and what release:prepare writes into java/pom.xml.
+  versions="(${since//./\\.}|${current//./\\.})"
+  own="^[[:space:]]*(export const )?\"?(version|Version|VERSION)\"?( =|:) \"$versions\""
+  own="$own|<version>($versions|[0-9.]+-SNAPSHOT)</version>|<tag>|<project\\.build\\.outputTimestamp>"
+  changed="$(git diff --numstat -I"$own" "v$since" ${release:+"v$release"} -- "$@" ':!*_test.go' | awk '$1 + $2 > 0')"
   if [[ -z "$changed" ]]; then
     echo "$name: unchanged since $since"
   else
@@ -63,4 +78,8 @@ package "Java OpenTelemetry" otel/java/src/main otel/java/pom.xml
 package "Go OpenTelemetry" ':(glob)otel/go/**/*.go' otel/go/go.mod
 
 echo
-echo "Published: ${published#, }"
+if [[ -z "$published" ]]; then
+  echo "Nothing to publish."
+else
+  echo "Published: ${published#, }"
+fi
