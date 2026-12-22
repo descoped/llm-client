@@ -31,11 +31,11 @@ All six languages expose the same `LlmProviderError` kinds and fields. `upstream
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
 | `internal` | `detail` | Caller/invariant | No | Invariant violation such as unknown `tool_use_id`, multiple `system` messages, or cassette miss |
 
-A `2xx` Chat Completions response (`openai_compatible`, `openrouter`) containing an `error` object instead of a
-completion maps to the same typed error as a stream error chunk. OpenRouter emits this shape when an upstream provider
-fails after headers are sent; `error.code` follows OpenRouter's status mapping (`502` -> `transient`, `402` ->
-`configuration`). When an upstream failure occurs mid-generation, OpenRouter attaches the error to the choice alongside
-partial text, and `dispatch` fails with that error; use streaming to receive partial output.
+A `2xx` chat response containing an `error` object instead of an answer maps to the same typed error as that object on a
+stream, on every provider. A `2xx` body with neither an error nor an answer is `parse`. OpenRouter emits an `error`
+object when an upstream provider fails after headers are sent; `error.code` follows OpenRouter's status mapping (`502`
+-> `transient`, `402` -> `configuration`). When an upstream failure occurs mid-generation, OpenRouter attaches the error
+to the choice alongside partial text, and `dispatch` fails with that error; use streaming to receive partial output.
 
 When an upstream provider behind OpenRouter rejects a request, OpenRouter's generic `Provider returned error` message is
 enriched with the upstream detail: `Provider returned error: tool_choice: type "tool" and "any" are not supported for

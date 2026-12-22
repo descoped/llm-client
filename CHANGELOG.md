@@ -105,6 +105,30 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Python:** a speech answer nested deeper than the interpreter's parser goes is `parse`. It raised `RecursionError`.
 - An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
   event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.
+- **All five languages:** the chat adapters read an answer by the same rules
+  ([the specification](spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers)). Before, some of them, or
+  `dispatch` and a stream of one adapter, gave different results.
+  - `data: [DONE]` at the end of a Responses stream, as OpenRouter sends it, is passed over. It was `parse`.
+  - A tool call that comes without an id gets one in `dispatch` too, on Chat Completions and Responses. llama.cpp sends
+    such calls, and each had an empty id, so no result could name its call. A computer call without a `call_id` takes
+    its item's `id`.
+  - A streamed Chat Completions call starts at its name. An id that came in an earlier chunk is kept for it; Go started
+    a call without a name there.
+  - A `2xx` body or a stream event that is not a JSON object, and a `2xx` body without `choices`, `output`, `content`
+    or Gemini's `candidates` and `promptFeedback`, is `parse`. A missing field gave an empty answer.
+  - An `error` object in a `2xx` body is that error on `openai`, `gemini` and `anthropic` too, classified as on a
+    stream.
+  - An error object after a `2xx` head that has no message says `upstream stream error`, and a `transient` error of
+    Chat Completions names the vendor's code, or else its type. An integer code outside 400 to 599 is not read as a
+    status.
+  - A prompt that is too long is `context_exceeded` also in SGLang's words and with the error type older llama.cpp
+    sends, and OpenRouter's `context_length_exceeded` is one whatever the code and the message say.
+  - A `usage` that is `null` counts as absent, and an Anthropic `message_delta` without one keeps the counts of
+    `message_start`.
+  - A Responses stream whose last event has no `status` takes it from the event's name, so an answer with a tool call
+    ends as `tool_use`, and the item of a tool that OpenAI runs is passed on also when no event had added it.
+  - Gemini gets back an id of the caller's that starts with `gemini:` but does not end in a UUID in its usual text form.
+    Some languages took it for a minted one and left it out.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 

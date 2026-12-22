@@ -66,7 +66,7 @@ and runs every scenario in an isolated HTTP session:
    scenario with zero request mismatches.
 4. The runner checks client-side assertions on the typed response, model list, error variant, and observer `attempts`
    and `call_end` events. Streams must emit the exact sequence in `expected.chunks`, including chunks delivered before a
-   terminal error.
+   terminal error. `"id": { "minted": "<prefix>" }` stands for an id the client mints: the prefix and a UUID.
 
 ## Behaviours tested per language
 
