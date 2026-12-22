@@ -1,32 +1,32 @@
 ---
 title: Specification
-description: Structure and validation of spec/v0.1.md and the Draft 2020-12 JSON schemas in spec/schemas/.
+description: Structure and validation of spec/v0.3.md and the Draft 2020-12 JSON schemas in spec/schemas/.
 order: 2
 ---
 
 # Specification
 
-[`spec/v0.1.md`](../../spec/v0.1.md) is the single normative contract shared by the Rust, TypeScript, Python, Java, and
+[`spec/v0.3.md`](../../spec/v0.3.md) is the single normative contract shared by the Rust, TypeScript, Python, Java, and
 Go implementations of `llm-client`. Every behavioural rule is defined there before any language implements it.
 
 One language-agnostic specification prevents divergence across wire payloads, pre-flight validation, and error mapping.
-When an implementation disagrees with `spec/v0.1.md`, the implementation is fixed unless the specification is updated
+When an implementation disagrees with `spec/v0.3.md`, the implementation is fixed unless the specification is updated
 first.
 
-## Sections of `spec/v0.1.md`
+## Sections of `spec/v0.3.md`
 
 Each major section specifies one layer of the contract.
 
 | Section | Defines |
 |---|---|
-| [1. Non-negotiable design invariants](../../spec/v0.1.md#1-non-negotiable-design-invariants) | Narrow wire boundary, config-free packages, three-way separation, closed types, fail-closed guards, secret wiping, and cancellation. |
-| [2. Core domain vocabulary](../../spec/v0.1.md#2-core-domain-vocabulary) | `ProviderKind`, `ProviderAuthMode`, `ProviderCredential`, `ProviderProfile`, request and response types, `Provider` and `Chat`, pre-flight guards, and `LlmProviderError`. |
-| [3. Bounded SSE parser contract](../../spec/v0.1.md#3-bounded-sse-parser-contract) | Shared WHATWG-subset `text/event-stream` line parsing, line-length cap, EOF flushing, and idle timeout mapping. |
-| [4. `StreamingChunk` and `StreamAggregator`](../../spec/v0.1.md#4-streamingchunk-and-normative-streamaggregator-state-machine) | `StreamingChunk` variants, normative `StreamAggregator` folding and `finalize()` rules, response projections, message helpers, direct factories, and `collect_stream`. |
-| [5. Model routing, structured output, and fallback](../../spec/v0.1.md#5-model-routing-structured-output-validation--explicit-fallback) | `resolve_model_route`, `refuse_ambiguous_routes`, `reconcile_catalog`, `validate_dialect`, `is_strict_conformant`, and tool-coercion helpers. |
-| [6. Egress, retries, limiter, headers, cassettes, and observer](../../spec/v0.1.md#6-egress-timeouts-retry-policy-and-limiter-diagnostic-headers--cross-language-cassette) | `ClientOptions` timeouts, redirect refusal, the attempt loop, `RetryPolicy` and the shipped policies, delay hints and `429` reasons, `Limiter` and `AimdLimiter`, safe diagnostic headers, JCS cassette format, and `LlmObserver` events. |
-| [7. Normative wire adapter contracts](../../spec/v0.1.md#7-normative-wire-adapter-contracts-v01--6-providers) | Vendor endpoints, authentication headers, per-adapter request and response rules, error classification, live HTTP `list_models()`, and the embedding, transcription, image, speech, and decision contracts. |
-| [8. Shared executable conformance TCK](../../spec/v0.1.md#8-shared-executable-conformance-tck-tck) | Pure vector layer, loopback HTTP and SSE wire layer, and cross-language parity enforcement. |
+| [1. Non-negotiable design invariants](../../spec/v0.3.md#1-non-negotiable-design-invariants) | Narrow wire boundary, config-free packages, three-way separation, closed types, fail-closed guards, secret wiping, and cancellation. |
+| [2. Core domain vocabulary](../../spec/v0.3.md#2-core-domain-vocabulary) | `ProviderKind`, `ProviderAuthMode`, `ProviderCredential`, `ProviderProfile`, request and response types, `Provider` and `Chat`, pre-flight guards, and `LlmProviderError`. |
+| [3. Bounded SSE parser contract](../../spec/v0.3.md#3-bounded-sse-parser-contract) | Shared WHATWG-subset `text/event-stream` line parsing, line-length cap, EOF flushing, and idle timeout mapping. |
+| [4. `StreamingChunk` and `StreamAggregator`](../../spec/v0.3.md#4-streamingchunk-and-normative-streamaggregator-state-machine) | `StreamingChunk` variants, normative `StreamAggregator` folding and `finalize()` rules, response projections, message helpers, direct factories, and `collect_stream`. |
+| [5. Model routing, structured output, and fallback](../../spec/v0.3.md#5-model-routing-structured-output-validation--explicit-fallback) | `resolve_model_route`, `refuse_ambiguous_routes`, `reconcile_catalog`, `validate_dialect`, `is_strict_conformant`, and tool-coercion helpers. |
+| [6. Egress, retries, limiter, headers, cassettes, and observer](../../spec/v0.3.md#6-egress-timeouts-retry-policy-and-limiter-diagnostic-headers--cross-language-cassette) | `ClientOptions` timeouts, redirect refusal, the attempt loop, `RetryPolicy` and the shipped policies, delay hints and `429` reasons, `Limiter` and `AimdLimiter`, safe diagnostic headers, JCS cassette format, and `LlmObserver` events. |
+| [7. Normative wire adapter contracts](../../spec/v0.3.md#7-normative-wire-adapter-contracts) | Vendor endpoints, authentication headers, per-adapter request and response rules, error classification, live HTTP `list_models()`, and the embedding, transcription, image, speech, and decision contracts. |
+| [8. Shared executable conformance TCK](../../spec/v0.3.md#8-shared-executable-conformance-tck-tck) | Pure vector layer, loopback HTTP and SSE wire layer, and cross-language parity enforcement. |
 
 ## JSON schemas in `spec/schemas/`
 
@@ -59,7 +59,7 @@ uv run --with jsonschema python3 tck/verify_parity.py \
 
 Each artifact answers a distinct question during implementation and review:
 
-- Read [`spec/v0.1.md`](../../spec/v0.1.md) for the normative contract, closed type shapes, and required error mappings.
+- Read [`spec/v0.3.md`](../../spec/v0.3.md) for the normative contract, closed type shapes, and required error mappings.
 - Read matching fixtures under `tck/` for concrete inputs, wire frames, and expected outcomes; see
   [Conformance suite](tck.md) for how the TCK layers execute.
 - Read the Rust crate (`rust/`) as the North Star implementation before porting a rule to TypeScript, Python, Java, and

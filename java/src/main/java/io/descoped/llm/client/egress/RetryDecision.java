@@ -4,7 +4,7 @@ import io.descoped.llm.client.observer.RetrySource;
 import java.time.Duration;
 
 /**
- * A {@link RetryPolicy}'s answer ({@code spec/v0.1.md} §6.2.2): {@link Stop}, or {@link Retry}
+ * A {@link RetryPolicy}'s answer ({@code spec/v0.3.md} §6.2.2): {@link Stop}, or {@link Retry}
  * after a delay. A decision that is neither, no decision at all ({@code null}) or a {@code Retry}
  * with no source or a delay that is negative or not a whole number of milliseconds, ends the call
  * with {@code LlmProviderError.Internal}; it is never read as a stop or as a retry without a wait.

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://descoped.io/schemas/llm-client/v0.1/provider-profile.schema.json",
+  "$id": "https://descoped.io/schemas/llm-client/v0.3/provider-profile.schema.json",
   "title": "ProviderProfile",
-  "description": "Secret-free validated provider profile parameter object for descoped/llm-client v0.1.",
+  "description": "Secret-free validated provider profile parameter object for descoped/llm-client v0.3.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "kind"],

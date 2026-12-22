@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A chunk of {@link SpeechGenerator#generateSpeechStream(SpeechRequest, CancellationToken)} ({@code
- * spec/v0.1.md} §7.5): pieces of the audio, then one {@link End} when the stream ended well.
+ * spec/v0.3.md} §7.5): pieces of the audio, then one {@link End} when the stream ended well.
  */
 public sealed interface SpeechChunk permits SpeechChunk.Audio, SpeechChunk.End {
 

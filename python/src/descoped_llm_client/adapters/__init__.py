@@ -78,7 +78,7 @@ def _build_provider(
 
 def parse_decision(kind: ProviderKind, request: DecisionRequest, body: bytes) -> DecisionResponse:
     """The answer a provider of ``kind`` reads for ``request`` from the body of a ``2xx`` answer
-    (`spec/v0.1.md` §7.6). A body that breaks the rules is `parse`; a kind without a decider is
+    (`spec/v0.3.md` §7.6). A body that breaks the rules is `parse`; a kind without a decider is
     `configuration`."""
     match kind:
         case ProviderKind.SYSTEM_ONE:

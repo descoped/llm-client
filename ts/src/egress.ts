@@ -187,7 +187,7 @@ function isAscii(value: string): boolean {
 }
 
 /**
- * The delay hint of a non-`2xx` response (`spec/v0.1.md` §6.2.4), uncapped, in whole milliseconds: a
+ * The delay hint of a non-`2xx` response (`spec/v0.3.md` §6.2.4), uncapped, in whole milliseconds: a
  * valid `retry-after-ms` wins over `Retry-After` (delta-seconds or HTTP-date; a past date is a `0 ms`
  * hint). A value that is absent, negative, decimal, non-ASCII or unparseable is no hint. Values beyond
  * `Number.MAX_SAFE_INTEGER` milliseconds saturate.
@@ -227,7 +227,7 @@ function isAsciiHeaderValue(value: string): boolean {
   return true;
 }
 
-/** Extracts only the safe diagnostic header allowlist (`spec/v0.1.md` §6.3). */
+/** Extracts only the safe diagnostic header allowlist (`spec/v0.3.md` §6.3). */
 export function captureSafeHeaders(
   headers: Headers | Readonly<Record<string, string>>,
 ): Record<string, string> {

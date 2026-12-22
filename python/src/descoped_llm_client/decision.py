@@ -1,4 +1,4 @@
-"""Decisions (`spec/v0.1.md` §7.6): typed questions about one state, answered with probabilities.
+"""Decisions (`spec/v0.3.md` §7.6): typed questions about one state, answered with probabilities.
 The request and response types and the rules a request must keep; `parse_decision` (in
 `descoped_llm_client.adapters`) is the answer a provider kind reads."""
 
@@ -264,7 +264,7 @@ def _question_from_dict(value: Any) -> Question:
 @dataclass(frozen=True, slots=True)
 class DecisionRequest:
     """Questions about one state, asked in one call with `Decider.decide`
-    (`spec/v0.1.md` §7.6)."""
+    (`spec/v0.3.md` §7.6)."""
 
     #: Always the caller's.
     model: str
@@ -272,7 +272,7 @@ class DecisionRequest:
     #: In the order asked; each is answered on its own, about the same state.
     questions: Sequence[Question]
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -444,7 +444,7 @@ class DecisionResponse:
         return next((answer for answer in self.answers if answer.id == id), None)
 
     def to_dict(self) -> dict[str, Any]:
-        """The JSON form (`spec/v0.1.md` §7.6); an empty ``vendor``, here or in ``usage``, is left
+        """The JSON form (`spec/v0.3.md` §7.6); an empty ``vendor``, here or in ``usage``, is left
         out."""
         usage = (
             None
@@ -469,7 +469,7 @@ class DecisionResponse:
 
 
 def check_decision_request(request: DecisionRequest, capabilities: DecisionCapabilities) -> None:
-    """The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.1.md` §7.6): a
+    """The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.3.md` §7.6): a
     break, or a question or a state the ``capabilities`` cannot send, is `configuration`."""
     if not isinstance(request.model, str) or _is_blank(request.model):
         raise LlmProviderError.configuration("request.model must not be empty")

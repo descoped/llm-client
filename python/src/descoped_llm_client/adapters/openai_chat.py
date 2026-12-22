@@ -468,7 +468,7 @@ class OpenAiChatProvider(Provider):
         )
 
     def decider(self) -> Decider | None:
-        """OpenRouter's decision route (`spec/v0.1.md` §7.6, OpenRouter); Chat Completions has
+        """OpenRouter's decision route (`spec/v0.3.md` §7.6, OpenRouter); Chat Completions has
         none."""
         match self._dialect:
             case _ChatDialect.OPENROUTER:
@@ -619,7 +619,7 @@ class OpenAiChatProvider(Provider):
 
 
 class _OpenRouterDecider(Decider):
-    """OpenRouter's decision route, which speaks the System One protocol (`spec/v0.1.md` §7.6,
+    """OpenRouter's decision route, which speaks the System One protocol (`spec/v0.3.md` §7.6,
     OpenRouter): ``POST {base}/decisions`` with the provider's key, headers and preferences."""
 
     def __init__(self, provider: OpenAiChatProvider) -> None:

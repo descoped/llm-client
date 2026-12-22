@@ -66,7 +66,7 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Shared internal HTTP egress engine ({@code spec/v0.1.md} §6): configurable timeouts, no automatic
+ * Shared internal HTTP egress engine ({@code spec/v0.3.md} §6): configurable timeouts, no automatic
  * redirects, the attempt loop with its retry policy and limiter (§6.2), cancel-biased waiting,
  * capped error-body reads, and raw-byte {@code stream_idle} SSE streaming.
  */
@@ -348,7 +348,7 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Runs a unary request through the attempt loop ({@code spec/v0.1.md} §6.2.1) within one {@code
+     * Runs a unary request through the attempt loop ({@code spec/v0.3.md} §6.2.1) within one {@code
      * unaryDeadline}, waits and admissions included, then reads and parses the {@code 2xx} body.
      * The permit is released after the parse, with the result's usage, or with the error.
      *
@@ -440,7 +440,7 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Runs a streaming request through the attempt loop ({@code spec/v0.1.md} §6.2.1), each attempt
+     * Runs a streaming request through the attempt loop ({@code spec/v0.3.md} §6.2.1), each attempt
      * bounded by {@code awaitingResponse}, until a {@code 2xx} head arrives. A stream's admission is
      * bounded only by the limiter and cancellation.
      *
@@ -580,7 +580,7 @@ public final class HttpEgress implements AutoCloseable {
 
     /**
      * Generic non-2xx HTTP status classification after provider-specific checks ({@code
-     * spec/v0.1.md} §2.6, §6.2.4): {@code 429} is {@code rate_limited} with the adapter-neutral
+     * spec/v0.3.md} §2.6, §6.2.4): {@code 429} is {@code rate_limited} with the adapter-neutral
      * reason of {@link RetryPolicy#rateLimitReason} and the delay hint rounded up to whole seconds.
      *
      * @param response the non-2xx response
@@ -656,7 +656,7 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * The attempt loop ({@code spec/v0.1.md} §6.2.1): admit, send, classify, release, decide.
+     * The attempt loop ({@code spec/v0.3.md} §6.2.1): admit, send, classify, release, decide.
      * Returns the first response with a {@code 2xx} head and its still-held permit, or throws the
      * call's error.
      */
@@ -720,7 +720,7 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Acts on the retry policy's decision about a failed attempt ({@code spec/v0.1.md} §6.2.1, step
+     * Acts on the retry policy's decision about a failed attempt ({@code spec/v0.3.md} §6.2.1, step
      * 5): {@code stop} ends the call with the attempt's error; {@code retry} reports the wait on
      * the attempt and sleeps it, and the next attempt follows; anything else ends the call as
      * {@code internal} (§6.2.2).
@@ -753,7 +753,7 @@ public final class HttpEgress implements AutoCloseable {
 
     /**
      * Reads a non-{@code 2xx} response's bounded error body and classifies it. The delay hint is the
-     * headers', else, for a {@code 429}, the body's ({@code spec/v0.1.md} §6.2.4); it reaches the
+     * headers', else, for a {@code 429}, the body's ({@code spec/v0.3.md} §6.2.4); it reaches the
      * error, the retry policy and the limiter alike.
      */
     private Failure readFailure(
@@ -790,7 +790,7 @@ public final class HttpEgress implements AutoCloseable {
 
     /**
      * Reports a failed attempt whose policy decision is neither {@code Stop} nor a valid {@code
-     * Retry}, and returns the {@code internal} error that ends the call ({@code spec/v0.1.md}
+     * Retry}, and returns the {@code internal} error that ends the call ({@code spec/v0.3.md}
      * §6.2.2): never read as a stop, never as a retry without a wait.
      */
     private static LlmProviderException invalidDecision(InFlightAttempt inFlight, Failure failure) {
@@ -805,7 +805,7 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * Calls the retry policy for a failure retryable in kind: never for a cancellation or a refused
      * redirect. A policy fault counts as {@code Stop}; a {@code null} decision is returned as is, for
-     * the caller to end the call as {@code internal} ({@code spec/v0.1.md} §6.2.2).
+     * the caller to end the call as {@code internal} ({@code spec/v0.3.md} §6.2.2).
      */
     private @Nullable RetryDecision decide(CallSpec call, int attempt, Failure failure) {
         Integer status = failure.status();
@@ -833,7 +833,7 @@ public final class HttpEgress implements AutoCloseable {
 
     /**
      * Tells the retry policy an attempt got a {@code 2xx} head; a fault inside it is contained and
-     * ignored ({@code spec/v0.1.md} §6.2.2).
+     * ignored ({@code spec/v0.3.md} §6.2.2).
      */
     private void onSuccess(CallSpec call) {
         try {
@@ -962,7 +962,7 @@ public final class HttpEgress implements AutoCloseable {
 
     /**
      * An HTTP attempt not yet reported to the observer. Reported exactly once: explicitly, or, when
-     * the attempt ends another way first, without a status ({@code spec/v0.1.md} §6.5).
+     * the attempt ends another way first, without a status ({@code spec/v0.3.md} §6.5).
      */
     private static final class InFlightAttempt {
         private final @Nullable CallObservation observation;
@@ -1004,7 +1004,7 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * An admitted attempt's permit ({@code spec/v0.1.md} §6.2.5). It is released exactly once:
+     * An admitted attempt's permit ({@code spec/v0.3.md} §6.2.5). It is released exactly once:
      * explicitly with the attempt's outcome, or, when the attempt ends another way first, as
      * cancelled. A fault inside {@link Permit#release} is contained.
      */
@@ -1193,7 +1193,7 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * Reads a non-{@code 2xx} body, at most {@link #MAX_ERROR_BODY_BYTES} of it. The status has
      * already decided the error, so a body that breaks off or is not there before {@code
-     * deadlineNanos} is what arrived of it; only a cancellation throws ({@code spec/v0.1.md} §6.1).
+     * deadlineNanos} is what arrived of it; only a cancellation throws ({@code spec/v0.3.md} §6.1).
      */
     private static byte[] drainErrorBody(
             RawByteStream rawStream, CancellationToken cancel, long deadlineNanos) {

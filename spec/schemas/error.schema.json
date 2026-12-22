@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://descoped.io/schemas/llm-client/v0.1/error.schema.json",
+  "$id": "https://descoped.io/schemas/llm-client/v0.3/error.schema.json",
   "title": "LlmClientErrors",
-  "description": "Closed error vocabularies for descoped/llm-client v0.1.",
+  "description": "Closed error vocabularies for descoped/llm-client v0.3.",
   "$ref": "#/$defs/LlmProviderError",
   "$defs": {
     "ChatCapability": {

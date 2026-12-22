@@ -10,7 +10,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One remote MCP server the provider reaches over HTTPS ({@code spec/v0.1.md} §2.4), an entry of
+ * One remote MCP server the provider reaches over HTTPS ({@code spec/v0.3.md} §2.4), an entry of
  * {@link ProviderTool.Mcp}.
  *
  * <p>{@code authorization} is a secret (§1.6): {@link #toString()} shows it as {@code

@@ -19,7 +19,7 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
- * What the embedders share ({@code spec/v0.1.md} §7.2): the request bodies, the refusal of a text
+ * What the embedders share ({@code spec/v0.3.md} §7.2): the request bodies, the refusal of a text
  * that is too long, and the vectors of the answer.
  */
 final class Embeddings {

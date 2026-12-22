@@ -8,7 +8,7 @@ as Ollama) are supported.
 llm-client stops at that boundary. It has no chains, prompt templates, memory stores, retrieval pipelines,
 configuration-file loaders or proxy servers, and it adds no framework dependency. The implementations in Rust,
 TypeScript, Python, Java and Go (Kotlin uses the Java 25 artifact directly with optional JSpecify nullability
-annotations) follow one normative specification ([`spec/v0.1.md`](spec/v0.1.md)) and pass one shared executable test
+annotations) follow one normative specification ([`spec/v0.3.md`](spec/v0.3.md)) and pass one shared executable test
 suite ([`tck/`](tck/README.md)), so a program behaves the same in every language.
 
 ![How a call travels from your code to the vendor and back](docs/images/topology.svg)
@@ -155,7 +155,7 @@ that write code against the library. The index lists every page.
 | [`docs/guide/`](docs/README.md#using-llm-client) | Using llm-client: providers, credentials, requests, responses, tool use, provider tools, computer use, reasoning, structured output, streaming, models and routing, embeddings, transcription, images, text to speech, decisions, errors, retries, limiters, cancellation, secrets, cassettes, observer, cross-language names, and one page per language |
 | [`docs/developer/`](docs/README.md#working-on-llm-client) | Working on llm-client: architecture, specification, conformance suite, wire adapters, changing behaviour, CI and releases |
 | [`docs/glossary.md`](docs/glossary.md) | Canonical definitions for library terms |
-| [`spec/v0.1.md`](spec/v0.1.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
+| [`spec/v0.3.md`](spec/v0.3.md) | The normative specification, with JSON schemas in [`spec/schemas/`](spec/schemas) |
 | [`tck/README.md`](tck/README.md) | The shared test suite: vectors, wire scenarios and the loopback server |
 | Language READMEs | [Rust](rust/README.md), [TypeScript](ts/README.md), [Python](python/README.md), [Java / Kotlin](java/README.md), [Go](go/README.md) |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release, and which packages it published |
@@ -163,7 +163,7 @@ that write code against the library. The index lists every page.
 
 ## Contributing
 
-A change in behaviour goes through the same steps in order: `spec/v0.1.md`, the shared tests in `tck/`, the Rust
+A change in behaviour goes through the same steps in order: `spec/v0.3.md`, the shared tests in `tck/`, the Rust
 implementation, then TypeScript, Python, Java and Go. It is done when `just check` passes with every language at 100%
 of `tck/manifest.json` and the `CHANGELOG.md` and READMEs it touches say the same as the code. Changes land through pull
 requests.

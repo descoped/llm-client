@@ -20,7 +20,7 @@ import java.util.Optional;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
-/** The request bodies and the answers of the image generators ({@code spec/v0.1.md} §7.4). */
+/** The request bodies and the answers of the image generators ({@code spec/v0.3.md} §7.4). */
 final class Images {
     /** Gemini's field for the media type of an image, sent and received. */
     private static final String MIME_TYPE = "mimeType";

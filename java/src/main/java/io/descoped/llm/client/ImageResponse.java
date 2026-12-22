@@ -5,7 +5,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The images of an {@link ImageRequest} ({@code spec/v0.1.md} §7.4).
+ * The images of an {@link ImageRequest} ({@code spec/v0.3.md} §7.4).
  *
  * @param images at least one
  * @param model the model the provider names in its answer, or {@code null} when it names none

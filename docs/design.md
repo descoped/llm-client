@@ -64,7 +64,7 @@ non-loopback `http://` base URLs, incomplete Azure settings, and Azure fields on
 
 Provider construction rejects incompatible credentials. Pre-flight validation rejects empty or duplicate tool names,
 unadvertised capabilities, invalid structured-output schemas, and `sampling.top_k` on OpenAI-family kinds. Model routing
-rejects ambiguous routes. See [Errors](guide/errors.md) for error types and [`spec/v0.1.md`](../spec/v0.1.md) for the
+rejects ambiguous routes. See [Errors](guide/errors.md) for error types and [`spec/v0.3.md`](../spec/v0.3.md) for the
 normative rules.
 
 ## Secret isolation and wiping
@@ -116,7 +116,7 @@ telemetry.
 
 ## Single specification and shared conformance suite
 
-[`spec/v0.1.md`](../spec/v0.1.md) and its Draft 2020-12 JSON schemas define every rule once. The shared suite in
+[`spec/v0.3.md`](../spec/v0.3.md) and its Draft 2020-12 JSON schemas define every rule once. The shared suite in
 [`tck/`](../tck/README.md) executes pure rule vectors, loopback HTTP and SSE wire scenarios, and RFC 8785 (JCS) cassette
 digests against every implementation.
 

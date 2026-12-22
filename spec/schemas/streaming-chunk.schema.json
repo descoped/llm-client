@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://descoped.io/schemas/llm-client/v0.1/streaming-chunk.schema.json",
+  "$id": "https://descoped.io/schemas/llm-client/v0.3/streaming-chunk.schema.json",
   "title": "StreamingChunk",
-  "description": "Closed discriminated union of streaming chunks consumed by StreamAggregator in v0.1.",
+  "description": "Closed discriminated union of streaming chunks consumed by StreamAggregator in v0.3.",
   "oneOf": [
     {
       "type": "object",

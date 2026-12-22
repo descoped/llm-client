@@ -348,7 +348,7 @@ export function ParityFigure(): React.ReactElement {
         Specification
       </text>
       <text className="fig-small" x={26} y={154}>
-        spec/v0.1.md and
+        spec/v0.3.md and
       </text>
       <text className="fig-small" x={26} y={170}>
         JSON schemas

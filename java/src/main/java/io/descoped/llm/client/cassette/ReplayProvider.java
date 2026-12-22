@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Offline {@link Provider} whose chat serves recorded {@link LlmCassette} entries from per-digest
  * FIFO queues and advertises the cassette's capabilities, failing closed with {@link
  * LlmProviderError.Internal} on a miss and with {@link LlmProviderError.Configuration} on {@link
- * #listModels(CancellationToken)} ({@code spec/v0.1.md} §6.4). It gives out no other call
+ * #listModels(CancellationToken)} ({@code spec/v0.3.md} §6.4). It gives out no other call
  * interface: a cassette holds no decisions, so it has no {@link Provider#decider()}, whatever its
  * kind.
  */

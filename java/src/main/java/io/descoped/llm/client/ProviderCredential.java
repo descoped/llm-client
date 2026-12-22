@@ -8,7 +8,7 @@ import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed, redacting outbound provider credential ({@code spec/v0.1.md} §2.2).
+ * Closed, redacting outbound provider credential ({@code spec/v0.3.md} §2.2).
  *
  * <p>By default ({@link SecretStorage#HEAP}), secret bytes at rest are stored in a private mutable
  * {@code byte[]} wiped on {@link #close()} with no optional dependencies or JVM flags required.

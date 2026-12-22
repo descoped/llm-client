@@ -7,7 +7,7 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * A retry policy for transient faults ({@code spec/v0.1.md} §6.2.3): retries {@code rate_limited}
+ * A retry policy for transient faults ({@code spec/v0.3.md} §6.2.3): retries {@code rate_limited}
  * with reason {@code rate}, {@code transient} and {@code http}, all before any {@code 2xx} head, as
  * {@link RateLimitRetry} does, and stops when the next wait would take the call past {@link
  * #maxElapsed()}. It does not retry {@code upstream_timeout}: a timeout's length is the caller's

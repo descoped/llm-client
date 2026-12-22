@@ -1,6 +1,6 @@
 /**
  * Descoped LLM Client — direct, zero-framework Java 25 client library implementing
- * the {@code descoped/llm-client} v0.1 specification.
+ * the {@code descoped/llm-client} v0.3 specification.
  *
  * <p>By default ({@link io.descoped.llm.client.SecretStorage#HEAP}), secret bytes at rest are held
  * in private mutable {@code byte[]} buffers wiped on close, requiring no optional dependencies or

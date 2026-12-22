@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 import java.util.Objects;
 
-/** The file format of a made image ({@code spec/v0.1.md} §7.4). */
+/** The file format of a made image ({@code spec/v0.3.md} §7.4). */
 public enum ImageFormat {
     /** PNG. */
     PNG("png"),

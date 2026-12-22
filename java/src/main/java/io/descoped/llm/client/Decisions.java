@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The rules of decisions ({@code spec/v0.1.md} §7.6) as pure functions: the checks of a request
+ * The rules of decisions ({@code spec/v0.3.md} §7.6) as pure functions: the checks of a request
  * before any network call, and the answer a provider kind reads from the body of a {@code 2xx}
  * answer.
  */
@@ -41,7 +41,7 @@ public final class Decisions {
     private Decisions() {}
 
     /**
-     * Checks a decision request, steps 1 to 4 of its pre-flight ({@code spec/v0.1.md} §7.6): a
+     * Checks a decision request, steps 1 to 4 of its pre-flight ({@code spec/v0.3.md} §7.6): a
      * blank model, a state or a question that breaks a rule, or a question or a state {@code
      * capabilities} cannot send.
      *
@@ -85,7 +85,7 @@ public final class Decisions {
 
     /**
      * Reads the answer a provider of {@code kind} gives to {@code request} from the body of a
-     * {@code 2xx} answer ({@code spec/v0.1.md} §7.6, "Reading the answer").
+     * {@code 2xx} answer ({@code spec/v0.3.md} §7.6, "Reading the answer").
      *
      * @param kind the provider kind
      * @param request the request the body answers

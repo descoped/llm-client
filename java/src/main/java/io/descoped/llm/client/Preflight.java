@@ -18,7 +18,7 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Normative pre-flight guards executed before any outbound HTTP call ({@code spec/v0.1.md} §2.5).
+ * Normative pre-flight guards executed before any outbound HTTP call ({@code spec/v0.3.md} §2.5).
  */
 public final class Preflight {
     /** Unicode {@code White_Space} or a control character, which no MCP server URL holds. */

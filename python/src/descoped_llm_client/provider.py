@@ -203,7 +203,7 @@ def coerce_request(request: LlmRequest | Mapping[str, Any]) -> LlmRequest:
 
 class Provider(ABC):
     """The connection to one provider instance: its profile, its credential and the egress
-    (`spec/v0.1.md` §2.5).
+    (`spec/v0.3.md` §2.5).
 
     Apart from `list_models` it makes no call of its own. Each kind of call goes through a call
     interface it gives out, which shares its credential, limiter, retry policy, timeouts and
@@ -228,30 +228,30 @@ class Provider(ABC):
         self,
         cancel: CancellationToken | None = None,
     ) -> list[ModelInfo]:
-        """Live model discovery (`spec/v0.1.md` §7.1)."""
+        """Live model discovery (`spec/v0.3.md` §7.1)."""
 
     def chat(self) -> Chat | None:
-        """The provider's chat (`spec/v0.1.md` §2.5); None when it has none."""
+        """The provider's chat (`spec/v0.3.md` §2.5); None when it has none."""
         return None
 
     def embedder(self) -> Embedder | None:
-        """The provider's embeddings (`spec/v0.1.md` §7.2); None when it has none."""
+        """The provider's embeddings (`spec/v0.3.md` §7.2); None when it has none."""
         return None
 
     def transcriber(self) -> Transcriber | None:
-        """The provider's speech to text (`spec/v0.1.md` §7.3); None when it has none."""
+        """The provider's speech to text (`spec/v0.3.md` §7.3); None when it has none."""
         return None
 
     def image_generator(self) -> ImageGenerator | None:
-        """The provider's image models (`spec/v0.1.md` §7.4); None when it has none."""
+        """The provider's image models (`spec/v0.3.md` §7.4); None when it has none."""
         return None
 
     def speech_generator(self) -> SpeechGenerator | None:
-        """The provider's text to speech (`spec/v0.1.md` §7.5); None when it has none."""
+        """The provider's text to speech (`spec/v0.3.md` §7.5); None when it has none."""
         return None
 
     def decider(self) -> Decider | None:
-        """The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one`,
+        """The provider's decisions (`spec/v0.3.md` §7.6): given out by `system_one`,
         `openrouter` and `openai`; None when it has none."""
         return None
 
@@ -267,7 +267,7 @@ class Provider(ABC):
 
 class Chat(ABC):
     """Sends a conversation and returns the model's answer, with the provider's credential,
-    limiter, retry policy and observer (`spec/v0.1.md` §2.5). `Provider.chat` gives it out;
+    limiter, retry policy and observer (`spec/v0.3.md` §2.5). `Provider.chat` gives it out;
     closing the provider ends it."""
 
     @abstractmethod
@@ -298,7 +298,7 @@ class Chat(ABC):
 
 class Embedder(ABC):
     """Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
-    (`spec/v0.1.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it."""
+    (`spec/v0.3.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it."""
 
     @abstractmethod
     async def embed(
@@ -311,7 +311,7 @@ class Embedder(ABC):
 
 class Decider(ABC):
     """Answers typed questions about one state with probabilities, with the provider's credential,
-    limiter, retry policy and observer (`spec/v0.1.md` §7.6). `Provider.decider` gives it out;
+    limiter, retry policy and observer (`spec/v0.3.md` §7.6). `Provider.decider` gives it out;
     closing the provider ends it."""
 
     @abstractmethod
@@ -330,7 +330,7 @@ class Decider(ABC):
 
 class Transcriber(ABC):
     """Turns a recording into text, with the provider's credential, limiter, retry policy and
-    observer (`spec/v0.1.md` §7.3). `Provider.transcriber` gives it out; closing the provider
+    observer (`spec/v0.3.md` §7.3). `Provider.transcriber` gives it out; closing the provider
     ends it."""
 
     @abstractmethod
@@ -344,7 +344,7 @@ class Transcriber(ABC):
 
 class ImageGenerator(ABC):
     """Makes an image from a text, or from a text and images, with the provider's credential,
-    limiter, retry policy and observer (`spec/v0.1.md` §7.4). `Provider.image_generator` gives it
+    limiter, retry policy and observer (`spec/v0.3.md` §7.4). `Provider.image_generator` gives it
     out; closing the provider ends it."""
 
     @abstractmethod
@@ -358,7 +358,7 @@ class ImageGenerator(ABC):
 
 class SpeechGenerator(ABC):
     """Reads a text aloud, with the provider's credential, limiter, retry policy and observer
-    (`spec/v0.1.md` §7.5). `Provider.speech_generator` gives it out; closing the provider ends
+    (`spec/v0.3.md` §7.5). `Provider.speech_generator` gives it out; closing the provider ends
     it."""
 
     @abstractmethod
@@ -375,7 +375,7 @@ class SpeechGenerator(ABC):
         request: SpeechRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> SpeechStream:
-        """The same audio as it is made (`spec/v0.1.md` §7.5, "Streaming"). Closing the stream
+        """The same audio as it is made (`spec/v0.3.md` §7.5, "Streaming"). Closing the stream
         ends the call."""
 
 
@@ -405,7 +405,7 @@ def preflight_check(
     streaming: bool,
     cancel: CancellationToken | None = None,
 ) -> None:
-    """Normative pre-flight guards executed before any outbound HTTP call (spec/v0.1.md §2.5), for
+    """Normative pre-flight guards executed before any outbound HTTP call (spec/v0.3.md §2.5), for
     a request to ``chat``, which a provider of ``kind`` with a credential of ``auth_mode`` gave
     out."""
     if cancel is not None and cancel.is_cancelled:
@@ -965,7 +965,7 @@ async def collect_stream(
     stream: AsyncIterator[StreamingChunk],
     on_chunk: Callable[[StreamingChunk], None] | None = None,
 ) -> LlmResponse:
-    """Drain a chunk stream through StreamAggregator into a final LlmResponse (spec/v0.1.md §4.3).
+    """Drain a chunk stream through StreamAggregator into a final LlmResponse (spec/v0.3.md §4.3).
 
     Calls ``agg.push(chunk)`` first and invokes ``on_chunk(chunk)`` only for chunks that pushed
     cleanly. Always closes ``stream`` (awaiting ``aclose()`` if present) even when the stream,

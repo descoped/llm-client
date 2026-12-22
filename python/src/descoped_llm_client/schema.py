@@ -184,7 +184,7 @@ def _definitions(schema: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def validate_dialect(schema: Any) -> None:
-    """Cross-provider JSON Schema strict-output gate (spec/v0.1.md §5.2)."""
+    """Cross-provider JSON Schema strict-output gate (spec/v0.3.md §5.2)."""
     if not isinstance(schema, Mapping):
         raise _violation("", "schema must be a JSON object")
 
@@ -305,7 +305,7 @@ def _walk_properties(
 
 
 def is_strict_conformant(schema: Any) -> bool:
-    """OpenAI strict function tool schema predicate (spec/v0.1.md §5.3)."""
+    """OpenAI strict function tool schema predicate (spec/v0.3.md §5.3)."""
     if not isinstance(schema, Mapping):
         return False
     if schema.get("type") != "object" or "anyOf" in schema:
@@ -357,7 +357,7 @@ def coerce_via_tool_use(
     description: str,
     schema: dict[str, Any],
 ) -> tuple[ToolDefinition, ToolChoiceTool]:
-    """Explicit opt-in tool-coercion helper (spec/v0.1.md §5.4). Bypasses validate_dialect."""
+    """Explicit opt-in tool-coercion helper (spec/v0.3.md §5.4). Bypasses validate_dialect."""
     tool_def = ToolDefinition(name=name, description=description, input_schema=schema)
     tool_choice = ToolChoiceTool(name=name)
     return tool_def, tool_choice

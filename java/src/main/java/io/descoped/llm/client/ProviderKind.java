@@ -3,7 +3,7 @@ package io.descoped.llm.client;
 import java.util.Objects;
 
 /**
- * Closed provider wire protocol adapter vocabulary ({@code spec/v0.1.md} §2.1).
+ * Closed provider wire protocol adapter vocabulary ({@code spec/v0.3.md} §2.1).
  */
 public enum ProviderKind {
     /** Vendor OpenAI pinned to Responses API ({@code /v1/responses}). */
@@ -18,7 +18,7 @@ public enum ProviderKind {
     OPENROUTER("openrouter"),
     /**
      * TypeSafe's System One decision protocol ({@code /v1/systemone}): decisions and no chat
-     * ({@code spec/v0.1.md} §7.6).
+     * ({@code spec/v0.3.md} §7.6).
      */
     SYSTEM_ONE("system_one");
 
@@ -38,7 +38,7 @@ public enum ProviderKind {
     }
 
     /**
-     * Returns the catalog provider key associated with this kind ({@code spec/v0.1.md} §5.1).
+     * Returns the catalog provider key associated with this kind ({@code spec/v0.3.md} §5.1).
      *
      * @return catalog provider key
      */

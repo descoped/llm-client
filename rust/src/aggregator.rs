@@ -14,7 +14,7 @@ struct ToolUseInFlight {
     signature: Option<String>,
 }
 
-/// Normative `StreamAggregator` state machine (`spec/v0.1.md` §4.2).
+/// Normative `StreamAggregator` state machine (`spec/v0.3.md` §4.2).
 #[derive(Debug, Default)]
 pub struct StreamAggregator {
     content: Vec<ContentBlock>,

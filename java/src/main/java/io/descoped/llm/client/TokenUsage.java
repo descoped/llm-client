@@ -6,7 +6,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Normalized token usage accounting ({@code spec/v0.1.md} §2.4).
+ * Normalized token usage accounting ({@code spec/v0.3.md} §2.4).
  *
  * @param inputTokens total input tokens including cached tokens
  * @param outputTokens total output tokens including billed reasoning tokens (never double-counted)

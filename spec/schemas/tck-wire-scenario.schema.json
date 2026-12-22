@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://descoped.io/schemas/llm-client/v0.1/tck-wire-scenario.schema.json",
+  "$id": "https://descoped.io/schemas/llm-client/v0.3/tck-wire-scenario.schema.json",
   "title": "TckWireScenarioSuite",
   "description": "Declarative HTTP + SSE wire scenario suite executed by tck/server across all languages.",
   "type": "object",

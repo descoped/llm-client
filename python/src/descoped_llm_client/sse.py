@@ -58,7 +58,7 @@ class SseParseError(Exception):
 
 
 class SseParser:
-    """Incremental bounded WHATWG-subset SSE parser (spec/v0.1.md §3)."""
+    """Incremental bounded WHATWG-subset SSE parser (spec/v0.3.md §3)."""
 
     def __init__(self) -> None:
         self._line_buf: bytearray = bytearray()

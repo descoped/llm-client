@@ -2514,7 +2514,7 @@ async fn tck_conformance_100_percent() {
     .await;
 
     let report = json!({
-        "spec_version": "0.1",
+        "spec_version": "0.3",
         "language": "rust",
         "passed": passed,
         "failed": failed,

@@ -60,7 +60,7 @@ function toolInput(args: string): JsonObject {
   return parsed as JsonObject;
 }
 
-/** Normative `StreamAggregator` state machine (`spec/v0.1.md` §4.2). */
+/** Normative `StreamAggregator` state machine (`spec/v0.3.md` §4.2). */
 export class StreamAggregator {
   readonly #content: ContentBlock[] = [];
   #textBuf: string | undefined;

@@ -8,7 +8,7 @@ import java.util.Set;
 
 /**
  * What the questions of a {@link DecisionRequest} are about, a closed union of three kinds
- * ({@code spec/v0.1.md} §7.6).
+ * ({@code spec/v0.3.md} §7.6).
  */
 public sealed interface DecisionState
         permits DecisionState.Text, DecisionState.Json, DecisionState.Parts {

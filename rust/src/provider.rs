@@ -40,7 +40,7 @@ pub struct ClientOptions {
     pub unary_deadline: Duration,
     pub awaiting_response: Duration,
     pub stream_idle: Duration,
-    /// Decides whether a failed attempt is retried (`spec/v0.1.md` §6.2); `RateLimitRetry` by default.
+    /// Decides whether a failed attempt is retried (`spec/v0.3.md` §6.2); `RateLimitRetry` by default.
     pub retry_policy: Arc<dyn RetryPolicy>,
     /// Admits each attempt (§6.2.5); `None` means no admission step and no overhead.
     pub limiter: Option<Arc<dyn Limiter>>,
@@ -48,7 +48,7 @@ pub struct ClientOptions {
     pub openrouter_referer: Option<String>,
     pub openrouter_title: Option<String>,
     pub openrouter_provider_preferences: Option<Value>,
-    /// Receives attempt and call events (`spec/v0.1.md` §6.5); `None` reports nothing.
+    /// Receives attempt and call events (`spec/v0.3.md` §6.5); `None` reports nothing.
     pub observer: Option<Arc<dyn LlmObserver>>,
 }
 
@@ -102,7 +102,7 @@ impl Default for ClientOptions {
     }
 }
 
-/// The connection to one provider instance: its profile, its credential and the egress (`spec/v0.1.md` §2.5).
+/// The connection to one provider instance: its profile, its credential and the egress (`spec/v0.3.md` §2.5).
 ///
 /// Apart from [`Provider::list_models`] it makes no call of its own. Each kind of call goes through a call
 /// interface it gives out, which shares its credential, limiter, retry policy, timeouts and observer; `None`
@@ -114,38 +114,38 @@ pub trait Provider: Send + Sync {
     fn kind(&self) -> ProviderKind;
     fn auth_mode(&self) -> ProviderAuthMode;
 
-    /// Live model discovery (`spec/v0.1.md` §7.1).
+    /// Live model discovery (`spec/v0.3.md` §7.1).
     async fn list_models(
         &self,
         cancel: &CancellationToken,
     ) -> Result<Vec<ModelInfo>, LlmProviderError>;
 
-    /// The provider's chat (`spec/v0.1.md` §2.5); `None` when it has none.
+    /// The provider's chat (`spec/v0.3.md` §2.5); `None` when it has none.
     fn chat(&self) -> Option<Arc<dyn Chat>> {
         None
     }
 
-    /// The provider's embeddings (`spec/v0.1.md` §7.2); `None` when it has none.
+    /// The provider's embeddings (`spec/v0.3.md` §7.2); `None` when it has none.
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
         None
     }
 
-    /// The provider's image generation and editing (`spec/v0.1.md` §7.4); `None` when it has none.
+    /// The provider's image generation and editing (`spec/v0.3.md` §7.4); `None` when it has none.
     fn image_generator(&self) -> Option<Arc<dyn ImageGenerator>> {
         None
     }
 
-    /// The provider's speech to text (`spec/v0.1.md` §7.3); `None` when it has none.
+    /// The provider's speech to text (`spec/v0.3.md` §7.3); `None` when it has none.
     fn transcriber(&self) -> Option<Arc<dyn Transcriber>> {
         None
     }
 
-    /// The provider's text to speech (`spec/v0.1.md` §7.5); `None` when it has none.
+    /// The provider's text to speech (`spec/v0.3.md` §7.5); `None` when it has none.
     fn speech_generator(&self) -> Option<Arc<dyn SpeechGenerator>> {
         None
     }
 
-    /// The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one`, `openrouter` and `openai`; `None`
+    /// The provider's decisions (`spec/v0.3.md` §7.6): given out by `system_one`, `openrouter` and `openai`; `None`
     /// when it has none.
     fn decider(&self) -> Option<Arc<dyn Decider>> {
         None
@@ -153,7 +153,7 @@ pub trait Provider: Send + Sync {
 }
 
 /// Sends a conversation and returns the model's answer, with the provider's credential, limiter, retry
-/// policy and observer (`spec/v0.1.md` §2.5). [`Provider::chat`] gives it out.
+/// policy and observer (`spec/v0.3.md` §2.5). [`Provider::chat`] gives it out.
 #[async_trait::async_trait]
 pub trait Chat: Send + Sync {
     /// What the adapter can send, the same for every model.
@@ -183,7 +183,7 @@ pub trait Chat: Send + Sync {
 }
 
 /// Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
-/// (`spec/v0.1.md` §7.2). [`Provider::embedder`] gives it out.
+/// (`spec/v0.3.md` §7.2). [`Provider::embedder`] gives it out.
 #[async_trait::async_trait]
 pub trait Embedder: Send + Sync {
     /// One vector per text, in the order of `request.inputs`.
@@ -195,7 +195,7 @@ pub trait Embedder: Send + Sync {
 }
 
 /// Makes images from a text, or from a text and other images, with the provider's credential, limiter, retry
-/// policy and observer (`spec/v0.1.md` §7.4). [`Provider::image_generator`] gives it out.
+/// policy and observer (`spec/v0.3.md` §7.4). [`Provider::image_generator`] gives it out.
 #[async_trait::async_trait]
 pub trait ImageGenerator: Send + Sync {
     async fn generate_image(
@@ -205,7 +205,7 @@ pub trait ImageGenerator: Send + Sync {
     ) -> Result<ImageResponse, LlmProviderError>;
 }
 
-/// Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.1.md` §7.5).
+/// Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.3.md` §7.5).
 /// [`Provider::speech_generator`] gives it out.
 #[async_trait::async_trait]
 pub trait SpeechGenerator: Send + Sync {
@@ -224,7 +224,7 @@ pub trait SpeechGenerator: Send + Sync {
 }
 
 /// Answers typed questions about one state with probabilities, with the provider's credential, limiter, retry
-/// policy and observer (`spec/v0.1.md` §7.6). [`Provider::decider`] gives it out.
+/// policy and observer (`spec/v0.3.md` §7.6). [`Provider::decider`] gives it out.
 #[async_trait::async_trait]
 pub trait Decider: Send + Sync {
     /// What the provider's wire can send, the same for every model.
@@ -240,7 +240,7 @@ pub trait Decider: Send + Sync {
 }
 
 /// Turns a recording into text, with the provider's credential, limiter, retry policy and observer
-/// (`spec/v0.1.md` §7.3). [`Provider::transcriber`] gives it out.
+/// (`spec/v0.3.md` §7.3). [`Provider::transcriber`] gives it out.
 #[async_trait::async_trait]
 pub trait Transcriber: Send + Sync {
     async fn transcribe(
@@ -260,7 +260,7 @@ pub(crate) fn is_image_type(media_type: &str) -> bool {
     })
 }
 
-/// Refuses an image's data whose media type is not an image type (`spec/v0.1.md` §2.5, step 9): the rule every
+/// Refuses an image's data whose media type is not an image type (`spec/v0.3.md` §2.5, step 9): the rule every
 /// image keeps, in a chat and in the state of a decision.
 pub(crate) fn check_image_source(source: &MediaSource) -> Result<(), LlmProviderError> {
     match source {
@@ -273,7 +273,7 @@ pub(crate) fn check_image_source(source: &MediaSource) -> Result<(), LlmProvider
     }
 }
 
-/// Pre-flight step 4 (`spec/v0.1.md` §2.5): every tool has a name of its own, and each kind of
+/// Pre-flight step 4 (`spec/v0.3.md` §2.5): every tool has a name of its own, and each kind of
 /// provider tool is given once.
 fn check_tool_definitions(request: &LlmRequest) -> Result<(), LlmProviderError> {
     let mut seen_tools = HashSet::with_capacity(request.tools.len());
@@ -301,7 +301,7 @@ fn check_tool_definitions(request: &LlmRequest) -> Result<(), LlmProviderError> 
     Ok(())
 }
 
-/// Pre-flight step 3 (`spec/v0.1.md` §2.5): no count is above the largest every language can hold.
+/// Pre-flight step 3 (`spec/v0.3.md` §2.5): no count is above the largest every language can hold.
 fn check_counts(request: &LlmRequest) -> Result<(), LlmProviderError> {
     let mut counts = vec![
         ("max_tokens", Some(request.max_tokens)),
@@ -330,7 +330,7 @@ fn check_counts(request: &LlmRequest) -> Result<(), LlmProviderError> {
     }
 }
 
-/// Pre-flight step 7 (`spec/v0.1.md` §2.5): the sampling values are finite, and `top_k` goes only to
+/// Pre-flight step 7 (`spec/v0.3.md` §2.5): the sampling values are finite, and `top_k` goes only to
 /// a provider kind that has it.
 fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmProviderError> {
     for (field, value) in [
@@ -356,7 +356,7 @@ fn check_sampling(kind: ProviderKind, request: &LlmRequest) -> Result<(), LlmPro
     Ok(())
 }
 
-/// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5), for a request to
+/// Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.3.md` §2.5), for a request to
 /// `chat`, which a provider of `kind` with a credential of `auth_mode` gave out.
 pub fn preflight_check(
     chat: &dyn Chat,
@@ -916,7 +916,7 @@ fn check_result_media(
 }
 
 /// Drains a [`ChunkStream`] through the normative [`StreamAggregator`] and returns the final
-/// [`LlmResponse`], invoking `on_chunk` only for chunks that pushed cleanly (`spec/v0.1.md` §4.3).
+/// [`LlmResponse`], invoking `on_chunk` only for chunks that pushed cleanly (`spec/v0.3.md` §4.3).
 ///
 /// The stream is always dropped on return or error. Callers without a live callback pass `|_| {}`.
 pub async fn collect_stream<F>(

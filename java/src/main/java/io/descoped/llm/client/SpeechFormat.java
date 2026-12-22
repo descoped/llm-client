@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 import java.util.Objects;
 
-/** The audio format of a speech request ({@code spec/v0.1.md} §7.5). */
+/** The audio format of a speech request ({@code spec/v0.3.md} §7.5). */
 public enum SpeechFormat {
     /** WAV. */
     WAV("wav"),

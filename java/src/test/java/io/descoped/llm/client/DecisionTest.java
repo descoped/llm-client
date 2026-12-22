@@ -33,7 +33,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
- * Decisions ({@code spec/v0.1.md} §7.6): the types, the request rules, the System One wire, and
+ * Decisions ({@code spec/v0.3.md} §7.6): the types, the request rules, the System One wire, and
  * the decision routes of OpenRouter and OpenAI.
  */
 class DecisionTest {

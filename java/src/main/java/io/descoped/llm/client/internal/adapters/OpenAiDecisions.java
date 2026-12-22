@@ -29,7 +29,7 @@ import java.util.function.ToIntFunction;
 import org.jspecify.annotations.Nullable;
 
 /**
- * OpenAI's decision route ({@code spec/v0.1.md} §7.6, OpenAI): {@code POST {base}/v1/decisions}.
+ * OpenAI's decision route ({@code spec/v0.3.md} §7.6, OpenAI): {@code POST {base}/v1/decisions}.
  * {@link OpenAiResponsesProvider} gives out the decider; this class writes its body and reads its
  * answer, with {@link SystemOneProvider}'s readers for the body, the usage and the fields the two
  * wires share.
@@ -163,7 +163,7 @@ final class OpenAiDecisions {
     }
 
     /**
-     * The answer to {@code request} in the body of a {@code 2xx} answer ({@code spec/v0.1.md}
+     * The answer to {@code request} in the body of a {@code 2xx} answer ({@code spec/v0.3.md}
      * §7.6, OpenAI, "Reading the answer").
      */
     static DecisionResponse parseAnswer(DecisionRequest request, byte[] raw) {
@@ -318,7 +318,7 @@ final class OpenAiDecisions {
 
     /**
      * {@code context_exceeded} for OpenAI's {@code 400} for a state longer than the model reads,
-     * which has no code ({@code spec/v0.1.md} §7.6, OpenAI, "Errors"). It holds for decisions only.
+     * which has no code ({@code spec/v0.3.md} §7.6, OpenAI, "Errors"). It holds for decisions only.
      */
     static Optional<LlmProviderError> overContext(HttpEgress.ErrorResponse resp, String model) {
         return AdapterSupport.openAiInputTooLong(resp, model, List.of(OVER_CONTEXT_PHRASE));

@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The one secret a token credential ({@code api_key}, {@code oauth_bearer}) owns: wiped once, on
- * {@link #close()}, and never read after that ({@code spec/v0.1.md} §2.2).
+ * {@link #close()}, and never read after that ({@code spec/v0.3.md} §2.2).
  */
 final class CredentialSecret {
     private final SecretBox secret;

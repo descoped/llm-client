@@ -11,7 +11,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Cross-language deterministic VCR cassette ({@code spec/v0.1.md} §6.4).
+ * Cross-language deterministic VCR cassette ({@code spec/v0.3.md} §6.4).
  *
  * @param scenario human-readable scenario identifier
  * @param capabilities the capabilities the recorded chat advertised

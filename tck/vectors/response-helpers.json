@@ -1,6 +1,6 @@
 {
   "suite": "response-helpers",
-  "spec_version": "0.1",
+  "spec_version": "0.3",
   "cases": [
     {
       "id": "vectors/response-helpers/text-and-thinking-concat",

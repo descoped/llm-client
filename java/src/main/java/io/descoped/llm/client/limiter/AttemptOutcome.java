@@ -8,7 +8,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * How an admitted attempt ended ({@code spec/v0.1.md} §6.2.5). A stream closed before it ended is
+ * How an admitted attempt ended ({@code spec/v0.3.md} §6.2.5). A stream closed before it ended is
  * released with {@code error} {@link LlmProviderError.Cancelled} and the {@code 2xx} status it
  * started with.
  *

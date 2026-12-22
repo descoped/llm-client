@@ -7,7 +7,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A tool the provider runs itself ({@code spec/v0.1.md} §2.4), closed. A provider refuses an option
+ * A tool the provider runs itself ({@code spec/v0.3.md} §2.4), closed. A provider refuses an option
  * it has no field for before anything is sent. Give allowed or blocked domains, not both.
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose

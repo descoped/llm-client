@@ -16,7 +16,7 @@ export type ProviderKind =
   | "gemini"
   | "anthropic"
   | "openrouter"
-  /** TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6): decisions and no chat. */
+  /** TypeSafe's System One decision protocol (`spec/v0.3.md` §7.6): decisions and no chat. */
   | "system_one";
 
 export const ALL_PROVIDER_KINDS: readonly ProviderKind[] = [

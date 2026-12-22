@@ -22,7 +22,7 @@ export type MediaSource =
   | { readonly kind: "base64"; readonly media_type: string; readonly data: string }
   | { readonly kind: "url"; readonly url: string };
 
-/** One source of a `text` block in a response (`spec/v0.1.md` §2.4). */
+/** One source of a `text` block in a response (`spec/v0.3.md` §2.4). */
 export interface Citation {
   readonly url?: string;
   /** The provider's id of the file that is the source, or of a file the model made. */
@@ -225,7 +225,7 @@ export interface UserLocation {
 }
 
 /**
- * One remote MCP server the provider reaches over HTTPS (`spec/v0.1.md` §2.4).
+ * One remote MCP server the provider reaches over HTTPS (`spec/v0.3.md` §2.4).
  *
  * `authorization` is a secret: it formats as `<redacted:oauth_bearer>` and is never part of the
  * JSON form of a request (`requestToJson`), so the `request_digest` and a cassette do not hold
@@ -250,7 +250,7 @@ export interface McpServer {
 }
 
 /**
- * A tool the provider runs itself (`spec/v0.1.md` §2.4): a search of the web, reading pages by
+ * A tool the provider runs itself (`spec/v0.3.md` §2.4): a search of the web, reading pages by
  * their address, running code the model writes, a search of files the caller has given the
  * provider, the tools of remote MCP servers, or a search of the caller's deferred tools. A provider
  * refuses an option it has no field for. A tool takes `allowed_domains` or `blocked_domains`, not
@@ -356,7 +356,7 @@ export interface LlmRequest {
   readonly reasoning?: ReasoningEffort;
   /** Ask the provider to cache the prompt; omitted from the JSON form when `false`. */
   readonly prompt_caching?: boolean;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -681,7 +681,7 @@ export function responseParseJson(resp: LlmResponse): JsonValue {
 }
 
 /**
- * What a provider's `Chat` can send, the same for every model (`spec/v0.1.md` §2.5). A plain completion needs no
+ * What a provider's `Chat` can send, the same for every model (`spec/v0.3.md` §2.5). A plain completion needs no
  * capability: a provider that has a `chat` can do one.
  */
 export type ChatCapability =
@@ -725,7 +725,7 @@ export interface ModelSpec {
 }
 
 /**
- * One model as its provider publishes it in the model list (`spec/v0.1.md` §2.5). An absent field
+ * One model as its provider publishes it in the model list (`spec/v0.3.md` §2.5). An absent field
  * means the provider does not publish the fact, never that the model lacks it.
  */
 export interface ModelInfo {
@@ -1498,7 +1498,7 @@ export function parseLlmRequest(value: unknown): LlmRequest {
   };
 }
 
-/** Texts to turn into vectors with `Embedder.embed` (`spec/v0.1.md` §7.2). */
+/** Texts to turn into vectors with `Embedder.embed` (`spec/v0.3.md` §7.2). */
 export interface EmbeddingRequest {
   readonly model: string;
   /** The texts, one vector each. Nothing is split: the provider limits how many one call takes. */
@@ -1510,7 +1510,7 @@ export interface EmbeddingRequest {
    * OpenRouter `search_query`). Refused by providers without a field for it.
    */
   readonly input_type?: string;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -1524,7 +1524,7 @@ export interface EmbeddingResponse {
   readonly upstream_route?: UpstreamRoute;
 }
 
-/** A recording to turn into text with `Transcriber.transcribe` (`spec/v0.1.md` §7.3). */
+/** A recording to turn into text with `Transcriber.transcribe` (`spec/v0.3.md` §7.3). */
 export interface TranscriptionRequest {
   readonly model: string;
   /** The recording: base64 data of an `audio/*` type, or a URL where the provider fetches one. */
@@ -1539,7 +1539,7 @@ export interface TranscriptionRequest {
   readonly word_timestamps?: boolean;
   /** Asks who says what. */
   readonly speakers?: boolean;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -1641,7 +1641,7 @@ export type ImageBackground = "opaque" | "transparent";
 
 export type ImageFormat = "png" | "jpeg" | "webp";
 
-/** An image to make or to change with `ImageGenerator.generateImage` (`spec/v0.1.md` §7.4). */
+/** An image to make or to change with `ImageGenerator.generateImage` (`spec/v0.3.md` §7.4). */
 export interface ImageRequest {
   readonly model: string;
   /** What the image shows, or what to change. */
@@ -1662,7 +1662,7 @@ export interface ImageRequest {
   readonly count?: number;
   /** Asks for the same image again, where the server honours it. From 0 to `Number.MAX_SAFE_INTEGER`. */
   readonly seed?: number;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -1761,7 +1761,7 @@ export function parseImageRequest(value: unknown): ImageRequest {
 /** The audio format of a speech request; `pcm` is 16-bit samples without a header. */
 export type SpeechFormat = "wav" | "pcm" | "mp3";
 
-/** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.1.md` §7.5). */
+/** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.3.md` §7.5). */
 export interface SpeechRequest {
   readonly model: string;
   /** The text to read. */
@@ -1774,7 +1774,7 @@ export interface SpeechRequest {
   readonly instructions?: string;
   /** How fast, `1` being the model's own pace. */
   readonly speed?: number;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -1795,7 +1795,7 @@ export interface SpeechResponse {
   readonly usage?: SpeechUsage;
 }
 
-/** A chunk of `SpeechGenerator.generateSpeechStream` (`spec/v0.1.md` §7.5). */
+/** A chunk of `SpeechGenerator.generateSpeechStream` (`spec/v0.3.md` §7.5). */
 export type SpeechChunk =
   /** A piece of the audio, never empty; the pieces joined in order are the audio. */
   | {

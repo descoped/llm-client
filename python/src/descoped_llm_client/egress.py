@@ -112,7 +112,7 @@ async def cancel_or(
     Native ``asyncio.CancelledError`` cancels and drains in-flight work, invokes ``on_discard``
     if a resource was produced on the same tick, and re-raises ``asyncio.CancelledError``
     verbatim so ``asyncio.timeout``, ``asyncio.wait_for``, and ``asyncio.TaskGroup`` operate
-    per Python 3.11+ structured concurrency rules (spec/v0.1.md §1.7).
+    per Python 3.11+ structured concurrency rules (spec/v0.3.md §1.7).
     """
     if cancel is not None and cancel.is_cancelled:
         coro.close()
@@ -179,7 +179,7 @@ _HTTP_DATE = re.compile(
 
 
 def parse_delay_hint(headers: httpx.Headers | Mapping[str, str], now_epoch_s: float) -> int | None:
-    """The delay hint of a non-2xx response in whole milliseconds, uncapped (spec/v0.1.md §6.2.4).
+    """The delay hint of a non-2xx response in whole milliseconds, uncapped (spec/v0.3.md §6.2.4).
 
     A valid ``retry-after-ms`` wins over ``Retry-After`` (delta-seconds or an RFC 9110 HTTP-date,
     where a past date is a ``0`` ms hint). Anything else is no hint.
@@ -231,7 +231,7 @@ def _google_details(body: object, type_url: str) -> list[dict[str, Any]]:
 def gemini_quota(body: object) -> bool:
     """A Gemini ``429`` is a quota when a ``QuotaFailure`` violation names the daily quota
     (``quotaId`` containing ``PerDay``) or a quota of ``"0"`` for the model on the caller's tier
-    (spec/v0.1.md §6.2.4). The message text is never matched."""
+    (spec/v0.3.md §6.2.4). The message text is never matched."""
     for detail in _google_details(body, _GEMINI_QUOTA_FAILURE):
         violations = detail.get("violations")
         if not isinstance(violations, list):
@@ -279,7 +279,7 @@ def parse_proto_seconds(value: object) -> float | None:
 
 def body_delay_hint(kind: ProviderKind, body: bytes, now_epoch_s: float) -> int | None:
     """The delay hint a ``429``'s body gives when its headers give none, in whole milliseconds
-    (spec/v0.1.md §6.2.4): a Gemini ``RetryInfo.retryDelay`` on a rate limit, rounded up, or the
+    (spec/v0.3.md §6.2.4): a Gemini ``RetryInfo.retryDelay`` on a rate limit, rounded up, or the
     time until a per-minute limit of OpenRouter resets. Everything else gives None."""
     match kind:
         case ProviderKind.GEMINI:
@@ -340,7 +340,7 @@ def ceil_seconds(ms: int) -> int:
 def capture_safe_headers(
     headers: httpx.Headers | Mapping[str, str],
 ) -> dict[str, str]:
-    """Extract only the safe diagnostic header allowlist (spec/v0.1.md §6.3)."""
+    """Extract only the safe diagnostic header allowlist (spec/v0.3.md §6.3)."""
     items = headers.multi_items() if isinstance(headers, httpx.Headers) else headers.items()
     grouped: dict[str, list[str]] = {}
     for name, value in items:

@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Closed tool choice directive ({@code spec/v0.1.md} §2.4).
+ * Closed tool choice directive ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface ToolChoice
         permits ToolChoice.Auto, ToolChoice.None, ToolChoice.Required, ToolChoice.Tool {

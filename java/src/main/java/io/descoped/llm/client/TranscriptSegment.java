@@ -4,7 +4,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A part of a transcript, as the provider divides it ({@code spec/v0.1.md} §7.3).
+ * A part of a transcript, as the provider divides it ({@code spec/v0.3.md} §7.3).
  *
  * @param text what is said
  * @param start optional seconds from the start of the recording

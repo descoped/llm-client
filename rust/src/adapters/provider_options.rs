@@ -1,4 +1,4 @@
-//! Adds a request's `provider_options` to the body the adapter built (`spec/v0.1.md` §7, Provider options): an
+//! Adds a request's `provider_options` to the body the adapter built (`spec/v0.3.md` §7, Provider options): an
 //! option adds a field and never replaces one.
 
 use crate::adapters::canonical_json;

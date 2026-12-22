@@ -1,4 +1,4 @@
-//! The `multipart/form-data` body (RFC 7578) of a call that uploads files (`spec/v0.1.md` §7.3, §7.4).
+//! The `multipart/form-data` body (RFC 7578) of a call that uploads files (`spec/v0.3.md` §7.3, §7.4).
 
 use crate::adapters::provider_options::option_parts;
 use crate::error::LlmProviderError;

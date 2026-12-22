@@ -1,4 +1,4 @@
-// The chat of every adapter (`spec/v0.1.md` §2.5): the pre-flight before any HTTP call, then the adapter's own
+// The chat of every adapter (`spec/v0.3.md` §2.5): the pre-flight before any HTTP call, then the adapter's own
 // request and answer.
 
 import type { ProviderAuthMode } from "../credential.js";

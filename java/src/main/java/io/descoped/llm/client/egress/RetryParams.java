@@ -9,7 +9,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.DoubleSupplier;
 
 /**
- * The parameters both shipped retrying policies share ({@code spec/v0.1.md} §6.2.3). Every duration
+ * The parameters both shipped retrying policies share ({@code spec/v0.3.md} §6.2.3). Every duration
  * is finite and non-negative, {@code backoffCeiling >= backoffBase}, and {@code maxRetries >= 0};
  * otherwise construction fails with {@link LlmProviderError.Configuration}.
  *

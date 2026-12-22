@@ -9,7 +9,7 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * What a {@link RetryPolicy} sees of one failed attempt ({@code spec/v0.1.md} §6.2.2).
+ * What a {@link RetryPolicy} sees of one failed attempt ({@code spec/v0.3.md} §6.2.2).
  *
  * @param operation the provider method invoked
  * @param provider the profile id

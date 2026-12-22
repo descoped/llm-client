@@ -6,7 +6,7 @@ import java.util.Comparator;
 public final class CodePointOrder {
     private CodePointOrder() {}
 
-    /** Orders strings by Unicode code point ({@code spec/v0.1.md} §5.1, §5.2). */
+    /** Orders strings by Unicode code point ({@code spec/v0.3.md} §5.1, §5.2). */
     public static final Comparator<String> CODE_POINT_ORDER =
             (a, b) -> {
                 int i = 0;

@@ -6,7 +6,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * An option of a {@link Question.Choice} ({@code spec/v0.1.md} §7.6).
+ * An option of a {@link Question.Choice} ({@code spec/v0.3.md} §7.6).
  *
  * @param name the option's name, the one its answer comes back under
  * @param description optional words on what the option means

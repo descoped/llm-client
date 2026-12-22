@@ -72,8 +72,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * OpenAI Chat Completions dialect adapter covering {@code openai_compatible} (generic / loopback /
- * Azure) and {@code openrouter} ({@code spec/v0.1.md} §7). An {@code openrouter} provider also gives
- * out a {@link Decider} over OpenRouter's decision route ({@code spec/v0.1.md} §7.6, OpenRouter).
+ * Azure) and {@code openrouter} ({@code spec/v0.3.md} §7). An {@code openrouter} provider also gives
+ * out a {@link Decider} over OpenRouter's decision route ({@code spec/v0.3.md} §7.6, OpenRouter).
  */
 public final class OpenAiChatProvider implements Provider {
     /** Default OpenRouter API base URL. */
@@ -398,7 +398,7 @@ public final class OpenAiChatProvider implements Provider {
     }
 
     /**
-     * OpenRouter's decision route, which speaks the System One protocol ({@code spec/v0.1.md} §7.6,
+     * OpenRouter's decision route, which speaks the System One protocol ({@code spec/v0.3.md} §7.6,
      * OpenRouter); closing the provider ends it. Only an {@code openrouter} provider gives it out.
      */
     private final class OpenRouterDecider implements Decider {
@@ -436,7 +436,7 @@ public final class OpenAiChatProvider implements Provider {
 
     /**
      * The answer to {@code request} in the body of a {@code 2xx} answer from OpenRouter's decision
-     * route ({@code spec/v0.1.md} §7.6, OpenRouter): {@link Decisions#parse} for {@link
+     * route ({@code spec/v0.3.md} §7.6, OpenRouter): {@link Decisions#parse} for {@link
      * ProviderKind#OPENROUTER}. It is System One's, with the cost and the receipt in {@code
      * upstream_route} as on its chat.
      *
@@ -1120,7 +1120,7 @@ public final class OpenAiChatProvider implements Provider {
         return new TokenUsage(inputTokens, outputTokens, cachedTokens, webSearches);
     }
 
-    /** Reads a {@code transcribe} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.3). */
+    /** Reads a {@code transcribe} answer of OpenAI's dialect ({@code spec/v0.3.md} §7.3). */
     static TranscriptionResponse parseTranscript(byte[] body, String model, boolean isOpenRouter) {
         JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "transcription");
         Optional<JsonValue.JsonObject> error = answer.getObject("error");
@@ -1130,7 +1130,7 @@ public final class OpenAiChatProvider implements Provider {
         return Transcriptions.readOpenAi(answer, isOpenRouter ? parseOpenRouterRoute(answer) : null);
     }
 
-    /** Reads a {@code generate_image} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.4). */
+    /** Reads a {@code generate_image} answer of OpenAI's dialect ({@code spec/v0.3.md} §7.4). */
     static ImageResponse parseImages(byte[] body, String model, boolean isOpenRouter) {
         JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "image");
         Optional<JsonValue.JsonObject> error = answer.getObject("error");
@@ -1142,7 +1142,7 @@ public final class OpenAiChatProvider implements Provider {
         return Images.readOpenAi(answer, isOpenRouter ? parseOpenRouterRoute(answer) : null);
     }
 
-    /** Reads an {@code embed} answer of OpenAI's dialect ({@code spec/v0.1.md} §7.2). */
+    /** Reads an {@code embed} answer of OpenAI's dialect ({@code spec/v0.3.md} §7.2). */
     static EmbeddingResponse parseEmbeddings(
             byte[] body, EmbeddingRequest request, boolean isOpenRouter) {
         JacksonBridge.Apart answer = Embeddings.readAnswer(body, "data");

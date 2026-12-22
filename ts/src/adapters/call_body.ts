@@ -1,4 +1,4 @@
-// The body of a call that may upload files (`spec/v0.1.md` §7.3, §7.4): JSON, or `multipart/form-data`.
+// The body of a call that may upload files (`spec/v0.3.md` §7.3, §7.4): JSON, or `multipart/form-data`.
 
 import { randomBytes } from "node:crypto";
 import type { JsonObject } from "../types.js";

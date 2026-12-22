@@ -1,6 +1,6 @@
 # Descoped LLM Client — Java 25 (`io.descoped.llm:llm-client`)
 
-Direct, zero-framework Java 25 client library implementing the [`descoped/llm-client` v0.1 specification](../spec/v0.1.md) as a named JPMS module (`io.descoped.llm.client`).
+Direct, zero-framework Java 25 client library implementing the [`descoped/llm-client` v0.3 specification](../spec/v0.3.md) as a named JPMS module (`io.descoped.llm.client`).
 
 ## Requirements & Maven Coordinates
 

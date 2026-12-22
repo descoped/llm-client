@@ -12,7 +12,7 @@ repository. Updating the contract and conformance fixtures before implementation
 
 ```mermaid
 flowchart LR
-    spec["spec/v0.1.md & spec/schemas/"] --> tck["tck/ & tck/manifest.json"]
+    spec["spec/v0.3.md & spec/schemas/"] --> tck["tck/ & tck/manifest.json"]
     tck --> rust["rust/ (North Star)"]
     rust --> langs["ts/, python/, java/, go/"]
     langs --> check["just check"]
@@ -21,7 +21,7 @@ flowchart LR
 
 ## Mandatory change order
 
-1. Update [`spec/v0.1.md`](../../spec/v0.1.md) and any affected schema under `spec/schemas/`. See
+1. Update [`spec/v0.3.md`](../../spec/v0.3.md) and any affected schema under `spec/schemas/`. See
    [Specification](specification.md) for the contract structure and schema layout.
 2. Add or update fixtures under `tck/vectors/` or `tck/wire/` and register new cases in `tck/manifest.json`. See
    [TCK](tck.md) for pure vectors, loopback scenarios, and parity reports.

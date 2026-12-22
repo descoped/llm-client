@@ -23,7 +23,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
-/** The request bodies and the answers of the transcribers ({@code spec/v0.1.md} §7.3). */
+/** The request bodies and the answers of the transcribers ({@code spec/v0.3.md} §7.3). */
 final class Transcriptions {
     private static final String MODEL = "model";
 

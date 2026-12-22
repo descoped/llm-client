@@ -2,7 +2,7 @@
 
 Direct, zero-framework TypeScript LLM client library for Node.js (`>= 24.0.0`) with **zero runtime dependencies**.
 
-Implements the `spec/v0.1.md` contract across six wire adapters:
+Implements the `spec/v0.3.md` contract across six wire adapters:
 
 - `openai` — OpenAI Responses API (`/v1/responses`, `/v1/models`)
 - `openai_compatible` — OpenAI Chat Completions (generic/loopback uses `/v1/chat/completions` and `/v1/models`; Azure profiles with `deployment` + `api_version` use `/openai/deployments/{deployment}/chat/completions?api-version={api_version}` and `/openai/models?api-version={api_version}`)

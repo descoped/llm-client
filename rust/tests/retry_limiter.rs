@@ -1,4 +1,4 @@
-//! The retry policy and limiter paths the TCK does not reach (`spec/v0.1.md` §6.2): containment of a
+//! The retry policy and limiter paths the TCK does not reach (`spec/v0.3.md` §6.2): containment of a
 //! panicking policy or limiter, an invalid delay, transport-error retries, and `AimdLimiter`'s
 //! queue under the runtime's timers.
 

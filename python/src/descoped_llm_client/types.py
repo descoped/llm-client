@@ -19,7 +19,7 @@ class ProviderKind(StrEnum):
     GEMINI = "gemini"
     ANTHROPIC = "anthropic"
     OPENROUTER = "openrouter"
-    #: TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6): decisions and no chat.
+    #: TypeSafe's System One decision protocol (`spec/v0.3.md` §7.6): decisions and no chat.
     SYSTEM_ONE = "system_one"
 
     def catalog_provider(self) -> str:
@@ -535,7 +535,7 @@ _IMAGE_MEDIA_TYPE = re.compile(r"image/[A-Za-z0-9!#$&^_.+-]+")
 
 
 def _check_image_source(source: MediaSource) -> None:
-    """Refuses an image's data whose media type is not an image type (`spec/v0.1.md` §2.5, step 9):
+    """Refuses an image's data whose media type is not an image type (`spec/v0.3.md` §2.5, step 9):
     the rule every image keeps, in a chat, in the state of a decision and in an image to change."""
     match source:
         case Base64Source(media_type=media_type, data=data):
@@ -555,7 +555,7 @@ def _check_image_source(source: MediaSource) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Citation:
-    """One source of a ``TextBlock`` in a response (spec/v0.1.md §2.4).
+    """One source of a ``TextBlock`` in a response (spec/v0.3.md §2.4).
 
     ``file_id`` is the provider's id of the file that is the source, or of a file the model made;
     ``container_id`` names the container that holds it, when it is there. ``cited_text`` is text of
@@ -1031,7 +1031,7 @@ def _refuse_bare_string(value: Sequence[str] | None, name: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class WebSearch:
-    """The provider searches the web (spec/v0.1.md §2.4).
+    """The provider searches the web (spec/v0.3.md §2.4).
 
     A provider refuses an option it has no field for. Give ``allowed_domains`` or
     ``blocked_domains``, not both.
@@ -1050,7 +1050,7 @@ class WebSearch:
 
 @dataclass(frozen=True, slots=True)
 class WebFetch:
-    """The provider reads pages by their address (spec/v0.1.md §2.4).
+    """The provider reads pages by their address (spec/v0.3.md §2.4).
 
     A provider refuses an option it has no field for. Give ``allowed_domains`` or
     ``blocked_domains``, not both. ``max_content_tokens`` is the most tokens of a page the model
@@ -1070,7 +1070,7 @@ class WebFetch:
 
 @dataclass(frozen=True, slots=True)
 class CodeExecution:
-    """The provider runs code the model writes (spec/v0.1.md §2.4).
+    """The provider runs code the model writes (spec/v0.3.md §2.4).
 
     ``container`` is the id of an earlier container, whose files are still there:
     ``LlmResponse.container_id``.
@@ -1082,7 +1082,7 @@ class CodeExecution:
 
 @dataclass(frozen=True, slots=True)
 class FileSearch:
-    """The provider searches files the caller has given it (spec/v0.1.md §2.4).
+    """The provider searches files the caller has given it (spec/v0.3.md §2.4).
 
     ``stores`` holds the provider's ids or names of the places that hold the files. ``filter``
     limits the files, in the provider's own form: a JSON object on ``openai``, a string on
@@ -1100,7 +1100,7 @@ class FileSearch:
 
 @dataclass(frozen=True, slots=True)
 class McpServer:
-    """One remote MCP server the provider reaches over HTTPS (spec/v0.1.md §2.4).
+    """One remote MCP server the provider reaches over HTTPS (spec/v0.3.md §2.4).
 
     ``name`` is the caller's name for the server, unique in the request; ``url`` its absolute
     ``https://`` URL. ``authorization`` is the OAuth access token the server takes, an
@@ -1164,7 +1164,7 @@ class McpServer:
 @dataclass(frozen=True, slots=True)
 class Mcp:
     """The provider connects to remote MCP servers, lists their tools and calls them itself
-    (spec/v0.1.md §2.4)."""
+    (spec/v0.3.md §2.4)."""
 
     servers: Sequence[McpServer]
     kind: Literal["mcp"] = "mcp"
@@ -1177,7 +1177,7 @@ class Mcp:
 @dataclass(frozen=True, slots=True)
 class ToolSearch:
     """The model searches the deferred tools and MCP servers (``defer_loading``) by what they do
-    and loads the ones it needs (spec/v0.1.md §2.4)."""
+    and loads the ones it needs (spec/v0.3.md §2.4)."""
 
     kind: Literal["tool_search"] = "tool_search"
 
@@ -1192,7 +1192,7 @@ class ComputerEnvironment(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ComputerUse:
-    """Gives the model the provider's own actions on a screen (spec/v0.1.md §2.4).
+    """Gives the model the provider's own actions on a screen (spec/v0.3.md §2.4).
 
     The caller carries the actions out. ``excluded_actions`` are the ones the model may not take, by
     the provider's own names.
@@ -1485,7 +1485,7 @@ class LlmRequest:
     #: Gives the model actions on a screen that the caller carries out.
     computer_use: ComputerUse | None = None
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
@@ -1676,7 +1676,7 @@ class UpstreamRoute:
 
 @dataclass(frozen=True, slots=True)
 class EmbeddingRequest:
-    """Texts to turn into vectors with `Embedder.embed` (`spec/v0.1.md` §7.2)."""
+    """Texts to turn into vectors with `Embedder.embed` (`spec/v0.3.md` §7.2)."""
 
     model: str
     #: The texts, one vector each. Nothing is split: the provider limits how many one call takes.
@@ -1687,7 +1687,7 @@ class EmbeddingRequest:
     #: OpenRouter `search_query`). Refused by providers without a field for it.
     input_type: str | None = None
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -1727,7 +1727,7 @@ class EmbeddingResponse:
 
 @dataclass(frozen=True, slots=True)
 class TranscriptionRequest:
-    """A recording to turn into text with `Transcriber.transcribe` (`spec/v0.1.md` §7.3)."""
+    """A recording to turn into text with `Transcriber.transcribe` (`spec/v0.3.md` §7.3)."""
 
     model: str
     #: The recording: base64 data of an `audio/*` type, or a URL where the provider fetches one.
@@ -1743,7 +1743,7 @@ class TranscriptionRequest:
     #: Asks who says what.
     speakers: bool = False
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -1849,7 +1849,7 @@ class ImageFormat(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ImageRequest:
-    """An image to make or to change with `ImageGenerator.generate_image` (`spec/v0.1.md` §7.4)."""
+    """An image to make or to change with `ImageGenerator.generate_image` (`spec/v0.3.md` §7.4)."""
 
     model: str
     #: What the image shows, or what to change.
@@ -1871,7 +1871,7 @@ class ImageRequest:
     #: Asks for the same image again, where the server honours it. From 0 to 2**53 - 1.
     seed: int | None = None
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -1913,7 +1913,7 @@ class SpeechFormat(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class SpeechRequest:
-    """A text to read aloud with `SpeechGenerator.generate_speech` (`spec/v0.1.md` §7.5)."""
+    """A text to read aloud with `SpeechGenerator.generate_speech` (`spec/v0.3.md` §7.5)."""
 
     model: str
     #: The text to read.
@@ -1927,7 +1927,7 @@ class SpeechRequest:
     #: How fast, 1.0 being the model's own pace.
     speed: float | None = None
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -1972,7 +1972,7 @@ class SpeechResponse:
 @dataclass(frozen=True, slots=True)
 class SpeechAudioChunk:
     """A piece of the audio of `SpeechGenerator.generate_speech_stream`, never empty; the pieces
-    joined in order are the audio (`spec/v0.1.md` §7.5)."""
+    joined in order are the audio (`spec/v0.3.md` §7.5)."""
 
     data: bytes = field(repr=False)
     #: As in `SpeechResponse`, as the provider states it for this piece.
@@ -2260,7 +2260,7 @@ def _enum_names(raw: Sequence[Any], enum: type[_E], key: str) -> list[_E]:
 
 @dataclass(frozen=True, slots=True)
 class ModelInfo:
-    """One model as its provider publishes it in the model list (spec/v0.1.md §2.5).
+    """One model as its provider publishes it in the model list (spec/v0.3.md §2.5).
 
     ``None`` means the provider does not publish the fact, never that the model lacks it.
     ``input_modalities`` and ``output_modalities`` name the kinds of data the model takes and gives:

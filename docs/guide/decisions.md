@@ -215,7 +215,7 @@ form.
 | Any other status | `status` |
 
 A server may also shorten a long state to fit the model without saying so. That answer looks like any other, and the
-client cannot detect it. The full rules are in [the specification](../../spec/v0.1.md#76-decider-contract).
+client cannot detect it. The full rules are in [the specification](../../spec/v0.3.md#76-decider-contract).
 
 ## Servers and credentials
 

@@ -390,7 +390,7 @@ impl Embedder for Connection {
     }
 }
 
-/// OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI).
+/// OpenAI's decision route (`spec/v0.3.md` §7.6, OpenAI).
 #[async_trait::async_trait]
 impl Decider for Connection {
     fn capabilities(&self) -> DecisionCapabilities {

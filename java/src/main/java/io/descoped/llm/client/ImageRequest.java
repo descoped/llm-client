@@ -11,7 +11,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * An image to make or to change with {@link ImageGenerator#generateImage(ImageRequest,
- * CancellationToken)} ({@code spec/v0.1.md} §7.4).
+ * CancellationToken)} ({@code spec/v0.3.md} §7.4).
  *
  * @param model model ID
  * @param prompt what the image shows, or what to change
@@ -25,7 +25,7 @@ import org.jspecify.annotations.Nullable;
  * @param count how many images to make; the provider decides when it is left out
  * @param seed asks for the same image again, where the server honours it; from 0 to 2^53 - 1
  * @param providerOptions settings of the provider that the request has no field for, by its own
- *     names ({@code spec/v0.1.md} §7); default empty
+ *     names ({@code spec/v0.3.md} §7); default empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ImageRequest(

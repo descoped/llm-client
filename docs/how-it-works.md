@@ -37,7 +37,7 @@ events for every HTTP attempt and every completed call.
 
 ![One specification, one shared test suite, an implementation per language](images/repository.svg)
 
-[`spec/v0.1.md`](../spec/v0.1.md) defines the normative contract. The shared conformance suite in
+[`spec/v0.3.md`](../spec/v0.3.md) defines the normative contract. The shared conformance suite in
 [`tck/`](../tck/README.md) enforces it with pure JSON vectors, loopback HTTP and SSE wire scenarios, and a parity gate
 requiring every language to pass `tck/manifest.json`. Contract changes follow a strict order: specification, TCK
 fixtures, Rust (North Star), then TypeScript, Python, Java, and Go.

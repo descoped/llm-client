@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 /**
  * Makes an image from a text, or from a text and images, with the provider's credential, limiter,
- * retry policy and observer ({@code spec/v0.1.md} §7.4). {@link Provider#imageGenerator()} gives
+ * retry policy and observer ({@code spec/v0.3.md} §7.4). {@link Provider#imageGenerator()} gives
  * it out; closing the provider ends it.
  */
 @FunctionalInterface

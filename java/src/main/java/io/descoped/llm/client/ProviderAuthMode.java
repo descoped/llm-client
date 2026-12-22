@@ -4,7 +4,7 @@ import java.util.Objects;
 
 /**
  * Secret-free projection of outbound credential kind safe for UI, health, and status output
- * ({@code spec/v0.1.md} §2.1).
+ * ({@code spec/v0.3.md} §2.1).
  */
 public enum ProviderAuthMode {
     /** Authless local loopback or unauthenticated provider. */

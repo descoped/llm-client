@@ -1,4 +1,4 @@
-// The retry policy (`spec/v0.1.md` §6.2.2, §6.2.3): a caller-replaceable part of the attempt loop that
+// The retry policy (`spec/v0.3.md` §6.2.2, §6.2.3): a caller-replaceable part of the attempt loop that
 // decides whether a failed attempt is tried again and after how long. It sees only typed, vendor-neutral
 // data: the adapter has already read the vendor's error and delay hint.
 

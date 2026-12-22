@@ -1,7 +1,7 @@
 package io.descoped.llm.client.error;
 
 /**
- * Why a call ended as {@link LlmProviderError.RateLimited} ({@code spec/v0.1.md} §2.6, §6.2.4).
+ * Why a call ended as {@link LlmProviderError.RateLimited} ({@code spec/v0.3.md} §2.6, §6.2.4).
  */
 public enum RateLimitReason {
     /** The vendor's rate limit answered {@code 429}; retrying later can succeed. */

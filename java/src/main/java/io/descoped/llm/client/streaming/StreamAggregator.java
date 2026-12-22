@@ -16,7 +16,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Normative {@code StreamAggregator} state machine ({@code spec/v0.1.md} §4.2).
+ * Normative {@code StreamAggregator} state machine ({@code spec/v0.3.md} §4.2).
  *
  * <p>Reassembles {@link StreamingChunk} frames into the exact same {@link LlmResponse} (including
  * {@link FinishReason} parity) as unary {@code dispatch()}.

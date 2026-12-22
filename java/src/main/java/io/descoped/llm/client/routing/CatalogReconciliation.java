@@ -5,7 +5,7 @@ import java.util.Objects;
 
 /**
  * What a platform lists compared with what the caller's catalog declares for it ({@code
- * spec/v0.1.md} §5.1.1).
+ * spec/v0.3.md} §5.1.1).
  *
  * @param uncataloged listed ids that no cataloged model has: candidates to add
  * @param unlisted cataloged ids the platform did not list: not available to this credential

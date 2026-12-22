@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 /**
  * Reads a text aloud, with the provider's credential, limiter, retry policy and observer ({@code
- * spec/v0.1.md} §7.5). {@link Provider#speechGenerator()} gives it out; closing the provider ends
+ * spec/v0.3.md} §7.5). {@link Provider#speechGenerator()} gives it out; closing the provider ends
  * it.
  */
 public interface SpeechGenerator {

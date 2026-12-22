@@ -3,7 +3,7 @@ package io.descoped.llm.client.egress;
 import java.util.Objects;
 
 /**
- * The default retry policy ({@code spec/v0.1.md} §6.2.3): retries {@code rate_limited} with reason
+ * The default retry policy ({@code spec/v0.3.md} §6.2.3): retries {@code rate_limited} with reason
  * {@code rate} only, up to {@link RetryParams#maxRetries()} times, waiting the delay hint or
  * equal-jitter exponential backoff.
  */

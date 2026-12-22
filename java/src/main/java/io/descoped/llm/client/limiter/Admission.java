@@ -2,7 +2,7 @@ package io.descoped.llm.client.limiter;
 
 import org.jspecify.annotations.Nullable;
 
-/** The answer of {@link AimdCore#tryAcquire} ({@code spec/v0.1.md} §6.2.6). */
+/** The answer of {@link AimdCore#tryAcquire} ({@code spec/v0.3.md} §6.2.6). */
 public sealed interface Admission permits Admission.Admitted, Admission.Queued, Admission.Refused {
 
     /** The shared {@link Admitted} answer. */

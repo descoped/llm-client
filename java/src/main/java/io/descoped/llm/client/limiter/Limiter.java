@@ -3,7 +3,7 @@ package io.descoped.llm.client.limiter;
 import io.descoped.llm.client.CancellationToken;
 
 /**
- * Admits each attempt of a call ({@code spec/v0.1.md} §6.2.5). The egress calls {@link #acquire}
+ * Admits each attempt of a call ({@code spec/v0.3.md} §6.2.5). The egress calls {@link #acquire}
  * before every attempt and releases the returned {@link Permit} exactly once with the attempt's
  * outcome.
  *

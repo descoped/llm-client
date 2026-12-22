@@ -1944,7 +1944,7 @@ async def test_tck_conformance_100_percent() -> None:
         await _run_wire_suites(root, server.base_url, passed, failed)
 
     report = {
-        "spec_version": "0.1",
+        "spec_version": "0.3",
         "language": "python",
         "passed": passed,
         "failed": failed,

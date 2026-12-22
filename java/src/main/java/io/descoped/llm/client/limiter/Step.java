@@ -5,7 +5,7 @@ import java.util.Objects;
 
 /**
  * What a {@link AimdCore#release}, {@link AimdCore#advance} or {@link AimdCore#withdraw} decided for
- * waiting attempts, in the order it happened ({@code spec/v0.1.md} §6.2.6).
+ * waiting attempts, in the order it happened ({@code spec/v0.3.md} §6.2.6).
  *
  * @param admitted the ids admitted
  * @param refused the ids refused

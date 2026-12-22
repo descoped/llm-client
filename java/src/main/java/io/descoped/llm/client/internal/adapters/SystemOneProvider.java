@@ -43,7 +43,7 @@ import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * TypeSafe's System One decision protocol ({@code spec/v0.1.md} §7.6), as TypeSafe, the hosts that
+ * TypeSafe's System One decision protocol ({@code spec/v0.3.md} §7.6), as TypeSafe, the hosts that
  * serve its protocol and local decision servers speak it: {@code POST {base}/v1/systemone} for
  * decisions and {@code GET {base}/v1/models} for the model list. A {@code system_one} provider
  * gives out a {@link Decider} and no other call interface. OpenRouter's decision route speaks the
@@ -191,7 +191,7 @@ public final class SystemOneProvider implements Provider {
     }
 
     /**
-     * The tokens of a call as a limiter and an observer get them ({@code spec/v0.1.md} §6.5).
+     * The tokens of a call as a limiter and an observer get them ({@code spec/v0.3.md} §6.5).
      *
      * @param response the answer
      * @return its usage, or {@code null} when the provider reports none
@@ -275,7 +275,7 @@ public final class SystemOneProvider implements Provider {
     }
 
     /**
-     * The answer to {@code request} in the body of a {@code 2xx} answer ({@code spec/v0.1.md}
+     * The answer to {@code request} in the body of a {@code 2xx} answer ({@code spec/v0.3.md}
      * §7.6, "Reading the answer"): {@link Decisions#parse} for {@link ProviderKind#SYSTEM_ONE}.
      *
      * @param request the request the body answers
@@ -596,7 +596,7 @@ public final class SystemOneProvider implements Provider {
     }
 
     /**
-     * A non-{@code 2xx} answer ({@code spec/v0.1.md} §7.6, "Errors"), keyed on the protocol and
+     * A non-{@code 2xx} answer ({@code spec/v0.3.md} §7.6, "Errors"), keyed on the protocol and
      * never on a model name.
      */
     private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
@@ -608,7 +608,7 @@ public final class SystemOneProvider implements Provider {
     /**
      * {@code context_exceeded} when an error of {@code status}, {@code 400} or above but not
      * {@code 429}, says in {@code text} that the state does not fit the model ({@code
-     * spec/v0.1.md} §7.6, System One rule 2), whatever the status says.
+     * spec/v0.3.md} §7.6, System One rule 2), whatever the status says.
      *
      * @param status the HTTP status
      * @param text the error's text

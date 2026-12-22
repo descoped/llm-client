@@ -51,19 +51,19 @@ export interface ClientOptions {
   readonly unaryDeadlineMs?: number;
   readonly awaitingResponseMs?: number;
   readonly streamIdleMs?: number;
-  /** Decides whether a failed attempt is retried (`spec/v0.1.md` §6.2); `new RateLimitRetry()` by default. */
+  /** Decides whether a failed attempt is retried (`spec/v0.3.md` §6.2); `new RateLimitRetry()` by default. */
   readonly retryPolicy?: RetryPolicy;
   /** Admits each attempt (§6.2.5); absent means no admission step and no overhead. */
   readonly limiter?: Limiter;
   /**
-   * Replaces the capabilities the adapter's `Chat` advertises (`spec/v0.1.md` §2.5, §6.1); an empty set is a chat
+   * Replaces the capabilities the adapter's `Chat` advertises (`spec/v0.3.md` §2.5, §6.1); an empty set is a chat
    * with none. It changes nothing else the provider gives out.
    */
   readonly chatCapabilitiesOverride?: ReadonlySet<ChatCapability>;
   readonly openrouterReferer?: string;
   readonly openrouterTitle?: string;
   readonly openrouterProviderPreferences?: JsonValue;
-  /** Receives attempt and call events (`spec/v0.1.md` §6.5); absent reports nothing. */
+  /** Receives attempt and call events (`spec/v0.3.md` §6.5); absent reports nothing. */
   readonly observer?: LlmObserver;
 }
 
@@ -239,7 +239,7 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
 }
 
 /**
- * The connection to one provider instance: its profile, its credential and the egress (`spec/v0.1.md` §2.5).
+ * The connection to one provider instance: its profile, its credential and the egress (`spec/v0.3.md` §2.5).
  *
  * Apart from `listModels` it makes no call of its own. Each kind of call goes through a call interface it gives
  * out, which shares its credential, limiter, retry policy, timeouts and observer; a property left out means the
@@ -250,20 +250,20 @@ export interface Provider {
   name(): string;
   kind(): ProviderKind;
   authMode(): ProviderAuthMode;
-  /** Live model discovery (`spec/v0.1.md` §7.1). */
+  /** Live model discovery (`spec/v0.3.md` §7.1). */
   listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]>;
-  /** The provider's chat (`spec/v0.1.md` §2.5); absent when it has none. */
+  /** The provider's chat (`spec/v0.3.md` §2.5); absent when it has none. */
   readonly chat?: Chat;
-  /** The provider's embeddings (`spec/v0.1.md` §7.2); absent when it has none. */
+  /** The provider's embeddings (`spec/v0.3.md` §7.2); absent when it has none. */
   readonly embedder?: Embedder;
-  /** The provider's speech to text (`spec/v0.1.md` §7.3); absent when it has none. */
+  /** The provider's speech to text (`spec/v0.3.md` §7.3); absent when it has none. */
   readonly transcriber?: Transcriber;
-  /** The provider's image models (`spec/v0.1.md` §7.4); absent when it has none. */
+  /** The provider's image models (`spec/v0.3.md` §7.4); absent when it has none. */
   readonly imageGenerator?: ImageGenerator;
-  /** The provider's text to speech (`spec/v0.1.md` §7.5); absent when it has none. */
+  /** The provider's text to speech (`spec/v0.3.md` §7.5); absent when it has none. */
   readonly speechGenerator?: SpeechGenerator;
   /**
-   * The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one`, `openrouter` and `openai`; absent when
+   * The provider's decisions (`spec/v0.3.md` §7.6): given out by `system_one`, `openrouter` and `openai`; absent when
    * it has none.
    */
   readonly decider?: Decider;
@@ -273,7 +273,7 @@ export interface Provider {
 
 /**
  * Sends a conversation and returns the model's answer, with the provider's credential, limiter, retry policy and
- * observer (`spec/v0.1.md` §2.5). `Provider.chat` gives it out; closing the provider ends it.
+ * observer (`spec/v0.3.md` §2.5). `Provider.chat` gives it out; closing the provider ends it.
  */
 export interface Chat {
   /** What the adapter can send, the same for every model. */
@@ -286,7 +286,7 @@ export interface Chat {
 
 /**
  * Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
- * (`spec/v0.1.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it.
+ * (`spec/v0.3.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it.
  */
 export interface Embedder {
   /** One vector per text, in the order of `request.inputs`. */
@@ -295,7 +295,7 @@ export interface Embedder {
 
 /**
  * Turns a recording into text, with the provider's credential, limiter, retry policy and observer
- * (`spec/v0.1.md` §7.3). `Provider.transcriber` gives it out; closing the provider ends it.
+ * (`spec/v0.3.md` §7.3). `Provider.transcriber` gives it out; closing the provider ends it.
  */
 export interface Transcriber {
   transcribe(request: TranscriptionRequest, signal?: AbortSignal): Promise<TranscriptionResponse>;
@@ -303,7 +303,7 @@ export interface Transcriber {
 
 /**
  * Makes an image from a text, or from a text and images, with the provider's credential, limiter, retry
- * policy and observer (`spec/v0.1.md` §7.4). `Provider.imageGenerator` gives it out; closing the provider
+ * policy and observer (`spec/v0.3.md` §7.4). `Provider.imageGenerator` gives it out; closing the provider
  * ends it.
  */
 export interface ImageGenerator {
@@ -311,7 +311,7 @@ export interface ImageGenerator {
 }
 
 /**
- * Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.1.md` §7.5).
+ * Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.3.md` §7.5).
  * `Provider.speechGenerator` gives it out; closing the provider ends it.
  */
 export interface SpeechGenerator {
@@ -322,7 +322,7 @@ export interface SpeechGenerator {
 
 /**
  * Answers typed questions about one state with probabilities, with the provider's credential, limiter, retry
- * policy and observer (`spec/v0.1.md` §7.6). `Provider.decider` gives it out; closing the provider ends it.
+ * policy and observer (`spec/v0.3.md` §7.6). `Provider.decider` gives it out; closing the provider ends it.
  */
 export interface Decider {
   /** What the provider's wire can send, the same for every model. */
@@ -347,7 +347,7 @@ export function isBlank(text: string): boolean {
 }
 
 /**
- * The first two pre-flight guards, in their order (`spec/v0.1.md` §2.5, §1.6): a call already cancelled fails as
+ * The first two pre-flight guards, in their order (`spec/v0.3.md` §2.5, §1.6): a call already cancelled fails as
  * `cancelled`, then a call on a closed provider fails as `configuration`.
  */
 export function refuseCancelledOrClosed(signal: AbortSignal | undefined, closed: boolean): void {
@@ -360,7 +360,7 @@ export function refuseCancelledOrClosed(signal: AbortSignal | undefined, closed:
 }
 
 /**
- * Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5), for a request to
+ * Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.3.md` §2.5), for a request to
  * `chat`, which a provider of `kind` with a credential of `authMode` gave out.
  */
 export function preflightCheck(
@@ -1062,7 +1062,7 @@ function checkMediaSource(
 
 /**
  * Drains a `ChunkStream` through the normative `StreamAggregator` and returns the final
- * `LlmResponse` (`spec/v0.1.md` §4.3).
+ * `LlmResponse` (`spec/v0.3.md` §4.3).
  *
  * Calls `StreamAggregator.push(chunk)` first and invokes `onChunk` only for chunks that
  * pushed cleanly. Always closes the async iterator, also when the stream, aggregator, or

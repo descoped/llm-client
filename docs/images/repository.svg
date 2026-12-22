@@ -35,7 +35,7 @@
   <rect class="bg" width="720" height="300"/>
   <rect class="box" x="12" y="104" width="150" height="100" rx="8"/>
   <text class="title" x="26" y="130">Specification</text>
-  <text class="small" x="26" y="152">spec/v0.1.md and</text>
+  <text class="small" x="26" y="152">spec/v0.3.md and</text>
   <text class="small" x="26" y="168">the JSON schemas</text>
   <path class="edge" d="M162 154 H198" marker-end="url(#repository-arrow)"/>
   <rect class="accent" x="200" y="40" width="260" height="228" rx="12"/>

@@ -33,7 +33,7 @@ impl From<SseParseError> for LlmProviderError {
     }
 }
 
-/// Incremental bounded WHATWG-subset SSE parser (`spec/v0.1.md` §3).
+/// Incremental bounded WHATWG-subset SSE parser (`spec/v0.3.md` §3).
 #[derive(Debug, Default)]
 pub struct SseParser {
     line_buf: Vec<u8>,

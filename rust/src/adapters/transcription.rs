@@ -1,4 +1,4 @@
-//! `transcribe` for every adapter that has it (`spec/v0.1.md` §7.3): the pre-flight, the request bodies and
+//! `transcribe` for every adapter that has it (`spec/v0.3.md` §7.3): the pre-flight, the request bodies and
 //! the answer.
 
 use crate::adapters::gemini::{finished_candidate, gemini_token_counts};

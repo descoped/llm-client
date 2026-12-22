@@ -27,7 +27,7 @@ public interface ChunkStream extends AutoCloseable {
 
     /**
      * Drains this stream through the normative {@link StreamAggregator}, closes this stream, and
-     * returns the assembled {@link LlmResponse} ({@code spec/v0.1.md} §4.3).
+     * returns the assembled {@link LlmResponse} ({@code spec/v0.3.md} §4.3).
      *
      * @return assembled completion response matching unary parity
      * @throws io.descoped.llm.client.error.LlmProviderException on transport, cancellation, or
@@ -40,7 +40,7 @@ public interface ChunkStream extends AutoCloseable {
     /**
      * Drains this stream through the normative {@link StreamAggregator}, invokes {@code onChunk}
      * (when non-null) only for chunks that push cleanly into the aggregator, always closes this
-     * stream even on error, and returns the finalized {@link LlmResponse} ({@code spec/v0.1.md}
+     * stream even on error, and returns the finalized {@link LlmResponse} ({@code spec/v0.3.md}
      * §4.3).
      *
      * @param onChunk optional callback invoked after each chunk is accepted by the aggregator

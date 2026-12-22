@@ -4,7 +4,7 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * One image of an {@link ImageResponse} ({@code spec/v0.1.md} §7.4).
+ * One image of an {@link ImageResponse} ({@code spec/v0.3.md} §7.4).
  *
  * @param mediaType IANA media type, such as {@code image/png}
  * @param data the file's bytes; the array is not copied

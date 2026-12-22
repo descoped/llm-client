@@ -17,7 +17,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The additive-increase, multiplicative-decrease concurrency limit per key as a pure state machine
- * on a caller-given clock in integer milliseconds ({@code spec/v0.1.md} §6.2.6). {@link AimdLimiter}
+ * on a caller-given clock in integer milliseconds ({@code spec/v0.3.md} §6.2.6). {@link AimdLimiter}
  * drives it with the runtime's clock; a caller may drive it another way (synchronously, or across
  * processes).
  *
@@ -253,7 +253,7 @@ public final class AimdCore {
     /**
      * A good answer is a {@code 2xx} head and no error; a busy answer is {@code rate_limited} with
      * reason {@code rate}; anything else, {@code transient} included, only frees the place ({@code
-     * spec/v0.1.md} §6.2.6): a {@code 5xx} or overload answer reports the vendor's shared capacity,
+     * spec/v0.3.md} §6.2.6): a {@code 5xx} or overload answer reports the vendor's shared capacity,
      * which this caller's concurrency does not move.
      */
     private static Answer classify(AttemptOutcome outcome) {

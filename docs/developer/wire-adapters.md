@@ -88,7 +88,7 @@ Every concrete adapter enforces identical safety, capability, and transport inva
 Every closed union on `ProviderKind` uses exhaustive matching with no wildcard fallback. Follow the change order in
 [Changing behaviour](changing-behaviour.md) and verify parity with [Conformance suite](tck.md) when adding a kind:
 
-1. **Specification and JSON schemas**: update `spec/v0.1.md` and `spec/schemas/provider-profile.schema.json`
+1. **Specification and JSON schemas**: update `spec/v0.3.md` and `spec/schemas/provider-profile.schema.json`
    (`$defs/ProviderKind`, plus `$defs/ModelSpec.properties.provider` if adding a catalog key).
    `spec/schemas/tck-wire-scenario.schema.json` references `ProviderKind` from the profile schema.
 2. **Conformance suite and parity tooling**: add a wire suite under `tck/wire/` and update profile, credential,

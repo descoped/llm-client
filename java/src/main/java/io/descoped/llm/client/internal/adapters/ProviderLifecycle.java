@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * The life of a built-in provider: it owns its egress and its copy of the credential, and gives
  * both back once, on {@link #close()}. Every call after that fails with {@code configuration}
- * before any HTTP call ({@code spec/v0.1.md} §2.5, step 2).
+ * before any HTTP call ({@code spec/v0.3.md} §2.5, step 2).
  */
 final class ProviderLifecycle {
     private final HttpEgress egress;

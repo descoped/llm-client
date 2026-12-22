@@ -52,7 +52,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
-/** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.1.md} §7). */
+/** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.3.md} §7). */
 public final class AnthropicProvider implements Provider {
     /** Default Anthropic API base URL. */
     public static final String DEFAULT_BASE_URL = "https://api.anthropic.com";

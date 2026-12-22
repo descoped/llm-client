@@ -692,7 +692,7 @@ impl Embedder for Connection {
     }
 }
 
-/// OpenRouter's decision route, which speaks the System One protocol (`spec/v0.1.md` §7.6, OpenRouter). Only an
+/// OpenRouter's decision route, which speaks the System One protocol (`spec/v0.3.md` §7.6, OpenRouter). Only an
 /// `openrouter` provider gives it out.
 #[async_trait::async_trait]
 impl Decider for Connection {

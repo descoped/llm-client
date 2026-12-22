@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * One part of a {@link DecisionState.Parts}, a closed union of three kinds ({@code spec/v0.1.md}
+ * One part of a {@link DecisionState.Parts}, a closed union of three kinds ({@code spec/v0.3.md}
  * §7.6).
  */
 public sealed interface StatePart permits StatePart.Text, StatePart.Json, StatePart.Image {

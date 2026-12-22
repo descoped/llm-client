@@ -24,7 +24,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Wraps a {@link Provider} and records the successful unary {@link Chat#dispatch} responses of its
- * chat into an {@link LlmCassette} ({@code spec/v0.1.md} §6.4). It gives out what the inner
+ * chat into an {@link LlmCassette} ({@code spec/v0.3.md} §6.4). It gives out what the inner
  * provider gives out; only the chat's calls are recorded.
  */
 public final class RecordingProvider implements Provider {
