@@ -472,11 +472,12 @@ func (c *recordingChat) Capabilities() ChatCapabilitySet { return c.inner.Capabi
 func (c *recordingChat) MinOutputTokens() uint32         { return c.inner.MinOutputTokens() }
 
 func (c *recordingChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
-	digest, err := RequestDigest(req)
+	// First, so that a request the provider refuses fails with the provider's error.
+	resp, err := c.inner.Dispatch(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.inner.Dispatch(ctx, req)
+	digest, err := RequestDigest(req)
 	if err != nil {
 		return nil, err
 	}

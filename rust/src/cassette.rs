@@ -263,10 +263,11 @@ impl Chat for RecordingChat {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        let digest = request_digest(&request)?;
+        // Judged after the provider, so that a request it refuses fails with its error.
+        let digest = request_digest(&request);
         let resp = self.inner.dispatch(request, cancel).await?;
         self.entries.lock().unwrap().push(CassetteEntry {
-            request_digest: digest,
+            request_digest: digest?,
             response: resp.clone(),
         });
         Ok(resp)

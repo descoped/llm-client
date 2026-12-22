@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.descoped.llm.client.cassette.RecordingProvider;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.RateLimitReason;
@@ -136,6 +137,20 @@ class WellFormedTextTest {
             assertInstanceOf(
                     LlmProviderError.Configuration.class, errorOf(() -> azure.chat().orElseThrow().dispatch(req)));
             assertInstanceOf(LlmProviderError.Configuration.class, errorOf(azure::listModels));
+        }
+    }
+
+    /** The digest of such a request cannot be written: the recorder leaves the refusal to its provider. */
+    @Test
+    void aRecorderRefusesWithTheErrorOfItsProvider() {
+        try (Provider recorder = new RecordingProvider(LlmProviders.openaiCompatible(CLOSED))) {
+            LlmRequest req = request("m", Message.user(LONE));
+            Chat chat = recorder.chat().orElseThrow();
+            assertInstanceOf(LlmProviderError.Configuration.class, errorOf(() -> chat.dispatch(req)));
+            CancellationToken cancelled = CancellationToken.create();
+            cancelled.cancel();
+            assertInstanceOf(
+                    LlmProviderError.Cancelled.class, errorOf(() -> chat.dispatch(req, cancelled)));
         }
     }
 

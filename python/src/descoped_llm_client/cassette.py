@@ -272,8 +272,9 @@ class _RecordingChat(Chat):
         cancel: CancellationToken | None = None,
     ) -> LlmResponse:
         req = coerce_request(request)
-        digest = request_digest(req)
+        # First, so that a request the provider refuses fails with the provider's error.
         resp = await self._inner.dispatch(req, cancel=cancel)
+        digest = request_digest(req)
         # The cassette owns a copy: a caller's change to resp never reaches the recording
         # (docs/guide/cassettes.md).
         self.entries.append(CassetteEntry(request_digest=digest, response=copy.deepcopy(resp)))

@@ -2,8 +2,9 @@
 //! value (spec §2.5 step 7) would otherwise be sent by `serde_json` as `null`.
 
 use descoped_llm_client::{
-    CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, ProviderTool, Sampling,
-    WebFetch, WebSearch, anthropic, openai_compatible, preflight_check,
+    CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, Provider, ProviderTool,
+    RecordingProvider, Sampling, WebFetch, WebSearch, anthropic, openai_compatible,
+    preflight_check,
 };
 
 #[test]
@@ -142,4 +143,23 @@ fn a_count_above_the_bound_is_refused_as_configuration() {
             "field {at} above the bound"
         );
     }
+}
+
+/// The recorder leaves the refusal of a request to the provider it wraps.
+#[tokio::test]
+async fn a_recorder_refuses_with_the_error_of_its_provider() {
+    let provider = openai_compatible("http://127.0.0.1:1", None).expect("loopback provider");
+    let recorder = RecordingProvider::new(provider);
+    let chat = recorder.chat().expect("a chat provider");
+    let mut request = LlmRequest::new("m", vec![Message::user("hi")], 16);
+    request.sampling.temperature = Some(f64::NAN);
+    let err = chat
+        .dispatch(request.clone(), &CancellationToken::new())
+        .await
+        .expect_err("a NaN temperature must be refused");
+    assert!(matches!(err, LlmProviderError::Configuration { .. }));
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let err = chat.dispatch(request, &cancelled).await.unwrap_err();
+    assert!(matches!(err, LlmProviderError::Cancelled));
 }

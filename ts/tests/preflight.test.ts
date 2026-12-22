@@ -8,6 +8,7 @@ import {
   openaiCompatible,
   preflightCheck,
   type Provider,
+  RecordingProvider,
   type Sampling,
   toolResultBlock,
   userMessage,
@@ -143,4 +144,20 @@ describe("pre-flight counts", () => {
       expect(check(n), String(n)).toThrow(LlmClientError);
     }
   });
+});
+
+// The digest of such a request cannot be written: the recorder leaves the refusal to the provider it wraps.
+it("refuses through a recorder what the provider refuses, with the same error", async () => {
+  using recorder = new RecordingProvider(openaiCompatible("http://127.0.0.1:1"));
+  const request = { model: "m", messages: [userMessage("hi")], max_tokens: 16 };
+  const lone = [userMessage("a\ud800b")];
+  for (const refused of [{ sampling: { temperature: Number.NaN } }, { messages: lone }]) {
+    const call = recorder.chat!.dispatch(createRequest({ ...request, ...refused }));
+    await expect(call).rejects.toMatchObject({ kind: "configuration" });
+    const cancelled = recorder.chat!.dispatch(
+      createRequest({ ...request, ...refused }),
+      AbortSignal.abort(),
+    );
+    await expect(cancelled).rejects.toMatchObject({ kind: "cancelled" });
+  }
 });

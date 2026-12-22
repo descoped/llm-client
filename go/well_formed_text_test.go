@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -319,6 +320,25 @@ func TestARequestInJSONIsRefusedWhenItsTextIsNotWellFormed(t *testing.T) {
 			if err == nil || errorKind(t, err) != ErrKindConfiguration || !strings.Contains(err.Error(), "well-formed") {
 				t.Errorf("%s: got %v", name, err)
 			}
+		}
+	}
+}
+
+// The digest of a request JSON cannot carry cannot be written: the recorder leaves the refusal to the provider it
+// wraps.
+func TestARecorderRefusesWithTheErrorOfItsProvider(t *testing.T) {
+	recorder := NewRecordingProvider(mustProvider(t)(OpenAICompatible(closedPort, "")))
+	notANumber := math.NaN()
+	hot := wellFormedRequest("m", UserMessage("hi"))
+	hot.Sampling.Temperature = &notANumber
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, req := range map[string]LlmRequest{"NaN": hot, "ill-formed text": wellFormedRequest("m", UserMessage("a\xffb"))} {
+		if _, err := chatOf(t, recorder).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindConfiguration {
+			t.Errorf("%s: got %v", name, err)
+		}
+		if _, err := chatOf(t, recorder).Dispatch(cancelled, req); errorKind(t, err) != ErrKindCancelled {
+			t.Errorf("%s, cancelled: got %v", name, err)
 		}
 	}
 }

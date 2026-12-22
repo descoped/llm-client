@@ -140,8 +140,9 @@ public final class RecordingProvider implements Provider {
 
         @Override
         public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
-            String digest = JcsCanonicalizer.requestDigest(request);
+            // First, so that a request the provider refuses fails with the provider's error.
             LlmResponse response = inner.dispatch(request, cancel);
+            String digest = JcsCanonicalizer.requestDigest(request);
             synchronized (this) {
                 entries.add(new CassetteEntry(digest, response));
             }
