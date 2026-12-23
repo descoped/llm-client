@@ -185,8 +185,10 @@ func readCertificates(option, text string) ([]*x509.Certificate, error) {
 }
 
 // pemBlocks returns the PEM blocks of text, and whether they are all: pem.Decode passes over a block it cannot
-// read without a word, so the lines that begin one are counted. Text outside the blocks is ignored.
+// read without a word, so the lines that begin one are counted. Text outside the blocks is ignored, and so is a byte
+// order mark, which would hide the first block.
 func pemBlocks(text []byte) (blocks []*pem.Block, complete bool) {
+	text = bytes.TrimPrefix(text, []byte("\ufeff"))
 	begun := 0
 	for line := range bytes.Lines(text) {
 		line = bytes.TrimSpace(line)

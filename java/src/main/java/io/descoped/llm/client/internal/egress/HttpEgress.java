@@ -71,6 +71,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -132,6 +133,10 @@ public final class HttpEgress implements AutoCloseable {
         if (tls != null) {
             builder.sslContext(tls);
         }
+        // Set here, the check of the host name also holds against the JDK property that turns it off.
+        SSLParameters parameters = new SSLParameters();
+        parameters.setEndpointIdentificationAlgorithm("HTTPS");
+        builder.sslParameters(parameters);
         this.client = builder.build();
     }
 

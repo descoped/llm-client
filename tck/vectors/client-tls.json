@@ -312,8 +312,29 @@
       }
     },
     {
+      "id": "vectors/client-tls/ok-identity-byte-order-mark",
+      "description": "A byte order mark hides neither the certificate nor the key",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "\ufeff-----BEGIN CERTIFICATE-----\r\nMIIB0DCCAXagAwIBAgIIYpUMBZ3BHRwwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\r\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjcwM1oYDzIxMjYx\r\nMTI5MDIyNzAzWjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\r\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATU7ANf8lyrDziRyyNxXr8CO/MQxsuz\r\nNUIPTKLVZfQ6VGpLcGto2ULHVLOS43n0KhkXlKMUAlo3k5PQou11k09Lo4GRMIGO\r\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\r\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBT2auiSLPNA\r\n9/5vzuw7uE65tyffOzAfBgNVHSMEGDAWgBT+4U4zSaUxe/3h+khzXeIFq6O3aDAK\r\nBggqhkjOPQQDAgNIADBFAiBWvUuotqf1E3l95tS//Aog6aOzPcqoGrNw0LxD/MgF\r\nlwIhAIDa72exUHJgTUaFyxuHcHwpTQVPGGZDrtxVAPxBmYQO\r\n-----END CERTIFICATE-----\r\n",
+        "private_key_pem": "\ufeff-----BEGIN PRIVATE KEY-----\r\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrZi94koZEQtAdBep\r\ng7Xmi9xD9qb0ZYfQICssDHQwfH6hRANCAATU7ANf8lyrDziRyyNxXr8CO/MQxsuz\r\nNUIPTKLVZfQ6VGpLcGto2ULHVLOS43n0KhkXlKMUAlo3k5PQou11k09L\r\n-----END PRIVATE KEY-----\r\n"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
       "id": "vectors/client-tls/ok-anchors-non-ascii-comment",
       "description": "Text outside the blocks is ignored, also when it is not ASCII",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "# Autorité privée\n-----BEGIN CERTIFICATE-----\nMIIBjTCCATKgAwIBAgIUL9aY0t8+qhGLF+BksRtYVUmI7h0wCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjcwM1oYDzIxMjYxMTI5MDIyNzAzWjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARfKEKsPOyP1g5u\nC7Wj/pJsZPniiY+/WTHCT3t6IfPeKD37fQZKLqhTWA2d6LrvmO5UDn/AbyqTlIUD\n4YkAVqloo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/uFOM0mlMXv94fpIc13iBaujt2gwCgYIKoZIzj0EAwIDSQAwRgIhAPzH\nfuXSnmhH3xGlheZ97qFgYpYMyq5b8gNOQIYIhRvlAiEAtz7caj1B1Xr1oTTcK78Q\nSW5tDCHFatV9Q0U7LqGm7hI=\n-----END CERTIFICATE-----\n",
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/client-tls/ok-anchors-byte-order-mark",
+      "description": "A byte order mark, as some editors write it, does not hide the first certificate",
       "base_url": "https://gateway.example",
       "trust_anchors_pem": "# Autorité privée\n-----BEGIN CERTIFICATE-----\nMIIBjTCCATKgAwIBAgIUL9aY0t8+qhGLF+BksRtYVUmI7h0wCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjcwM1oYDzIxMjYxMTI5MDIyNzAzWjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARfKEKsPOyP1g5u\nC7Wj/pJsZPniiY+/WTHCT3t6IfPeKD37fQZKLqhTWA2d6LrvmO5UDn/AbyqTlIUD\n4YkAVqloo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/uFOM0mlMXv94fpIc13iBaujt2gwCgYIKoZIzj0EAwIDSQAwRgIhAPzH\nfuXSnmhH3xGlheZ97qFgYpYMyq5b8gNOQIYIhRvlAiEAtz7caj1B1Xr1oTTcK78Q\nSW5tDCHFatV9Q0U7LqGm7hI=\n-----END CERTIFICATE-----\n",
       "expected": {

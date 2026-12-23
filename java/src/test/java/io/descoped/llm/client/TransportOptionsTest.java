@@ -1,5 +1,6 @@
 package io.descoped.llm.client;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -16,6 +17,7 @@ import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
+import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -33,8 +35,11 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -91,6 +96,49 @@ class TransportOptionsTest {
         assertRefused(
                 "ClientOptions.clientIdentity",
                 () -> LlmProviders.openaiCompatible("https://127.0.0.1:1", options));
+    }
+
+    /** The JDK reads the property once, so a JVM of its own has it. */
+    @Test
+    void theHostNameIsCheckedAlsoWhenAJvmPropertyTurnsThatOff() throws Exception {
+        TckSession session = new TckSession("wire/transport/err-other-host");
+        String classPath =
+                Stream.of("jdk.module.path", "java.class.path")
+                        .map(System::getProperty)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.joining(File.pathSeparator));
+        String testClasses =
+                Path.of(getClass().getProtectionDomain().getCodeSource().getLocation().toURI())
+                        .toString();
+        Process child =
+                new ProcessBuilder(
+                                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                                "-Djdk.internal.httpclient.disableHostnameVerification=true",
+                                "-cp",
+                                testClasses + File.pathSeparator + classPath,
+                                Dispatch.class.getName(),
+                                session.baseUrl,
+                                TckConformanceTest.tlsFile("authority.pem"))
+                        .redirectErrorStream(true)
+                        .start();
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(30),
+                () -> {
+                    String printed = new String(child.getInputStream().readAllBytes(), UTF_8);
+                    assertEquals("Http", printed.strip());
+                });
+    }
+
+    /** Makes one call to {@code args[0]}, trusting {@code args[1]}, and prints how it ended. */
+    static final class Dispatch {
+        public static void main(String[] args) {
+            ClientOptions options = ClientOptions.builder().trustAnchorsPem(args[1]).build();
+            try (Provider provider = LlmProviders.openaiCompatible(args[0], "key", options)) {
+                System.out.println(provider.chat().orElseThrow().dispatch(PING).text());
+            } catch (LlmProviderException ex) {
+                System.out.println(ex.error().getClass().getSimpleName());
+            }
+        }
     }
 
     @Test

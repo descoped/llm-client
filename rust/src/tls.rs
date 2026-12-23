@@ -10,6 +10,7 @@ const CERTIFICATE: &str = "CERTIFICATE";
 const PRIVATE_KEYS: [&str; 3] = ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"];
 /// OpenSSL writes it before an EC key; the key names its curve itself.
 const EC_PARAMETERS: &str = "EC PARAMETERS";
+const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// The certificate and private key a provider presents to a server that asks for a client certificate.
 ///
@@ -28,10 +29,13 @@ impl ClientIdentity {
         certificate_chain_pem: impl Into<String>,
         private_key_pem: impl Into<String>,
     ) -> Result<Self, LlmProviderError> {
-        let identity = Self {
+        let mut identity = Self {
             certificate_chain_pem: certificate_chain_pem.into(),
             private_key_pem: Zeroizing::new(private_key_pem.into()),
         };
+        if identity.private_key_pem.starts_with(BYTE_ORDER_MARK) {
+            identity.private_key_pem.remove(0);
+        }
         let certificates = read_certificates(
             "ClientIdentity.certificate_chain_pem",
             &identity.certificate_chain_pem,
@@ -66,7 +70,8 @@ impl ClientIdentity {
     fn load(&self) -> Result<Identity, LlmProviderError> {
         let pem = Zeroizing::new(format!(
             "{}\n{}",
-            self.certificate_chain_pem, *self.private_key_pem
+            without_mark(&self.certificate_chain_pem),
+            *self.private_key_pem
         ));
         Identity::from_pem(pem.as_bytes())
             .map_err(|_| refused("ClientIdentity", "holds a block that cannot be read"))
@@ -91,6 +96,11 @@ fn refused(option: &str, rule: &str) -> LlmProviderError {
     LlmProviderError::configuration(format!("{option} {rule}"))
 }
 
+/// The text after a byte order mark, which would hide the first block from the parser.
+fn without_mark(pem: &str) -> &str {
+    pem.strip_prefix(BYTE_ORDER_MARK).unwrap_or(pem)
+}
+
 /// The label of each PEM block, in order. Text outside the blocks is ignored.
 fn block_labels(pem: &str) -> impl Iterator<Item = &str> {
     pem.lines().filter_map(|line| {
@@ -102,6 +112,7 @@ fn block_labels(pem: &str) -> impl Iterator<Item = &str> {
 
 /// The certificates of `pem`, every one of them readable.
 fn read_certificates(option: &str, pem: &str) -> Result<Vec<Certificate>, LlmProviderError> {
+    let pem = without_mark(pem);
     let mut labels = block_labels(pem).peekable();
     if labels.peek().is_none() || labels.any(|label| label != CERTIFICATE) {
         return Err(refused(option, "must be one or more PEM certificates"));

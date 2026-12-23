@@ -74,7 +74,8 @@ public final class Pem {
         int filled = 0;
         String label = null;
         try {
-            int at = 0;
+            // A byte order mark would hide the first block.
+            int at = !pem.isEmpty() && pem.charAt(0) == '\uFEFF' ? 1 : 0;
             while (at < pem.length()) {
                 int end = lineEnd(pem, at);
                 CharSequence line = pem.subSequence(at, end);
