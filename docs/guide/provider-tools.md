@@ -363,10 +363,14 @@ absent. Fetched web content counts toward `input_tokens`.
 
 ### Blocks of an unknown type
 
-Vendors add output types within an API version. An Anthropic content block, OpenAI Responses output item, or Gemini
-part with no other `ContentBlock` kind also becomes a `provider_tool` block, in its place and with the whole object as
-`data`, and replays unchanged like the others. Check `data["type"]` (on Gemini, the field names) before you interpret a
-block.
+Vendors add output types within an API version. An Anthropic content block, OpenAI Responses output item, Gemini part,
+or part of a Chat Completions `content` list with no other `ContentBlock` kind also becomes a `provider_tool` block, in
+its place and with the whole object as `data`, and replays unchanged like the others. Check `data["type"]` (on Gemini,
+the field names) before you interpret a block.
+
+Some servers of the Chat Completions format answer with a list of parts instead of a string.
+[Mistral](https://docs.mistral.ai/capabilities/citations) puts a `reference` part between two texts, which gives a
+`text`, a `provider_tool`, and a `text` block; `response.text` joins the texts.
 
 The call fails with `parse` when the block cannot be kept whole: a stream sends a delta that llm-client cannot apply to
 it, or an OpenAI message has a part of an unknown type. The error names the type and quotes nothing else of the answer.

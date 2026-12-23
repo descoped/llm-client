@@ -8,6 +8,15 @@ All notable changes to `descoped/llm-client` are documented here.
   and `status` elsewhere. It is now `quota` in every operation, also when the error comes after a `2xx` head, and so are
   Anthropic's `billing_error` in a stream and OpenAI's quota codes on any error status. It is never retried. An
   OpenRouter `402` for a full in-flight budget stays `rate`.
+- **`rate_limited` carries the provider's error text.** The new optional field `message` has it for `rate` and `quota`,
+  in the form of the `message` of `status` and with every credential redacted. The printed error shows it. It is absent
+  for `limiter` and when the provider sent no text, and the observer does not receive it. In Java it is
+  `providerMessage`.
+- **Chat Completions reads and sends `content` as a list of parts.** An answer whose `content` was a list, as Mistral
+  sends for reasoning and citations, came back empty. On `openai_compatible` and `openrouter`, in `dispatch` and on a
+  stream, a `text` part is now text, a `thinking` part is a `thinking` block with its `signature`, and any other part is
+  a `provider_tool` block. A message with signed thinking or a `provider_tool` block of that kind goes back as a list of
+  parts.
 - **A prompt refused by the content policy is `filtered` in every operation.** The codes `moderation_blocked`,
   `content_policy_violation` and `contentFilter` gave `filtered` only for images. They do so now in chat, embeddings,
   transcription, speech and decisions too, together with Azure's `content_filter`.
@@ -17,8 +26,9 @@ All notable changes to `descoped/llm-client` are documented here.
   operation. A `code` from `400` to `599` is read as the status on OpenAI's Responses API too. An `error` object was
   `parse` in `decide` and `list_models`, and one without a known code was `transient` `500` on Gemini; it is now
   `status` `400`. A text that is too long for an embedding model is `context_exceeded` there as well.
-- **Chat Completions drops nothing without a sign.** A `content` that is no string, a tool call that is not a function
-  call, and a unary answer with empty `choices` are `parse`. They gave an answer with the content missing.
+- **Chat Completions drops nothing without a sign.** A `content` that is a number, a boolean or an object, a tool call
+  that is not a function call, and a unary answer with empty `choices` are `parse`. They gave an answer with the content
+  missing.
 - **A conversation the provider cannot take is `configuration`.** Empty `messages` and a block in a message of the wrong
   role are refused on every provider before any call. More than one `system` message where the provider takes one, an
   unknown `tool_use_id` on Gemini, and an Anthropic conversation that ends on the wrong turn were `internal`.

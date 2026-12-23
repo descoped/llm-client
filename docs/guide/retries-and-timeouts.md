@@ -184,8 +184,8 @@ Adapters extract both values from vendor error responses:
 - **Rate limits after a `2xx` head.** Rate limits and spent credit reported in a `2xx` body or a stream map to
   `rate_limited` with no delay hint and are never retried; `reason` uses the same vendor error codes.
 
-`rate_limited` exposes `reason` and `retry_after_seconds` (the delay hint rounded up to whole seconds); see
-[Errors](errors.md).
+`rate_limited` exposes `reason`, `retry_after_seconds` (the delay hint rounded up to whole seconds) and `message` (the
+provider's own error text); see [Errors](errors.md).
 
 ## Limiters
 

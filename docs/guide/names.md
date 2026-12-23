@@ -370,6 +370,7 @@ Go represent durations with native `Duration` types; TypeScript and Python use i
 | Step, refusal, and snapshot | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` |
 | Rate limit reason | `RateLimitReason::{Rate, Quota, Limiter}` | `"rate" \| "quota" \| "limiter"` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReasonRate`, `RateLimitReasonQuota`, `RateLimitReasonLimiter` |
 | Error rate-limit reason | `RateLimited { reason, .. }` | `reason` | `RateLimitedErrorDetail.reason` | `RateLimited.reason()` | `RateLimitReason` field |
+| Error rate-limit text of the provider | `RateLimited { message, .. }` | `message` | `RateLimitedErrorDetail.message` | `RateLimited.providerMessage()` | `Message` field |
 | Parse delay hint | `parse_delay_hint` | `parseDelayHint` | `parse_delay_hint` | `RetryPolicy.parseDelayHint` | `ParseDelayHint` |
 | Classify `429` reason | `rate_limit_reason` | `rateLimitReason` | `rate_limit_reason` | `RetryPolicy.rateLimitReason` | `RateLimitReasonFor` |
 | Parse `429` body delay hint | `body_delay_hint` | `bodyDelayHint` (milliseconds) | `body_delay_hint` (milliseconds) | `RetryPolicy.bodyDelayHint` | `BodyDelayHint` (milliseconds) |

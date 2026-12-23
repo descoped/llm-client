@@ -23,7 +23,7 @@ All five languages expose the same `LlmProviderError` kinds and fields. `upstrea
 | `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md) or [computer use](computer-use.md), and the provider does not advertise it or cannot send it |
 | `context_exceeded` | `model` | Deterministic refusal | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state does not fit the model |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds, such as a prompt that OpenAI's or Azure's content policy blocks |
-| `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` not retried by policy, spent credit (HTTP `402`, or a quota code of the vendor), a rate limit after a `2xx` head, or limiter refusal |
+| `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds`, optional `message` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` not retried by policy, spent credit (HTTP `402`, or a quota code of the vendor), a rate limit after a `2xx` head, or limiter refusal |
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx` or `408`, or an overload or server error after a `2xx` head |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
 | `status` | `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect) |
@@ -52,7 +52,10 @@ this model.`
 `rate_limited.reason` uses the closed `RateLimitReason` enum: `rate` (transient vendor rate limit; retryable after
 delay), `quota` (account credit, spend, or billing limit exhausted; non-retryable), or `limiter` (rejected by the
 caller's limiter). `retry_after_seconds` holds the delay hint rounded up to whole seconds, or the limiter's remaining
-pause.
+pause. `message` holds the provider's own error text for `rate` and `quota`, in the form of the `message` of a `status`
+error, such as `insufficient_quota: You exceeded your current quota.` It is absent for `limiter` and when the provider
+sent no text. In Java it is `providerMessage()`, because `message()` gives the whole diagnostic of an error. The text is
+part of what the error prints; the [observer](observer.md) does not receive it.
 
 Egress retries failed attempts only when permitted by the retry policy and only before a `2xx` response head arrives.
 The default `RateLimitRetry` retries `rate_limited` (`rate`); `ResilientRetry` also retries `transient` and `http`. No

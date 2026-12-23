@@ -628,8 +628,8 @@ def describe_error(err: LlmProviderError) -> str:
             return f"context exceeded for {model}"
         case FilteredErrorDetail(reason=reason):
             return f"filtered: {reason.kind}"
-        case RateLimitedErrorDetail(retry_after_seconds=wait):
-            return f"rate limited (retry_after={wait})"
+        case RateLimitedErrorDetail(retry_after_seconds=wait, message=message):
+            return f"rate limited (retry_after={wait}): {message}"
         case TransientErrorDetail(status=status):
             return f"transient HTTP {status}"
         case UpstreamTimeoutErrorDetail(phase=phase):
