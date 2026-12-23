@@ -8,7 +8,7 @@ section: Core
 # Tool use
 
 llm-client models function calling with one typed contract across every wire adapter. Requests carry declared tool
-schemas and an optional selection policy, while responses expose typed tool-use blocks for your application loop. For
+schemas and an optional `tool_choice`, and responses expose typed `tool_use` blocks for the application's tool loop. For
 request fields and language-specific type names, see [Requests](requests.md) and [Names across languages](names.md).
 
 ## Declare tools and tool choice
@@ -18,10 +18,10 @@ Each entry in `LlmRequest.tools` is a `ToolDefinition` with `name`, `description
 
 | Variant | Effect |
 | --- | --- |
-| `auto` | Lets the model reply with text, tool calls, or both. |
+| `auto` | Allows text, tool calls, or both. |
 | `none` | Forbids tool calls for this turn. |
 | `required` | Requires at least one tool call from `tools`. |
-| `tool { name }` | Requires a call to the named tool. A model that calls tools in parallel may call others in the same reply. |
+| `tool { name }` | Requires a call to the named tool. A model with parallel tool calls can also call other tools in the same response. |
 
 Some models reject `required` and `tool` with HTTP `400`, which surfaces as `status`. For those models, use `auto`,
 instruct the model in the prompt, and inspect `tool_uses`. For schema-constrained JSON output, use
@@ -30,14 +30,13 @@ instruct the model in the prompt, and inspect `tool_uses`. For schema-constraine
 Preflight checks `tools` locally before any HTTP call. Empty or whitespace-only tool names (whitespace is the Unicode
 `White_Space` property, so U+00A0 and U+3000 count and U+FEFF does not) and duplicate tool names fail with
 `configuration`, and a non-empty `tools` list without the `tool_use` capability fails with `capability_unsupported`.
-Preflight does not check whether a `tool_choice` name exists in `tools`, so unknown tool names are validated upstream by
-the vendor.
+Preflight does not check whether a `tool_choice` name exists in `tools`; the vendor validates it.
 
 ## Run a multi-turn tool loop
 
-llm-client owns the wire boundary and leaves tool execution to your code. Inspect `response.tool_uses` after each turn,
-run the requested functions, and send the assistant turn back together with your tool outputs. See
-[Responses](responses.md) for response projections and `finish_reason` variants.
+llm-client owns the wire boundary; the application executes the tools. Inspect `response.tool_uses` after each turn, run
+the requested functions, and append the assistant turn and the tool results to `messages`. See [Responses](responses.md)
+for response projections and `finish_reason` variants.
 
 ```mermaid
 sequenceDiagram
@@ -50,9 +49,9 @@ sequenceDiagram
     Provider-->>Caller: LlmResponse(text, finish=end_turn)
 ```
 
-Use `Message.tool_result(tool_use_id, output)` for a single successful output and
+Use `Message.tool_result(tool_use_id, output)` for a single successful result and
 `Message.tool_error(tool_use_id, error)` to report a tool failure (`is_error = true`). Use
-`Message.tool_results(blocks)` to send parallel tool outputs in one `user` message. Passing an empty list or any
+`Message.tool_results(blocks)` to send parallel tool results in one `user` message. Passing an empty list or any
 non-`tool_result` block to `Message.tool_results` fails with `configuration`.
 
 ## Multimodal tool results
@@ -73,12 +72,12 @@ TypeScript, `ContentBlock.toolResult(id, output, media)` in Java, and the `Media
 |---|---|---|
 | `openai`, `gemini` | yes | yes |
 | `anthropic` | yes, when `is_error` is `false` | yes, when `is_error` is `false` |
-| `openrouter` | yes | refused |
-| `openai_compatible` | refused | refused |
+| `openrouter` | yes | rejected |
+| `openai_compatible` | rejected | rejected |
 
-Preflight rejects unsupported combinations with `configuration` before any network call, preventing silent drops on
-upstream APIs that ignore tool-result media. For unsupported providers, send the file in a subsequent `user` message.
-Google supports tool-result files on Gemini 3 models; behaviour on other Gemini models is vendor-defined.
+Preflight rejects unsupported combinations with `configuration` before any network call, because some upstream APIs
+silently ignore tool-result media. For unsupported providers, send the file in a subsequent `user` message. Google
+supports tool-result files on Gemini 3 models; behaviour on other Gemini models is vendor-defined.
 
 Tool results can also carry `data`, a provider-specific JSON object required by [computer use](computer-use.md).
 `openai`, `gemini`, and `anthropic` accept `data`; `openai_compatible` and `openrouter` reject it with `configuration`.
@@ -86,33 +85,34 @@ Tool results can also carry `data`, a provider-specific JSON object required by 
 ## Wire and replay guarantees
 
 - **Verbatim signature replay.** `response.to_assistant_message()` wraps `response.content` unchanged with role
-  `assistant`. It preserves `thinking` signatures and encrypted blobs, `redacted_thinking` data, and `tool_use` and
-  `text` signatures across turns. See [Reasoning](reasoning.md) and [Reasoning
-  signature](../glossary.md#reasoning-signature).
+  `assistant`. It preserves `thinking` signatures and encrypted payloads, `redacted_thinking` data, and `tool_use` and
+  `text` signatures across turns. See [Reasoning](reasoning.md) and
+  [Reasoning signature](../glossary.md#reasoning-signature).
 - **Strict tools.** `ToolDefinition.strict` controls strict schema adherence for tool arguments. Explicit values pass
-  through verbatim on `openai`, `openai_compatible`, `openrouter`, and `anthropic`; upstream rejection returns HTTP
-  `400` (`status`). `gemini` has no strictness flag and rejects `strict: true` with `configuration` during preflight.
-  When omitted, OpenAI-family adapters derive it from `is_strict_conformant(tool.input_schema)`, while `anthropic` omits
-  the field. Some upstream hosts behind OpenRouter reject requests mixing strict and non-strict tools; set `strict` to
-  `false` across all tools for those hosts.
-- **Deferred tools.** `ToolDefinition.defer_loading: true` excludes a tool from initial model context until discovered
-  by the provider's `tool_search` tool in the same request; see [Provider tools](provider-tools.md#tool-search). On
-  `openai`, calls to deferred tools carry a `namespace` field that `to_assistant_message()` preserves for replay.
-- **Calls without an id.** Every `tool_use` has an id to answer, in `dispatch` and on a stream alike. When the server
-  sends none, as llama.cpp does, the adapter mints `chat-call:<uuid>` on Chat Completions and `openai-call:<uuid>` on
-  Responses.
-- **Gemini minted IDs and tool-name lookup.** When Gemini omits `functionCall.id`, the adapter mints
-  `gemini:<name>:<uuid>` locally for result correlation and strips minted IDs on replay, including when the tool name
-  contains a colon (`ns:get_weather`). It recovers each `functionResponse.name` from prior `tool_use` blocks and fails
-  with `configuration` if a `tool_use_id` is unknown.
+  through verbatim on `openai`, `openai_compatible`, `openrouter`, and `anthropic`; an upstream rejection (HTTP `400`)
+  surfaces as `status`. `gemini` has no strictness flag and rejects `strict: true` with `configuration` during
+  preflight. When omitted, OpenAI-family adapters derive it from `is_strict_conformant(tool.input_schema)`, while
+  `anthropic` omits the field. Some upstream hosts behind OpenRouter reject requests mixing strict and non-strict tools;
+  set `strict` to `false` across all tools for those hosts.
+- **Deferred tools.** `ToolDefinition.defer_loading: true` excludes a tool from the model's context until the provider's
+  `tool_search` tool in the same request loads it; see [Provider tools](provider-tools.md#tool-search). On `openai`,
+  calls to deferred tools carry a `namespace` field that `to_assistant_message()` preserves for replay.
+- **Tool calls without an id.** Every `tool_use` block has an `id` for result correlation, in both `dispatch` and
+  streaming. When the server omits it, as llama.cpp does, the adapter generates `chat-call:<uuid>` on Chat Completions
+  and `openai-call:<uuid>` on Responses.
+- **Gemini ids and tool-name lookup.** When Gemini omits `functionCall.id`, the adapter generates `gemini:<name>:<uuid>`
+  for result correlation and strips generated ids on replay, including when the tool name contains a colon
+  (`ns:get_weather`). It recovers each `functionResponse.name` from prior `tool_use` blocks and fails with
+  `configuration` if a `tool_use_id` is unknown.
 - **Truncated tool calls and finish reasons.** A tool call truncated by `max_tokens` (or by a content filter on
-  OpenAI-family adapters) is discarded while preserving that finish reason. Streaming responses drop incomplete calls
+  OpenAI-family adapters) is dropped, and the finish reason is preserved. Streaming responses drop incomplete calls
   under `stop_sequence`, `malformed_output`, and `filtered` on every adapter. On `anthropic`, unary `dispatch` cannot
-  distinguish a truncated call from one completed at the exact `max_tokens` boundary, so both are dropped. Earlier
-  complete calls remain in `response.tool_uses`; inspect `finish_reason` before executing them because later calls may
-  be missing, and run none of them under [`malformed_output`](responses.md#malformed-output). Unterminated streaming
-  tool calls under any other finish reason fail aggregation with `parse` (see [Streaming](streaming.md)).
-  Completed tool calls normalize `end_turn` to `tool_use`.
+  distinguish a truncated call from one completed at the exact `max_tokens` boundary, so both are dropped.
+- **Execution after truncation.** Earlier complete calls remain in `response.tool_uses`. Inspect `finish_reason` before
+  executing them because later calls can be missing, and execute none of them under
+  [`malformed_output`](responses.md#malformed-output).
+- **Unterminated calls and normalization.** An unterminated streaming tool call under any other finish reason fails
+  aggregation with `parse` (see [Streaming](streaming.md)). Completed tool calls normalize `end_turn` to `tool_use`.
 
 ## Complete Python example
 

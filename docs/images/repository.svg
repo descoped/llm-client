@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" role="img" aria-labelledby="repository-title repository-desc">
   <title id="repository-title">How llm-client is built and tested</title>
-  <desc id="repository-desc">One specification defines the behaviour. One shared test suite, made of pure vectors, HTTP and SSE wire scenarios run against a loopback server, and a parity gate, checks it. The implementations in Rust, TypeScript, Python, Java and Go each pass every case of the suite.</desc>
+  <desc id="repository-desc">One specification defines the behaviour. One shared conformance suite verifies it with JSON vectors, HTTP and SSE wire scenarios against a loopback server, and a parity gate. The implementations in Rust, TypeScript, Python, Java and Go must each pass the full manifest.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -39,22 +39,22 @@
   <text class="small" x="26" y="168">the JSON schemas</text>
   <path class="edge" d="M162 154 H198" marker-end="url(#repository-arrow)"/>
   <rect class="accent" x="200" y="40" width="260" height="228" rx="12"/>
-  <text class="title" x="216" y="66">Shared tests (tck/)</text>
+  <text class="title" x="216" y="66">Conformance suite (tck/)</text>
   <rect class="part" x="216" y="82" width="228" height="48" rx="6"/>
   <text class="title" x="228" y="102">Vectors</text>
-  <text class="small" x="228" y="120">pure checks of rules</text>
+  <text class="small" x="228" y="120">JSON cases, no network I/O</text>
   <rect class="part" x="216" y="142" width="228" height="48" rx="6"/>
   <text class="title" x="228" y="162">Wire scenarios</text>
   <text class="small" x="228" y="180">HTTP and SSE, loopback server</text>
   <rect class="part" x="216" y="202" width="228" height="48" rx="6"/>
   <text class="title" x="228" y="222">Parity gate</text>
-  <text class="small" x="228" y="240">each passes the whole manifest</text>
+  <text class="small" x="228" y="240">full manifest, every language</text>
   <path class="edge" d="M460 154 H490"/>
   <path class="edge" d="M490 42 V266"/>
   <path class="edge" d="M490 42 H518" marker-end="url(#repository-arrow)"/>
   <rect class="box" x="520" y="20" width="188" height="44" rx="8"/>
   <text class="title" x="534" y="39">Rust</text>
-  <text class="small" x="534" y="55">Rust 2024, the reference</text>
+  <text class="small" x="534" y="55">Rust 2024 (reference)</text>
   <path class="edge" d="M490 98 H518" marker-end="url(#repository-arrow)"/>
   <rect class="box" x="520" y="76" width="188" height="44" rx="8"/>
   <text class="title" x="534" y="95">TypeScript</text>

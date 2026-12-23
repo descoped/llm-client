@@ -1,8 +1,8 @@
 ---
 title: Observer
 description: >-
-  Attach ClientOptions.observer to inspect every HTTP attempt and finished call without built-in logging, and send your
-  trace context with each request.
+  Report every HTTP attempt and completed call through ClientOptions.observer, export OpenTelemetry spans and metrics,
+  and propagate W3C trace context.
 order: 23
 section: Testing and observability
 ---
@@ -14,8 +14,8 @@ The client has no global observer, no telemetry environment variables, and no bu
 traces, and logs on top of these events.
 
 An observer defines two synchronous methods (`on_attempt_end` and `on_call_end`) and attaches through `create_provider`
-or any direct vendor factory. Passing `ClientOptions.observer` straight to a concrete adapter constructor fails closed
-with `LlmProviderError.configuration` instead of ignoring the hook. A provider created without an observer is not
+or any direct vendor factory. Passing `ClientOptions.observer` directly to a concrete adapter constructor fails closed
+with `LlmProviderError.configuration` instead of ignoring the observer. A provider created without an observer is not
 wrapped and adds no overhead.
 
 Observation covers `dispatch`, `dispatch_stream`, `embed`, `transcribe`, `generate_image`, `generate_speech`,
@@ -58,7 +58,7 @@ headers arrive, and each `list_models` page request counts as its own attempt.
 | `provider_kind` | `ProviderKind` | Wire protocol |
 | `model` | string or absent | Requested model ID; omitted for `list_models` |
 | `attempt` | integer | Attempt counter within the call, starting at `1` |
-| `http_status` | integer or absent | HTTP status code; omitted when no response head arrived |
+| `http_status` | integer or absent | HTTP status code; omitted when no response headers arrived |
 | `duration_ms` | integer | Milliseconds from sending the request to receiving response headers or failing |
 | `safe_headers` | map of strings | Allowlisted response headers (see [Secrets](secrets.md)); empty when no response arrived |
 | `retry` | `RetryWait` or absent | Present when the retry policy decided to retry this attempt |
@@ -84,36 +84,36 @@ hits without inspecting the response.
 | `provider` | string | Profile `id` |
 | `provider_kind` | `ProviderKind` | Wire protocol (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`, or `system_one`) |
 | `model` | string or absent | Requested model ID; omitted for `list_models` |
-| `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (the caller ended a stream early) |
+| `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (the caller closed a stream early) |
 | `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
-| `attempts` | integer | HTTP attempts made; `0` when refused before any network call |
-| `usage` | `TokenUsage` or absent | The latest counts the provider stated in the call's `2xx` answer, for every outcome (see [Usage of a call that did not finish](#usage-of-a-call-that-did-not-finish)); each count is absent when the provider did not state it, and `usage` is absent when it stated none, and on `list_models`. Has `input_tokens` only on `embed` |
+| `attempts` | integer | HTTP attempts made; `0` when the call fails before any network call |
+| `usage` | `TokenUsage` or absent | Latest token counts the provider reported in the call's `2xx` response, for every outcome (see [Token usage of failed and abandoned calls](#token-usage-of-failed-and-abandoned-calls)). An unreported count is absent; `usage` is absent when no count was reported, and on `list_models`. On `embed` it contains only `input_tokens` |
 | `audio_seconds` | `float` or absent | Transcribed audio duration in seconds on `ok` `transcribe` calls, when reported by the provider |
-| `ttft_ms` | integer or absent | Streaming only; milliseconds to first `text_delta`, `thinking_delta`, `tool_use_start`, `redacted_thinking`, or `provider_tool`, or to the first `audio` chunk of `generate_speech_stream` |
+| `ttft_ms` | integer or absent | Streaming only; time to first chunk (TTFC) in milliseconds, measured from call start to the first `text_delta`, `thinking_delta`, `tool_use_start`, `redacted_thinking`, or `provider_tool`, or to the first `audio` chunk of `generate_speech_stream` |
 | `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |
 | `timeout_phase` | string or absent | `request_deadline`, `awaiting_response`, or `stream_idle` when `error_kind` is `upstream_timeout` |
 
 The synthetic `model_id` chunk emitted at stream start does not count as output for `ttft_ms`.
 
-Closing an unfinished [stream](streaming.md) reports `abandoned`, and so does dropping it in Rust. In the other
-languages a stream that is garbage-collected without a close reports no `CallEndEvent`.
+Closing an incomplete [stream](streaming.md) reports `abandoned`, as does dropping it in Rust. In the other languages, a
+stream that is garbage-collected without being closed emits no `CallEndEvent`.
 
-### Usage of a call that did not finish
+### Token usage of failed and abandoned calls
 
-A provider can bill an answer that fails, is cancelled, or is closed early. `usage` therefore has the counts the
-provider stated before the call ended, with the outcomes `error` and `abandoned` too. The error the caller gets does not
-carry them. Nothing is estimated:
+A provider can bill a response that fails, is cancelled, or is closed early. `usage` therefore holds the counts the
+provider reported before the call ended, also for the outcomes `error` and `abandoned`. The error returned to the caller
+does not carry them. Counts are never estimated.
 
-- A `2xx` body that ends the call with an error, such as one cut off at the token limit in `decide`, gives the counts
-  that are in it. A body that is not JSON gives none, and neither does an answer without a `2xx` status.
-- A stream that is cancelled or closed early gives the counts stated up to the last chunk the caller read. A stream that
-  fails gives all counts stated before the failure and in the event that failed.
-- When a call makes several attempts, only the last one can have a `2xx` answer. `usage` is from that attempt, never a
-  sum.
+- **Unary calls.** A `2xx` body that fails the call, such as a `decide` response truncated at the token limit, yields
+  the counts it contains. A body that is not JSON yields none, and neither does a non-`2xx` response.
+- **Streams.** A stream that is cancelled or closed early yields the counts reported up to the last chunk the caller
+  read. A stream that fails yields all counts reported before the failure and in the failing event.
+- **Retries.** Only the last attempt of a call can receive a `2xx` response. `usage` comes from that attempt and is
+  never a sum.
 
-The counts of a stream that did not reach its end can be lower than those the provider bills. Anthropic states the input
-tokens in its first event and all output tokens only in its last one. A provider that states usage only at the end has
-stated none before it, and `usage` is then absent.
+The counts of an incomplete stream can be lower than the billed usage. Anthropic reports input tokens in its first event
+and the full output token count only in its last. When a provider reports usage only at the end of the stream, `usage`
+is absent for a stream that ends earlier.
 
 ## Privacy and fault containment
 
@@ -138,15 +138,14 @@ semantic conventions for generative AI. Your application configures the exporter
 across all providers instruments the entire process. See [`otel/`](../../otel/README.md) for the packages, emitted
 attributes, setup instructions, and a Grafana dashboard.
 
-## Joining the caller's trace
+## Trace context propagation
 
-An observer reports what the client did. To let the server's own spans join your trace, set
-`ClientOptions.trace_context`: a callback that returns a `TraceContext` with the
-[W3C](https://www.w3.org/TR/trace-context/) `traceparent` and an optional `tracestate`, or nothing. The client sends
-them as headers. A gateway of your own can read them, and so does the
-[Claude API](https://platform.claude.com/docs/en/manage-claude/opentelemetry/api).
+`ClientOptions.trace_context` propagates your trace context to the server, so that server-side spans join the same
+trace. It is a callback that returns nothing or a `TraceContext` with the [W3C](https://www.w3.org/TR/trace-context/)
+`traceparent` and an optional `tracestate`, which the client sends as HTTP headers. Your gateway can read them, and the
+[Claude API](https://platform.claude.com/docs/en/manage-claude/opentelemetry/api) does.
 
-This example gives the active OpenTelemetry span:
+This example propagates the active OpenTelemetry span:
 
 ```python
 from opentelemetry import trace
@@ -167,12 +166,12 @@ def active_span() -> TraceContext | None:
 options = ClientOptions(trace_context=active_span)
 ```
 
-- The callback runs once for each HTTP attempt, retries and pages of `list_models` included, in the caller's task or
-  thread, where the active span is visible. In Go it takes the `context.Context` of the call. It must not block.
-- A value that is not valid W3C Trace Context is left out, and a callback that fails changes nothing: the request goes
-  out without the headers.
-- The option belongs to one provider and is off by default, because the server then sees your trace ids.
-- Leave it unset when an HTTP instrumentation of your process already adds the headers.
+- The callback runs once per HTTP attempt, including retries and `list_models` pages, on the caller's task or thread,
+  where the active span is visible. In Go it receives the call's `context.Context`. It must not block.
+- A value that is not valid W3C Trace Context is omitted. If the callback fails, the request is sent without the
+  headers.
+- The option is set per provider and disabled by default, because it exposes your trace IDs to the server.
+- Leave it unset when HTTP instrumentation in your process already injects these headers.
 
 ## Example
 
@@ -221,8 +220,9 @@ asyncio.run(main())
 
 In this run against the local loopback test server (`tck/server`), attempt 1 returns `429` with `retry-after: 1`,
 `retry-after-ms: 250`, `x-ratelimit-remaining-requests: 0`, and `set-cookie`. Attempt 2 returns `200` with
-`x-request-id: req_demo_2` and `set-cookie`. The default policy waits the `250` ms of `retry-after-ms`, which wins over
-`Retry-After`. The observer strips `set-cookie` from both events and prints this output (`duration_ms` varies).
+`x-request-id: req_demo_2` and `set-cookie`. The default policy waits `250` ms, because `retry-after-ms` takes
+precedence over `Retry-After`. `set-cookie` is not on the header allowlist, so `safe_headers` omits it in both events.
+The script prints this output (`duration_ms` varies).
 
 ```text
 {"event": "attempt_end", "call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "attempt": 1, "duration_ms": 12, "safe_headers": {"retry-after": "1", "retry-after-ms": "250", "x-ratelimit-remaining-requests": "0"}, "model": "gpt-6.2-sol", "http_status": 429, "retry": {"delay_ms": 250, "source": "retry_after"}}

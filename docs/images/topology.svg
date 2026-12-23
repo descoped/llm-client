@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 460" width="720" height="460" role="img" aria-labelledby="topology-title topology-desc">
-  <title id="topology-title">How a call travels through llm-client</title>
-  <desc id="topology-desc">Your code builds a request and calls the provider inside llm-client. The request passes down through the provider, which refuses a bad request first, an adapter for the provider kind, and egress, which sends it over HTTP to the vendor. The vendor's answer passes back up as a typed response. Cassettes can wrap any provider, and an observer you supply receives an event for every HTTP attempt and every call.</desc>
+  <title id="topology-title">Request path through llm-client</title>
+  <desc id="topology-desc">Your code builds a request and calls the provider inside llm-client. The request passes through the provider, which rejects invalid requests before any network call, an adapter for the provider kind, and egress, which sends it over HTTP to the vendor. The vendor's response is decoded and returned as a typed response. Cassettes can wrap any provider, and a caller-supplied observer receives an event for every HTTP attempt and every call.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -44,24 +44,24 @@
   <path class="edge" d="M206 346 H100 V154" marker-end="url(#topology-arrow)"/>
   <rect class="part" x="206" y="52" width="340" height="60" rx="6"/>
   <text class="title" x="220" y="76">Provider</text>
-  <text class="small" x="220" y="96">refuses a bad request before any network call</text>
+  <text class="small" x="220" y="96">rejects invalid requests before any network call</text>
   <text class="small" x="306" y="132">request</text>
   <text class="small" x="456" y="132">response</text>
   <path class="edge" d="M300 112 V138" marker-end="url(#topology-arrow)"/>
   <path class="edge" d="M450 140 V114" marker-end="url(#topology-arrow)"/>
   <rect class="part" x="206" y="140" width="340" height="60" rx="6"/>
   <text class="title" x="220" y="164">Adapter for the provider kind</text>
-  <text class="small" x="220" y="184">builds the vendor's own request and reads its answer</text>
+  <text class="small" x="220" y="184">encodes the vendor request, decodes its response</text>
   <path class="edge" d="M300 200 V226" marker-end="url(#topology-arrow)"/>
   <path class="edge" d="M450 228 V202" marker-end="url(#topology-arrow)"/>
   <rect class="part" x="206" y="228" width="340" height="60" rx="6"/>
   <text class="title" x="220" y="252">Egress</text>
-  <text class="small" x="220" y="272">timeouts, 429 retries, SSE parsing, cancellation</text>
+  <text class="small" x="220" y="272">timeouts, retries, SSE parsing, cancellation</text>
   <path class="edge" d="M300 288 V314" marker-end="url(#topology-arrow)"/>
   <path class="edge" d="M450 316 V290" marker-end="url(#topology-arrow)"/>
   <rect class="part" x="206" y="316" width="340" height="60" rx="6"/>
   <text class="title" x="220" y="340">Typed response</text>
-  <text class="small" x="220" y="360">a stream's chunks fold into the same LlmResponse</text>
+  <text class="small" x="220" y="360">stream chunks aggregate into the same LlmResponse</text>
   <rect class="frame" x="206" y="392" width="340" height="44" rx="6"/>
   <text class="small" x="220" y="418">Cassettes wrap any provider: record, then replay offline</text>
   <path class="edge" d="M546 250 H598" marker-end="url(#topology-arrow)"/>

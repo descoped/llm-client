@@ -20,7 +20,7 @@ sequenceDiagram
     participant Limiter
     participant Vendor
     Egress->>Limiter: acquire(CallInfo, cancellation)
-    Limiter-->>Egress: Permit (or wait, or refuse)
+    Limiter-->>Egress: Permit (immediate or queued), or rejection
     Egress->>Vendor: HTTP attempt
     Vendor-->>Egress: Response or failure
     Egress->>Limiter: permit.release(AttemptOutcome)
@@ -38,10 +38,10 @@ and exceptions from `release` are ignored. Time spent in `acquire` is recorded a
 Every permit is released exactly once. Unary attempts release on parse completion or failure; streams release on
 termination or failure, with early closure reported as `cancelled` alongside the `2xx` status.
 
-`AttemptOutcome.usage` has the counts the provider stated in the attempt's `2xx` answer, also when the attempt has an
-error or its stream was closed early. An attempt without a `2xx` answer has none. The counts of a stream that did not
-reach its end can be lower than those the provider bills; see
-[Usage of a call that did not finish](observer.md#usage-of-a-call-that-did-not-finish).
+`AttemptOutcome.usage` holds the token counts the provider reported in the attempt's `2xx` response, including when the
+attempt failed or its stream was closed early. It is absent when the attempt received no `2xx` response. The counts of
+an incomplete stream can be lower than the billed usage; see [Token usage of failed and abandoned
+calls](observer.md#token-usage-of-failed-and-abandoned-calls).
 
 ## AimdLimiter
 
@@ -60,13 +60,15 @@ reach its end can be lower than those the provider bills; see
 | `max_queue_wait` | `60 s` | Maximum time an attempt may wait for admission |
 
 - **Admission.** An attempt proceeds immediately when its key is unpaused and active in-flight attempts are below
-  `floor(limit)`; additional attempts queue in FIFO order. If waiting would exceed `max_queue_wait`, admission fails
-  immediately with `rate_limited` (`limiter`) and sets `retry_after_seconds` to the remaining pause.
-- **Success (`2xx` head, no error).** After `floor(limit)` successes for a key since the last increase or cut, `limit`
-  increments by `1`, capped at `max_limit`. Other errors in between do not start the count again.
-- **Rate limit (`rate_limited` with reason `rate`).** Cuts `limit` once per overload epoch (preventing burst responses
-  from compounding reductions), floored at `min_limit`. When a delay hint is present, the key pauses for the hint
-  duration capped at `max_pause`.
+  `floor(limit)`; additional attempts queue in FIFO order. An attempt queued for `max_queue_wait` is rejected with
+  `rate_limited` (`limiter`). If the key's remaining pause exceeds `max_queue_wait`, the rejection is immediate.
+  `retry_after_seconds` holds the remaining pause and is absent when the key is not paused.
+- **Success (`2xx` response, no error).** After `floor(limit)` successes for a key since the last increase or decrease,
+  `limit` increments by `1`, capped at `max_limit`. Intervening errors that do not decrease `limit` do not reset the
+  success count.
+- **Rate limit (`rate_limited` with reason `rate`).** Decreases `limit` once per overload epoch (preventing burst
+  responses from compounding reductions), floored at `min_limit`. When a delay hint is present, the key pauses for the
+  hint duration capped at `max_pause`.
 - **Other outcomes (`transient`, `quota`, other errors, early stream closure).** Releases the concurrency slot without
   adjusting `limit`. `5xx` and overload responses reflect shared vendor capacity independent of caller concurrency and
   are handled by `ResilientRetry`'s retry budget; see [Retries and timeouts](retries-and-timeouts.md).
@@ -74,9 +76,9 @@ reach its end can be lower than those the provider bills; see
 ## AimdCore
 
 `AimdCore` exposes the same AIMD state machine as a pure, caller-clocked structure driven by millisecond timestamps:
-`try_acquire` (admitted, queued, or refused), `release`, `advance`, `withdraw` (for cancelled waiters), and `snapshot`.
-`AimdLimiter` wraps `AimdCore` with runtime timers; use `AimdCore` directly for custom schedulers or cross-process
-coordination.
+`try_acquire` (`admitted`, `queued`, or `refused`), `release`, `advance`, `withdraw` (for cancelled waiters), and
+`snapshot`. `AimdLimiter` wraps `AimdCore` with runtime timers; use `AimdCore` directly for custom schedulers or
+cross-process coordination.
 
 ## Custom limiters
 
@@ -102,7 +104,7 @@ from descoped_llm_client import (
 
 
 class ReportingLimiter:
-    """Admits through another limiter and prints what each attempt reports back."""
+    """Delegates admission to another limiter and prints each attempt's outcome."""
 
     def __init__(self, inner: Limiter) -> None:
         self._inner = inner

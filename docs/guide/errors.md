@@ -7,9 +7,8 @@ section: Reliability and security
 
 # Errors
 
-Every provider call reports failure through a closed `LlmProviderError` sum type. Matching on the
-closed error kind separates caller mistakes, vendor refusals, transient upstream conditions, and cancellation without
-parsing message text.
+Every provider call reports failure through a closed `LlmProviderError` sum type. Matching on the error kind separates
+caller errors, vendor rejections, transient upstream failures, and cancellation without parsing message text.
 
 ## Provider error variants
 
@@ -19,34 +18,36 @@ All five languages expose the same `LlmProviderError` kinds and fields. `upstrea
 | Kind | Fields | Category | Retryable | When it occurs |
 | --- | --- | --- | --- | --- |
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
-| `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, failed [preflight](../glossary.md#preflight), or a conversation the provider cannot take, such as one with no messages, a block in a message of the wrong role, or an unknown `tool_use_id` on Gemini |
-| `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md), [computer use](computer-use.md), several opening or a later [`system` message](requests.md#system-messages), and the provider does not advertise it or cannot send it |
-| `context_exceeded` | `model` | Deterministic refusal | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state does not fit the model |
-| `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds, such as a prompt that OpenAI's or Azure's content policy blocks |
-| `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds`, optional `message` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` not retried by policy, spent credit (HTTP `402`, or a quota code of the vendor), a rate limit after a `2xx` head, or limiter refusal |
-| `transient` | optional `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx` or `408`, or an overload or server error after a `2xx` head |
+| `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, failed [preflight](../glossary.md#preflight), or a conversation the provider does not support, such as an empty `messages`, a block in a message of the wrong role, or an unknown `tool_use_id` on Gemini |
+| `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md), [computer use](computer-use.md), several opening [`system` messages](requests.md#system-messages) or a later one, and the provider's `Chat` does not advertise the capability or its wire format cannot represent it |
+| `context_exceeded` | `model` | Deterministic rejection | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state exceeds the model's input limit |
+| `filtered` | `reason` (`SafetyCategory`) | Deterministic rejection | No | Vendor rejected the request on safety or policy grounds, such as a prompt blocked by OpenAI's or Azure's content policy |
+| `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds`, optional `message` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` not retried by policy, exhausted credit (HTTP `402` or a vendor quota code), a rate limit reported after `2xx` response headers, or limiter rejection |
+| `transient` | optional `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx` or `408`, or an overload or server error reported after `2xx` response headers |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
-| `status` | optional `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect), or an error after a `2xx` head that names no other kind |
-| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), [strict transcription output validation](transcription.md#strict-output-validation) failure, [empty image response](images.md#policy-refusals-and-empty-responses), a [decision answer](decisions.md#errors) that breaks a rule, an [output block that cannot be kept whole](provider-tools.md#blocks-of-an-unknown-type), or strict `parse_json` failure |
+| `status` | optional `status`, `message` | Caller or vendor | No | Other non-`2xx` HTTP status (such as `400`, `401`, `403`, `404`, or a rejected `3xx` redirect), or an error reported after `2xx` response headers that maps to no other kind |
+| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), [strict transcription output validation](transcription.md#strict-output-validation) failure, [empty image response](images.md#policy-refusals-and-empty-responses), an invalid [decision response](decisions.md#errors), an [output block that cannot be preserved verbatim](provider-tools.md#blocks-of-an-unknown-type), or strict `parse_json` failure |
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
-| `internal` | `detail` | Caller/invariant | No | Invariant violation such as an invalid decision of a custom `RetryPolicy`, or a cassette miss |
+| `internal` | `detail` | Caller/invariant | No | Invariant violation such as an invalid decision returned by a custom `RetryPolicy`, or a cassette miss |
 
-An `error` object after a `2xx` head, in a JSON body, a page of `list_models` or an event of a stream, gives the same
-typed error as an HTTP error with that object as its body. This holds for every provider and every operation. The
-`status` is the object's `code` when that is an integer from `400` to `599`, or else the one the provider documents for
-its `code` or `type`, such as `529` for Anthropic's `overloaded_error`. When the provider states neither, `status` is
-absent and the printed error has no number: `upstream error: <message>` or `transient upstream error: <detail>`. An HTTP
-error always has its `status`. An error after a `2xx` head has no delay hint and is never retried.
+An `error` object received after `2xx` response headers, in a JSON body, a `list_models` page or a stream event, maps to
+the same typed error as an HTTP error response with that object as its body. This applies to every provider and every
+operation. `status` is the object's `code` when that is an integer from `400` to `599`, otherwise the status the
+provider documents for its `code` or `type`, such as `529` for Anthropic's `overloaded_error`. When neither is
+available, `status` is absent and the formatted error contains no number: `upstream error: <message>` or
+`transient upstream error: <detail>`. An error from a non-`2xx` response always has a `status`. An error after `2xx`
+response headers has no delay hint and is never retried.
 
-A `2xx` body with neither an error nor an answer is `parse`, and so is an answer that is not finished: one from
-Anthropic without a `stop_reason`, from Gemini without a `finishReason` (a transcript, an image or speech too), or from
-OpenAI Responses with a `status` such as `queued` or `in_progress`. When an upstream failure occurs mid-generation,
-OpenRouter attaches the error to the choice alongside partial text, and `dispatch` fails with that error; use streaming
-to receive partial output.
+A `2xx` body with neither an error nor model output fails with `parse`, and so does an incomplete response: an Anthropic
+response without `stop_reason`, a Gemini response without `finishReason` (transcription, image and speech included), or
+an OpenAI Responses response with a `status` such as `queued` or `in_progress`. When an upstream failure occurs
+mid-generation, OpenRouter attaches the error to the choice alongside partial text, and `dispatch` fails with that
+error; use streaming to receive partial output.
 
-HTTP `402` is `rate_limited` with reason `quota` on every provider. The exception is an OpenRouter `402` that says the
-account's running calls fill its in-flight budget: its reason is `rate`. Anthropic can also report spent credit as a
-`400` that says so only in its message; that is `status`, because llm-client does not match message text for it.
+HTTP `402` maps to `rate_limited` with reason `quota` on every provider. The exception is an OpenRouter `402` reporting
+that in-flight requests exhaust the account's budget, which has reason `rate`. Anthropic can also report exhausted
+credit as HTTP `400`, identified only by the message text. That error is `status`, because llm-client does not match
+message text to detect exhausted credit.
 
 When an upstream provider behind OpenRouter rejects a request, OpenRouter's generic `Provider returned error` message is
 enriched with the upstream detail: `Provider returned error: tool_choice: type "tool" and "any" are not supported for
@@ -55,12 +56,12 @@ this model.`
 `rate_limited.reason` uses the closed `RateLimitReason` enum: `rate` (transient vendor rate limit; retryable after
 delay), `quota` (account credit, spend, or billing limit exhausted; non-retryable), or `limiter` (rejected by the
 caller's limiter). `retry_after_seconds` holds the delay hint rounded up to whole seconds, or the limiter's remaining
-pause. `message` holds the provider's own error text for `rate` and `quota`, in the form of the `message` of a `status`
+pause. `message` holds the provider's error text for `rate` and `quota`, in the format of the `message` of a `status`
 error, such as `insufficient_quota: You exceeded your current quota.` It is absent for `limiter` and when the provider
-sent no text. In Java it is `providerMessage()`, because `message()` gives the whole diagnostic of an error. The text is
-part of what the error prints; the [observer](observer.md) does not receive it.
+returned no text. In Java the accessor is `providerMessage()`, because `message()` returns the full diagnostic text of
+an error. The formatted error includes this text; [observer](observer.md) events do not.
 
-Egress retries failed attempts only when permitted by the retry policy and only before a `2xx` response head arrives.
+Egress retries failed attempts only when permitted by the retry policy and only before `2xx` response headers arrive.
 The default `RateLimitRetry` retries `rate_limited` (`rate`); `ResilientRetry` also retries `transient` and `http`. No
 built-in policy retries `upstream_timeout`; `cancelled`, `3xx`, and preflight failures never reach the policy. See
 [Retries and timeouts](retries-and-timeouts.md).
@@ -77,7 +78,7 @@ when invoked inside a provider call.
 | `AggregatorError` | 7 (`overlapping_tool_use_start`, `unstarted_tool_use_delta`, `unstarted_tool_use_signature`, `unstarted_tool_use_stop`, `invalid_tool_args`, `missing_finish_reason`, `unterminated_tool_use`) | Stream folding (maps to `parse`); see [Streaming](streaming.md) |
 | `CoercionError` | 3 (`no_tool_use_block`, `tool_name_mismatch`, `malformed_output`) | Tool-coercion extraction; see [Structured output](structured-output.md) |
 | `SseParseError` | 2 (`line_too_long` over 32 MiB, `event_too_large` over 32 MiB per event) | Bounded SSE framing (maps to `parse`); see [Streaming](streaming.md) |
-| `DialectViolation` | `path`, `reason` | What `validate_dialect` finds in a schema; see [Structured output](structured-output.md) |
+| `DialectViolation` | `path`, `reason` | Schema violation reported by `validate_dialect`; see [Structured output](structured-output.md) |
 
 ## Error hygiene
 
@@ -85,16 +86,16 @@ Error values never expose credential bytes or rejected header values; see [Secre
 credentials, malformed or userinfo-bearing `base_url` values, and invalid profile IDs. `insecure_base_url` includes the
 rejected URL, and `unknown_field` names the unexpected key.
 
-A server can repeat the key it was sent in its own error text, as some gateways do. Every exact occurrence of a
-credential the call sent, an MCP server's token included, is replaced with its redacted form, such as
-`<redacted:api_key>`. A placeholder key that is an ordinary word, such as `ollama` for a local server, is replaced too
-wherever that word stands in the error; leave the key out when the server needs none.
+Some gateways echo the received credential in their error text. llm-client replaces every exact occurrence of a
+credential sent with the call, including MCP server tokens, with its redacted form, such as `<redacted:api_key>`. A
+placeholder key that is a common word, such as `ollama` for a local server, is also replaced wherever that word occurs
+in the error text; omit the key when the server requires none.
 
 `http` transport errors strip request URLs so endpoint paths and `list_models` pagination cursors do not leak into logs.
 In Python, `httpx.LocalProtocolError` maps to a fixed message so rejected header values cannot escape the HTTP parser.
 
-The `message` of a `status` error and the `detail` of a `transient` one hold the provider's own text, which the provider
-can change. Match on the closed error `kind` and the typed fields, not on this text.
+The `message` of a `status` error and the `detail` of a `transient` error contain provider-defined text that can change
+without notice. Match on the closed error `kind` and the typed fields, not on this text.
 
 ## Exhaustive matching across languages
 

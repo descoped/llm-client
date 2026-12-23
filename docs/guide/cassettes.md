@@ -72,13 +72,13 @@ miss_kind=internal error=internal invariant error: cassette miss for request dig
 
 ## Recording and replaying
 
-`RecordingProvider` wraps any `Provider`, forwards all metadata and close calls to it, and gives out what it gives
-out. Only the chat is recorded: each successful unary `dispatch` appends a `CassetteEntry` containing the computed
-digest and a copy of the `LlmResponse`. Failed or cancelled `dispatch` calls are not recorded.
+`RecordingProvider` wraps any `Provider`, forwards all metadata and close calls to it, and exposes the same call
+interfaces. It records only the `Chat`. Each successful unary `dispatch` appends a `CassetteEntry` containing the
+computed digest and a copy of the `LlmResponse`. Failed or cancelled `dispatch` calls are not recorded.
 
-A request without a digest (a number that is not finite, text that is not well-formed Unicode) is refused by every
-provider of the library. A `Chat` of your own that answers such a request does get the call, and the recorder then
-fails with `internal`.
+A request with a non-finite number or ill-formed Unicode text has no canonical JSON form and therefore no digest. Every
+built-in provider rejects such a request. If a custom `Chat` returns a response for one, `RecordingProvider` fails with
+`internal` after the call.
 
 Calling `into_cassette(scenario)` (or `toCassette` in TypeScript and Java) snapshots the scenario label, the inner
 chat's `capabilities()`, and all recorded entries into an `LlmCassette`. Each cassette serializes to a JSON object
@@ -87,7 +87,7 @@ capabilities, or invalid `LlmResponse` values (such as unknown finish reasons or
 entire cassette. See [Names across languages](names.md#cassettes) for exact method names in all six languages.
 
 `ReplayProvider` loads an `LlmCassette` with a caller-supplied `ProviderKind` and indexes entries into a FIFO queue per
-digest. It gives out a chat and no other call interface. Calling `dispatch` with the same request multiple times returns
+digest. It exposes a `Chat` and no other call interface. Calling `dispatch` with the same request multiple times returns
 each recorded response in capture order. When a digest is absent or its queue is exhausted, `ReplayProvider` fails
 closed with `internal`.
 
@@ -103,14 +103,15 @@ hash of `LlmRequest` serialized via `jcs_canonicalize` (RFC 8785). Canonicalizat
 units, omits insignificant whitespace, and formats IEEE 754 numbers with ECMAScript `Number::toString`. Negative zero
 normalizes to `0`, whole numbers drop `.0`, and non-finite numbers fail with `internal`.
 
-Every field of `LlmRequest` participates in the digest.
+Every field of `LlmRequest` participates in the digest, except the `authorization` of an MCP server, which is never
+serialized.
 
 - **Always included.** `model`, `messages`, `max_tokens`, `tools`, `response_format`, and `sampling`.
 - **Included only when set.** `tool_choice`, `reasoning`, `prompt_caching` (when true), `provider_tools` (when not
-  empty), `computer_use`, `provider_options` (when not empty), `ToolDefinition.strict`, `sampling` fields
-  (`temperature`, `top_p`, `top_k`), and optional content block fields (`citations` and `phase` on `text`, `signature`
-  on `text`, `tool_use` and `thinking`, `toolset` on `tool_use`, `media` and `data` on `tool_result`, `encrypted` and
-  `provider` on `thinking`, `filename` on `document`).
+  empty), `computer_use`, `provider_options` (when not empty), `strict` and `defer_loading` on `ToolDefinition`,
+  `sampling` fields (`temperature`, `top_p`, `top_k`), and optional content block fields (`citations` and `phase` on
+  `text`, `signature` on `text`, `tool_use` and `thinking`, `toolset` and `namespace` on `tool_use`, `media` and `data`
+  on `tool_result`, `encrypted` and `provider` on `thinking`, `filename` on `document`).
 
 Profile IDs, base URLs, credentials, `ClientOptions`, and `ProviderKind` are outside `LlmRequest` and do not affect the
 digest.
@@ -123,8 +124,8 @@ Cassettes record unary `dispatch` exchanges only.
 | --- | --- | --- |
 | `dispatch` | Forwards to inner provider and records successful responses | Pops next response for request digest, or fails `internal` |
 | `dispatch_stream` | Forwards to inner provider without recording | Fails `capability_unsupported` (`streaming`) |
-| `embedder`, `transcriber`, `image_generator`, `speech_generator`, `decider` | Delegates to inner provider without recording | None |
+| `embedder`, `transcriber`, `image_generator`, `speech_generator`, `decider` | Delegates to inner provider without recording | Absent |
 | `list_models` | Forwards to inner provider without recording | Fails `configuration` |
 
-`ReplayProvider` refuses `dispatch_stream` with `capability_unsupported` even when the cassette's `capabilities` list
+`ReplayProvider` rejects `dispatch_stream` with `capability_unsupported` even when the cassette's `capabilities` list
 includes `streaming`. For streaming contracts and `StreamAggregator`, see [Streaming](streaming.md).

@@ -2,26 +2,50 @@
 
 Direct, zero-framework multi-provider LLM client for Python 3.11+ (`httpx` as the sole runtime dependency).
 
-`descoped-llm-client` owns a single boundary: **validated parameters & credentials -> vendor wire request -> typed response or chunk stream**. There are no prompt template engines, chains, memory stores, RAG pipelines, or configuration-file loaders.
+`descoped-llm-client` owns a single boundary: **validated parameters & credentials -> vendor wire request -> typed
+response or chunk stream**. It contains no prompt template engines, chains, memory stores, RAG pipelines, or
+configuration-file loaders.
 
 ## Supported providers
 
-- **`openai(...)` / `ProviderKind.OPENAI`** — OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`, live `GET /v1/models`) and its decision route (`/v1/decisions`) through `decider()`
-- **`openai_compatible(...)` / `azure_openai(...)` / `ProviderKind.OPENAI_COMPATIBLE`** — Chat Completions (automatically appends `/v1/chat/completions` and `/v1/models` to `base_url`), Azure OpenAI deployments (`api_version` + `deployment`, live `GET /openai/models`), and authless local loopback endpoints (`http://localhost`, `http://127.0.0.1`, `http://[::1]`)
-- **`gemini(...)` / `gemini_vertex(...)` / `ProviderKind.GEMINI`** — Google Gemini Developer API (paginated `GET /v1beta/models`) and Vertex AI (`gemini_vertex(project, location, access_token)` takes a bearer token you obtain yourself; `list_models()` is refused for Vertex with `configuration`)
-- **`anthropic(...)` / `ProviderKind.ANTHROPIC`** — Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or `OauthBearerCredential`, paginated `GET /v1/models`)
-- **`openrouter(...)` / `ProviderKind.OPENROUTER`** — OpenRouter Chat Completions dialect (`/api/v1/chat/completions`, live `GET /models`) and its decision route (`/api/v1/decisions`) through `decider()`
-- **`system_one(...)` / `ProviderKind.SYSTEM_ONE`** — TypeSafe's System One decision protocol (`POST /v1/systemone`, live `GET /v1/models`) at `https://api.typesafe.ai`, or a server that speaks it (`base_url`; keyless on loopback only). It answers typed questions with probabilities through `decider()` and has no chat
+- **`openai(...)` / `ProviderKind.OPENAI`**: OpenAI Responses API (`/v1/responses`, `min_output_tokens = 16`, live
+  `GET /v1/models`) and its decision route (`/v1/decisions`) through `decider()`
+- **`openai_compatible(...)` / `azure_openai(...)` / `ProviderKind.OPENAI_COMPATIBLE`**: Chat Completions (appends
+  `/v1/chat/completions` and `/v1/models` to `base_url`), Azure OpenAI deployments (`api_version` + `deployment`, live
+  `GET /openai/models`), and keyless local loopback endpoints (`http://localhost`, `http://127.0.0.1`, `http://[::1]`)
+- **`gemini(...)` / `gemini_vertex(...)` / `ProviderKind.GEMINI`**: Google Gemini Developer API (paginated
+  `GET /v1beta/models`) and Vertex AI (`gemini_vertex(project, location, access_token)` requires a caller-supplied
+  bearer token; `list_models()` fails with `configuration` on Vertex)
+- **`anthropic(...)` / `ProviderKind.ANTHROPIC`**: Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or
+  `OauthBearerCredential`, paginated `GET /v1/models`)
+- **`openrouter(...)` / `ProviderKind.OPENROUTER`**: OpenRouter Chat Completions (`/api/v1/chat/completions`, live
+  `GET /api/v1/models`) and OpenRouter's decision models (`/api/v1/decisions`) through `decider()`
+- **`system_one(...)` / `ProviderKind.SYSTEM_ONE`**: TypeSafe's System One decision protocol (`POST /v1/systemone`, live
+  `GET /v1/models`) at `https://api.typesafe.ai`, or at any compatible server (`base_url`; keyless on loopback only). It
+  supports decisions through `decider()` but not chat
 
-> **Note (`openai_compatible`):** Pass the server origin/prefix as `base_url` (for example `http://127.0.0.1:11434` or `https://gateway.example.com`). The adapter automatically appends `/v1/chat/completions`, so do not include `/v1/chat/completions` in `base_url`.
+> **Note (`openai_compatible`):** Pass the server origin/prefix as `base_url` (for example `http://127.0.0.1:11434` or
+> `https://gateway.example.com`). The adapter appends `/v1/chat/completions`, so do not include `/v1/chat/completions`
+> in `base_url`.
 
 ## Providers and call interfaces
 
-A provider is the connection to one provider instance: its profile, its credential and the HTTP client. Each kind of call goes through a call interface it gives out: `provider.chat()` (a `Chat`, with `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`), `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` (a `Decider`, with `capabilities()` and `decide`), each `None` when the provider does not offer that kind of call. Every adapter but `system_one` gives out a chat, and only `system_one`, `openrouter` and `openai` give out a decider; `list_models()` is on the provider itself.
+A provider is the connection to one configured endpoint. It holds the profile, the credential and the HTTP client.
+`list_models()` is a method of the provider itself; every other operation belongs to a call interface that the provider
+exposes:
+
+- `provider.chat()` returns a `Chat` with `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`.
+- `provider.decider()` returns a `Decider` with `capabilities()` and `decide`.
+- `embedder()`, `transcriber()`, `image_generator()` and `speech_generator()` return the embedding and media interfaces.
+
+Each accessor returns `None` when the provider does not support the operation. Every adapter except `system_one` exposes
+a `Chat`, and only `system_one`, `openrouter` and `openai` expose a `Decider`.
 
 ## Credentials and cleanup
 
-Providers own their own copy of the secret bytes and zero it on `await provider.aclose()` (or `async with`); afterwards every call, on the provider or on what it gave out, fails with `configuration`. The factories take the API key as a Python `str`, which is your copy: the library cannot wipe it.
+Each provider owns a copy of the secret bytes and zeroes it on `await provider.aclose()` (or on leaving `async with`).
+Every later call on the provider or its call interfaces fails with `configuration`. The factories accept the API key as
+a Python `str`, which remains in caller memory; the library cannot wipe it.
 
 ## Installation
 
@@ -33,7 +57,9 @@ pip install descoped-llm-client
 
 ## Quickstart
 
-The main snippets below (quickstart, multi-turn tool replay, cassettes, multi-provider routing, decisions) are checked verbatim against `tests/test_readme_quickstart.py`, which type-checks (`ty`), lints (`ruff`) and runs them. The remaining fragments (local loopback, timeouts) are illustrative.
+The main snippets below (quickstart, multi-turn tool replay, cassettes, multi-provider routing, decisions) are copied
+verbatim from `tests/test_readme_quickstart.py`, which is type-checked (`ty`), linted (`ruff`) and executed. The
+remaining fragments (local loopback, timeouts) are illustrative.
 
 ### Direct factory, unary `response.text`, `collect_stream`, structured `parse_json()`, and `list_models()`
 
@@ -110,7 +136,9 @@ async def quickstart_unary_stream_and_json(
 
 ### Multi-turn tool replay
 
-Use `response.to_assistant_message()` to preserve `ThinkingBlock` (with `signature` and `encrypted`), `RedactedThinkingBlock`, and `ToolUseBlock` signatures verbatim across turns, paired with `Message.tool_result`, `Message.tool_error`, or `Message.tool_results` for parallel calls:
+Use `response.to_assistant_message()` to preserve `ThinkingBlock` (with `signature` and `encrypted`),
+`RedactedThinkingBlock`, and `ToolUseBlock` signatures verbatim across turns, paired with `Message.tool_result`,
+`Message.tool_error`, or `Message.tool_results` for parallel calls:
 
 ```python
 from descoped_llm_client import (
@@ -198,21 +226,52 @@ async with openai_compatible("http://127.0.0.1:11434") as local:
     print(resp.text)
 ```
 
-### Retries and admission (`ClientOptions.retry_policy`, `ClientOptions.limiter`)
+### Retries and limiters (`ClientOptions.retry_policy`, `ClientOptions.limiter`)
 
-Every attempt goes through one loop: an optional `limiter` admits it, then a failed attempt is handed to `retry_policy`, which decides whether it is tried again and after how long. The default `RateLimitRetry()` retries only a `429` with `reason` `rate` (a `quota` `429` is never retried), honouring `retry-after-ms` / `Retry-After` (one longer than `max_retry_after`, 60 s, ends the call at once), else equal-jitter backoff; `ResilientRetry()` also retries `transient` and `http` failures before any `2xx` head, within `max_elapsed`, paying each such retry from a retry budget shared by every call that uses the instance (`budget_capacity=500`, `budget_retry_cost=5`, `budget_success_credit=1`; a success refills it, `budget_retry_cost=0` turns it off); `NoRetry()` never retries. `AimdLimiter(AimdParams(...))` caps concurrent attempts per profile and model, starting open at `initial_limit` (64 by default; a `max_limit` below 64 needs it set too), cutting the limit on a `429` rate limit and pausing on a delay hint. Both are protocols (`RetryPolicy.decide`, `Limiter.acquire`), so you can pass your own; a policy may also define `on_success(info)`, called for each attempt that gets a `2xx` head.
+Every HTTP attempt runs through one loop. An optional `limiter` admits the attempt, and `retry_policy` decides whether
+to retry a failed attempt and after what delay. Nothing is retried after `2xx` response headers arrive.
+
+- `RateLimitRetry()` (default) retries only a `429` with `reason` `rate`; a `quota` `429` is never retried. It honours
+  `retry-after-ms` / `Retry-After` and otherwise applies equal-jitter backoff. A delay hint longer than
+  `max_retry_after` (60 s) ends the call immediately.
+- `ResilientRetry()` also retries `transient` and `http` failures within `max_elapsed`. Each such retry consumes tokens
+  from a retry budget shared by every call that uses the instance (`budget_capacity=500`, `budget_retry_cost=5`,
+  `budget_success_credit=1`). Successes refill the budget, and `budget_retry_cost=0` disables it.
+- `NoRetry()` never retries.
+- `AimdLimiter(AimdParams(...))` limits concurrent attempts per profile and model. The limit starts at `initial_limit`
+  (64 by default; a `max_limit` below 64 requires a lower `initial_limit` too). A `429` rate limit reduces it, and a
+  delay hint pauses admission.
+
+`RetryPolicy` and `Limiter` are protocols, so custom implementations require no base class. Implement
+`RetryPolicy.decide` or `Limiter.acquire`. A policy may also define `on_success(info)`, invoked once per attempt that
+receives `2xx` response headers.
 
 ### Observing calls (`ClientOptions.observer`)
 
-Pass an object with `on_attempt_end(event)` and `on_call_end(event)` as `ClientOptions(observer=...)` (both synchronous). `on_attempt_end` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` fires once per call: `dispatch`, `dispatch_stream`, `list_models`, and the calls of the other interfaces a provider gives out, `decide` among them (outcome, attempts, time to first output chunk, error kind). An `Exception` inside a callback is contained and never changes the call; `asyncio.CancelledError` still propagates.
+Pass an object with synchronous `on_attempt_end(event)` and `on_call_end(event)` methods as
+`ClientOptions(observer=...)`.
 
-### Private authorities, client certificates and trace context
+- `on_attempt_end` receives one `AttemptEndEvent` after every HTTP attempt: status, safe headers, duration, the delay
+  before a retry, and the time queued in a `Limiter` when one is configured.
+- `on_call_end` receives one `CallEndEvent` per call of any operation, including `list_models` and `decide`: outcome,
+  attempts, time to first output chunk (`ttft_ms`), and error kind.
 
-`ClientOptions(trust_anchors_pem=...)` trusts only the authorities in that PEM text instead of the default roots and `SSL_CERT_FILE` / `SSL_CERT_DIR`, and `ClientOptions(client_identity=ClientIdentity(chain_pem, key_pem))` presents a client certificate to a server that asks for one; the key must be unencrypted, and the identity may be closed as soon as the provider is built. `ClientOptions(trace_context=...)` takes a plain function that returns a `TraceContext(traceparent, tracestate)` or `None`; it is called before each HTTP attempt, in the caller's context, and its values are sent as the `traceparent` and `tracestate` headers.
+An `Exception` inside a callback is contained and never affects the call; `asyncio.CancelledError` still propagates.
+
+### Trust anchors, client certificates and trace context
+
+These `ClientOptions` fields configure TLS and trace context for one provider:
+
+- `trust_anchors_pem` contains PEM CA certificates that replace the default roots and `SSL_CERT_FILE` / `SSL_CERT_DIR`.
+- `client_identity=ClientIdentity(chain_pem, key_pem)` supplies the client certificate and private key for mutual TLS
+  (mTLS). The key must be unencrypted. The identity may be closed as soon as the provider is constructed.
+- `trace_context` accepts a synchronous function that returns a `TraceContext(traceparent, tracestate)` or `None`. It is
+  invoked before each HTTP attempt in the caller's context, and supplies the W3C `traceparent` and `tracestate` headers.
 
 ### Cassette recording and deterministic replay
 
-`RecordingProvider` and `ReplayProvider` key entries by RFC 8785 (JCS) SHA-256 request digests for deterministic offline tests across languages:
+`RecordingProvider` and `ReplayProvider` key entries by RFC 8785 (JCS) SHA-256 request digests for deterministic offline
+tests across languages:
 
 ```python
 from descoped_llm_client import (
@@ -245,7 +304,8 @@ async def cassette_roundtrip(provider: Provider, request: LlmRequest) -> LlmResp
 
 ### Multi-provider routing (`ProviderProfile` + `resolve_model_route`)
 
-For multi-provider applications, keep secret-free `ProviderProfile` objects separate from `ProviderCredential` and route models deterministically with `refuse_ambiguous_routes` and `resolve_model_route`:
+For multi-provider applications, keep secret-free `ProviderProfile` objects separate from `ProviderCredential`, and
+route models deterministically with `refuse_ambiguous_routes` and `resolve_model_route`:
 
 ```python
 from descoped_llm_client import (
@@ -324,11 +384,32 @@ async def multi_provider_routing_example() -> tuple[str, str]:
     return route.profile_id, route.canonical_model
 ```
 
-To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
+To detect drift between the catalog and a vendor's live model list, pass the output of `list_models()` to
+`reconcile_catalog(kind, catalog, listed)`. This pure function returns `CatalogReconciliation(uncataloged, unlisted)`:
+`uncataloged` holds listed model IDs missing from the catalog, and `unlisted` holds cataloged model IDs missing from the
+vendor's list.
 
 ### Decisions (`system_one`, `openrouter`, `openai`)
 
-A decider asks every question of a `DecisionRequest` about one state (`TextState`, `JsonState` for a JSON object or array, or, on `openai`, `PartsState`) in one call: `YesNoQuestion` (with `true_means` / `false_means` where the line is fine), `ChoiceQuestion` (its `options` in the order given) and `ScoreQuestion` (`levels`, lowest first). The request is checked before any network call (`check_decision_request`), and each answer is a `YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer` or `RefusedAnswer` holding exactly what the provider sent; `vendor` keeps the fields it sent that no field names. An `openrouter` provider gives out a decider too, over OpenRouter's `/decisions` route, with its cost and receipt in `upstream_route`, and so does an `openai` provider, over OpenAI's `/v1/decisions` route, whose yes/no questions take no `true_means` or `false_means` and whose JSON is an object or an array of objects. On `openai` a `PartsState` holds texts, JSON values and images (`TextPart`, `JsonPart` and `ImagePart`, whose `source` is a `Base64Source` or a `UrlSource`) in the order given; an image alone is one part. A cassette does not record decisions.
+`decide` evaluates every question of a `DecisionRequest` about one state in one call. The state is a `TextState`, a
+`JsonState` (a JSON object or array) or, on `openai`, a `PartsState`. The question types are:
+
+- `YesNoQuestion`: set the optional `true_means` and `false_means` when the boundary between yes and no is ambiguous.
+- `ChoiceQuestion`: `options`, in order.
+- `ScoreQuestion`: `levels`, lowest first.
+
+`check_decision_request` validates the request before any network call. Each answer is a `YesNoAnswer`, `ChoiceAnswer`,
+`ScoreAnswer` or `RefusedAnswer` with values exactly as the provider sent them; `vendor` preserves response fields
+without a typed equivalent. Cassettes do not record decisions.
+
+`openrouter` and `openai` providers also expose a `Decider`:
+
+- `openrouter` uses OpenRouter's `/decisions` route and reports `settled_cost_usd` and `provider_receipt` in
+  `upstream_route`.
+- `openai` uses OpenAI's `/v1/decisions` route. Its yes/no questions do not support `true_means` and `false_means`, and
+  JSON must be an object or an array of objects. A `PartsState` is an ordered list of texts, JSON values and images:
+  `TextPart`, `JsonPart`, and `ImagePart`, whose `source` is a `Base64Source` or a `UrlSource`. Send a single image as
+  one part.
 
 ```python
 from descoped_llm_client import (
@@ -345,7 +426,7 @@ from descoped_llm_client import (
 
 
 async def decide_example(base_url: str) -> DecisionResponse:
-    # Keyless on a loopback server; system_one("<key>") asks TypeSafe's hosted API.
+    # Keyless on a loopback server; system_one("<key>") calls TypeSafe's hosted API.
     async with system_one(base_url=base_url) as provider:
         decider = provider.decider()
         if decider is None:
@@ -379,8 +460,11 @@ async def decide_example(base_url: str) -> DecisionResponse:
 
 `descoped-llm-client` separates Python 3.11+ structured concurrency from cooperative cancellation:
 
-- **`asyncio.timeout` / `asyncio.wait_for` / `asyncio.TaskGroup`:** Native `asyncio.CancelledError` aborts in-flight HTTP I/O cleanly and propagates verbatim, so `asyncio.timeout` and `asyncio.wait_for` raise `TimeoutError` and `TaskGroup` cancellation works as expected.
-- **`CancellationToken`:** Cooperative, thread-safe cancellation (`token.cancel()` may be called from another thread) wins same-poll ties and raises `LlmProviderError` with `err.kind == "cancelled"`.
+- **`asyncio.timeout` / `asyncio.wait_for` / `asyncio.TaskGroup`:** Native `asyncio.CancelledError` aborts in-flight
+  HTTP I/O and propagates verbatim, so `asyncio.timeout` and `asyncio.wait_for` raise `TimeoutError` and `TaskGroup`
+  cancellation works as expected.
+- **`CancellationToken`:** Cooperative, thread-safe cancellation (`token.cancel()` may be called from another thread)
+  wins same-poll ties and raises `LlmProviderError` with `err.kind == "cancelled"`.
 
 ```python
 import asyncio
@@ -401,13 +485,24 @@ except LlmProviderError as err:
 
 ### Environment proxies and certificates
 
-The transport is `httpx` with its default `trust_env`, so the standard environment applies to every `https://` call: `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` decide whether it goes through a proxy, and `SSL_CERT_FILE` / `SSL_CERT_DIR` select the CA bundle. This is what corporate networks usually need. A plain `http://` request, which only a loopback `base_url` allows, never goes through a proxy: it is sent direct, so the key and prompt never leave the machine in clear text. The other languages follow the same rule and their own platform defaults for `https://` (Go and Rust read the proxy variables, Java uses its default `ProxySelector`, Node uses them only under `NODE_USE_ENV_PROXY`).
+The transport is `httpx` with its default `trust_env`, so the standard environment variables apply to every `https://`
+request. `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` control proxying, and `SSL_CERT_FILE` / `SSL_CERT_DIR` select the CA
+bundle. Plain `http://` requests, which are allowed only for a loopback `base_url`, always bypass proxies, so the key
+and prompt never leave the machine in clear text.
 
-## Live Smoke Test
+The other languages follow the same rule and use their platform defaults for `https://`: Go and Rust read the proxy
+variables, Java uses its default `ProxySelector`, and Node reads them only under `NODE_USE_ENV_PROXY`.
 
-The test suite includes a smoke harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks, and OpenRouter's in the live test) in `tests/test_live_smoke.py`:
+## Live smoke test
 
-- **Loopback self-test (skipped in CI):** `uv run pytest` (needs a Rust toolchain: it builds `tck/server`) runs `test_smoke_harness_loopback_selftest` against the shared loopback TCK mock server across all provider dialects (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, and keyless `openai_compatible`).
+The test suite includes a smoke harness in `tests/test_live_smoke.py`. For every chat target it runs `unary_text`,
+`stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` (Anthropic, OpenAI and Gemini) and `list_models`,
+then the Anthropic, OpenAI and Gemini edge checks. The live test also runs the OpenRouter edge checks. The `system_one`
+target runs only the `decisions` check.
+
+- **Loopback self-test (skipped in CI):** `uv run pytest` runs `test_smoke_harness_loopback_selftest` against the shared
+  loopback TCK server for every target (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, keyless `compat`, and
+  `system_one`). It builds `tck/server`, which requires a Rust toolchain.
 - **Live vendor smoke test (opt-in):** Set `LLM_CLIENT_LIVE_SMOKE=1` along with credentials for one or more targets:
 
 ```sh
@@ -423,11 +518,12 @@ just smoke-python
 | `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (default `claude-haiku-5-5`), `SMOKE_ANTHROPIC_BASE_URL` |
 | `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (default `openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (default `2025-04-01-preview`), `SMOKE_AZURE_MODEL` (default deployment) |
-| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY`, `SMOKE_COMPAT_EMBEDDING_MODEL`, `SMOKE_COMPAT_TRANSCRIPTION_MODEL`, `SMOKE_COMPAT_SPEECH_MODEL` |
 | `system_one` | `SMOKE_SYSTEM_ONE_BASE_URL`, `SMOKE_SYSTEM_ONE_MODEL` | `SMOKE_SYSTEM_ONE_API_KEY` |
 
-Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail when no target environment variables are configured; `just smoke-python` sets it for you.
+Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail when no target environment variables are configured; `just smoke-python`
+sets it.
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Licensed under the [Apache License, Version 2.0](LICENSE).

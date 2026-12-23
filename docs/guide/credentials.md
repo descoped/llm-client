@@ -21,20 +21,20 @@ and [Glossary](../glossary.md#credential) for the term definition.
 - `oauth_bearer`: OAuth bearer token string (`token`).
 - `gcp_adc`: GCP `project`, `location`, and optional `access_token`.
 
-Constructors validate inputs immediately and fail with `LlmProviderError.configuration` on malformed values. Header
-secrets (`api_key`, `oauth_bearer`, and `gcp_adc.access_token` when present) must be non-empty, use only ASCII bytes
-`0x20` to `0x7E`, and contain no leading or trailing spaces. Empty strings, whitespace-only strings, newlines, control
-characters, and non-ASCII bytes are rejected upfront so malformed keys never reach an HTTP client (see
-[transport error sanitization](secrets.md#safe-headers-transport-errors-and-redirects)).
+Constructors validate inputs immediately and fail with `LlmProviderError.configuration` on malformed values. Secrets
+sent as header values (`api_key`, `oauth_bearer`, and `gcp_adc.access_token` when present) must be non-empty, use only
+ASCII bytes `0x20` to `0x7E`, and contain no leading or trailing spaces. Empty strings, whitespace-only strings,
+newlines, control characters, and non-ASCII bytes are rejected at construction, so malformed keys never reach an HTTP
+client (see [transport error sanitization](secrets.md#safe-headers-transport-errors-and-redirects)).
 
 `gcp_adc` validates `project` and `location` against `^[a-z0-9][a-z0-9-]{0,62}$`: 1 to 63 lowercase ASCII letters,
 digits, or hyphens starting with a letter or digit.
 
 ## Provider compatibility and outbound headers
 
-`create_provider` checks credential compatibility against the profile's `ProviderKind` before any network call. Passing
-an incompatible variant, omitting a required credential, passing a closed credential, or passing `gcp_adc` without an
-`access_token` fails with `LlmProviderError.configuration`.
+`create_provider` validates credential compatibility against the profile's `ProviderKind` before any network call.
+Passing an incompatible variant, omitting a required credential, passing a closed credential, or passing `gcp_adc`
+without an `access_token` fails with `LlmProviderError.configuration`.
 
 | Provider kind | Accepted credentials | Outbound HTTP headers | Rejected (`configuration`) |
 | --- | --- | --- | --- |
@@ -68,7 +68,7 @@ Closing the caller's `ProviderCredential` after constructing one or more provide
 Direct factories (`openai`, `anthropic`, `gemini`, and others) wrap raw keys in a temporary credential for
 `create_provider` and close the temporary copy before returning.
 
-A single provider dispatches any model accepted by its endpoint, so callers do not need one credential per model. See
+A single provider dispatches requests for any model its endpoint accepts, so one credential covers all of them. See
 [Models and routing](models-and-routing.md) for multi-model routing, and [Secrets](secrets.md) for closing and wiping
 behaviour.
 

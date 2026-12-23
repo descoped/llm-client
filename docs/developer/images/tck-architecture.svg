@@ -52,7 +52,7 @@
   <rect class="part" x="186" y="46" width="170" height="58" rx="6"/>
   <text class="sub" x="194" y="65">Layer 1: Vectors</text>
   <text class="mono" x="194" y="82">tck/vectors/*.json</text>
-  <text class="small" x="194" y="97">in-process pure rules</text>
+  <text class="small" x="194" y="97">in-process, no network</text>
 
   <rect class="part" x="186" y="116" width="170" height="46" rx="6"/>
   <text class="sub" x="194" y="135">Layer 2: Wire</text>
@@ -71,7 +71,7 @@
 
   <!-- Column 3: the language runners -->
   <rect class="box" x="390" y="46" width="134" height="196" rx="8"/>
-  <text class="title" x="402" y="70">Language runners</text>
+  <text class="title" x="402" y="70">Runners</text>
   <text x="402" y="96">Rust</text>
   <text x="402" y="116">TypeScript</text>
   <text x="402" y="136">Python</text>
@@ -98,5 +98,5 @@
 
   <!-- Bottom rail from Manifest to Parity gate -->
   <path class="edge dash" d="M83 180 V272 H628 V244" marker-end="url(#tck-arrow)"/>
-  <text class="small" x="356" y="290" text-anchor="middle">manifest and schemas validated against fixtures and reports</text>
+  <text class="small" x="356" y="290" text-anchor="middle">fixtures and reports validated against manifest and schemas</text>
 </svg>

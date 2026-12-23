@@ -1,9 +1,9 @@
 # Quality gate checks
 
-Checks that take a whole machine or a long time, for the moments when quality is judged as a whole, such as before a
-release. They are not part of `just check` and never run on a pull request or a push. Start them on GitHub with
-`gh workflow run quality-gate.yml --ref <branch>`, or run one here.
+Resource-intensive and long-running checks for a full quality assessment, such as before a release. They are not part of
+`just check` and never run on a pull request or a push. Run them on GitHub with
+`gh workflow run quality-gate.yml --ref <branch>`, or run a single check locally.
 
-| Check | Command | What it shows |
+| Check | Command | What it verifies |
 |---|---|---|
-| [Load](load/README.md) | `just gate-load` | Many calls at once and broken connections end the same way in all five clients, and leave nothing open |
+| [Load](load/README.md) | `just gate-load` | Concurrent calls and dropped connections produce the same outcomes in all five clients, with no leaked requests |

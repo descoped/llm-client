@@ -2,19 +2,18 @@
 
 OpenTelemetry traces and metrics for
 [`github.com/descoped/llm-client/go`](https://github.com/descoped/llm-client/blob/main/go/README.md). One observer
-reports every call as a span and as metrics: duration, time to the first output, tokens, retries, rate limits and
-waiting time.
+reports every call as a span and as metrics: duration, time to first chunk, tokens, retries, rate limits and wait times.
 
-The package depends on the OpenTelemetry API only. Your application chooses the SDK and where the data goes; without an
-SDK the observer does nothing. Prompts, answers, headers, URLs and credentials are never reported.
+The package depends only on the OpenTelemetry API. Your application configures the SDK and the exporter; without an SDK
+the observer is a no-op. Prompts, model output, headers, URLs and credentials are never reported.
 
 ```sh
 go get github.com/descoped/llm-client/otel/go
 ```
 
-## Use
+## Usage
 
-Set up OpenTelemetry once, make one observer, and pass it to every provider you build.
+Configure the OpenTelemetry SDK once, create one observer, and pass it to every LLM provider.
 
 ```go
 package main
@@ -83,17 +82,18 @@ func run(ctx context.Context) error {
 }
 ```
 
-The exporters send to `localhost:4318` unless `OTEL_EXPORTER_OTLP_ENDPOINT` names another collector, and
-`OTEL_SERVICE_NAME` names your application. `WithInsecure` is for a collector without TLS.
+The exporters send to `localhost:4318` by default. `OTEL_EXPORTER_OTLP_ENDPOINT` sets another collector endpoint, and
+`OTEL_SERVICE_NAME` sets the service name. `WithInsecure` disables TLS for a collector that serves plain HTTP.
 
-Leave `TracerProvider` and `MeterProvider` out to use the application's global ones. `ProviderNames` is optional. It
-gives the provider name of a profile by its ID, for an endpoint that its kind does not name, such as a local server.
+`TracerProvider` and `MeterProvider` default to the global providers. `ProviderNames` is optional. It sets
+`gen_ai.provider.name` for a profile `id`, for an endpoint whose provider kind does not identify the provider, such as a
+local server.
 
-A call's span is a child of the span in the context you pass to the call.
+A call's span is a child of the span in the `context.Context` passed to the call.
 
-## What is reported
+## Spans and metrics
 
-The span and metric names, and the rules for each value, are in the [contract for all
-languages](https://github.com/descoped/llm-client/blob/main/otel/README.md). Every measurement carries the profile `id`.
-If your application makes profiles on the fly, one per customer for example, drop `io.descoped.llm_client.profile` with
-an OpenTelemetry view to keep the number of time series down.
+The [contract for all languages](https://github.com/descoped/llm-client/blob/main/otel/README.md) defines the span and
+metric names and the rules for each value. Every measurement carries the profile `id`. If your application creates
+profiles dynamically, such as one per customer, drop `io.descoped.llm_client.profile` with an OpenTelemetry view to
+limit metric cardinality.

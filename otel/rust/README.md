@@ -2,19 +2,19 @@
 
 OpenTelemetry traces and metrics for
 [`descoped-llm-client`](https://github.com/descoped/llm-client/blob/main/rust/README.md). One observer reports every
-call as a span and as metrics: duration, time to the first output, tokens, retries, rate limits and waiting time.
+call as a span and as metrics: duration, time to first chunk, tokens, retries, rate limits and wait times.
 
-The package depends on the OpenTelemetry API only. Your application chooses the SDK and where the data goes; without an
-SDK the observer does nothing. Prompts, answers, headers, URLs and credentials are never reported.
+The package depends only on the OpenTelemetry API. Your application configures the SDK and the exporter; without an SDK
+the observer is a no-op. Prompts, model output, headers, URLs and credentials are never reported.
 
 ```sh
 cargo add descoped-llm-client descoped-llm-client-otel opentelemetry opentelemetry_sdk opentelemetry-otlp
 cargo add tokio --features macros,rt-multi-thread
 ```
 
-## Use
+## Usage
 
-Set the global providers once, make one observer after that, and pass it to every provider you build.
+Set the global tracer and meter providers once, then create one observer and pass it to every LLM provider.
 
 ```rust
 use descoped_llm_client::{
@@ -54,19 +54,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The exporters send to `http://localhost:4318` unless `OTEL_EXPORTER_OTLP_ENDPOINT` names another collector, and
-`OTEL_SERVICE_NAME` names your application.
+The exporters send to `http://localhost:4318` by default. `OTEL_EXPORTER_OTLP_ENDPOINT` sets another collector endpoint,
+and `OTEL_SERVICE_NAME` sets the service name.
 
-`with_provider_name` is optional. It gives the provider name of a profile by its `id`, for an endpoint that its kind
-does not name, such as a local server. `OpenTelemetryObserver::with_providers` takes a tracer and a meter provider in
-place of the global ones.
+`with_provider_name` is optional. It sets `gen_ai.provider.name` for a profile `id`, for an endpoint whose provider kind
+does not identify the provider, such as a local server. `OpenTelemetryObserver::with_providers` accepts a tracer
+provider and a meter provider instead of the global ones.
 
-A call's span is a child of the OpenTelemetry context that is current while the call is polled. Around an `async` call,
-attach it with `opentelemetry::trace::FutureExt::with_context`.
+A call's span is a child of the span in the OpenTelemetry context that is current while the call is polled. Attach a
+context to an `async` call with `opentelemetry::trace::FutureExt::with_context`.
 
-## What is reported
+## Spans and metrics
 
-The span and metric names, and the rules for each value, are in the [contract for all
-languages](https://github.com/descoped/llm-client/blob/main/otel/README.md). Every measurement carries the profile `id`.
-If your application makes profiles on the fly, one per customer for example, drop `io.descoped.llm_client.profile` with
-an OpenTelemetry view to keep the number of time series down.
+The [contract for all languages](https://github.com/descoped/llm-client/blob/main/otel/README.md) defines the span and
+metric names and the rules for each value. Every measurement carries the profile `id`. If your application creates
+profiles dynamically, such as one per customer, drop `io.descoped.llm_client.profile` with an OpenTelemetry view to
+limit metric cardinality.

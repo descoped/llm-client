@@ -41,19 +41,19 @@
   <path class="edge" d="M252 68 V80" marker-end="url(#layers-arrow)"/>
   <rect class="part" x="24" y="82" width="456" height="32" rx="6"/>
   <text class="title" x="36" y="103">Profile, credential &amp; routing</text>
-  <text class="small" x="468" y="103" text-anchor="end">validation, wiping, model routes</text>
+  <text class="small" x="468" y="103" text-anchor="end">validation, secret wiping</text>
   <path class="edge" d="M252 114 V126" marker-end="url(#layers-arrow)"/>
   <rect class="part" x="24" y="128" width="456" height="32" rx="6"/>
   <text class="title" x="36" y="149">Preflight checks</text>
-  <text class="small" x="468" y="149" text-anchor="end">capabilities, strict JSON Schema</text>
+  <text class="small" x="468" y="149" text-anchor="end">capabilities, tools, media, sampling</text>
   <path class="edge" d="M252 160 V172" marker-end="url(#layers-arrow)"/>
   <rect class="part" x="24" y="174" width="456" height="40" rx="6"/>
   <text class="title" x="36" y="192">Wire adapters</text>
-  <text class="mono" x="36" y="207">openai, openai_compatible, gemini, anthropic, openrouter, system_one</text>
+  <text class="small" x="36" y="207">openai, openai_compatible, gemini, anthropic, openrouter, system_one</text>
   <path class="edge" d="M252 214 V226" marker-end="url(#layers-arrow)"/>
   <rect class="part" x="24" y="228" width="456" height="42" rx="6"/>
   <text class="title" x="36" y="246">Shared egress, SSE parser &amp; StreamAggregator</text>
-  <text class="small" x="36" y="262">timeouts, 429 retry, cancellation, line limits, stream folding</text>
+  <text class="small" x="36" y="262">timeouts, retries, limiter, cancellation, size limits, aggregation</text>
   <path class="edge" d="M252 270 V290" marker-end="url(#layers-arrow)"/>
   <rect class="box" x="12" y="292" width="480" height="38" rx="8"/>
   <text class="title" x="24" y="309">Native HTTP stack</text>

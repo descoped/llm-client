@@ -6,7 +6,7 @@ order: 2
 
 # Design principles
 
-![What llm-client owns and what stays in your application](images/boundary.svg)
+![The wire boundary between the host application, llm-client and vendor APIs](images/boundary.svg)
 
 `llm-client` implements one wire boundary across six languages: Rust, TypeScript, Python, Java, Kotlin, and Go (five
 implementations; Kotlin uses the Java 25 artifact directly). Eight invariants keep every implementation small,
@@ -62,9 +62,9 @@ exhaustive switches with compile and test canaries.
 Invalid inputs fail closed before any HTTP request is sent. Profile construction rejects unknown fields, malformed or
 non-loopback `http://` base URLs, incomplete Azure settings, and Azure fields on non-`openai_compatible` kinds.
 
-Provider construction rejects incompatible credentials. Pre-flight validation rejects empty or duplicate tool names,
-unadvertised capabilities, and sampling fields the provider's API does not have. Model routing rejects ambiguous routes.
-See [Errors](guide/errors.md) for error types and [`spec/v0.3.md`](../spec/v0.3.md) for the normative rules.
+Provider construction rejects incompatible credentials. Preflight validation rejects empty or duplicate tool names,
+unadvertised capabilities, and sampling fields that the provider's API does not support. Model routing rejects ambiguous
+routes. See [Errors](guide/errors.md) for error types and [`spec/v0.3.md`](../spec/v0.3.md) for the normative rules.
 
 ## Secret isolation and wiping
 
@@ -82,7 +82,7 @@ lifecycle details and string-copy limits.
 ## Explicit caller budgets and streaming parity
 
 Callers supply `model` and `max_tokens` on every `LlmRequest`; no adapter invents a model name or output limit.
-Pre-flight checks enforce `min_output_tokens`, which is `16` for OpenAI Responses and `1` for all other adapters.
+Preflight checks enforce `min_output_tokens`, which is `16` for OpenAI Responses and `1` for all other adapters.
 
 Opaque reasoning and tool tokens (`signature`, `encrypted`, and `redacted_thinking`) round-trip verbatim without
 decoding or mutation. Per-provider `TokenUsage` formulas normalize vendor accounting without double-counting billed
@@ -94,22 +94,22 @@ produces the same `LlmResponse` and `FinishReason` that `dispatch` returns, and 
 
 ## Bounded egress and caller-owned telemetry
 
-Every concrete provider shares one egress layer with explicit bounds. Default timeouts are 30 s for connect, 600 s for
-a unary deadline, 600 s awaiting response headers, and 600 s for raw-byte stream idle. Each attempt passes through an
-optional limiter and a pluggable retry policy, and only attempts that fail before a `2xx` response head are eligible for
-retry.
+Every concrete provider shares one egress layer with explicit bounds. Default timeouts are 30 s for connect, 600 s for a
+unary deadline, 600 s awaiting response headers, and 600 s for raw-byte stream idle. Each attempt passes through an
+optional limiter and a pluggable retry policy. Only attempts that fail before `2xx` response headers arrive are eligible
+for retry.
 
 The default `RateLimitRetry` retries `429` rate limits up to 6 times, sleeping for the vendor's delay hint or
-equal-jitter backoff from 0.5 s to 8 s. It refuses to sleep longer than 60 s, returning immediately with the vendor's
-delay hint.
+equal-jitter backoff from 0.5 s to 8 s. A delay hint longer than 60 s stops retrying, and the call immediately returns
+`rate_limited` with that hint.
 
 Egress caps SSE lines at 32 MiB, single SSE event payloads at 32 MiB, and unary response bodies at 32 MiB (256 MiB for
-`embed`, `generate_image`, and `generate_speech`). It refuses HTTP `3xx` redirects so authorization headers cannot leak
-across origins or downgrade to `http://`. Cooperative cancellation wins same-poll ties and surfaces as `cancelled`, as
-detailed in [Errors](guide/errors.md).
+`embed`, `generate_image`, and `generate_speech`). It never follows HTTP `3xx` redirects, so authorization headers
+cannot leak across origins or downgrade to `http://`. Cooperative cancellation wins same-poll ties and surfaces as
+`cancelled`, as detailed in [Cancellation](guide/cancellation.md).
 
-`ClientOptions.observer` is the single telemetry hook, emitting closed, secret-free attempt and call events with a safe
-diagnostic header allowlist. The client contains any observer exception or panic so telemetry cannot alter a call.
+`ClientOptions.observer` is the single telemetry hook. It emits closed, secret-free attempt and call events with a safe
+diagnostic header allowlist. The client contains any observer exception or panic, so telemetry cannot alter a call.
 Built-in loggers, metrics, and trace exporters are omitted; see [Observer](guide/observer.md) to integrate external
 telemetry.
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" role="img" aria-labelledby="boundary-title boundary-desc">
-  <title id="boundary-title">What llm-client owns and what stays in your application</title>
-  <desc id="boundary-desc">Three columns from left to right. Your application owns configuration and secret storage, prompts, tool runs and control flow, and logging, metrics and tracing. llm-client sits in the middle and owns one wire boundary: validated profiles and isolated credentials, pre-flight checks, native vendor wire adapters, timeouts, 429 retries, SSE parsing and cancellation, typed responses and stream aggregation, and cassettes plus an observer hook. Vendor APIs sit on the right over HTTPS.</desc>
+  <title id="boundary-title">The wire boundary between the host application, llm-client and vendor APIs</title>
+  <desc id="boundary-desc">Three columns from left to right. Your application owns configuration and secret storage, prompts, tool execution and control flow, and logging, metrics and tracing. llm-client, in the middle, owns one wire boundary: validated profiles and isolated credentials, preflight validation, native vendor wire adapters, timeouts, retries, SSE parsing and cancellation, typed responses and stream aggregation, and cassettes plus an observer hook. Vendor APIs, on the right, are reached over HTTPS.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -40,9 +40,9 @@
   <text class="small" x="36" y="90">files, env vars, vaults</text>
   <text class="small" x="36" y="105">loading and key rotation</text>
   <rect class="box" x="24" y="132" width="180" height="80" rx="8"/>
-  <text class="title" x="36" y="158">Prompts and control flow</text>
+  <text class="title" x="36" y="158">Prompts, control flow</text>
   <text class="small" x="36" y="178">templates, memory, RAG</text>
-  <text class="small" x="36" y="195">tool runs and control flow</text>
+  <text class="small" x="36" y="195">tool execution</text>
   <rect class="box" x="24" y="228" width="180" height="64" rx="8"/>
   <text class="title" x="36" y="252">Observability</text>
   <text class="small" x="36" y="272">logging, metrics, tracing</text>
@@ -55,13 +55,13 @@
   <rect class="part" x="264" y="48" width="260" height="34" rx="6"/>
   <text x="278" y="70">Profiles and isolated credentials</text>
   <rect class="part" x="264" y="90" width="260" height="34" rx="6"/>
-  <text x="278" y="112">Pre-flight checks</text>
+  <text x="278" y="112">Preflight validation</text>
   <rect class="part" x="264" y="132" width="260" height="34" rx="6"/>
   <text x="278" y="154">Native vendor wire adapters</text>
   <rect class="part" x="264" y="174" width="260" height="34" rx="6"/>
-  <text x="278" y="196">Timeouts, 429 retry, SSE, cancel</text>
+  <text x="278" y="196">Timeouts, retries, SSE, cancellation</text>
   <rect class="part" x="264" y="216" width="260" height="34" rx="6"/>
-  <text x="278" y="238">Typed responses and stream fold</text>
+  <text x="278" y="238">Typed responses, stream aggregation</text>
   <rect class="part" x="264" y="258" width="260" height="34" rx="6"/>
   <text x="278" y="280">Cassettes and observer hook</text>
   <text class="small" x="560" y="154" text-anchor="middle">HTTPS</text>

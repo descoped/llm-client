@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 464" width="720" height="464" role="img" aria-labelledby="kinds-title kinds-desc">
-  <title id="kinds-title">The provider kinds, their wires and what builds them</title>
-  <desc id="kinds-desc">A secret-free ProviderProfile and a secret-bearing ProviderCredential pass into create_provider. The profile kind selects one of the wire adapters, and an incompatible credential is refused. openai speaks the Responses API to api.openai.com, openai_compatible speaks Chat Completions to any endpoint including local servers and Azure OpenAI, gemini speaks generateContent to the Gemini API or Vertex AI, anthropic speaks the Messages API to api.anthropic.com, openrouter speaks Chat Completions to openrouter.ai at /api/v1/chat/completions, and system_one speaks the System One decision protocol to api.typesafe.ai or a local decision server, with no chat. ProviderCredential also projects to a secret-free ProviderAuthMode for status output.</desc>
+  <title id="kinds-title">Provider kinds, their wire protocols and create_provider</title>
+  <desc id="kinds-desc">create_provider accepts a secret-free ProviderProfile and a secret-bearing ProviderCredential. The profile kind selects one of the wire adapters, and an incompatible credential is rejected. openai uses the Responses API at api.openai.com, openai_compatible uses Chat Completions at any endpoint including local servers and Azure OpenAI, gemini uses generateContent on the Gemini API or Vertex AI, anthropic uses the Messages API at api.anthropic.com, openrouter uses Chat Completions at openrouter.ai under /api/v1/chat/completions, and system_one uses the System One decision protocol at api.typesafe.ai or a local decision server, without a chat. ProviderCredential also projects to a secret-free ProviderAuthMode for status output.</desc>
   <style>
     .bg { fill: var(--diagram-bg, #ffffff); }
     .box { fill: var(--diagram-box, #f6f8fa); stroke: var(--diagram-line, #8c959f); stroke-width: 1.2; }
@@ -53,7 +53,7 @@
   <path class="edge" d="M176 258 H202" marker-end="url(#kinds-arrow)"/>
   <rect class="accent" x="204" y="12" width="352" height="440" rx="12"/>
   <text class="title" x="218" y="34">create_provider</text>
-  <text class="small" x="218" y="52">kind picks the adapter; a wrong credential is refused</text>
+  <text class="small" x="218" y="52">selects the adapter, rejects incompatible credentials</text>
   <rect class="part" x="218" y="64" width="324" height="56" rx="6"/>
   <text class="title" x="230" y="83">openai</text>
   <text class="small" x="230" y="99">Responses API</text>

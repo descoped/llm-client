@@ -8,8 +8,8 @@ section: Core
 # Requests
 
 Every completion call passes an `LlmRequest` to `dispatch` or `dispatch_stream`. Callers always supply `model` and
-`max_tokens` so no adapter invents a model identifier or an output budget. See [Names across languages](names.md) for
-constructors in each language.
+`max_tokens`; adapters have no default for either. See [Names across languages](names.md) for constructors in each
+language.
 
 ## Request fields
 
@@ -17,7 +17,7 @@ constructors in each language.
 |---|---|---|---|
 | `model` | Yes | None | Target model identifier sent to the adapter |
 | `messages` | Yes | None | Ordered conversation turns (`Message` list) |
-| `max_tokens` | Yes | None | Output token limit, [reasoning included](reasoning.md#reasoning-is-paid-from-max_tokens); must meet `min_output_tokens()` and, like every count in a request, not exceed 2147483647 |
+| `max_tokens` | Yes | None | Output token limit, [including reasoning tokens](reasoning.md#reasoning-tokens-and-max_tokens); must be at least `min_output_tokens()` and, like every count in a request, at most 2147483647 |
 | `tools` | No | Empty | Available `ToolDefinition` items; see [Tool use](tool-use.md) |
 | `tool_choice` | No | Absent | `ToolChoice` (`auto`, `none`, `required`, or `tool`); see [Tool use](tool-use.md) |
 | `response_format` | No | `auto` | `ResponseFormat` (`auto` or `json_schema`); see [Structured output](structured-output.md) |
@@ -26,9 +26,9 @@ constructors in each language.
 | `prompt_caching` | No | `false` | Enables prompt caching: `anthropic` emits top-level `cache_control`; `openai` and `gemini` cache qualifying prefixes automatically; `openai_compatible` and `openrouter` reject it |
 | `provider_tools` | No | Empty | Provider-executed `ProviderTool` items (`web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`); see [Provider tools](provider-tools.md) |
 | `computer_use` | No | Absent | Provider-native screen-interaction `ComputerUse` tool; see [Computer use](computer-use.md) |
-| `provider_options` | No | Empty | Vendor-specific request parameters not modeled as first-class fields; see [Provider options](#provider-options) |
+| `provider_options` | No | Empty | Vendor-specific request parameters without a first-class field; see [Provider options](#provider-options) |
 
-Each provider declares a `min_output_tokens()` floor. It is `16` for `openai` (Responses API) and `1` for
+`Chat.min_output_tokens()` returns the lower bound for `max_tokens`. It is `16` for `openai` (Responses API) and `1` for
 `openai_compatible`, `gemini`, `anthropic`, and `openrouter`.
 
 ## Messages and content blocks
@@ -41,52 +41,59 @@ values.
 | `text` | `text`, optional `citations`, optional [`phase`](responses.md#commentary-and-final-answer), optional `signature` | Plain text in `system`, `user`, or `assistant` turns |
 | `image` | `source` | Image input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
 | `document` | `source`, optional `filename` | PDF document input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
-| `tool_use` | `id`, `name`, `input`, optional `toolset`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
-| `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media`, optional `data` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
-| `thinking` | `text`, optional `signature`, optional `encrypted`, `provider` when one of them is set | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
+| `tool_use` | `id`, `name`, `input`, optional `toolset`, optional `signature`, optional `namespace` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
+| `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media`, optional `data` | Tool execution result in `user` turns; see [Tool use](tool-use.md) |
+| `thinking` | `text`, optional `signature`, optional `encrypted`, `provider` (required when either is set) | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
-| `provider_tool` | `provider`, `data` | Provider-executed tool output, or a block of a type llm-client does not know, in `assistant` turns; see [Provider tools](provider-tools.md#provider-tool-blocks-and-replay) |
+| `provider_tool` | `provider`, `data` | Provider-executed tool output, or a content block of an unrecognized type, in `assistant` turns; see [Provider tools](provider-tools.md#provider-tool-blocks-and-replay) |
 
 `Message` provides constructor helpers for common turns: `system`, `user`, `assistant`, `tool_result`, `tool_error`, and
-`tool_results`. Preflight refuses an empty `messages` and a block in a message of the wrong role with `configuration`:
-`tool_result` belongs in `user` turns, and `tool_use`, `thinking`, `redacted_thinking` and `provider_tool` in
-`assistant` turns. `tool_results` groups parallel `tool_result` blocks into one `user` turn and fails with
-`configuration` if given an empty list or any other block kind. To replay an assistant turn with all blocks and opaque
-signatures intact, use `to_assistant_message` as described in [Responses](responses.md).
+`tool_results`. `tool_results` groups parallel `tool_result` blocks into one `user` turn and fails with `configuration`
+if given an empty list or any other block kind. To replay an assistant turn with all blocks and opaque signatures
+intact, use `to_assistant_message` as described in [Responses](responses.md).
+
+Preflight fails with `configuration` when `messages` is empty or a block is in a message with the wrong role.
+`tool_result` is valid only in `user` turns; `tool_use`, `thinking`, `redacted_thinking` and `provider_tool` are valid
+only in `assistant` turns.
 
 ### System messages
 
-An opening `system` message stands before the first `user` or `assistant` message and holds from the start. There can be
-several, such as fixed rules and then what is known about the user: each is sent on its own, in their order. A later one
-stands after it and holds from its place on, such as "from now on, answer in Norwegian". llm-client never moves a later
-message: it sends it in its place, or refuses the request with `capability_unsupported` when the chat does not advertise
-`later_system_message`.
+An opening `system` message precedes the first `user` or `assistant` message and applies to the whole conversation. A
+request can have several, such as fixed rules followed by context about the user. Each is serialized separately, in
+order.
+
+A later `system` message follows the first `user` or `assistant` message and applies from its position onward, such as
+"from now on, answer in Norwegian". llm-client never reorders it: the adapter sends it at its original position in the
+conversation. When the chat does not advertise `later_system_message`, preflight rejects the request with
+`capability_unsupported`.
 
 | Provider kind | Opening `system` message | Later `system` message |
 |---|---|---|
-| `openai` | The first is sent as `instructions`, the others as `system` messages at the start of `input` | Sent in its place in `input` |
-| `anthropic` | One is sent as the text of `system`, several as a list with one text block for each | Sent in its place in `messages` |
-| `gemini` | Sent as `systemInstruction`, one part for each | Refused with `capability_unsupported`: `contents` has only the roles `user` and `model` |
-| `openai_compatible`, `openrouter` | Sent in their places in `messages` | Sent in its place in `messages` |
+| `openai` | The first as `instructions`, each further one as a `system` message at the start of `input` | At its original position in `input` |
+| `anthropic` | One as the `system` string, several as a `system` list with one text block per message | At its original position in `messages` |
+| `gemini` | As `systemInstruction`, with one part per message | Rejected with `capability_unsupported`: `contents` supports only the roles `user` and `model` |
+| `openai_compatible`, `openrouter` | At their original positions in `messages` | At its original position in `messages` |
 
-- A `system` message holds only `text` blocks. Any other block fails with `configuration` before HTTP send.
-- End each opening message with a whole sentence: a model can read the texts as one, with nothing between them. Do not
-  let two of them contradict each other, because their order does not decide which one the model follows.
-- Anthropic takes a later message only on
-  [some models](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages), and only right
-  after a `user` turn, such as the one with the tool results, or after a paused answer. The next message, if there is
-  one, must be an `assistant` turn. llm-client does not check this: Anthropic's `400` comes back as `status`.
-- On `openrouter`, a later message can reach the model as an opening one. llm-client sends it in its place, and
-  OpenRouter then writes the request for the provider that runs the model.
+- A `system` message accepts only `text` blocks. Any other block fails with `configuration` before the HTTP request is
+  sent.
+- End each opening message with a complete sentence: a model can receive the texts concatenated without a separator.
+  Avoid contradictions between opening messages, because their order does not determine which one the model follows.
+- Anthropic supports a later message only on
+  [some models](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages), and only
+  directly after a `user` turn, such as one with tool results, or after a paused turn (`pause_turn`). The next message,
+  if any, must be an `assistant` turn. llm-client does not validate these rules: Anthropic's HTTP `400` surfaces as
+  `status`.
+- On `openrouter`, a later message can reach the model as an opening one. llm-client sends it at its original position,
+  and OpenRouter then converts the request for the provider that runs the model.
 - `multiple_opening_system_messages` and `later_system_message` describe the provider's API, not each model. An
-  advertised capability therefore does not promise that the model takes the message.
-- On a local server the model's chat template decides. Some take only one opening message: they refuse a second one, or
-  leave it out without an error. Leave the capability out of `chat_capabilities_override` for such a model, and the
-  request is refused with `capability_unsupported` before HTTP send. The override replaces the whole set, so name every
-  capability that stays.
-- For a request that works with every model, use one opening `system` message and no later one.
+  advertised capability does not guarantee that the model supports the message.
+- On a local server, the model's chat template determines support. Some templates support a single opening message: they
+  reject a second one, or drop it without an error. For such a model, omit `multiple_opening_system_messages` from
+  `chat_capabilities_override`, and preflight rejects the request with `capability_unsupported`. The override replaces
+  the whole set, so list every capability to retain.
+- For compatibility with every model, use one opening `system` message and no later one.
 
-Ask the chat before sending a later message:
+Check the chat's capabilities before sending a later message:
 
 ```python
 import asyncio
@@ -182,27 +189,28 @@ Tools can also return images or PDFs; see [Multimodal tool results](tool-use.md#
 Preflight also rejects media blocks outside `user` messages and `media_type` values incompatible with the block kind.
 Accepted image formats, byte sizes, and page limits are vendor-enforced and surface as standard [errors](errors.md).
 Where published, `input_modalities` in [live model discovery](models-and-routing.md#live-model-discovery) indicates
-vision support. On `openrouter`, PDFs also work with text-only models because OpenRouter extracts text before inference
-and bills for extraction.
+vision support. `openrouter` also supports PDFs on text-only models: OpenRouter extracts the text before inference and
+bills for the extraction.
 
 `anthropic` passes `filename` to the model as the document title. OpenAI requires a filename for `base64` PDFs, so
-`openai` and `openai_compatible` default to `document.pdf` when omitted. `gemini` ignores `filename`.
+`openai` and `openai_compatible` send `document.pdf` when `filename` is omitted. `gemini` ignores `filename`.
 
 Tokens consumed by images and PDFs are included in `input_tokens`.
 
 ## Sampling parameters
 
-`Sampling` provides optional `temperature`, `top_p`, and `top_k` fields. Preflight rejects `NaN` or infinite values with
-`configuration` (Java's `Sampling` validates at construction), and a field the provider's API does not have:
+`Sampling` provides optional `temperature`, `top_p`, and `top_k` fields. Preflight rejects `NaN` and infinite values
+with `configuration` (Java's `Sampling` validates at construction). It also rejects a field that the provider's API does
+not support:
 
-- `anthropic` has none of the three. Claude samples with its own defaults.
-- `openai` has no `top_k`.
+- `anthropic` supports none of the three. Claude applies its own sampling defaults.
+- `openai` does not support `top_k`.
 
-A server behind `openai_compatible` that has no `top_k`, such as Azure OpenAI, answers with its own error.
+An `openai_compatible` server without `top_k` support, such as Azure OpenAI, returns its own error.
 
 ## Provider options
 
-Pass vendor-specific or local-server parameters not modeled on `LlmRequest` (such as `min_p`, `grammar`, or
+Pass vendor-specific or local-server parameters that `LlmRequest` does not model (such as `min_p`, `grammar`, or
 `service_tier`) via `provider_options`, a JSON object keyed by vendor wire names. `EmbeddingRequest`,
 `TranscriptionRequest`, `ImageRequest`, `SpeechRequest`, and `DecisionRequest` support `provider_options` with identical
 rules.
@@ -238,7 +246,7 @@ Observed output against `llama-server`:
 
 ```text
 yes
-configuration: request.provider_options holds max_tokens, which the request already sets
+configuration error: request.provider_options holds max_tokens, which the request already sets
 ```
 
 `provider_options` is strictly additive and cannot overwrite typed request fields:
@@ -254,32 +262,32 @@ configuration: request.provider_options holds max_tokens, which the request alre
   [preflight capability checks](#preflight-checks-and-capabilities) inspect only first-class request fields. Prefer
   first-class fields whenever available.
 
-`llm-client` does not validate `provider_options` schemas. Vendors reject unknown keys (typically as `status`) or
-silently ignore them. Because vendor-specific keys reduce request portability, attach `provider_options` at provider
-selection time.
+`llm-client` does not validate `provider_options` keys or values. Vendors reject unknown keys (typically as `status`) or
+silently ignore them. Vendor-specific keys reduce request portability, so set `provider_options` where the application
+selects the provider.
 
 ## Preflight checks and capabilities
 
-Before any HTTP request is sent, every chat executes local guards in a fixed order. Cancellation runs first,
-followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces lifetime via `Drop`).
-`preflight_check` then validates request fields, capabilities, `sampling`, `reasoning`, `image` and
-`document` blocks, `provider_tools` options, and `computer_use`. Finally, the adapter merges `provider_options` into the
-request body and rejects key collisions.
+Before any HTTP request is sent, every chat runs local checks in a fixed order. The cancellation check runs first,
+followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust has no explicit close).
+`preflight_check` then validates request fields, capabilities, `sampling`, `reasoning`, `image` and `document` blocks,
+`provider_tools` options, and `computer_use`. Finally, the adapter merges `provider_options` into the request body and
+rejects key collisions.
 
 ```mermaid
 flowchart LR
-    C["Cancel token"] --> CL["Provider open"]
+    C["Cancellation token"] --> CL["Provider not closed"]
     CL --> M["Non-blank model"]
-    M --> MT["max_tokens >= min"]
-    MT --> TN["Non-empty unique tool names; each provider tool once"]
-    TN --> CAP["Every capability the request needs is advertised"]
-    CAP --> TK["Finite temperature/top_p; only sampling fields the API has"]
-    TK --> RN["No reasoning none on Gemini"]
-    RN --> MD["Images and PDFs the provider can be sent"]
-    MD --> PT["Provider tool options the provider can be sent"]
-    PT --> CU["Computer use and results the provider can be sent"]
-    CU --> PO["Provider options add to the body"]
-    PO --> HTTP["Attempt loop: admit, encode body, send HTTP"]
+    M --> MT["max_tokens >= min_output_tokens"]
+    MT --> TN["Unique, non-blank tool names; one entry per provider tool kind"]
+    TN --> CAP["Required capabilities advertised"]
+    CAP --> TK["Finite temperature and top_p; supported sampling fields"]
+    TK --> RN["Supported reasoning; provider set on opaque thinking blocks"]
+    RN --> MD["Valid block roles; supported images and PDFs"]
+    MD --> PT["Supported provider tool options and strict tools"]
+    PT --> CU["Supported computer use options and results"]
+    CU --> PO["provider_options merged without key collisions"]
+    PO --> HTTP["Attempt loop: acquire permit, encode body, send HTTP request"]
 ```
 
 A cancelled token returns `cancelled`, an unadvertised capability returns `capability_unsupported`, and all other
@@ -287,13 +295,13 @@ preflight failures return `configuration`. See [Preflight](../glossary.md#prefli
 
 `ClientOptions.chat_capabilities_override` replaces the `ChatCapability` set a provider's chat advertises, to gate
 features (`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, `multiple_opening_system_messages`,
-`later_system_message`) before network calls; an empty set is a chat that advertises nothing. A plain completion needs
-no capability. `capabilities()` reflects wire-adapter support across all models; per-model metadata is available via
-[live model discovery](models-and-routing.md#live-model-discovery). Every adapter's chat advertises `streaming`,
-`tool_use`, `structured_outputs`, and `multiple_opening_system_messages`; `prompt_caching` is advertised by `anthropic`,
-`gemini`, and `openai` (Responses); `computer_use` is advertised by `anthropic`, `openai`, and `gemini`;
-`later_system_message` is advertised by every adapter but `gemini`; provider tools are advertised per adapter as listed
-in [Provider tools](provider-tools.md).
+`later_system_message`) before network calls; an empty set advertises no capability. A plain completion requires none.
+`capabilities()` reflects wire-adapter support across all models; per-model metadata is available via [live model
+discovery](models-and-routing.md#live-model-discovery). Every adapter's chat advertises `streaming`, `tool_use`,
+`structured_outputs`, and `multiple_opening_system_messages`; `prompt_caching` is advertised by `anthropic`, `gemini`,
+and `openai` (Responses); `computer_use` is advertised by `anthropic`, `openai`, and `gemini`; `later_system_message` is
+advertised by every adapter but `gemini`; provider tools are advertised per adapter as listed in [Provider
+tools](provider-tools.md).
 
 Prompt caching modifies the wire payload only on `anthropic`; overriding `prompt_caching` on other adapters admits the
 request without adding wire fields. Provider tools, computer use and a later `system` message lacking wire support on an
@@ -301,8 +309,8 @@ adapter remain rejected regardless of capability overrides.
 
 ## Example
 
-This Python example validates a request with `preflight_check` and demonstrates two local preflight refusals on
-`openai` with zero network calls.
+This Python example validates a request with `preflight_check` and triggers two preflight rejections on `openai`,
+without a network call.
 
 ```python
 import asyncio

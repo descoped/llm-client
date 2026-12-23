@@ -27,29 +27,33 @@ pip install descoped-llm-client
 respect `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, and `SSL_CERT_DIR`. Loopback `http://` calls always
 connect directly and bypass proxies.
 
-## Building a provider and closing
+## Provider lifecycle
 
 See [Providers](providers.md), [Credentials](credentials.md), [Secrets](secrets.md), and
 [Retries and timeouts](retries-and-timeouts.md) for wire protocols, credential rules, redaction, and timeout defaults.
 
 Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, and `system_one`) take `base_url` and
 `options` as keyword arguments. `openai_compatible` takes `base_url` first and `azure_openai` takes `endpoint` first;
-both take `options` as a keyword argument. Close every provider with `async with` or `await provider.aclose()`. Closing
-wipes the provider's owned secret `bytearray`, causes later calls to raise `LlmProviderError` (`kind ==
-"configuration"`), and lets calls already sent finish; the `httpx.AsyncClient` closes with the last of them ([Closing a
-provider](providers.md#closing-a-provider)). A provider and its streams belong to the event loop of its first call, so
-create one provider in each `asyncio.run`: a call from another loop raises `LlmProviderError` (`kind ==
-"configuration"`), while `aclose()` works from any loop.
+both take `options` as a keyword argument.
+
+Close every provider with `async with` or `await provider.aclose()`. Closing zeroes the provider's owned secret
+`bytearray` and makes later calls raise `LlmProviderError` (`kind == "configuration"`). Requests already sent run to
+completion, and the `httpx.AsyncClient` closes after the last one. See [Closing a
+provider](providers.md#closing-a-provider).
+
+A provider and its streams are bound to the event loop of its first call, so create one provider in each `asyncio.run`.
+A call from another loop raises `LlmProviderError` (`kind == "configuration"`), while `aclose()` works from any loop.
 
 For profile-driven construction, pass a `ProviderProfile` and a `ProviderCredential` (`ApiKeyCredential`,
 `OauthBearerCredential`, or `GcpAdcCredential`) to `create_provider`. Wrap credentials in `with` or call `cred.close()`
-after `create_provider` clones its own copy. `ClientOptions` is a frozen dataclass whose durations are `float` seconds
-(`connect_timeout`, `unary_deadline`, `awaiting_response`, and `stream_idle`). `retry_policy` defaults to
-`RateLimitRetry()` and `limiter` to `None`; the policies and `AimdParams` also take their durations as `float` seconds,
-while `RetryContext`, `RetryDecisionRetry`, and `AttemptOutcome` carry integer milliseconds.
+after `create_provider` clones its own copy.
 
-A chat call goes through `provider.chat()`, the `Chat` call interface the provider gives out (see
-[Providers](providers.md)). It returns `Chat | None`; every adapter but `system_one` has a chat.
+`ClientOptions` is a frozen dataclass whose durations are `float` seconds (`connect_timeout`, `unary_deadline`,
+`awaiting_response`, and `stream_idle`). `retry_policy` defaults to `RateLimitRetry()` and `limiter` to `None`. The
+policies and `AimdParams` also accept durations as `float` seconds, while `RetryContext`, `RetryDecisionRetry`, and
+`AttemptOutcome` carry integer milliseconds.
+
+`provider.chat()` returns `Chat | None`: a `Chat` for every adapter except `system_one`. See [Providers](providers.md).
 
 ```python
 import asyncio
@@ -129,15 +133,14 @@ profile: Pong
 
 See [Requests](requests.md) and [Responses](responses.md) for request fields, message helpers, and content blocks.
 
-`Chat.dispatch` and `Chat.dispatch_stream` accept either a frozen `LlmRequest` dataclass or a plain
-`Mapping[str, Any]` validated by `LlmRequest.from_dict`. Sequence fields on `LlmRequest` and `Message` are copied into
-tuples on construction.
-`LlmResponse` exposes `text`, `thinking`, and `tool_uses` as properties, plus `parse_json()` and
+`Chat.dispatch` and `Chat.dispatch_stream` accept either a frozen `LlmRequest` dataclass or a plain `Mapping[str, Any]`
+validated by `LlmRequest.from_dict`. Sequence fields on `LlmRequest` and `Message` are copied into tuples on
+construction. `LlmResponse` exposes `text`, `thinking`, and `tool_uses` as properties, plus `parse_json()` and
 `to_assistant_message()`.
 
-`to_dict()` writes the [JSON form](responses.md#json-form) of a request, a response, a `ModelSpec` or a `ModelInfo`, and
-`from_dict` reads it. For the chunk unions these are the functions `streaming_chunk_to_dict`,
-`streaming_chunk_from_dict`, `speech_chunk_to_dict` and `speech_chunk_from_dict`.
+`to_dict()` serializes a request, a response, a `ModelSpec` or a `ModelInfo` to its [JSON form](responses.md#json-form),
+and `from_dict` parses it. The chunk unions use the functions `streaming_chunk_to_dict`, `streaming_chunk_from_dict`,
+`speech_chunk_to_dict` and `speech_chunk_from_dict`.
 
 ```python
 import asyncio
@@ -353,7 +356,7 @@ See [Reasoning](reasoning.md) for effort mapping, thinking blocks, multi-turn re
 
 `ReasoningEffort` is a `StrEnum` (`NONE`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`, `MAX`), so
 `ReasoningEffort("high")` parses a level from a string. Pass it via `LlmRequest(reasoning=...)`; the default `None`
-omits the field. Reasoning returns as `ThinkingBlock` (`text`, `signature`, `encrypted`, `provider`) and
+omits the field. Reasoning is returned as `ThinkingBlock` (`text`, `signature`, `encrypted`, `provider`) and
 `RedactedThinkingBlock` (`data`), and `response.thinking` concatenates all thinking text.
 
 An `openai_compatible` endpoint replays thinking text only when the profile specifies a `ReasoningField`. Because the
@@ -393,7 +396,7 @@ complete Python example.
 
 `ResponseFormatJsonSchema(name=..., schema=...)` accepts the schema as a plain `dict`; `ResponseFormatAuto()` is the
 default. `response.parse_json()` returns the parsed JSON value (`Any`). `validate_dialect(schema)` returns `None` or
-raises `DialectViolationError` (exposing `violation.path` and `violation.reason`); no call runs it.
+raises `DialectViolationError` (exposing `violation.path` and `violation.reason`); requests never run it implicitly.
 
 `coerce_via_tool_use` returns `(ToolDefinition, ToolChoiceTool)`. `extract_coerced_response` returns the tool call's
 `input` dictionary or raises `CoercionError` (separate from `LlmProviderError`). Match exhaustively on `err.detail`:
@@ -455,8 +458,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The schema uses `minimum`, which Claude refuses in a `json_schema` response format and takes in a tool. Against
-`tck/server`, a `report_weather` tool call prints the first line and a plain text response prints the second:
+The schema uses `minimum`, which Claude rejects in a `json_schema` response format but accepts in a tool's
+`input_schema`. Against `tck/server`, a `report_weather` tool call prints the first line and a plain text response
+prints the second:
 
 ```text
 {'city': 'Oslo', 'temp_c': 12}
@@ -498,12 +502,13 @@ Wrap it in `async with` so early exits close the stream cleanly.
 
 ## Decisions
 
-See [Decisions](decisions.md) for question kinds, answers, request checks, errors, and a complete Python example.
+See [Decisions](decisions.md) for question kinds, answers, preflight validation, errors, and a complete Python example.
 
-`provider.decider()` returns a `Decider`, or `None` on every kind but `system_one`, `openrouter`, and `openai`.
-`system_one(base_url=...)` without an API key builds one for a keyless local server. `decide` takes a `DecisionRequest`
-or its JSON form as a mapping. Answers are frozen dataclasses (`YesNoAnswer`, `ChoiceAnswer`, `ScoreAnswer`,
-`RefusedAnswer`) to match with `match`, and an answer field the provider did not send is `None`.
+`provider.decider()` returns a `Decider` for `system_one`, `openrouter`, and `openai` providers, and `None` for every
+other kind. `system_one(base_url=...)` without an API key constructs a provider for a keyless local server. `decide`
+accepts a `DecisionRequest` or its JSON form as a mapping. Answers are frozen dataclasses (`YesNoAnswer`,
+`ChoiceAnswer`, `ScoreAnswer`, `RefusedAnswer`); distinguish them with `match`. An answer field that the provider omits
+is `None`.
 
 ## Streaming
 
@@ -680,11 +685,12 @@ error: context exceeded for gpt-6.2-sol
 See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limiters.md) for retry rules, retry
 budgets, AIMD admission control, and a Python limiter example.
 
-`RateLimitRetry` and `ResilientRetry` take keyword-only arguments with `float` second durations; `NoRetry()` takes
-none. Pass a policy via `ClientOptions(retry_policy=...)`; inspect a `ResilientRetry` instance's budget through its
-`budget_tokens` property. Every parameter of a policy is a property with the name of its argument, and a limiter has
-its `AimdParams` in `params`. Pass `AimdLimiter(AimdParams(...))` via `ClientOptions(limiter=...)`. A single policy or
-limiter instance can be shared across multiple providers, event loops, and threads:
+`RateLimitRetry` and `ResilientRetry` take keyword-only arguments with `float` second durations, and expose each one as
+a property of the same name. `NoRetry()` takes none. `ResilientRetry.budget_tokens` returns the current retry budget,
+and `AimdLimiter.params` returns its `AimdParams`.
+
+Pass a policy via `ClientOptions(retry_policy=...)` and `AimdLimiter(AimdParams(...))` via `ClientOptions(limiter=...)`.
+A single policy or limiter instance can be shared across multiple providers, event loops, and threads:
 
 ```python
 import asyncio
@@ -753,10 +759,10 @@ synchronous `release(outcome)`.
 
 See [Cancellation](cancellation.md) for cancellation checkpoints and tie-breaking rules.
 
-`CancellationToken` is backed by `asyncio.Event` and a `threading.Lock`, so calling `token.cancel()` from another
-thread is safe and raises `LlmProviderError` (`kind == "cancelled"`). Native `asyncio.CancelledError` aborts in-flight
-I/O and propagates verbatim, so `asyncio.timeout`, `asyncio.wait_for`, and `asyncio.TaskGroup` follow Python 3.11+
-structured concurrency rules.
+`CancellationToken` is backed by `asyncio.Event` and a `threading.Lock`, so `token.cancel()` is safe to call from
+another thread. The cancelled call raises `LlmProviderError` (`kind == "cancelled"`). Native `asyncio.CancelledError`
+aborts in-flight I/O and propagates verbatim, so `asyncio.timeout`, `asyncio.wait_for`, and `asyncio.TaskGroup` follow
+Python 3.11+ structured concurrency rules.
 
 ```python
 import asyncio
@@ -823,11 +829,12 @@ timeout: asyncio.timeout fired
 
 ## Certificates and trace context
 
-See [Certificates of one provider](providers.md#certificates-of-one-provider) and
-[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+See [Trust anchors and mutual TLS](providers.md#certificates-of-one-provider) and
+[Trace context propagation](observer.md#trace-context-propagation) for validation rules and header semantics.
 
-The examples on those pages are in Python. `ClientIdentity` is a context manager, and `trace_context` is a plain
-function that runs in the task of the call, so a `ContextVar` is visible. A coroutine function gives no headers.
+The examples on those pages are in Python. `ClientIdentity` is a context manager. `trace_context` is a synchronous
+function that runs in the calling task, so `ContextVar` values are visible. If it is a coroutine function, the trace
+headers are omitted.
 
 ## Observer and cassettes
 

@@ -56,56 +56,57 @@ async fn ask() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Request lifecycle and architecture
 
-Every call validates the request locally, holds an isolated copy of the credential, translates to the target wire
-format, executes through configurable timeouts, retry policies and limiters, and normalizes the reply into one typed
-response.
+Every call validates the request locally, translates it into the vendor's wire format, executes it under configurable
+timeouts, retry policies and limiters, and decodes the vendor's response into one typed `LlmResponse`.
 
-At the boundary you can attach cassettes for offline replay and an [observer](/docs/glossary/#observer) that records
-every attempt without ever seeing prompts, responses or credentials.
+Cassettes wrap the provider for offline replay, and an [observer](/docs/glossary/#observer) receives an event for every
+HTTP attempt and call. Observer events exclude prompts, responses and credentials.
 
 [How it works](/docs/how-it-works/)
 
-## Pre-flight validation and secret safety
+## Preflight validation and secret safety
 
-Invalid requests, unsupported capabilities and unsafe endpoints fail locally before opening a socket, returning a
-closed typed error. These [preflight](/docs/glossary/#preflight) checks protect credentials and prevent wasted API
-calls.
+Invalid requests, unadvertised capabilities and unsafe endpoints fail locally with a typed error, before a socket is
+opened. A request that fails [preflight](/docs/glossary/#preflight) transmits no credential and incurs no cost.
 
 ### Credentials and secret hygiene
 
-Secrets never appear in logs, errors, JSON or debug output, formatting as `<redacted:kind>` instead. Each provider
-owns an isolated copy of the secret bytes and wipes it on close. TypeScript and Go have zero runtime dependencies,
-Python depends only on `httpx`, and HTTP redirects are never followed.
+Credentials format as `<redacted:kind>` in logs, errors, JSON and debug output. Each provider owns an isolated copy of
+the secret bytes and wipes it on close. HTTP redirects are never followed, so a credential cannot reach another
+origin.
 
 [Secrets handling](/docs/guide/secrets/)
 
 ### Strict request and capability checks
 
-Unknown fields, missing or duplicate tool names, malformed keys and token limits below the vendor minimum are rejected
-pre-flight. Requesting a capability a provider does not advertise fails immediately with `capability_unsupported`.
+Unknown fields, empty or duplicate tool names, non-ASCII credentials and token limits below the vendor minimum are
+rejected during preflight. A request for a capability the provider does not advertise fails with
+`capability_unsupported`.
 
 [Requests and preflight](/docs/guide/requests/)
 
 ### Strict endpoints and unambiguous routing
 
-Plain `http://` is permitted only on loopback hosts, and URL authorities require strict ASCII hostnames with no
-embedded credentials, query or fragment. Ambiguous model routes fail closed with `ambiguous_provider` rather than
-silently picking a winner.
+Plain `http://` is permitted only on loopback hosts. Custom trust anchors and client certificates configure private
+certificate authorities and mutual TLS (mTLS) per provider. An ambiguous model route fails closed with
+`ambiguous_provider`.
 
-[Models and routing](/docs/guide/models-and-routing/)
+[Providers and endpoints](/docs/guide/providers/) and [models and routing](/docs/guide/models-and-routing/)
 
 ## Typed responses and verbatim multi-turn replay
 
 `LlmResponse` returns structured text, reasoning, tool calls, the [finish reason](/docs/glossary/#finish-reason) and
-normalized token usage. Usage follows each vendor's accounting rules so reasoning tokens are never double-counted.
+normalized token usage. Usage follows each vendor's accounting rules, so reasoning tokens are never double-counted, and
+a count the vendor did not report is absent.
 
 Opaque vendor state required across turns, including Anthropic and Gemini
 [reasoning signatures](/docs/glossary/#reasoning-signature), OpenAI encrypted thinking and hosted tool blocks, is
 preserved verbatim. `to_assistant_message()` appends the turn back into history, `Message.tool_results()` returns tool
 outputs, and `parse_json()` parses structured output strictly.
 
-A conversation can continue with another provider, also after reasoning and tool calls. State that only the first
-provider can read is left out of the request.
+Conversations are portable across providers, including after reasoning and tool calls: each adapter omits opaque state
+issued by another provider. A mid-conversation `system` message keeps its position in `messages`, or fails preflight
+where the vendor's API does not support one.
 
 [Responses and projections](/docs/guide/responses/) and
 [continuing with another provider](/docs/guide/reasoning/#continue-with-another-provider)
@@ -151,8 +152,8 @@ replay blocks: 2
 `dispatch_stream` emits typed chunks as events arrive. The normative [aggregator](/docs/glossary/#aggregator) folds
 the stream into the exact `LlmResponse` that `dispatch` returns, including cut-off tool calls and finish reasons.
 
-`collect_stream` drives the aggregator and invokes your callback on each valid chunk, guaranteeing stream cleanup even
-when your callback throws or cancels.
+`collect_stream` drives the aggregator, invokes your callback for each valid chunk, and closes the stream on every exit
+path, including an exception in the callback and cancellation.
 
 [Streaming](/docs/guide/streaming/)
 
@@ -180,13 +181,13 @@ Hello end_turn
 
 ## Embeddings, transcription, speech and images
 
-The same provider exposes `embedder()`, `transcriber()`, `speech_generator()`, `image_generator()` and `decider()`
-wherever the vendor supports them. Every modality reuses the provider's credential, timeouts, retry policy, limiter,
-observer and pre-flight validation.
+A provider exposes `embedder()`, `transcriber()`, `speech_generator()`, `image_generator()` and `decider()` for the
+operations its vendor supports. Every operation shares the provider's credential, timeouts, retry policy, limiter,
+observer and preflight validation.
 
-Image generation also supports local diffusion servers such as FLUX via stable-diffusion.cpp `sd-server`. A decider
-asks typed questions about a text or a JSON value, on OpenAI also about images, and returns a probability for each
-answer.
+Image generation also supports local diffusion models such as FLUX, served by stable-diffusion.cpp `sd-server`. A
+decider evaluates yes/no, choice and score questions against a text or JSON state, and on OpenAI against images, and
+returns the probability of each answer.
 
 [Embeddings](/docs/guide/embeddings/), [transcription](/docs/guide/transcription/),
 [speech](/docs/guide/speech/), [images](/docs/guide/images/) and [decisions](/docs/guide/decisions/)
@@ -195,9 +196,9 @@ answer.
 |---|---|---|---|
 | `embedder()` | Vector embeddings | OpenAI, Gemini, OpenRouter, Azure OpenAI | Ollama, LM Studio, llama.cpp |
 | `transcriber()` | Speech-to-text with word timestamps and diarization | OpenAI, Gemini, OpenRouter | OpenAI-compatible servers |
-| `speech_generator()` | Unary and streaming text-to-speech | Gemini, OpenRouter | llama.cpp with Qwen3-TTS |
+| `speech_generator()` | Unary and streaming text-to-speech; WAV, PCM, MP3, Opus, AAC or FLAC, depending on the model | Gemini, OpenRouter | llama.cpp with Qwen3-TTS |
 | `image_generator()` | Image generation and editing | OpenAI, Gemini, OpenRouter | Diffusion models in stable-diffusion.cpp |
-| `decider()` | Typed questions answered with probabilities | OpenAI, OpenRouter, TypeSafe | Ollama |
+| `decider()` | Probabilities for yes/no, choice and score questions | OpenAI, OpenRouter, TypeSafe | Ollama |
 
 ## Provider-hosted tools and computer use
 
@@ -205,9 +206,9 @@ answer.
 sandboxed code execution, file search, remote MCP servers and large-catalog tool search. Tool results and citations
 return as typed blocks.
 
-`computer_use` integrates vendor computer-control tools so your application executes UI actions and returns
-screenshots. User messages and tool results support images and PDFs, and tool definitions accept an explicit `strict`
-flag.
+`computer_use` exposes the vendors' computer-control tools: the model requests UI actions, and your application executes
+them and returns screenshots. User messages and tool results support images and PDFs, and tool definitions accept an
+explicit `strict` flag.
 
 [Provider tools](/docs/guide/provider-tools/) and [computer use](/docs/guide/computer-use/)
 
@@ -222,30 +223,30 @@ flag.
 
 ## Pluggable retries, timeouts and limiters
 
-Timeouts, retries, concurrency limiting and cancellation follow one uniform model across every vendor. Every policy at
-the edge is configurable and replaceable, so your application or orchestrator stays in control.
+Timeouts, retries, concurrency limits and cancellation behave identically across vendors and languages.
+`ClientOptions` configures them per provider, and `RetryPolicy` and `Limiter` are interfaces you can implement.
 
 ### Per-phase timeouts
 
-Separate configurable bounds cover TCP connect, unary completion, streaming response headers and raw-byte stream idle
-time. Slow stream consumers never trigger false idle timeouts while buffered bytes are waiting.
+Separate timeouts bound the connection setup, the unary call, the wait for streaming response headers and the idle time
+between raw stream bytes. A slow consumer does not trigger the idle timeout while buffered bytes are pending.
 
 [Retries and timeouts](/docs/guide/retries-and-timeouts/)
 
 ### Configurable retry policies and limiters
 
-Default `RateLimitRetry` retries only `429` rate limits using vendor delay hints and stops immediately on spent quota
-or long waits. Opt into `ResilientRetry` for `5xx` and transport retries bounded by a shared retry budget when
-re-sending an ambiguous failed request is acceptable, attach `AimdLimiter` for adaptive `429` concurrency control, or
-plug in `NoRetry` and your own `RetryPolicy` or `Limiter`.
+The default `RateLimitRetry` retries only `429` rate limits. It honours `Retry-After` up to `max_retry_after` and
+stops on an exhausted quota.
+`ResilientRetry` is opt-in: it also retries `5xx` and transport errors within a shared retry budget, where duplicate
+execution is acceptable. `AimdLimiter` adapts concurrency to `429` responses.
 
 [Retry policies](/docs/guide/retries-and-timeouts/#retry-policies) and [limiters](/docs/guide/limiters/)
 
 ### Native cancellation
 
-Cancel with your language's idiomatic primitive (`CancellationToken` in Rust, Python and Java, `AbortSignal` in
-TypeScript, `context.Context` in Go). Cancellation interrupts waits, limiter queues and streams immediately and always
-surfaces as `cancelled`.
+Cancellation uses each language's native primitive: `CancellationToken` in Rust, Python and Java, `AbortSignal` in
+TypeScript and `context.Context` in Go. It interrupts retry waits, limiter queues and in-flight I/O, and surfaces as
+`cancelled`.
 
 [Cancellation](/docs/guide/cancellation/)
 
@@ -255,9 +256,9 @@ Attach an `LlmObserver` to receive structured events for every HTTP attempt and 
 latencies, time to first chunk, retries, limiter queue times, token usage and error kinds. Events never contain
 prompts, completions, URLs or secrets.
 
-Each language also ships an optional OpenTelemetry package emitting spans and metrics in OpenTelemetry GenAI semantic
-conventions, paired with a Grafana dashboard. One observer shared across providers covers the whole service, and
-observer failures are contained so they never break a call.
+An optional OpenTelemetry package per language emits spans and metrics that follow the GenAI semantic conventions, with
+a Grafana dashboard. `trace_context` propagates the W3C `traceparent` and `tracestate` headers on every HTTP attempt. An
+exception in an observer is contained and does not affect the call.
 
 [Observer](/docs/guide/observer/) and [OpenTelemetry](/docs/guide/observer/#opentelemetry)
 
@@ -301,8 +302,9 @@ call ok attempts: 2
 ## Native clients for six languages
 
 llm-client is implemented natively in Rust, TypeScript, Python, Java and Go, and Kotlin consumes the Java artifact
-directly with optional JSpecify nullability annotations. Each implementation stays idiomatic, minimizes runtime
-dependencies and passes the same conformance suite.
+directly with optional JSpecify nullability annotations. Each implementation is idiomatic, minimizes runtime
+dependencies and passes the same conformance suite. Requests, responses and stream chunks serialize to the same JSON in
+every language.
 
 [Cross-language names](/docs/guide/names/)
 
@@ -320,7 +322,7 @@ Wrap any provider in `RecordingProvider` to record responses into a [cassette](/
 them deterministically with `ReplayProvider` without network access. Requests match by RFC 8785 canonical digest, so a
 cassette recorded in one language replays in all six.
 
-Unmatched requests fail closed immediately and never touch the network. Cassettes cover unary responses.
+An unmatched request fails closed without a network call. Cassettes record unary `dispatch` responses.
 
 [Cassettes](/docs/guide/cassettes/)
 
@@ -363,8 +365,9 @@ equal: True 'Hi from local!'
 Every contract change starts in the normative specification, gets executable test cases in the shared
 [TCK](/docs/glossary/#tck), and is then implemented across Rust, TypeScript, Python, Java and Go.
 
-The TCK verifies pure rules and drives each language's real HTTP stack against a shared loopback server. Every
-language must pass 100% of the manifest. Live vendor smoke tests run strictly opt-in with your own credentials.
+The TCK combines pure conformance vectors with HTTP and SSE scenarios that run each language's production HTTP stack
+against a shared loopback server. Every language must pass 100% of the manifest. Live vendor smoke tests are opt-in and
+use your own credentials.
 
 [Conformance suite](/docs/developer/tck/)
 
@@ -375,18 +378,18 @@ credentials and the failure modes. [Design principles](/docs/design/)
 
 ### No framework layer
 
-No chains, prompt templates, memory stores or retrieval pipelines. Your application stays plain idiomatic code with no
-framework wedged between your logic and the model.
+No chains, prompt templates, memory stores or retrieval pipelines. Your application calls the model API through typed
+requests and responses, with no framework abstractions in between.
 
 ### No config loader or proxy
 
-No YAML, TOML or `.env` file loading and no proxy server. Load configuration and secrets your own way and pass them in
-explicitly.
+No YAML, TOML or `.env` parsing and no proxy server. Your application loads configuration and secrets and passes them as
+typed parameters.
 
 ### No hidden runner or model table
 
-No implicit tool execution, no unrequested retries and no hard-coded model registry. Your code executes local tools,
-controls failover and owns the model catalog it trusts.
+No implicit tool execution, no automatic failover and no hard-coded model registry. Your code executes local tools,
+selects the fallback provider and maintains the model catalog.
 
 ## Documentation for developers and AI assistants
 

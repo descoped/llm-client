@@ -8,15 +8,15 @@
  */
 export function TopologyFigure(): React.ReactElement {
   const stages = [
-    { y: 48, title: 'Provider', sub: 'refuses a bad request before any network call', at: [0, 3] },
-    { y: 120, title: 'Adapter for the provider kind', sub: "builds the vendor's request and reads its answer", at: [1, 2] },
+    { y: 48, title: 'Provider', sub: 'rejects invalid requests before any network call', at: [0, 3] },
+    { y: 120, title: 'Adapter for the provider kind', sub: "encodes the vendor's request, decodes its response", at: [1, 2] },
     { y: 192, title: 'Egress', sub: 'timeouts, retries, SSE parsing, cancellation', at: [1, 2] },
     { y: 264, title: 'Typed response', sub: "a stream's chunks fold into the same LlmResponse", at: [2, 3] },
   ]
   const caption = [
     '1. Your code calls dispatch; Provider runs preflight checks first.',
     '2. Adapter builds the vendor payload; Egress sends it over HTTP.',
-    '3. Vendor answers; Egress and Adapter build the typed response.',
+    '3. Vendor responds; Egress and Adapter build the typed response.',
     '4. Your code gets LlmResponse; your observer gets the call event.',
   ]
   return (
@@ -24,7 +24,7 @@ export function TopologyFigure(): React.ReactElement {
       <title id="fig-topo-title">How a call travels through llm-client</title>
       <desc id="fig-topo-desc">
         Your code sends a request into llm-client. It passes through the provider for preflight checks, an adapter for
-        the provider kind, and egress over HTTP to the vendor. The answer returns as a typed response while cassettes
+        the provider kind, and egress over HTTP to the vendor. The response is decoded into typed values. Cassettes
         can wrap the provider and your observer receives attempt and call events.
       </desc>
       <rect className="fig-card" x={12} y={48} width={132} height={84} rx={8} />
@@ -231,14 +231,14 @@ export function ObserverFigure(): React.ReactElement {
       <title id="fig-obs-title">One call, two attempts, three events</title>
       <desc id="fig-obs-desc">
         Your code makes one call. Attempt 1 receives 429 and fires an attempt event, then waits 1 second from
-        Retry-After. Attempt 2 receives 200 and fires a second attempt event. The call finishes ok and fires the call
-        event. Observer events hold numbers and short names only, with no body, URL or key.
+        Retry-After. Attempt 2 receives 200 and fires a second attempt event. The call ends with ok and fires the call
+        event. Observer events contain metrics and identifiers, and exclude bodies, URLs and keys.
       </desc>
       <text className="fig-title" x={18} y={26}>
         Your observer
       </text>
       <text className="fig-small" x={136} y={26}>
-        numbers and names only: no body, no URL, no key
+        metrics and identifiers; no body, URL or key
       </text>
       <line className="fig-axis-line" x1={18} y1={52} x2={662} y2={52} />
 
@@ -309,7 +309,7 @@ export function ObserverFigure(): React.ReactElement {
       <rect className="fig-card" x={560} y={118} width={104} height={36} rx={6} />
       <rect className="fig-bar-on s3" x={560} y={118} width={104} height={36} rx={6} />
       <text className="fig-answer" x={612} y={140} textAnchor="middle">
-        ok · 2 tries
+        call · ok
       </text>
 
       <text className="fig-small" x={18} y={194}>

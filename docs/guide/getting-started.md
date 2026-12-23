@@ -6,15 +6,13 @@ order: 1
 
 # Getting started
 
-`llm-client` supports six languages (Kotlin uses the Java 25 artifact directly) on
+`llm-client` is published for six languages (Kotlin uses the Java 25 artifact directly) on
 [crates.io](https://crates.io/crates/descoped-llm-client), [npm](https://www.npmjs.com/package/@descoped/llm-client),
 [PyPI](https://pypi.org/project/descoped-llm-client/), and
 [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), plus the Go module proxy
 ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go)).
 
 ## Installation
-
-Each language builds independently with its own toolchain.
 
 | Language | Package | Toolchain | Install command | Guide |
 |---|---|---|---|---|
@@ -31,7 +29,8 @@ classpath. Secrets default to private heap byte arrays wiped on close. Optional 
 ## First request
 
 The example below uses the Python package. Every request explicitly specifies `model`, `messages`, and `max_tokens`. The
-`openai` factory reads the API key, calls `/v1/responses`, and wipes its copy of the key on exit.
+`openai` factory builds a provider from the API key, and `dispatch` sends `POST /v1/responses`. Leaving the `async with`
+block closes the provider and wipes its copy of the key.
 
 ```python
 import asyncio
@@ -64,8 +63,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Leave `OPENAI_BASE_URL` unset to target `https://api.openai.com`. Set `OPENAI_BASE_URL` to a loopback session URL to run
-against the repository's local loopback test server (`tck/server`).
+Leave `OPENAI_BASE_URL` unset to target `https://api.openai.com`. Set it to a session URL of the repository's loopback
+test server (`tck/server`) to run the example without a vendor key.
 
 Observed output from `tck/server` with `OPENAI_API_KEY=test-key` and `OPENAI_BASE_URL` set to the session URL:
 
@@ -77,7 +76,7 @@ in=18 out=12
 
 ## Keyless local loopback requests
 
-The `openai_compatible` factory permits omitting `api_key` only on exact loopback hosts (`localhost`, `127.0.0.1`, or
+The `openai_compatible` factory accepts a missing `api_key` only on exact loopback hosts (`localhost`, `127.0.0.1`, or
 `[::1]`). Pass the server origin without `/v1`; the adapter appends `/v1/chat/completions` automatically.
 
 ```python

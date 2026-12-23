@@ -24,9 +24,9 @@ exposes only `unspecified`, `api_key`, `oauth_bearer`, or `gcp_adc` with no secr
 [LlmObserver](observer.md) omit credentials, request URLs, and request or response bodies.
 
 The private key of a [client certificate](providers.md#certificates-of-one-provider) follows the same rules.
-`ClientIdentity` formats as `<redacted:client_identity>` and wipes its copy when it is closed or dropped. The provider
-reads the key once, when it is built, and keeps no copy of the text. The TLS library holds the key until the provider's
-connections are gone, and `llm-client` cannot wipe that copy.
+`ClientIdentity` formats as `<redacted:client_identity>` and wipes its copy on close or drop. The provider reads the key
+once, at construction, and retains no copy of the PEM text. The TLS library holds the parsed key until the provider's
+connections are released, and `llm-client` cannot wipe that copy.
 
 ## Safe headers, transport errors and redirects
 
@@ -42,37 +42,37 @@ join with `, ` in arrival order, and values with non-ASCII or control characters
 Transport layers sanitize failures before raising [errors](errors.md). Rust strips request URLs with
 `reqwest::Error::without_url`, and Go unwraps `*url.Error` to drop request URLs. Python replaces
 `httpx.LocalProtocolError` with a fixed message so rejected header values are never echoed, and constructors reject
-malformed keys (leading or trailing spaces, newlines, control bytes, and non-ASCII) before they ever reach the HTTP
-stack.
+malformed keys (leading or trailing spaces, newlines, control bytes, and non-ASCII) before they reach the HTTP stack.
 
-Every language's HTTP client disables automatic `3xx` redirects. Any redirect response fails closed as
-`LlmProviderError.status` so outbound authentication headers never cross origins or downgrade to `http://`.
+Automatic redirects are disabled in every language's HTTP client. Any `3xx` response fails closed as
+`LlmProviderError.status`, so outbound authentication headers never cross origins or downgrade to `http://`.
 
 ## Provider-owned copy and memory wiping
 
 `create_provider` copies secret bytes into an independent buffer owned by the provider. Callers may close their
-`ProviderCredential` right after building a provider without affecting that provider. Closing or dropping the provider
-wipes its owned buffer.
+`ProviderCredential` immediately after constructing a provider without affecting that provider. Closing or dropping the
+provider wipes its owned buffer.
 
 | Language | At-rest secret buffer | Wiping trigger | Post-close call behaviour |
 | --- | --- | --- | --- |
-| Rust | `zeroize::Zeroizing<String>` (outbound headers marked sensitive) | Automatic on `Drop` of the last handle | There is no close to follow |
+| Rust | `zeroize::Zeroizing<String>` (outbound headers marked sensitive) | Automatic on `Drop` of the last handle | Not applicable: Rust has no `close` |
 | TypeScript | Private `Uint8Array` | `close()` or `[Symbol.dispose]()` | Fails closed with `configuration` |
 | Python | Private `bytearray` | `aclose()` / `async with` (credential: `close()` / `with`) | Fails closed with `configuration` |
 | Java | Private mutable `byte[]` (`SecretStorage.HEAP` default) | `close()` (`AutoCloseable`); `char[]` inputs wiped in place | Fails closed with `configuration` |
 | Go | Private `[]byte` slices | `Close()` (`io.Closer`) zeroes slices via `clear` | Fails closed with `configuration` |
 
 In TypeScript, Python, Java, and Go, calling a closed provider fails with `LlmProviderError.configuration` after
-cancellation checks and before preflight; [Closing a provider](providers.md#closing-a-provider) says what happens to
-calls that are running. Each of those has its own copy of the secret, to keep it out of its errors, and wipes it when
-it ends. Passing a closed credential to `create_provider` also fails with
-`configuration`. An immutable string held by the caller stays the caller's own copy, and HTTP stacks materialize a
-temporary header string per request.
+cancellation checks and before preflight. [Closing a provider](providers.md#closing-a-provider) specifies the effect on
+in-flight calls. Each in-flight call holds its own copy of the secret to redact it from errors, and wipes that copy when
+the call ends. Passing a closed credential to `create_provider` also fails with `configuration`.
+
+`llm-client` cannot wipe an immutable string held by the caller, or the temporary header string that HTTP stacks
+materialize per request.
 
 ## Java optional off-heap storage
 
 Java defaults to `SecretStorage.HEAP`, storing secret bytes in a private mutable `byte[]` wiped on `close()`. That
-default needs no optional dependencies or JVM flags. Callers needing guarded off-heap native memory can opt into
+default requires no optional dependencies or JVM flags. Callers that require guarded off-heap native memory can opt into
 `SecretStorage.SAFE_BUFFERS` by adding the optional `io.descoped.safe:safe-buffers` dependency.
 
 Select `SecretStorage.SAFE_BUFFERS` per credential with `ProviderCredential.apiKey(key, SecretStorage.SAFE_BUFFERS)`
@@ -89,7 +89,7 @@ access, or guarded allocation failures fail closed with `LlmProviderError.Config
 
 ## Example
 
-This Python script verifies redaction, credential and provider closing, post-close `configuration` refusal, and safe
+This Python script verifies redaction, credential and provider closing, the `configuration` error after close, and safe
 header filtering.
 
 ```python

@@ -22,17 +22,17 @@ automation.
 |---|---|---|
 | `anthropic` | `browser`, `desktop` | yes |
 | `gemini` | `browser`, `mobile`, `desktop` | yes |
-| `openai` | `browser`, `mobile`, `desktop` (no wire environment field; same action set) | refused |
+| `openai` | `browser`, `mobile`, `desktop` (no wire field for `environment`; same action set) | rejected |
 
 `openrouter` and `openai_compatible` reject computer use with `capability_unsupported` during preflight. Unsupported
-environments, disallowed `excluded_actions`, and combining `computer_use` with `tool_choice: none` on `gemini` (where
-Gemini ignores `none`) fail preflight with `configuration`. Models without computer-use support return HTTP `400`
-(`status`).
+environments, `excluded_actions` on `openai`, and combining `computer_use` with `tool_choice: none` on `gemini` (Gemini
+ignores `none` for these actions) fail preflight with `configuration`. Models without computer-use support return HTTP
+`400` (`status`).
 
 ## Example
 
-This Python example responds to every model action with the image in `screen.png`. Production code executes the action
-first (for example via browser automation) and captures a fresh screenshot.
+This Python example returns `screen.png` as the result of every model action. Production code executes the action first
+(for example via browser automation) and captures a new screenshot.
 
 ```python
 import asyncio
@@ -54,7 +54,7 @@ from descoped_llm_client import (
 
 
 def perform(call: ToolUseBlock) -> ImageBlock:
-    """Carry out the call in your browser here, then return a new screenshot."""
+    """Execute the actions in a browser here, then return a new screenshot."""
     print(f"{call.name}: {call.input}")
     png = base64.b64encode(Path("screen.png").read_bytes()).decode()
     return ImageBlock(source=Base64Source(media_type="image/png", data=png))
@@ -95,7 +95,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-With an image showing a single green button, observed output:
+Observed output with an image of a single green button:
 
 ```text
 computer: {'actions': [{'type': 'screenshot'}]}
@@ -132,7 +132,7 @@ object:
 | Provider kind | Accepted payload | Example `data` |
 |---|---|---|
 | `openai` | Exactly one image, empty `output`, and `is_error = false` | `{"acknowledged_safety_checks": [...]}` |
-| `anthropic` | Text, images, or a single structured block in `data` | `{"type": "browser_state", "tabs": [...]}` |
+| `anthropic` | Text, images, and one structured content block in `data` | `{"type": "browser_state", "tabs": [...]}` |
 | `gemini` | Text, images, and structured fields in `data` | `{"url": "https://example.com/"}` |
 
 On `openai`, any computer-call result that omits the single screenshot or includes `output` or `is_error = true` fails

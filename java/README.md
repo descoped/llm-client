@@ -1,11 +1,12 @@
-# Descoped LLM Client — Java 25 (`io.descoped.llm:llm-client`)
+# Descoped LLM Client: Java 25 (`io.descoped.llm:llm-client`)
 
-Direct, zero-framework Java 25 client library implementing the [`descoped/llm-client` v0.3 specification](../spec/v0.3.md) as a named JPMS module (`io.descoped.llm.client`).
+Direct, zero-framework Java 25 client library implementing the
+[`descoped/llm-client` v0.3 specification](../spec/v0.3.md) as a named JPMS module (`io.descoped.llm.client`).
 
-## Requirements & Maven Coordinates
+## Requirements & Maven coordinates
 
 - **Java:** JDK 25+ (also Kotlin-compatible on JVM 25+ via optional JSpecify `@NullMarked` / `@Nullable` annotations)
-- **JPMS module:** `io.descoped.llm.client` (`requires static org.jspecify;` — zero runtime dependency on JSpecify)
+- **JPMS module:** `io.descoped.llm.client` (`requires static org.jspecify;`, with no runtime dependency on JSpecify)
 - **Maven Central:** `io.descoped.llm:llm-client:0.4.0`
 
 ```xml
@@ -42,27 +43,47 @@ repositories {
 }
 ```
 
-### Secret Storage & Optional `safe-buffers` Hardening
+### Secret storage & optional `safe-buffers` hardening
 
-By default (`SecretStorage.HEAP`), outbound API keys and bearer tokens are stored in private mutable `byte[]` buffers, redacted in all string/log projections (`<redacted:kind>`), and zeroed on `close()`. **No optional dependencies or JVM launch flags are required.**
+By default (`SecretStorage.HEAP`), API keys and bearer tokens are stored in private mutable `byte[]` buffers, redacted
+in all string and log output (`<redacted:kind>`), and zeroed on `close()`. **No optional dependencies or JVM launch
+flags are required.**
 
-If you want off-heap guarded native memory (`mlock` / guard pages via JDK FFM), `io.descoped.safe:safe-buffers` is declared as an **optional** Maven dependency (`<optional>true</optional>`, JPMS `requires static io.descoped.safe`) and **opt-in** feature flag:
+Off-heap guarded native memory (`mlock` and guard pages via the JDK Foreign Function & Memory API) is **opt-in**. It
+uses `io.descoped.safe:safe-buffers`, an **optional** Maven dependency (`<optional>true</optional>`, JPMS
+`requires static io.descoped.safe`):
 
 1. Add `io.descoped.safe:safe-buffers` to your application's `pom.xml`.
 2. Grant JDK 25+ native access on the JVM command line:
-   - **Module path:** `--enable-native-access=io.descoped.safe`, and resolve the optional module: add `requires io.descoped.safe;` to your application's `module-info.java` or pass `--add-modules io.descoped.safe` (the library's `requires static` never resolves it)
+   - **Module path:** `--enable-native-access=io.descoped.safe`, and resolve the optional module: add
+     `requires io.descoped.safe;` to your application's `module-info.java` or pass `--add-modules io.descoped.safe` (the
+     library's `requires static` never resolves it)
    - **Classpath:** `--enable-native-access=ALL-UNNAMED`
-3. Opt in either globally via `-Dio.descoped.llm.client.safeBuffers=true` or per credential via `ProviderCredential.apiKey(key, SecretStorage.SAFE_BUFFERS)` (and the matching overloads of `oauthBearer`, `gcpAdc` and `ClientIdentity.of`).
+3. Opt in globally via `-Dio.descoped.llm.client.safeBuffers=true` or per credential via
+   `ProviderCredential.apiKey(key, SecretStorage.SAFE_BUFFERS)` (and the matching overloads of `oauthBearer`, `gcpAdc`
+   and `ClientIdentity.of`).
 
-Opting into `SecretStorage.SAFE_BUFFERS` without `io.descoped.safe:safe-buffers` on the module/classpath or without JDK native access **fails closed** immediately with `LlmProviderError.Configuration`.
+Opting into `SecretStorage.SAFE_BUFFERS` without `io.descoped.safe:safe-buffers` on the module/classpath or without JDK
+native access **fails closed** immediately with `LlmProviderError.Configuration`.
 
 ## Quickstart
 
-The snippets below are shortened from the scenarios that [ReadmeQuickstartTest.java](src/test/java/io/descoped/llm/client/ReadmeQuickstartTest.java) compiles and runs. API keys passed as a Java `String` are your copy and the library cannot wipe them; the `char[]` overloads wipe your array before they return, so pass a fresh array for each provider.
+The snippets below are abridged from the scenarios that
+[ReadmeQuickstartTest.java](src/test/java/io/descoped/llm/client/ReadmeQuickstartTest.java) compiles and runs. An API
+key passed as a Java `String` remains in caller memory, and the library cannot wipe it. The `char[]` overloads wipe the
+caller's array before they return, so pass a fresh array for each provider.
 
-### 1. Unary Completion (Direct Vendor Factories)
+### 1. Unary completion (direct vendor factories)
 
-Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`, `systemOne` — each with `String` and auto-wiping `char[]` overloads) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the temporary credential immediately so only the returned `Provider` owns secret bytes. A `Provider` is the connection to the vendor; each kind of call goes through an interface it gives out — `chat()`, `embedder()`, `transcriber()`, `imageGenerator()`, `speechGenerator()` and `decider()` — as an `Optional` that is empty when the provider does not offer that call. Every built-in adapter but `systemOne`'s has a chat; closing the provider ends everything it gave out:
+Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`,
+`azureOpenai`, `systemOne`) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the
+temporary credential immediately, so only the returned `Provider` owns secret bytes. Each factory has `String` overloads
+and `char[]` overloads that wipe the array.
+
+A `Provider` is the connection to one configured endpoint and exposes its call interfaces through `chat()`,
+`embedder()`, `transcriber()`, `imageGenerator()`, `speechGenerator()` and `decider()`. Each accessor returns an
+`Optional`, empty when the provider does not support the operation. Every built-in adapter except `system_one` exposes a
+`Chat`. After the provider is closed, new calls through its interfaces fail with `configuration`:
 
 ```java
 import io.descoped.llm.client.*;
@@ -83,11 +104,15 @@ try (Provider provider = LlmProviders.openai(System.getenv("OPENAI_API_KEY"))) {
 }
 ```
 
-> **Note for `openai_compatible` profiles:** The `openai_compatible` adapter automatically appends `/v1/chat/completions` and `/v1/models` to `base_url` (except Azure profiles configured with `api_version` + `deployment`). Pass the server origin without `/v1` — for example, `LlmProviders.openaiCompatible("http://127.0.0.1:11434")`.
+> **Note for `openai_compatible` profiles:** The adapter appends `/v1/chat/completions` and `/v1/models` to `base_url`
+> (except for Azure profiles configured with `api_version` and `deployment`). Pass the server origin without `/v1`, for
+> example `LlmProviders.openaiCompatible("http://127.0.0.1:11434")`.
 
 ### 2. Streaming with `ChunkStream.collect`
 
-`ChunkStream.collect(onChunk)` drains every chunk through the normative `StreamAggregator`, invokes `onChunk` only after `StreamAggregator.push` accepts the chunk, always closes the stream even on failure, and returns the exact same `LlmResponse` produced by unary `dispatch(...)`:
+`ChunkStream.collect(onChunk)` drains every chunk through the normative `StreamAggregator` and invokes `onChunk` only
+after `StreamAggregator.push` accepts the chunk. It always closes the stream, even on failure, and returns the same
+`LlmResponse` as unary `dispatch(...)`:
 
 ```java
 import io.descoped.llm.client.*;
@@ -108,9 +133,11 @@ if (usage != null && usage.outputTokens() != null) {
 }
 ```
 
-### 3. Multi-Turn Tool Calling
+### 3. Multi-turn tool calling
 
-Use `response.toolUses()`, `response.toAssistantMessage()` (which preserves opaque `Thinking` / `RedactedThinking` / `ToolUse.signature` blocks verbatim), and `Message.toolResult` / `Message.toolResults` to replay tool outputs cleanly:
+`response.toolUses()` returns the requested tool calls. Replay the assistant turn with `response.toAssistantMessage()`,
+which preserves `Thinking` and `RedactedThinking` blocks and `ToolUse.signature` values verbatim. Return the tool
+outputs with `Message.toolResult` or `Message.toolResults`:
 
 ```java
 import io.descoped.llm.client.*;
@@ -157,7 +184,7 @@ LlmResponse answer = chat.dispatch(turn2);
 System.out.println(answer.text());
 ```
 
-### 4. Structured Outputs & `response.parseJson()`
+### 4. Structured outputs & `response.parseJson()`
 
 ```java
 import io.descoped.llm.client.*;
@@ -188,10 +215,14 @@ JsonValue extracted = response.parseJson();
 System.out.println(extracted);
 ```
 
-### 5. Live Model Discovery (`listModels`)
+### 5. Live model discovery (`listModels`)
 
-Every concrete provider queries the vendor's model listing endpoint over `HttpEgress` (with pagination capped at `Provider.MAX_MODEL_LIST_PAGES = 20`, the retry policy and limiter applied to each page request, and no redirects). Each `ModelInfo` holds what the provider publishes about the model: its limits, the kinds of data it takes and gives, its reasoning levels, and whether it takes tools and a JSON schema. A component is `null` when the provider does not publish it; OpenAI publishes only the id. Gemini on Vertex (`gcp_adc`) and `ReplayProvider` do not list models: they fail closed with a `configuration` error instead of returning an empty list.
-
+`listModels()` queries the vendor's model listing endpoint. Pagination is capped at
+`Provider.MAX_MODEL_LIST_PAGES = 20`, the retry policy and limiter apply to each page request, and redirects are not
+followed. Each `ModelInfo` holds the metadata that the provider publishes: token limits, input and output modalities,
+reasoning levels, and support for tools, structured outputs, web search and code execution. A component is `null` when
+the provider does not publish it; OpenAI publishes only the id. Gemini on Vertex AI (`gcp_adc`) and `ReplayProvider` do
+not support model listing and fail closed with a `configuration` error instead of returning an empty list.
 
 ```java
 import io.descoped.llm.client.*;
@@ -207,13 +238,39 @@ try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
 
 ### Observing calls (`ClientOptions.observer`)
 
-Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and pass it with `ClientOptions.builder().observer(...)`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose, and with a limiter the time the attempt queued); `onCallEnd` fires once per call: `dispatch`, `dispatchStream`, `listModels`, and the calls of the other interfaces a provider gives out, `decide` among them (outcome, attempts, time to first output chunk, error kind). A `Throwable` thrown by a callback, other than a `VirtualMachineError`, is contained and never changes the call.
+Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and register it with
+`ClientOptions.builder().observer(...)`:
+
+- `onAttemptEnd` fires after every HTTP attempt and reports the status, safe headers, duration, the retry delay chosen
+  by the policy, and the limiter queue time when a limiter is set.
+- `onCallEnd` fires once per call, for every operation, and reports the outcome, attempts, time to first output chunk,
+  and error kind.
+
+A `Throwable` thrown by a callback, other than a `VirtualMachineError`, is contained and never affects the call.
 
 ### Retry policy and limiter (`ClientOptions.retryPolicy`, `ClientOptions.limiter`)
 
-Every `dispatch`, `dispatchStream` and `listModels` page request runs through one attempt loop. A `RetryPolicy` (`io.descoped.llm.client.egress`) decides whether a failed attempt is tried again and after how long; the default is `RateLimitRetry`, which retries a vendor's rate limit (`429` with `reason` `RATE`) up to 6 times, waiting the `retry-after-ms` or `Retry-After` hint (one over 60 s ends the call at once) or equal-jitter exponential backoff (500 ms to 8 s). `ResilientRetry` also retries `5xx` answers and transport errors within `maxElapsed` (120 s), paying each such retry from a retry budget (`RetryBudgetParams`: `capacity` 500 tokens, `retryCost` 5, `successCredit` 1) that every `2xx` head refills through `RetryPolicy.onSuccess`, so an outage makes calls fail at once; the budget belongs to the policy instance and is shared by every call that uses it. `NoRetry` never retries. A `429` that says the account's credit or spend limit is reached ends at once as `RateLimited` with `reason` `QUOTA`. Nothing is retried once a `2xx` head has arrived.
+Every operation, including each `listModels` page request, runs through the same attempt loop. A `RetryPolicy`
+(`io.descoped.llm.client.egress`) decides whether to retry a failed attempt and computes the delay:
 
-An optional `Limiter` (`io.descoped.llm.client.limiter`) admits each attempt. `AimdLimiter` keeps an additive-increase, multiplicative-decrease concurrency limit per profile id and model: `acquire` blocks the calling (virtual) thread while the attempt waits, ends with `Cancelled` when the call is cancelled or the thread is interrupted, and refuses an attempt that would wait past `maxQueueWait` with `RateLimited` and `reason` `LIMITER`. One limiter may be shared by several providers.
+- `RateLimitRetry` (the default) retries a vendor rate limit (`429` with `reason` `RATE`) up to 6 times. It waits for
+  the `retry-after-ms` or `Retry-After` hint, or applies equal-jitter exponential backoff (500 ms to 8 s) when there is
+  no hint. A hint over 60 s fails the call immediately.
+- `ResilientRetry` also retries `5xx` responses and transport errors within `maxElapsed` (120 s). Each such retry
+  consumes tokens from a retry budget (`RetryBudgetParams`: `capacity` 500 tokens, `retryCost` 5, `successCredit` 1), so
+  calls fail immediately during an outage once the budget is exhausted. Every attempt that receives `2xx` response
+  headers credits the budget through `RetryPolicy.onSuccess`. The budget belongs to the policy instance and is shared by
+  every call that uses it.
+- `NoRetry` never retries.
+
+A `429` that reports an exhausted credit or spend limit is never retried and surfaces as `RateLimited` with `reason`
+`QUOTA`. Nothing is retried after `2xx` response headers arrive.
+
+An optional `Limiter` (`io.descoped.llm.client.limiter`) admits each attempt. `AimdLimiter` maintains an
+additive-increase, multiplicative-decrease (AIMD) concurrency limit per profile id and model. `acquire` blocks the
+calling (virtual) thread while the attempt is queued and fails with `Cancelled` when the call is cancelled or the thread
+is interrupted. An attempt that would queue longer than `maxQueueWait` is rejected as `RateLimited` with `reason`
+`LIMITER`. Several providers can share one limiter.
 
 ```java
 import io.descoped.llm.client.*;
@@ -232,7 +289,11 @@ try (Provider provider =
 
 ### TLS and trace context (`ClientOptions.trustAnchorsPem`, `clientIdentity`, `traceContext`)
 
-`trustAnchorsPem` replaces the JDK's default roots with the PEM certificates of your own authorities, and `clientIdentity(ClientIdentity.of(certificateChainPem, privateKeyPem))` presents a client certificate to a server that asks for one; the provider reads the identity once, so it may be closed as soon as the provider is built. `traceContext` is a callback asked once for each HTTP attempt, on the thread that performs the call: it returns a `TraceContext` (`traceparent` and an optional `tracestate`) or `null`.
+- `trustAnchorsPem` replaces the JDK's default trust anchors with the given CA certificates in PEM form.
+- `clientIdentity(ClientIdentity.of(certificateChainPem, privateKeyPem))` configures the client certificate for mutual
+  TLS (mTLS). The provider reads the identity once at construction, so the caller can close it immediately afterwards.
+- `traceContext` propagates W3C Trace Context. The callback runs once per HTTP attempt on the calling thread and returns
+  a `TraceContext` (`traceparent` and an optional `tracestate`), or `null` to send no trace headers.
 
 ```java
 import io.descoped.llm.client.*;
@@ -249,9 +310,12 @@ try (ClientIdentity identity = ClientIdentity.of(certificateChainPem, privateKey
 }
 ```
 
-### 6. Deterministic Cassette Recording & Replay
+### 6. Deterministic cassette recording & replay
 
-Record the live unary responses of a provider's chat into an RFC 8785 (JCS) SHA-256 keyed `LlmCassette` and replay them offline without network calls. `RecordingProvider` gives out what the provider it wraps gives out, and records only its chat; the chat of a `ReplayProvider` advertises the cassette's `capabilities`, and it gives out no other call interface:
+A cassette (`LlmCassette`) maps the SHA-256 digest of each request's RFC 8785 (JCS) canonical JSON to its recorded unary
+response, for replay without network access. `RecordingProvider` exposes the same call interfaces as the provider it
+wraps and records only successful unary `dispatch` calls. `ReplayProvider` exposes only a `Chat`, which advertises the
+cassette's `capabilities`:
 
 ```java
 import io.descoped.llm.client.*;
@@ -273,9 +337,11 @@ try (ReplayProvider replayer = ReplayProvider.fromCassette(ProviderKind.OPENAI, 
 }
 ```
 
-### 7. Multi-Provider Routing (Config-Driven `ProviderProfile`)
+### 7. Multi-provider routing (config-driven `ProviderProfile`)
 
-For applications managing multiple profiles and explicit model routing, keep secret-free `ProviderProfile` records separate from `ProviderCredential` and route models fail-closed via `ModelRouter.resolveModelRoute`:
+For applications with multiple profiles and explicit model routing, keep secret-free `ProviderProfile` values separate
+from `ProviderCredential`. `ModelRouter.resolveModelRoute` resolves a model to one profile and fails closed on an
+unknown or ambiguous route:
 
 ```java
 import io.descoped.llm.client.*;
@@ -335,11 +401,28 @@ try (provider) {
 }
 ```
 
-To keep the catalog in step with a platform, compare the output of `listModels()` with it: `ModelRouter.reconcileCatalog(kind, catalog, listed)` is pure and returns `CatalogReconciliation(uncataloged, unlisted)`, the listed models your catalog lacks and the cataloged models the platform did not list.
+`ModelRouter.reconcileCatalog(kind, catalog, listed)` compares the catalog with the output of `listModels()`. It is a
+pure function and returns `CatalogReconciliation(uncataloged, unlisted)`: the listed models missing from the catalog,
+and the cataloged models missing from the list.
 
 ### 8. Decisions (`Decider`)
 
-A `system_one` provider speaks TypeSafe's System One decision protocol and gives out a `Decider` and no chat. `decide` asks typed questions about one state in one call, yes/no, choice and score, and returns one `Answer` per question in the order asked, with the probabilities, pick, score and confidence the provider sent, or `Answer.Refused`. A request that breaks a rule fails with `configuration` before any network call (`Decisions.checkRequest`); an answer that leaves out a question or whose probabilities do not add up to 1 fails with `parse`. `LlmProviders.systemOne(apiKey)` targets TypeSafe; a local server that speaks the protocol runs without a key on a loopback address. An `openrouter` provider gives out a `Decider` too, beside its chat, over OpenRouter's `/decisions` route, with its settled cost and receipt in `DecisionResponse.upstreamRoute()`, and so does an `openai` provider, over OpenAI's `/v1/decisions` route, whose yes/no questions take no definitions of yes and no. On `openai` the state may also be `DecisionState.parts`: texts, JSON values and images (`StatePart`) in the order given; an image alone is one part.
+`decide` evaluates typed questions (yes/no, choice and score) about one state in a single call. It returns one `Answer`
+per question in request order: the probabilities, choice, score and confidence as reported by the provider, or
+`Answer.Refused`. An invalid request fails preflight with `configuration` before any network call
+(`Decisions.checkRequest`). A response that omits a question, or whose probabilities do not sum to 1 within 0.02, fails
+with `parse`.
+
+Three provider kinds expose a `Decider`:
+
+- `system_one` implements TypeSafe's System One decision protocol and exposes no `Chat`.
+  `LlmProviders.systemOne(apiKey)` targets TypeSafe. A local server that implements the protocol needs no key on a
+  loopback address.
+- `openrouter` uses OpenRouter's `/decisions` route and reports the settled cost and receipt in
+  `DecisionResponse.upstreamRoute()`.
+- `openai` uses OpenAI's `/v1/decisions` route. Its yes/no questions do not support definitions of yes and no. It also
+  accepts a `parts` state (`DecisionState.parts`): text, JSON and image parts (`StatePart`) in the given order. To send
+  a single image, use a `parts` state with one part.
 
 ```java
 import io.descoped.llm.client.*;
@@ -366,14 +449,26 @@ try (Provider provider = LlmProviders.systemOne("http://127.0.0.1:11434", null))
 }
 ```
 
-## Kotlin Compatibility
+## Kotlin compatibility
 
-The Java artifact works directly from Kotlin (Kotlin 2.3+ targeting JVM 25 with `jvmToolchain(25)` or `-jvm-target 25`) with no wrapper library or extra runtime dependency:
+The Java artifact is callable directly from Kotlin (Kotlin 2.3+ targeting JVM 25 with `jvmToolchain(25)` or
+`-jvm-target 25`), without a wrapper library or an extra runtime dependency:
 
-- **JSpecify nullability:** Every exported package is annotated `@NullMarked` with `@Nullable` on nullable parameters, return types, and record components (`org.jspecify:jspecify` is `<optional>true</optional>` and `requires static org.jspecify;`). Kotlin reads these annotations straight from the class files, so non-null methods such as `reply.text()` surface as `String` and nullable accessors such as `reply.upstreamRoute()` or `err.retryAfterSeconds()` surface as `UpstreamRoute?` / `Long?`.
-- **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `MediaSource`, `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) map to exhaustive Kotlin `when` expressions without an `else` branch.
-- **`AutoCloseable.use`:** `Provider`, `ProviderCredential`, and `ChunkStream` implement `AutoCloseable` and work directly with Kotlin's `.use { ... }`.
-- **Non-null collection defaults and keyless loopback:** The collections of `LlmRequest` and `ModelSpec` (such as `tools()` and `aliases()`) are non-null, so pass `emptyList()` or use the builder instead of `null`. A collection marked `@Nullable`, such as `ModelInfo.inputModalities()`, is `null` when it is not set or not published. For keyless loopback endpoints, call the 1-arg `LlmProviders.openaiCompatible("http://127.0.0.1:11434")` overload instead of passing `null`.
+- **JSpecify nullability:** Every exported package is annotated `@NullMarked` with `@Nullable` on nullable parameters,
+  return types, and record components (`org.jspecify:jspecify` is `<optional>true</optional>` and
+  `requires static org.jspecify;`). The Kotlin compiler reads these annotations from the class files, so non-null
+  methods such as `reply.text()` surface as `String`, and nullable accessors such as `reply.upstreamRoute()` and
+  `err.retryAfterSeconds()` surface as `UpstreamRoute?` and `Long?`.
+- **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `MediaSource`,
+  `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) support exhaustive Kotlin `when` expressions without an
+  `else` branch.
+- **`AutoCloseable.use`:** `Provider`, `ProviderCredential`, and `ChunkStream` implement `AutoCloseable` and support
+  Kotlin's `.use { ... }`.
+- **Non-null collection defaults and keyless loopback:** The collections of `LlmRequest` and `ModelSpec` (such as
+  `tools()` and `aliases()`) are non-null, so pass `emptyList()` or use the builder instead of `null`. A collection
+  annotated `@Nullable`, such as `ModelInfo.inputModalities()`, is `null` when it is not set or not published. For
+  keyless loopback endpoints, call the single-argument `LlmProviders.openaiCompatible("http://127.0.0.1:11434")`
+  overload instead of passing `null`.
 
 ```kotlin
 import io.descoped.llm.client.ClientOptions
@@ -429,9 +524,11 @@ fun formatError(e: LlmProviderException): String = when (val err = e.error()) {
 }
 ```
 
-## Build & Verify
+## Build & verify
 
-Run compilation (with `-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), unit/security/quickstart tests, the loopback smoke self-test, both default heap (`--illegal-native-access=deny`) and opt-in `-Psafe-buffers` profiles, and the full TCK conformance suite:
+`just tck-java` runs compilation (`-Xlint:all -Werror`), Javadoc validation (`-Xdoclint:all`), the unit, security and
+quickstart tests, the loopback smoke self-test, and the full TCK conformance suite. The tests run in the default heap
+configuration (`--illegal-native-access=deny`) and in the opt-in `-Psafe-buffers` profile:
 
 ```bash
 just tck-java
@@ -443,24 +540,31 @@ just tck-java
 python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-java.json
 ```
 
-## Live Smoke Test
+## Live smoke test
 
-`LiveSmokeTest` includes a loopback self-test (`smokeHarnessLoopbackSelfTest`, skipped in CI) against `tck/smoke-selftest` covering all six provider dialects, plus an opt-in live vendor smoke test (`liveVendorSmoke`) gated by `LLM_CLIENT_LIVE_SMOKE=1`.
+`LiveSmokeTest` includes a loopback self-test (`smokeHarnessLoopbackSelfTest`, skipped in CI) that runs every target in
+the table below against `tck/server` with the scenarios in `tck/smoke-selftest`, and an opt-in live vendor smoke test
+(`liveVendorSmoke`) gated by `LLM_CLIENT_LIVE_SMOKE=1`.
 
-For each configured vendor target, the harness runs `unary_text`, `stream_text`, `tool_roundtrip` (two turns), `structured_output` and `list_models`. `openai`, `gemini`, `anthropic` and `openrouter` then run the edge checks, one for each request feature their adapters map, among them images and web search:
+For each configured target except `system_one`, the harness runs `unary_text`, `stream_text`, `tool_roundtrip` (two
+turns), `structured_output`, `prompt_cache` (`anthropic`, `openai` and `gemini` only) and `list_models`. `openai`,
+`gemini`, `anthropic` and `openrouter` then run the edge checks, one per request feature that their adapters map,
+including images and web search. The `system_one` target runs a decisions check only:
 
 ```bash
 LLM_CLIENT_LIVE_SMOKE=1 OPENAI_API_KEY=... \
   ./java/mvnw -B -f java/pom.xml -Dtest=LiveSmokeTest#liveVendorSmoke test
 ```
 
-| Target | Required Env Vars | Optional Overrides |
+| Target | Required environment variables | Optional overrides |
 |---|---|---|
 | `openai` | `OPENAI_API_KEY` | `SMOKE_OPENAI_MODEL` (default `gpt-6-luna`), `SMOKE_OPENAI_BASE_URL` |
 | `gemini` | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | `SMOKE_GEMINI_MODEL` (default `gemini-3.5-flash-lite`), `SMOKE_GEMINI_BASE_URL` |
 | `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (default `claude-haiku-5-5`), `SMOKE_ANTHROPIC_BASE_URL` |
 | `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (default `openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (default `2025-04-01-preview`), `SMOKE_AZURE_MODEL` (default = deployment) |
-| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` (omit for keyless loopback servers) |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` (omit for keyless loopback servers), `SMOKE_COMPAT_EMBEDDING_MODEL`, `SMOKE_COMPAT_TRANSCRIPTION_MODEL`, `SMOKE_COMPAT_SPEECH_MODEL` |
+| `system_one` | `SMOKE_SYSTEM_ONE_BASE_URL`, `SMOKE_SYSTEM_ONE_MODEL` | `SMOKE_SYSTEM_ONE_API_KEY` (omit for keyless loopback servers) |
 
-Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail the test if no vendor environment variables are configured; `just smoke-java` sets it for you.
+Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail the test when no vendor is configured; `just smoke-java` sets it
+automatically.

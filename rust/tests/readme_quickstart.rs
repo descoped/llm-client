@@ -228,7 +228,7 @@ async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {
     );
     let response = decider.decide(request, &CancellationToken::new()).await?;
     for answer in &response.answers {
-        // Each field is what the provider sent, `None` when it sent none.
+        // Fields hold the provider's values; `None` when absent.
         match answer {
             Answer::YesNo {
                 id, probability, ..

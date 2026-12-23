@@ -24,22 +24,21 @@ pnpm add @descoped/llm-client
 The published package emits `"type": "module"` JavaScript and `.d.ts` declarations under `dist/` with zero runtime
 dependencies.
 
-## Building a provider and closing
+## Provider lifecycle
 
-See [Providers and endpoints](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire
-adapters, profile validation, and secret wiping rules.
+See [Providers and endpoints](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire adapters,
+profile validation, and secret zeroing.
 
 Direct factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`,
-`systemOne`) and
-`createProvider` return a `Provider` implementing `close()` and `[Symbol.dispose]()`. Use `using` in TypeScript
-5.2+ on Node 24+, or close the provider inside `try / finally`.
+`systemOne`) and `createProvider` return a `Provider` implementing `close()` and `[Symbol.dispose]()`. Use `using` in
+TypeScript 5.2+ on Node 24+, or close the provider inside `try / finally`.
 
-A provider makes no call of its own apart from `listModels()`. Conversations go through `provider.chat`, a `Chat` with
-`capabilities()`, `minOutputTokens()`, `dispatch` and `dispatchStream`; see [Providers](providers.md). `chat` is an
-optional property, so read it once and check it, as the examples below do; every adapter but `system_one` has one.
+Apart from `listModels()`, a [provider](providers.md) sends no requests itself. Chat requests go through
+`provider.chat`, a `Chat` with `capabilities()`, `minOutputTokens()`, `dispatch` and `dispatchStream`. `chat` is an
+optional property, defined for every adapter except `system_one`. Read it once and narrow it, as the examples below do.
 
-`ProviderCredential` implements the same disposal contract. `createProvider` clones the credential into a
-provider-owned `Uint8Array`, so closing the input credential leaves the provider working.
+`ProviderCredential` implements the same disposal contract. `createProvider` clones the credential into a provider-owned
+`Uint8Array`, so closing the input credential does not affect the provider.
 
 Data payloads (`ProviderProfileParams`, `LlmRequest`, `LlmResponse`, observer events) and
 `DirectFactoryOptions.base_url` use `snake_case`, while `ClientOptions` uses `camelCase` with `Ms` suffixes.
@@ -105,10 +104,10 @@ Build messages with `systemMessage`, `userMessage`, `assistantMessage`, `toolRes
 `toolResultsMessage` paired with `toolResultBlock`. Read plain `LlmResponse` values with the free helpers
 `responseText`, `responseThinking`, `responseToolUses`, `toAssistantMessage`, and `responseParseJson`.
 
-Every type has a function that writes its [JSON form](responses.md#json-form) (`requestToJson`, `responseToJson`,
-`embeddingResponseToJson`) and one that reads it (`parseLlmRequest`, `parseLlmResponse`, `parseEmbeddingResponse`).
-Pass the parsed JSON to the reader and `JSON.stringify` the result of the writer: a plain `JSON.stringify` of a value
-with a `Uint8Array`, a `Float32Array` or a `Set` does not give its JSON form.
+Every type has a serializer for its [JSON form](responses.md#json-form) (`requestToJson`, `responseToJson`,
+`embeddingResponseToJson`) and a parser (`parseLlmRequest`, `parseLlmResponse`, `parseEmbeddingResponse`). Pass the
+result of `JSON.parse` to the parser, and pass the serializer's result to `JSON.stringify`. Calling `JSON.stringify`
+directly on a value that contains a `Uint8Array`, a `Float32Array` or a `Set` does not produce its JSON form.
 
 ```ts
 import {
@@ -333,7 +332,7 @@ const reply = await chat.dispatch(
 const results = [];
 for (const call of responseToolUses(reply)) {
   console.log(call.toolset, call.name, JSON.stringify(call.input));
-  // Carry out the actions in your browser here, then take the screenshot.
+  // Execute the actions in your browser here, then capture the screenshot.
   const png = await readFile("screen.png", "base64");
   const screenshot = imageBlock({ kind: "base64", media_type: "image/png", data: png });
   results.push(toolResultBlock(call, "", false, [screenshot]));
@@ -354,7 +353,7 @@ See [Reasoning](reasoning.md) for effort mapping and thinking-block replay acros
 
 `reasoning` accepts a `ReasoningEffort` string (`"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or
 `"max"`). Use `isReasoningEffort(value)` to narrow configuration strings and `ALL_REASONING_EFFORTS` to enumerate valid
-values. Reasoning returns as `thinking` blocks (`text`, optional `signature`, `encrypted` and `provider`) and
+values. Reasoning is returned as `thinking` blocks (`text`, optional `signature`, `encrypted` and `provider`) and
 `redacted_thinking` blocks (`data`); `responseThinking(response)` concatenates thinking text, and
 `toAssistantMessage(response)` preserves every block for replay. For `openai_compatible`, set `reasoning_field` in
 `ProviderProfile.create` and construct the provider with `createProvider`.
@@ -400,12 +399,13 @@ text: Oslo
 
 See [Structured output](structured-output.md) for the schema dialect, strict parsing, and tool coercion.
 
-Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` checks a schema meant for
-several providers and throws `SchemaDialectError` (exposing `violation.path` and `violation.reason`); no call runs it.
-`responseParseJson(response)` returns a `JsonValue` or throws
-`LlmClientError` (`parse`). For tool coercion, `coerceViaToolUse(name, description, schema)` returns
-`[ToolDefinition, ToolChoice]`, and `extractCoercedResponse(response, name)` returns the `JsonObject` or throws
-`ToolCoercionError` (`no_tool_use_block`, `tool_name_mismatch`, or `malformed_output`).
+Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` checks a schema against the
+cross-provider dialect and throws `SchemaDialectError` (exposing `violation.path` and `violation.reason`); requests
+never run it implicitly. `responseParseJson(response)` returns a `JsonValue` or throws `LlmClientError` (`parse`).
+
+For tool coercion, `coerceViaToolUse(name, description, schema)` returns `[ToolDefinition, ToolChoice]`, and
+`extractCoercedResponse(response, name)` returns the `JsonObject` or throws `ToolCoercionError` (`no_tool_use_block`,
+`tool_name_mismatch`, or `malformed_output`).
 
 ```ts
 import {
@@ -585,11 +585,12 @@ await writeFile("shipped.pcm", Buffer.concat(pieces));
 
 ## Decisions
 
-See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
+See [Decisions](decisions.md) for question kinds, answers, preflight validation, and errors.
 
-`provider.decider` is an optional property, set only on a `system_one`, `openrouter`, or `openai` provider.
-`systemOne(undefined, { base_url })` builds one for a keyless local server. States, questions, and answers are plain
-objects discriminated on `kind`, and `decisionAnswer(response, id)` finds an answer by id.
+`provider.decider` is an optional property, defined only on `system_one`, `openrouter`, and `openai` providers.
+`systemOne(undefined, { base_url })` constructs a provider for a keyless local server. States, questions, and answers
+are plain objects discriminated on `kind`, and `decisionAnswer(response, id)` returns the answer with that `id`, or
+`undefined`.
 
 ```ts
 import { systemOne } from "@descoped/llm-client";
@@ -780,10 +781,11 @@ Set `retryPolicy` in `ClientOptions` or `DirectFactoryOptions` to `new RateLimit
 `{ kind: "retry", delay_ms, source }`, plus an optional `onSuccess(info)`.
 
 Set `limiter` to `new AimdLimiter(params)` using `key`, `initialLimit`, `minLimit`, `maxLimit`, `decreaseFactor`,
-`hintedDecreaseFactor`, `maxPauseMs`, and `maxQueueWaitMs`; call `snapshot(info)` to inspect a key's state. A policy and
-a limiter have their parameters, defaults included, in `params`. Custom `Limiter` implementations expose `acquire(info,
-signal)` resolving to a `Permit` with `release(outcome)`. Pass the same policy or limiter instance to multiple providers
-to share budgets or limits.
+`hintedDecreaseFactor`, `maxPauseMs`, and `maxQueueWaitMs`; call `snapshot(info)` to inspect a key's state. Custom
+`Limiter` implementations expose `acquire(info, signal)` resolving to a `Permit` with `release(outcome)`.
+
+`RateLimitRetry`, `ResilientRetry`, and `AimdLimiter` expose their configured parameters, defaults included, in
+`params`. Pass the same policy or limiter instance to multiple providers to share budgets or limits.
 
 ```ts
 import {
@@ -833,9 +835,8 @@ Pong
 
 See [Cancellation](cancellation.md) for lifecycle checkpoints across unary calls, streams, and retry waits.
 
-Every call accepts an optional `AbortSignal` as its final argument. Any aborted
-caller signal (`AbortController` or `AbortSignal.timeout`) rejects with `LlmClientError` where
-`err.error.kind === "cancelled"`.
+Every call accepts an optional `AbortSignal` as its final argument. When the caller's signal aborts (`AbortController`
+or `AbortSignal.timeout`), the call rejects with `LlmClientError` where `err.error.kind === "cancelled"`.
 
 ```ts
 import {
@@ -880,11 +881,12 @@ error kind: cancelled
 
 ## Certificates and trace context
 
-See [Certificates of one provider](providers.md#certificates-of-one-provider) and
-[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+See [Trust anchors and mutual TLS](providers.md#certificates-of-one-provider) and
+[Trace context propagation](observer.md#trace-context-propagation) for validation rules and header semantics.
 
-`ClientIdentity.fromPem` checks the certificate and the key. `using` closes the identity at the end of the block; the
-provider keeps what it needs. `traceContext` runs in the async context of the call, so `AsyncLocalStorage` works in it.
+`ClientIdentity.fromPem` validates the certificate chain and private key. `using` closes the identity at the end of the
+block, which is safe once the provider is constructed. `traceContext` runs in the async context of the call, so
+`AsyncLocalStorage` values are visible.
 
 ```ts
 import { readFileSync } from "node:fs";
@@ -909,10 +911,11 @@ function gateway(apiKey: string, folder: string, traceparent: () => string | und
 See [Observer](observer.md) and [Cassettes](cassettes.md) for event schemas and deterministic replay rules.
 
 Pass `{ observer: { onAttemptEnd, onCallEnd } }` in `ClientOptions` or `DirectFactoryOptions`. Both callbacks are
-required synchronous functions, and any throw or rejected promise is swallowed without affecting the call. Wrap a
-provider in `new RecordingProvider(live)` to record the unary calls of its `chat`, export an `LlmCassette` with
-`toCassette(scenario)`, and replay offline through the `chat` of `ReplayProvider.fromCassette(kind, cassette)`, which
-is always present.
+required synchronous functions, and any throw or rejected promise is swallowed without affecting the call.
+
+`new RecordingProvider(live)` wraps a provider; its `chat` records each successful unary `dispatch`. Export an
+`LlmCassette` with `toCassette(scenario)` and replay it offline with `ReplayProvider.fromCassette(kind, cassette)`,
+whose `chat` is always defined.
 
 ```ts
 import {

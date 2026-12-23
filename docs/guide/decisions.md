@@ -1,28 +1,28 @@
 ---
 title: Decisions
-description: Ask typed questions about a state and get calibrated probabilities back from a decision model.
+description: Evaluate typed questions about a state with a decision model that returns calibrated probabilities.
 order: 16.5
 section: Core
 ---
 
 # Decisions
 
-A decision model reads a state and returns calibrated probabilities for questions about it. The state is a text or a
-JSON value, and on `openai` also images. The model writes no text. A provider that offers decisions gives out a
-`Decider`, and one `decide` call asks every question of a request about one state.
+A decision model evaluates typed questions about a state and returns calibrated probabilities instead of generated text.
+The state is text or a JSON value, and on `openai` also images. Supported providers expose a `Decider`, whose `decide`
+method evaluates all questions of a request against one state in a single call.
 
-| Kind | Route | Other calls |
+| Provider kind | Endpoint | Other operations |
 |---|---|---|
-| `system_one` | `POST /v1/systemone`: TypeSafe's System One decision protocol, at TypeSafe or a local server | `list_models` only |
-| `openrouter` | `POST /decisions`: OpenRouter's decision models, with the same questions and answers | Chat and the kind's other calls |
-| `openai` | `POST /v1/decisions`: OpenAI's Decisions API | Chat and the kind's other calls |
+| `system_one` | `POST /v1/systemone`: TypeSafe's System One decision protocol, on TypeSafe or a local server | `list_models` only |
+| `openrouter` | `POST /decisions`: OpenRouter's decision models, over the System One protocol | Chat and the kind's other operations |
+| `openai` | `POST /v1/decisions`: OpenAI's Decisions API | Chat and the kind's other operations |
 
-Every other kind has no decider.
+All other provider kinds return no decider.
 
 ## Example
 
-This Python example triages a support ticket with three questions against a local Ollama server, which needs no key on
-a loopback address.
+This Python example triages a support ticket with three questions against a local Ollama server, which requires no
+credential on a loopback address.
 
 ```python
 import asyncio
@@ -88,7 +88,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Output from Ollama with `hf.co/ggml-org/Laya-GGUF:latest`, which sends no confidence for a yes/no question:
+Output from Ollama with `hf.co/ggml-org/Laya-GGUF:latest`, which returns no `confidence` for `yes_no` questions:
 
 ```text
 complaint: yes 0.63, confidence absent
@@ -98,39 +98,44 @@ urgency: 1.01 (0.12, 0.74, 0.13), confidence 0.62
 
 ## Questions and answers
 
-Every question has an `id`, the name its answer comes back under, and `instructions`, the question or the statement it
-asks about the state. Answers come back one per question in the order asked; `response.answer(id)` finds one by id.
+Every question has an `id`, which identifies its answer, and `instructions`, the question or statement to evaluate
+against the state. The response contains one answer per question in request order; `response.answer(id)` looks up an
+answer by id.
 
 | Question kind | Fields | Answer kind | Answer fields |
 |---|---|---|---|
-| `yes_no` | `true_means`, `false_means` (optional): what a yes and a no mean | `yes_no` | `probability` of yes from `0` to `1`, `confidence` |
-| `choice` | `options`: `ChoiceOption` with `name` and optional `description`, in order | `choice` | `choice` (the option picked), `probabilities` as `{ name, probability }` in the order of `options`, `confidence` |
-| `score` | `levels`: the scale, lowest first, known by index `0` to `n - 1` | `score` | `score` from `0` to `n - 1`, possibly between two levels, `probabilities` in the order of `levels`, `confidence` |
-| any | | `refused` | None: the provider declined this question, and the others may still be answered |
+| `yes_no` | `true_means`, `false_means` (optional): definitions of a yes and a no | `yes_no` | `probability` of yes from `0` to `1`, `confidence` |
+| `choice` | `options`: ordered `ChoiceOption` list, each with `name` and optional `description` | `choice` | `choice` (the selected option), `probabilities` as `{ name, probability }` in the order of `options`, `confidence` |
+| `score` | `levels`: ordered scale, lowest first, indexed `0` to `n - 1` | `score` | `score` from `0` to `n - 1`, possibly fractional, `probabilities` in the order of `levels`, `confidence` |
+| any | | `refused` | None: the provider declined this question; other questions may still be answered |
 
-The order of `options` is kept on the wire, because it can change the answer. Every answer field is what the provider
-sent and is absent when it sent none: llm-client computes no probability, pick, score, or confidence. `confidence` is a
-different figure at each provider, so read it as its provider defines it.
+The wire request preserves the order of `options`, because the order can change the answer. Every answer field holds the
+value the provider returned and is absent when it returned none: llm-client computes no probability, choice, score, or
+confidence. Each provider defines `confidence` differently; interpret it according to the provider's documentation.
 
-Each answer and the response carry `vendor`: the fields the provider sent that no field names, as received. The response
-also has `model`, the model the provider names when it names one, and `usage`: `input_tokens`, `output_tokens` and
-`cached_input_tokens` when reported, and its own `vendor` for the usage fields no field names. `usage` is absent when
-the provider reports no `input_tokens`. `upstream_route` is set by `openrouter` only: the settled cost and the receipt,
-read as in [a chat response](responses.md#routing-metadata).
+| `DecisionResponse` field | Meaning |
+|---|---|
+| `answers` | One answer per question, in request order |
+| `model` | Model identifier, when reported by the provider |
+| `usage` | `input_tokens`, `output_tokens` and `cached_input_tokens` when reported, and `vendor`; absent when the provider does not report `input_tokens` |
+| `upstream_route` | `openrouter` only: settled cost and provider receipt; see [Routing metadata](responses.md#routing-metadata) |
+| `vendor` | Response fields without a typed equivalent, verbatim |
 
-`DecisionRequest` takes `model`, `state`, `questions`, and optional `provider_options` (see [Provider
+Each answer and `usage` also carry `vendor`, with their own unmapped provider fields.
+
+`DecisionRequest` has the fields `model`, `state`, `questions`, and optional `provider_options` (see [Provider
 options](requests.md#provider-options)).
 
 ## State
 
 | State kind | Fields | Meaning |
 |---|---|---|
-| `text` | `text` | A text |
+| `text` | `text` | Plain text |
 | `json` | `value` | A JSON object or array, sent as JSON |
-| `parts` | `parts`: a list of `text`, `json`, and `image` parts, in any order | Texts, JSON values, and images together; `openai` only |
+| `parts` | `parts`: a list of `text`, `json`, and `image` parts, in any order | Text, JSON values, and images combined; `openai` only |
 
-An image part has a `MediaSource`, base64 data or an address, as [an image in a chat](requests.md#images-and-pdfs) has.
-An image alone is a `parts` state with one part. This request asks `openai` about a photo and the order it belongs to:
+An image part has a `MediaSource`, either base64 data or a URL, like [image input in chat](requests.md#images-and-pdfs).
+To send only an image, use a `parts` state with one part. This request asks `openai` whether a photo matches its order:
 
 ```python
 import base64
@@ -158,91 +163,94 @@ request = DecisionRequest(
 
 ## Capabilities
 
-`decider.capabilities()` returns `DecisionCapabilities`, which the provider kind decides, never a model name. Every
-decider has all three question types, and every flag is set, except `yes_no_definitions` on `openai` and `state_parts`
-on `system_one` and `openrouter`. A model may still not take a kind of question. The provider then says so in its
-answer: `refused` for that question, or an error for the call, which on OpenRouter is a `400` that reads as `status`. A
-model without decisions is a `404` from OpenAI, also `status`.
+`decider.capabilities()` returns `DecisionCapabilities`, which depends on the provider kind, never on the model name.
+Every decider supports all three question kinds. Every flag is `true`, except `yes_no_definitions` on `openai` and
+`state_parts` on `system_one` and `openrouter`.
 
 | Field | Meaning |
 |---|---|
-| `question_types` | The question kinds the wire has a form for |
+| `question_types` | Question kinds the wire format supports |
 | `yes_no_definitions` | Whether a `yes_no` question can carry `true_means` and `false_means`; `false` on `openai` |
-| `state_json` | Whether a `json` state is sent as JSON; `false` means as its JSON text |
-| `state_parts` | Whether a `parts` state can be sent; `true` on `openai` only |
-| `refusal` | Whether the wire can answer a question with a refusal |
+| `state_json` | Whether a `json` state is sent as JSON; `false` means it is sent as serialized JSON text |
+| `state_parts` | Whether the wire format supports a `parts` state; `true` on `openai` only |
+| `refusal` | Whether the wire format can represent a refused question |
 
-OpenAI has no field for what a yes and a no mean, so `decide` refuses a question that carries them. Put the meaning in
-`instructions`, or ask a `choice` of two options with their descriptions.
+Individual models may not support every question kind. The provider then returns `refused` for that question or an error
+for the call; on OpenRouter the error is HTTP `400` (`status`). OpenAI returns HTTP `404` (`status`) for a model without
+decision support.
 
-## Request checks
+OpenAI has no wire field for yes/no definitions, so `decide` rejects a question that sets `true_means` or `false_means`.
+Put the definitions in `instructions`, or use a `choice` question with two options and their descriptions.
 
-`decide` refuses these with `configuration` before any network call, so a malformed request costs nothing:
+## Preflight validation
 
-- a blank `model`; a blank `text` state; a `json` state that is not an object or an array, holds a non-finite number,
-  or is nested more than 64 levels deep;
-- no questions; an `id` that is not 1 to 64 of `A`–`Z`, `a`–`z`, `0`–`9`, `_`, and `-`, or that repeats;
+`decide` rejects these requests with `configuration` before any network call, so a malformed request costs nothing:
+
+- a blank `model`; a blank `text` state; a `json` state that is not an object or an array, contains a non-finite number,
+  or exceeds the maximum nesting depth of 64 levels;
+- no questions; an `id` that is not 1 to 64 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `_`, and `-`; a duplicate `id`;
 - blank `instructions`, `true_means`, `false_means`, option `name`, option `description`, or level;
-- fewer than 2 or more than 255 options, or a repeated option name; fewer than 2 or more than 10 levels;
-- a question kind, or `yes_no` definitions, that the capabilities lack;
-- a `parts` state with no parts, or with a part that breaks the rule for its kind: a blank text, a JSON value refused as
-  a state, or base64 data whose media type is not an image type;
-- a `parts` state, on a decider without `state_parts`;
-- on `openai`, a `json` state or part that is an array holding anything but objects;
+- fewer than 2 or more than 255 options, or a duplicate option name; fewer than 2 or more than 10 levels;
+- a question kind, or `yes_no` definitions, that `capabilities()` does not advertise;
+- a `parts` state with no parts, or with an invalid part: blank text, a JSON value that is invalid as a `json` state, or
+  base64 data whose media type is not an image type;
+- a `parts` state on a decider without `state_parts`;
+- on `openai`, a `json` state or part that is an array with any element that is not an object;
 - `provider_options` that cannot be merged into the request (see [Provider options](requests.md#provider-options));
 - an unknown key in the request, its state, a question, or an option.
 
-The limits of a model, such as its context or the options it takes, are not checked: the provider refuses what it does
-not take. The pure function `check_decision_request` applies every rule but the last three. The provider applies the
-`openai` rule and the one of `provider_options`, and an unknown key is refused when a request is read from its JSON
-form.
+Model limits, such as the context window or the supported number of options, are not validated locally; the provider
+rejects requests that exceed them. The pure function `check_decision_request` applies every rule except the last three.
+The adapter applies the `openai` array rule and the `provider_options` rule. Unknown keys are rejected when a request is
+decoded from JSON.
 
 ## Errors
 
 | Condition | Error |
 |---|---|
-| The answer has `truncated: true` | `context_exceeded`: the model did not read the whole state |
-| An error text that says the state does not fit the model (TypeSafe, llama.cpp, Ollama, OpenAI, or a provider behind OpenRouter) | `context_exceeded` |
-| A question without an answer, an answer to a question not asked, or an answer of the wrong kind | `parse` |
-| A probability or `confidence` outside `0` to `1`, a `choice` that is no option, or a `score` outside the levels | `parse` |
-| `probabilities` without exactly one entry per option or level, or not adding up to `1` within `0.02` | `parse` |
-| An answer body nested more than 64 levels deep | `parse` |
-| An image OpenAI cannot read or fetch (`400`) | `status` |
-| HTTP `429` | `rate_limited` (`rate`; `quota` when OpenAI's error code says the credit or limit is spent) |
-| HTTP `402` | `rate_limited` (`quota`; `rate` when OpenRouter says the account's running calls fill its budget) |
-| HTTP `403` from OpenRouter for moderation | `filtered` |
-| `408`, and any other `5xx`, `529` included | `transient` |
-| Any other status | `status` |
-| An `error` object in a `2xx` answer | [As an HTTP error with that body](errors.md#provider-error-variants) |
+| A `system_one` or `openrouter` response with `truncated: true` | `context_exceeded`: the model evaluated an incomplete state |
+| An error message that reports a state larger than the model's limit (TypeSafe, llama.cpp, Ollama, OpenAI, or a provider behind OpenRouter) | `context_exceeded` |
+| A missing answer, an answer to a question not in the request, or an answer of the wrong kind | `parse` |
+| A probability or `confidence` outside `0` to `1`, a `choice` that matches no option, or a `score` outside the level range | `parse` |
+| `probabilities` without exactly one entry per option or level, or with a sum that differs from `1` by more than `0.02` | `parse` |
+| A response body that exceeds the maximum nesting depth of 64 levels | `parse` |
+| An image OpenAI cannot read or fetch (HTTP `400`) | `status` |
+| HTTP `429` | `rate_limited` (`rate`; `quota` when OpenAI's error code reports an exhausted credit, spend, or billing limit) |
+| HTTP `402` | `rate_limited` (`quota`; `rate` when OpenRouter reports that in-flight requests exhaust the account's budget) |
+| HTTP `403` moderation error from OpenRouter | `filtered` |
+| HTTP `408`, and any other `5xx`, including `529` | `transient` |
+| Any other HTTP error status | `status` |
+| An `error` object in a `2xx` response | [Mapped as an HTTP error with that body](errors.md#provider-error-variants) |
 
-A server may also shorten a long state to fit the model without saying so. That answer looks like any other, and the
-client cannot detect it. The full rules are in [the specification](../../spec/v0.3.md#76-decider-contract).
+A server may also truncate a long state without reporting it, which the client cannot detect. The full rules are in
+[the specification](../../spec/v0.3.md#76-decider-contract).
 
 ## Servers and credentials
 
 `system_one` defaults to `https://api.typesafe.ai` and sends an `api_key` or an `oauth_bearer` credential as
-`Authorization: Bearer`. On an exact loopback `base_url` it runs without a credential, so local servers that speak the
-protocol, such as Ollama (`http://localhost:11434`) and llama.cpp's `llama-server`, work as they are. The `system_one`
-direct factory takes an optional API key and a `base_url`; an OAuth token goes through `create_provider`.
+`Authorization: Bearer`. An exact loopback `base_url` requires no credential, so local servers that implement the
+protocol, such as Ollama (`http://localhost:11434`) and llama.cpp's `llama-server`, need only a `base_url`. The
+`system_one` direct factory accepts an optional API key and a `base_url`; an OAuth token requires `create_provider`.
 
-An `openrouter` decider uses what the provider's chat uses: the `api_key`, the attribution headers, and the [provider
-preferences](retries-and-timeouts.md#clientoptions) of `ClientOptions`. To run the example above there, build the
-provider with `openrouter(api_key)` and name one of OpenRouter's decision models in `model`. An `openai` decider uses
-the provider's `api_key` in the same way; the example runs there with `openai(api_key)`, a model such as `gpt-6-luna`,
-and no `true_means`.
+An `openrouter` decider shares the chat's `api_key`, attribution headers, and [provider
+preferences](retries-and-timeouts.md#clientoptions) from `ClientOptions`. An `openai` decider shares the chat's
+`api_key`. To run the example above on either provider, change the factory and the model:
 
-On `system_one`, `list_models` reads the `models` list of `GET /v1/models`, for each `name` only. TypeSafe and
-`llama-server` send that list; Ollama sends only OpenAI's `data` list, which fails with `parse`.
+- **OpenRouter:** `openrouter(api_key)`, with one of OpenRouter's decision models as `model`.
+- **OpenAI:** `openai(api_key)`, with a model such as `gpt-6-luna` and without `true_means`.
+
+On `system_one`, `list_models` reads only the `name` of each entry in the `models` array of `GET /v1/models`. TypeSafe
+and `llama-server` return that array; Ollama returns only OpenAI's `data` array, which fails with `parse`.
 
 ## Cassettes and observer
 
-A [cassette](cassettes.md) does not record `decide`: `RecordingProvider` passes its decider through, and
-`ReplayProvider` has none. The [observer](observer.md) reports `decide` as its own operation with the response's token
-counts, and `x-typesafe-request-id` is a [safe header](secrets.md#safe-headers-transport-errors-and-redirects). The
-[OpenTelemetry](observer.md#opentelemetry) observers name the operation `decision`.
+[Cassettes](cassettes.md) do not record `decide`: `RecordingProvider` returns the decider of the wrapped provider
+unchanged, and `ReplayProvider` returns none. The [observer](observer.md) reports `decide` as a separate operation with
+the response's token counts, and the [OpenTelemetry](observer.md#opentelemetry) observers name the operation `decision`.
+`x-typesafe-request-id` is a [safe header](secrets.md#safe-headers-transport-errors-and-redirects).
 
 ## Next
 
-- [Names across languages](names.md#decisions) has the names in each language.
+- [Names across languages](names.md#decisions) lists the names in each language.
 - [Errors](errors.md) lists every error kind.
 - [Retries and timeouts](retries-and-timeouts.md) covers the attempt loop, which `decide` shares with `dispatch`.
