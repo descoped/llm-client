@@ -27,6 +27,7 @@ import {
   type SpeechUsage,
 } from "../types.js";
 import { jsonCallBody, type CallBody } from "./call_body.js";
+import { openAiDialectError, refuseUpstreamError } from "./errors.js";
 import {
   asNonEmptyString,
   asRecord,
@@ -279,20 +280,17 @@ export function audioType(contentType: string | null, format: SpeechFormat): str
 /**
  * Reads an answer of OpenAI's dialect: the body is the audio, and its `Content-Type` says what it is. A
  * body not stated as audio that is a JSON object with a top-level `error` object is the upstream failure
- * of spec §7, which `upstreamError` classifies as on every other call of the dialect.
+ * of spec §7, classified as on every other call of the dialect.
  */
 export function readAudio(
   raw: Uint8Array,
   contentType: string | null,
-  format: SpeechFormat,
-  upstreamError: (error: Record<string, unknown>) => LlmClientError,
+  { format, model }: SpeechRequest,
+  kind: ProviderKind,
 ): SpeechResponse {
   const type = essence(statedType(contentType));
   if (type?.startsWith("audio/") !== true) {
-    const error = asRecord(jsonObjectOrUndefined(raw)?.["error"]);
-    if (error !== undefined) {
-      throw upstreamError(error);
-    }
+    refuseUpstreamError(kind, jsonObjectOrUndefined(raw)?.["error"], (resp) => openAiDialectError(resp, model));
   }
   const mediaType = audioType(contentType, format);
   if (mediaType === undefined) {
@@ -393,12 +391,12 @@ export class AudioDecoder implements StreamDecoder<SpeechChunk> {
 
 /**
  * Reads Gemini's `streamGenerateContent` events: each `inlineData` part is a piece of the audio. An `error`
- * event is the error `upstreamError` makes of it; `finishReason` maps Gemini's reasons (spec §7).
+ * is refused by `refuseError`; `finishReason` maps Gemini's reasons (spec §7).
  */
 export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
   readonly #parser = new SseParser();
   readonly #finishReason: (reason: string) => FinishReason;
-  readonly #upstreamError: (error: Record<string, unknown>) => LlmClientError;
+  readonly #refuseError: (error: unknown) => void;
   #model: string | undefined;
   /** The counts of `usageMetadata` so far. */
   #usage: Record<string, unknown> = {};
@@ -407,10 +405,10 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
 
   constructor(
     finishReason: (reason: string) => FinishReason,
-    upstreamError: (error: Record<string, unknown>) => LlmClientError,
+    refuseError: (error: unknown) => void,
   ) {
     this.#finishReason = finishReason;
-    this.#upstreamError = upstreamError;
+    this.#refuseError = refuseError;
   }
 
   push(bytes: Uint8Array, out: SpeechChunk[]): void {
@@ -448,10 +446,7 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     if (root === undefined) {
       throw LlmClientError.parse("a Gemini SSE event is not a JSON object");
     }
-    const error = asRecord(root["error"]);
-    if (error !== undefined) {
-      throw this.#upstreamError(error);
-    }
+    this.#refuseError(root["error"]);
     this.#model = asNonEmptyString(root["modelVersion"]) ?? this.#model;
     this.#usage = mergeCounts(this.#usage, asRecord(root["usageMetadata"]) ?? {});
     if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {

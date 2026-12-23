@@ -11,7 +11,7 @@ import {
   type DecisionRequest,
   type DecisionResponse,
 } from "../decision.js";
-import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
+import { CallSpec, HttpEgress } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { decisionTokens } from "../observer.js";
@@ -57,16 +57,11 @@ import {
   asString,
   eventObject,
   extractSingleSystemText,
-  isOpenAiContextOverflow,
-  isOpenAiQuotaCode,
-  openAiTransientStatus,
   jsonAnswer,
   jsonBody,
   jsonInString,
   nonNegIntField,
   noAnswer,
-  NO_ERROR_MESSAGE,
-  parseOpenAiError,
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
   mediaUrl,
@@ -85,15 +80,16 @@ import {
   typedEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
+import { errorAfterHead, openAiDialectError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
-import { HttpEmbedder, openAiEmbeddingBody, openAiTextTooLong } from "./embeddings.js";
-import { HttpImageGenerator, openAiImageBody, refusedPromptIn } from "./images.js";
+import { HttpEmbedder, openAiEmbeddingBody, openAiEmbeddingError } from "./embeddings.js";
+import { HttpImageGenerator, openAiImageBody } from "./images.js";
 import { parseOpenAiEmbeddings, parseOpenAiImages, parseOpenAiTranscript } from "./openai_chat.js";
 import {
   checkOpenAiState,
   openAiDecisionBody,
   openAiDecisionCapabilities,
-  openAiDecisionOverContext,
+  openAiDecisionError,
   parseOpenAiDecision,
 } from "./openai_decisions.js";
 import { HttpTranscriber, openAiTranscriptionBody } from "./transcription.js";
@@ -170,9 +166,8 @@ export class OpenAiResponsesProvider implements Provider {
         "content-type": "application/json",
       }),
       body: (request) => openAiEmbeddingBody(request, "base64"),
-      textTooLong: openAiTextTooLong,
-      classifyError: classifyResponsesError,
-      read: (raw, request) => parseOpenAiEmbeddings(raw, request, false),
+      classifyError: openAiEmbeddingError,
+      read: (raw, request) => parseOpenAiEmbeddings("openai", raw, request),
     });
     this.transcriber = new HttpTranscriber({
       kind: profile.kind,
@@ -181,8 +176,8 @@ export class OpenAiResponsesProvider implements Provider {
       url: () => `${profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL}/v1/audio/transcriptions`,
       headers: () => ({ authorization: this.#buildAuthHeader() }),
       body: (request, audio) => openAiTranscriptionBody(request, audio, "languages[]"),
-      classifyError: classifyResponsesError,
-      read: (raw, { model }) => parseOpenAiTranscript(raw, model, false),
+      classifyError: openAiDialectError,
+      read: (raw, { model }) => parseOpenAiTranscript("openai", raw, model),
     });
     this.imageGenerator = new HttpImageGenerator({
       kind: profile.kind,
@@ -192,9 +187,8 @@ export class OpenAiResponsesProvider implements Provider {
         `${profile.baseUrl ?? OPENAI_DEFAULT_BASE_URL}/v1/images/${images.length > 0 ? "edits" : "generations"}`,
       headers: () => ({ authorization: this.#buildAuthHeader() }),
       body: openAiImageBody,
-      classifyError: (resp, model) =>
-        refusedPromptIn(resp.body) ?? classifyResponsesError(resp, model),
-      read: (raw, { model }) => parseOpenAiImages(raw, model, false),
+      classifyError: openAiDialectError,
+      read: (raw, { model }) => parseOpenAiImages("openai", raw, model),
     });
     this.decider = {
       capabilities: openAiDecisionCapabilities,
@@ -231,7 +225,7 @@ export class OpenAiResponsesProvider implements Provider {
         },
         body: jsonBody(body),
       }),
-      (resp) => classifyResponsesError(resp, request.model),
+      (resp) => openAiDialectError(resp, request.model),
       (raw) => parseResponsesBody(jsonAnswer(raw, "Responses"), request.model),
       (response) => response.usage,
     );
@@ -255,7 +249,7 @@ export class OpenAiResponsesProvider implements Provider {
         },
         body: jsonBody(body),
       }),
-      (resp) => classifyResponsesError(resp, request.model),
+      (resp) => openAiDialectError(resp, request.model),
     );
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
@@ -284,8 +278,7 @@ export class OpenAiResponsesProvider implements Provider {
         },
         body: jsonBody(body),
       }),
-      (resp) =>
-        openAiDecisionOverContext(resp, request.model) ?? classifyResponsesError(resp, request.model),
+      (resp) => openAiDecisionError(resp, request.model),
       (raw) => parseOpenAiDecision(request, raw),
       (response) => decisionTokens(response.usage),
     );
@@ -304,8 +297,8 @@ export class OpenAiResponsesProvider implements Provider {
           authorization: this.#buildAuthHeader(),
         },
       }),
-      (resp) => classifyResponsesError(resp, ""),
-      (raw) => parseOpenAiModelsList(raw, false),
+      (resp) => openAiDialectError(resp, ""),
+      (raw) => parseOpenAiModelsList("openai", raw),
       () => undefined,
     );
   }
@@ -712,36 +705,18 @@ function parseResponsesUsage(usageVal: unknown): TokenUsage {
 }
 
 /**
- * The error an OpenAI error object gives outside an error response: a stream's `error` event, or the
- * `error` of a failed response (spec §7).
+ * The error of an OpenAI error object after a `2xx` head: the `error` of an answer or of a failed response, or a
+ * stream's `error` event.
  */
-function classifyErrorObject(error: Record<string, unknown>, model: string): LlmClientError {
-  // An empty code or type counts as absent (spec §7), and the event's own type "error" is no error type.
-  const code = asNonEmptyString(error["code"]);
-  const ty = error["type"] === "error" ? undefined : asNonEmptyString(error["type"]);
-  const msg = asString(error["message"]) ?? NO_ERROR_MESSAGE;
-  if (isOpenAiContextOverflow(code, ty, msg)) {
-    return LlmClientError.contextExceeded(model);
-  }
-  const quota = isOpenAiQuotaCode(code);
-  if (quota || code === "rate_limit_exceeded" || ty === "rate_limit_error") {
-    return LlmClientError.rateLimited(quota ? "quota" : "rate");
-  }
-  const status = openAiTransientStatus(code, ty);
-  if (status !== undefined) {
-    // The detail names the vendor's code (else type), never the HTTP status (spec §2.6).
-    const name = code ?? ty;
-    return LlmClientError.transient(status, name !== undefined ? `${name}: ${msg}` : msg);
-  }
-  const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
-  return LlmClientError.status(400, formatted);
+function errorObject(error: Record<string, unknown>, model: string): LlmClientError {
+  return errorAfterHead("openai", error, (resp) => openAiDialectError(resp, model));
 }
 
 /** A failed response is the error it names, never an answer (spec §7). */
 function failedResponseError(response: Record<string, unknown>, model: string): LlmClientError {
   const error = asRecord(response["error"]);
   return error !== undefined
-    ? classifyErrorObject(error, model)
+    ? errorObject(error, model)
     : LlmClientError.transient(500, "response.failed");
 }
 
@@ -958,7 +933,7 @@ function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string
   }
   const error = asRecord(root["error"]);
   if (error !== undefined) {
-    throw classifyErrorObject(error, fallbackModel);
+    throw errorObject(error, fallbackModel);
   }
   checkEnded(respStatus);
 
@@ -1119,7 +1094,9 @@ class ResponsesStreamTranslator {
         this.#responseEnded(eventName, root, chunks);
         break;
       case "error": {
-        throw classifyErrorObject(asRecord(root["error"]) ?? root, this.#model);
+        // Without an `error` object the event is one, and its own type is no error type.
+        const { type: _event, ...stated } = root;
+        throw errorObject(asRecord(root["error"]) ?? stated, this.#model);
       }
       default:
         break;
@@ -1369,12 +1346,4 @@ class ResponsesStreamTranslator {
       ...(usage !== undefined ? { usage } : {}),
     });
   }
-}
-
-function classifyResponsesError(resp: ErrorResponse, model: string): LlmClientError {
-  const parsed = parseOpenAiError(resp.status, resp.body, model);
-  if (parsed.kind === "classified") {
-    return parsed.error;
-  }
-  return classifyGenericStatus(resp, parsed.message);
 }

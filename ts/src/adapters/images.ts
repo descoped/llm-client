@@ -10,7 +10,6 @@ import { IMAGE_TYPE, isBlank, refuseCancelledOrClosed, type ImageGenerator } fro
 import {
   defined,
   parseImageRequest,
-  parseWireJson,
   type FinishReason,
   type GeneratedImage,
   type ImageRequest,
@@ -21,7 +20,6 @@ import {
 import {
   asNonEmptyString,
   asRecord,
-  decodeUtf8Lossy,
   entries,
   finishedGeminiCandidate,
   geminiTokenCounts,
@@ -84,7 +82,7 @@ function missingFields(kind: ProviderKind): readonly Field[] {
     case "openrouter":
       return [];
     case "gemini":
-      return ["size", "quality", "count", "seed"];
+      return ["size", "quality", "seed"];
     case "anthropic":
       throw LlmClientError.configuration("anthropic makes no images");
     case "system_one":
@@ -133,7 +131,7 @@ function preflight(
   return request;
 }
 
-/** Every field the provider's table refuses: one it has no field for, and webp on Gemini. */
+/** Every field the provider's table refuses: one it has no field for, and webp and a second image on Gemini. */
 function checkProviderFields(kind: ProviderKind, request: ImageRequest): void {
   for (const field of missingFields(kind)) {
     if (request[field] !== undefined) {
@@ -142,6 +140,9 @@ function checkProviderFields(kind: ProviderKind, request: ImageRequest): void {
   }
   if (kind === "gemini" && request.output_format === "webp") {
     throw LlmClientError.configuration("gemini makes no webp");
+  }
+  if (kind === "gemini" && request.count !== undefined && request.count > 1) {
+    throw LlmClientError.configuration("this provider has no field for request.count above 1");
   }
 }
 
@@ -272,25 +273,6 @@ export function geminiImageBody(request: ImageRequest): CallBody {
     },
   };
   return jsonCallBody(body, request);
-}
-
-/** The error of a prompt that OpenAI or Azure refuses, whatever the HTTP status. */
-export function refusedPrompt(error: unknown): LlmClientError | undefined {
-  const code = asRecord(error)?.["code"];
-  return code === "moderation_blocked" ||
-    code === "content_policy_violation" ||
-    code === "contentFilter"
-    ? LlmClientError.filtered({ kind: "safety" })
-    : undefined;
-}
-
-/** `refusedPrompt` of a body that may be no JSON. */
-export function refusedPromptIn(body: Uint8Array): LlmClientError | undefined {
-  try {
-    return refusedPrompt(asRecord(parseWireJson(decodeUtf8Lossy(body)))?.["error"]);
-  } catch {
-    return undefined;
-  }
 }
 
 /** The images in an answer of OpenAI's dialect; the caller has handled an error object. */
