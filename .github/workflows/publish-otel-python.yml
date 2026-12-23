@@ -96,8 +96,9 @@ jobs:
           ls -l "$RUNNER_TEMP/dist"
           uvx twine check --strict "$RUNNER_TEMP"/dist/*
           metadata=$(unzip -p "$RUNNER_TEMP"/dist/*.whl '*.dist-info/METADATA')
-          grep '^Requires-Dist: descoped-llm-client>=' <<< "$metadata" ||
-            { echo "::error::the wheel must require descoped-llm-client >=<version>"; exit 1; }
+          # uv writes the two limits in an order of its own.
+          grep -xE 'Requires-Dist: descoped-llm-client(<[0-9.]+,>=[0-9.]+|>=[0-9.]+,<[0-9.]+)' <<< "$metadata" ||
+            { echo "::error::the wheel must require descoped-llm-client >=<version>,<<next version>"; exit 1; }
 
       # The wheel installs with its dependencies resolved, the client built from the same commit. On a tag the client
       # carries the release version (check-release.sh); a dry run below the client the package requires builds the
@@ -105,7 +106,7 @@ jobs:
       - name: Install and import the wheel beside the client
         run: |
           requirement=$(unzip -p "$RUNNER_TEMP"/dist/*.whl '*.dist-info/METADATA' |
-            sed -n 's/^Requires-Dist: descoped-llm-client>=\([0-9.]*\)$/\1/p')
+            sed -n 's/^Requires-Dist: descoped-llm-client.*>=\([0-9.]*\).*/\1/p')
           client_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' ../../python/pyproject.toml | head -n 1)
           if [ "$DRY_RUN" = true ] &&
               [ "$(printf '%s\n%s\n' "$requirement" "$client_version" | sort -V | head -n 1)" != "$requirement" ]; then
