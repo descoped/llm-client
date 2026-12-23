@@ -204,7 +204,7 @@ fn the_retry_budget_is_shared_and_never_overdrawn_across_threads() {
         attempt: 1,
         elapsed: Duration::ZERO,
         error: LlmProviderError::Transient {
-            status: 503,
+            status: Some(503),
             detail: String::new(),
         },
         retry_after: None,

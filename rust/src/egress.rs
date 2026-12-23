@@ -349,10 +349,13 @@ pub(crate) fn classify_generic_status(
         402 => rate_limited(resp, RateLimitReason::Quota, message),
         429 => rate_limited(resp, rate_limit_reason(resp.kind, resp.body), message),
         408 | 500..=599 => LlmProviderError::Transient {
-            status,
+            status: Some(status),
             detail: message,
         },
-        _ => LlmProviderError::Status { status, message },
+        _ => LlmProviderError::Status {
+            status: Some(status),
+            message,
+        },
     }
 }
 
@@ -644,8 +647,6 @@ type Ended = Arc<Mutex<Option<Option<TokenUsage>>>>;
 
 /// What the egress and the observer read of a chunk, whatever the stream carries.
 pub(crate) trait StreamItem: Send + 'static {
-    /// The usage of a stream before any chunk has stated one.
-    const NO_USAGE: Option<TokenUsage>;
     /// Whether the chunk is output, for the time to the first one.
     fn is_output(&self) -> bool;
     /// The usage the chunk states; the last one stated is the stream's.
@@ -1275,13 +1276,6 @@ impl HttpEgress {
 }
 
 impl StreamItem for StreamingChunk {
-    const NO_USAGE: Option<TokenUsage> = Some(TokenUsage {
-        input_tokens: 0,
-        output_tokens: 0,
-        cached_tokens: 0,
-        web_search_requests: None,
-    });
-
     fn is_output(&self) -> bool {
         match self {
             Self::TextDelta { .. }
@@ -1328,8 +1322,6 @@ impl StreamItem for StreamingChunk {
 }
 
 impl StreamItem for SpeechChunk {
-    const NO_USAGE: Option<TokenUsage> = None;
-
     fn is_output(&self) -> bool {
         match self {
             Self::Audio { .. } => true,
@@ -1449,7 +1441,7 @@ where
             let _ = tx.try_send(Err(LlmProviderError::Cancelled));
             return;
         }
-        let mut usage = C::NO_USAGE;
+        let mut usage = None;
         if !send_chunks(&tx, &cancel, initial_chunks, &mut usage).await {
             return;
         }

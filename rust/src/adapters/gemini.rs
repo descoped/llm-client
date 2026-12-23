@@ -278,7 +278,7 @@ impl Chat for Connection {
                     let val = answer_object(raw_body, "Gemini", model)?;
                     parse_gemini_body(&val, model)
                 },
-                |response| Some(response.usage),
+                |response| response.usage,
             )
             .await
     }
@@ -963,11 +963,7 @@ pub(super) fn finished_candidate<'a>(
 pub(super) fn gemini_token_counts(answer: &Value) -> (Option<u64>, Option<u64>) {
     let sum = |names: [&str; 2]| {
         let metadata = answer.get("usageMetadata")?;
-        let counts: Vec<u64> = names
-            .iter()
-            .filter_map(|name| metadata.get(name).and_then(token_count))
-            .collect();
-        (!counts.is_empty()).then(|| token_sum(&counts))
+        token_sum(&names.map(|name| metadata.get(name).and_then(token_count)))
     };
     (
         sum(["promptTokenCount", "toolUsePromptTokenCount"]),
@@ -1005,36 +1001,16 @@ fn map_gemini_finish_reason(raw: &str) -> FinishReason {
     }
 }
 
-fn parse_gemini_usage(usage_val: Option<&Value>) -> TokenUsage {
-    let Some(u) = usage_val.and_then(Value::as_object) else {
-        return TokenUsage::default();
-    };
-    let prompt = u
-        .get("promptTokenCount")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let tool_use_prompt = u
-        .get("toolUsePromptTokenCount")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let cand = u
-        .get("candidatesTokenCount")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let thoughts = u
-        .get("thoughtsTokenCount")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let cached_tokens = u
-        .get("cachedContentTokenCount")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    TokenUsage {
-        input_tokens: super::token_sum(&[prompt, tool_use_prompt]),
-        output_tokens: super::token_sum(&[cand, thoughts]),
-        cached_tokens,
+fn parse_gemini_usage(answer: &Value) -> Option<TokenUsage> {
+    let (input_tokens, output_tokens) = gemini_token_counts(answer);
+    super::reported(TokenUsage {
+        input_tokens,
+        output_tokens,
+        cached_tokens: answer
+            .pointer("/usageMetadata/cachedContentTokenCount")
+            .and_then(token_count),
         web_search_requests: None,
-    }
+    })
 }
 
 /// A `toolCall` or `toolResponse` part without a `toolType`: a call of an MCP server's tool.
@@ -1226,7 +1202,7 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
         .filter(|s| !s.is_empty())
         .unwrap_or(fallback_model)
         .to_string();
-    let usage = parse_gemini_usage(val.get("usageMetadata"));
+    let usage = parse_gemini_usage(val);
 
     let candidates = val.get("candidates").and_then(Value::as_array);
     if candidates.is_none() && !val.get("promptFeedback").is_some_and(Value::is_object) {
@@ -1532,9 +1508,9 @@ impl GeminiStreamTranslator {
         let usage = val
             .get("usageMetadata")
             .and_then(Value::as_object)
-            .map(|usage| {
+            .and_then(|usage| {
                 merge_counts(&mut self.usage, usage);
-                parse_gemini_usage(Some(&Value::Object(self.usage.clone())))
+                parse_gemini_usage(&json!({ "usageMetadata": self.usage }))
             });
 
         if finish_reason.is_some() || usage.is_some() {

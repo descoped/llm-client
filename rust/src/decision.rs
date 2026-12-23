@@ -310,13 +310,13 @@ pub struct DecisionUsage {
     pub vendor: Map<String, Value>,
 }
 
-/// The observer's `usage` (spec §6.5): a count that is not reported is `0` there.
+/// The observer's `usage` (spec §6.5).
 impl From<&DecisionUsage> for TokenUsage {
     fn from(usage: &DecisionUsage) -> Self {
         Self {
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens.unwrap_or(0),
-            cached_tokens: usage.cached_input_tokens.unwrap_or(0),
+            input_tokens: Some(usage.input_tokens),
+            output_tokens: usage.output_tokens,
+            cached_tokens: usage.cached_input_tokens,
             web_search_requests: None,
         }
     }
@@ -726,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn usage_reports_absent_counts_as_zero_to_the_observer() {
+    fn an_absent_count_is_absent_for_the_observer() {
         let usage = TokenUsage::from(&DecisionUsage {
             input_tokens: 7,
             output_tokens: None,
@@ -735,7 +735,7 @@ mod tests {
         });
         assert_eq!(
             (usage.input_tokens, usage.output_tokens, usage.cached_tokens),
-            (7, 0, 2)
+            (Some(7), None, Some(2))
         );
     }
 

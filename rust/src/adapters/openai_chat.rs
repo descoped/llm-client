@@ -396,7 +396,7 @@ impl Chat for Connection {
                     }
                     parse_chat_body(&val, model, kind)
                 },
-                |response| Some(response.usage),
+                |response| response.usage,
             )
             .await
     }
@@ -1189,32 +1189,15 @@ impl ReasoningDetails {
     }
 }
 
-fn parse_chat_usage(usage_val: Option<&Value>) -> TokenUsage {
-    let Some(u) = usage_val.and_then(Value::as_object) else {
-        return TokenUsage::default();
-    };
-    let input_tokens = u
-        .get("prompt_tokens")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let output_tokens = u
-        .get("completion_tokens")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let cached_tokens = u
-        .get("prompt_tokens_details")
-        .and_then(|d| d.get("cached_tokens"))
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    TokenUsage {
-        input_tokens,
-        output_tokens,
-        cached_tokens,
-        web_search_requests: u
-            .get("server_tool_use_details")
-            .and_then(|d| d.get("web_search_requests"))
-            .and_then(super::token_count),
-    }
+fn parse_chat_usage(usage: Option<&Value>) -> Option<TokenUsage> {
+    let usage = usage?;
+    let count = |path: &str| usage.pointer(path).and_then(super::token_count);
+    super::reported(TokenUsage {
+        input_tokens: count("/prompt_tokens"),
+        output_tokens: count("/completion_tokens"),
+        cached_tokens: count("/prompt_tokens_details/cached_tokens"),
+        web_search_requests: count("/server_tool_use_details/web_search_requests"),
+    })
 }
 
 pub(super) fn parse_openrouter_route(val: &Value) -> Option<UpstreamRoute> {
@@ -1848,10 +1831,12 @@ impl ChatStreamTranslator {
 
         if let Some(usage) = val.get("usage").and_then(Value::as_object) {
             merge_counts(&mut self.usage, usage);
-            chunks.push(StreamingChunk::MessageDelta {
-                finish_reason: None,
-                usage: Some(parse_chat_usage(Some(&Value::Object(self.usage.clone())))),
-            });
+            if let Some(usage) = parse_chat_usage(Some(&Value::Object(self.usage.clone()))) {
+                chunks.push(StreamingChunk::MessageDelta {
+                    finish_reason: None,
+                    usage: Some(usage),
+                });
+            }
         }
 
         Ok(chunks)

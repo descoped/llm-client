@@ -41,7 +41,10 @@ pub(crate) fn error_after_head(
         .and_then(Value::as_u64)
         .and_then(|code| u16::try_from(code).ok())
         .filter(|code| (400..=599).contains(code));
-    let status = stated.or_else(|| named_status(kind, &error)).unwrap_or(400);
+    let (status, known) = match stated.map_or_else(|| named_status(kind, &error), StatusOf::Known) {
+        StatusOf::Known(status) => (status, true),
+        StatusOf::ReadAs(status) => (status, false),
+    };
     let classified = classify(&ErrorResponse {
         status,
         body: json!({ "error": error }).to_string().as_bytes(),
@@ -60,33 +63,58 @@ pub(crate) fn error_after_head(
             retry_after_seconds,
             message: None,
         },
+        // The provider stated no status (spec §2.6).
+        LlmProviderError::Status { message, .. } if !known => LlmProviderError::Status {
+            status: None,
+            message,
+        },
+        LlmProviderError::Transient { detail, .. } if !known => LlmProviderError::Transient {
+            status: None,
+            detail,
+        },
         err => err,
     }
 }
 
-/// The status that the `code` or the `type` of an error object names.
-fn named_status(kind: ProviderKind, error: &Map<String, Value>) -> Option<u16> {
+/// The status of an error object after a `2xx` head.
+enum StatusOf {
+    /// The one the object states, or the provider documents for the name in it.
+    Known(u16),
+    /// None: the object is read by the rules for this one.
+    ReadAs(u16),
+}
+
+/// The status that the `code` or the `type` of an error object names (spec §7).
+fn named_status(kind: ProviderKind, error: &Map<String, Value>) -> StatusOf {
     let (code, ty) = (named(error, "code"), named(error, "type"));
     match kind {
         ProviderKind::Openai | ProviderKind::OpenaiCompatible | ProviderKind::Openrouter => {
             let message = error.get("message").and_then(Value::as_str);
             if is_openai_context_overflow(code, ty, message.unwrap_or_default()) {
-                Some(400)
+                StatusOf::ReadAs(400)
             } else if code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
-                Some(429)
+                StatusOf::Known(429)
+            } else if code == Some("server_is_overloaded")
+                || ty == Some("service_unavailable_error")
+            {
+                StatusOf::Known(503)
+            } else if matches!(code, Some("overloaded" | "server_error"))
+                || matches!(ty, Some("overloaded_error" | "server_error" | "api_error"))
+            {
+                StatusOf::ReadAs(500)
             } else {
-                openai_transient_status(code, ty)
+                StatusOf::ReadAs(400)
             }
         }
-        ProviderKind::Anthropic => match ty? {
-            "rate_limit_error" => Some(429),
-            "billing_error" => Some(402),
-            "overloaded_error" => Some(529),
-            "api_error" => Some(500),
-            "timeout_error" => Some(504),
-            _ => None,
+        ProviderKind::Anthropic => match ty {
+            Some("rate_limit_error") => StatusOf::Known(429),
+            Some("billing_error") => StatusOf::Known(402),
+            Some("overloaded_error") => StatusOf::Known(529),
+            Some("api_error") => StatusOf::Known(500),
+            Some("timeout_error") => StatusOf::Known(504),
+            _ => StatusOf::ReadAs(400),
         },
-        ProviderKind::Gemini | ProviderKind::SystemOne => None,
+        ProviderKind::Gemini | ProviderKind::SystemOne => StatusOf::ReadAs(400),
     }
 }
 
@@ -96,17 +124,6 @@ fn named<'a>(error: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
         .get(key)
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
-}
-
-/// The status of a server-side failure an OpenAI-family error object names by its code or its type, and `None`
-/// for any other error (spec §7).
-fn openai_transient_status(code: Option<&str>, ty: Option<&str>) -> Option<u16> {
-    match (code, ty) {
-        (Some("overloaded"), _) | (_, Some("overloaded_error")) => Some(529),
-        (Some("server_is_overloaded"), _) | (_, Some("service_unavailable_error")) => Some(503),
-        (Some("server_error"), _) | (_, Some("server_error" | "api_error")) => Some(500),
-        _ => None,
-    }
 }
 
 /// Whether an OpenAI-family `error.code` says the account's credit, spend or billing limit is reached

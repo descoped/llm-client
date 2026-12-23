@@ -22,7 +22,7 @@ use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
 use crate::provider::{ClientOptions, Provider};
 use crate::types::{
     Citation, ContentBlock, MediaSource, Message, ModelInfo, ReasoningEffort, Role, StreamingChunk,
-    UserLocation,
+    TokenUsage, UserLocation,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -71,12 +71,20 @@ pub(crate) fn token_count(v: &serde_json::Value) -> Option<u64> {
     v.as_u64().filter(|n| *n <= MAX_TOKEN_COUNT)
 }
 
-/// A total of vendor usage counts, at most [`MAX_TOKEN_COUNT`] (spec §7).
-pub(crate) fn token_sum(counts: &[u64]) -> u64 {
+/// A total of the vendor usage counts that are reported, at most [`MAX_TOKEN_COUNT`]; `None` when none of
+/// them is (spec §2.4, §7).
+pub(crate) fn token_sum(counts: &[Option<u64>]) -> Option<u64> {
     counts
         .iter()
-        .fold(0_u64, |sum, n| sum.saturating_add(*n))
-        .min(MAX_TOKEN_COUNT)
+        .flatten()
+        .copied()
+        .reduce(u64::saturating_add)
+        .map(|sum| sum.min(MAX_TOKEN_COUNT))
+}
+
+/// The counts of a `usage`; `None` when it has none (spec §7).
+pub(crate) fn reported(usage: TokenUsage) -> Option<TokenUsage> {
+    (usage != TokenUsage::default()).then_some(usage)
 }
 
 /// Constructs the concrete `Provider` for any validated `ProviderProfile` and optional
