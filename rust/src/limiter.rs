@@ -62,7 +62,7 @@ pub struct AttemptOutcome {
     pub retry_after: Option<Duration>,
     /// Response headers filtered through §6.3.
     pub safe_headers: BTreeMap<String, String>,
-    /// Present when the attempt produced a response.
+    /// Stated in the attempt's `2xx` answer, with or without an error; read as `CallEndEvent::usage` is.
     pub usage: Option<TokenUsage>,
 }
 

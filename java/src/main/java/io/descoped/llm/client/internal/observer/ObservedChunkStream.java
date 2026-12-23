@@ -1,16 +1,11 @@
 package io.descoped.llm.client.internal.observer;
 
-import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.util.Objects;
 import java.util.Optional;
-import org.jspecify.annotations.Nullable;
 
-/**
- * The observed stream of {@code dispatchStream}: the latest usage of a {@code message_delta} chunk
- * is the call's usage, as {@code StreamAggregator} keeps it.
- */
+/** The observed stream of {@code dispatchStream}. */
 final class ObservedChunkStream extends ObservedStream<StreamingChunk> implements ChunkStream {
     private final ChunkStream inner;
 
@@ -50,10 +45,5 @@ final class ObservedChunkStream extends ObservedStream<StreamingChunk> implement
                     StreamingChunk.ModelId _,
                     StreamingChunk.UpstreamRouteChunk _ -> false;
         };
-    }
-
-    @Override
-    @Nullable TokenUsage usageOf(StreamingChunk chunk) {
-        return chunk instanceof StreamingChunk.MessageDelta(_, var delta) ? delta : null;
     }
 }

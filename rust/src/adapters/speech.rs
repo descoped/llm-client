@@ -5,12 +5,16 @@ use crate::adapters::gemini::{
     answer_object, classify_gemini_error, finished_candidate, gemini_token_counts, read_candidate,
 };
 use crate::adapters::provider_options::with_options;
-use crate::adapters::{merge_counts, no_answer, non_empty, openai_dialect_error, upstream_error};
-use crate::egress::Decoder;
+use crate::adapters::{
+    event_object, merge_counts, no_answer, non_empty, openai_dialect_error, upstream_error,
+};
+use crate::egress::{Decoder, Stated};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::sse::{SseEvent, SseParser};
-use crate::types::{SpeechChunk, SpeechFormat, SpeechRequest, SpeechResponse, SpeechUsage};
+use crate::types::{
+    SpeechChunk, SpeechFormat, SpeechRequest, SpeechResponse, SpeechUsage, TokenUsage,
+};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
@@ -263,24 +267,39 @@ impl AudioDecoder {
 }
 
 impl Decoder<SpeechChunk> for AudioDecoder {
-    fn push(&mut self, bytes: &[u8], out: &mut Vec<SpeechChunk>) -> Result<(), LlmProviderError> {
+    fn push(
+        &mut self,
+        bytes: &[u8],
+        out: &mut Vec<Stated<SpeechChunk>>,
+    ) -> Result<(), LlmProviderError> {
         self.heard = true;
-        out.push(SpeechChunk::Audio {
-            data: bytes.to_vec(),
-            media_type: self.media_type.clone(),
+        out.push(Stated {
+            item: SpeechChunk::Audio {
+                data: bytes.to_vec(),
+                media_type: self.media_type.clone(),
+            },
+            usage: None,
         });
         Ok(())
     }
 
-    fn finish(self, out: &mut Vec<SpeechChunk>) -> Result<(), LlmProviderError> {
+    fn finish(&mut self, out: &mut Vec<Stated<SpeechChunk>>) -> Result<(), LlmProviderError> {
         if !self.heard {
             return Err(LlmProviderError::parse("the answer has no audio"));
         }
-        out.push(SpeechChunk::End {
-            model: None,
+        out.push(Stated {
+            item: SpeechChunk::End {
+                model: None,
+                usage: None,
+            },
             usage: None,
         });
         Ok(())
+    }
+
+    /// Audio states no usage.
+    fn usage(&self) -> Option<TokenUsage> {
+        None
     }
 }
 
@@ -307,31 +326,30 @@ impl GeminiSpeechDecoder {
         }
     }
 
+    fn speech_usage(&self) -> Option<SpeechUsage> {
+        speech_usage(&json!({ "usageMetadata": self.usage }))
+    }
+
     fn events(
         &mut self,
         events: Vec<SseEvent>,
-        out: &mut Vec<SpeechChunk>,
+        out: &mut Vec<Stated<SpeechChunk>>,
     ) -> Result<(), LlmProviderError> {
         for event in events {
             let data = event.data.trim();
             if data.is_empty() {
                 continue;
             }
-            let val: Value = serde_json::from_str(data)
-                .map_err(|e| LlmProviderError::parse(format!("invalid Gemini SSE JSON: {e}")))?;
-            if !val.is_object() {
-                return Err(LlmProviderError::parse(
-                    "a Gemini SSE event is not a JSON object",
-                ));
+            let val = event_object(data, "Gemini")?;
+            // Before anything that can fail: an event that fails states its usage too (spec §6.5).
+            if let Some(usage) = val.get("usageMetadata").and_then(Value::as_object) {
+                merge_counts(&mut self.usage, usage);
             }
             upstream_error(ProviderKind::Gemini, val.get("error"), |resp| {
                 classify_gemini_error(resp, &self.model)
             })?;
             if let Some(model) = non_empty(&val, "modelVersion") {
                 self.answer_model = Some(model);
-            }
-            if let Some(usage) = val.get("usageMetadata").and_then(Value::as_object) {
-                merge_counts(&mut self.usage, usage);
             }
             if val.get("candidates").is_none() && val.get("promptFeedback").is_none() {
                 continue;
@@ -343,23 +361,27 @@ impl GeminiSpeechDecoder {
                 .collect::<Result<Vec<_>, _>>()?;
             self.finished |= finished;
             self.heard |= !audio.is_empty();
-            out.extend(
-                audio
-                    .into_iter()
-                    .map(|(media_type, data)| SpeechChunk::Audio { data, media_type }),
-            );
+            let usage = self.usage();
+            out.extend(audio.into_iter().map(|(media_type, data)| Stated {
+                item: SpeechChunk::Audio { data, media_type },
+                usage,
+            }));
         }
         Ok(())
     }
 }
 
 impl Decoder<SpeechChunk> for GeminiSpeechDecoder {
-    fn push(&mut self, bytes: &[u8], out: &mut Vec<SpeechChunk>) -> Result<(), LlmProviderError> {
+    fn push(
+        &mut self,
+        bytes: &[u8],
+        out: &mut Vec<Stated<SpeechChunk>>,
+    ) -> Result<(), LlmProviderError> {
         let events = self.parser.push_bytes(bytes)?;
         self.events(events, out)
     }
 
-    fn finish(mut self, out: &mut Vec<SpeechChunk>) -> Result<(), LlmProviderError> {
+    fn finish(&mut self, out: &mut Vec<Stated<SpeechChunk>>) -> Result<(), LlmProviderError> {
         let events = self.parser.finish()?;
         self.events(events, out)?;
         if !self.heard {
@@ -368,10 +390,18 @@ impl Decoder<SpeechChunk> for GeminiSpeechDecoder {
         if !self.finished {
             return Err(no_answer("speech", "finishReason"));
         }
-        out.push(SpeechChunk::End {
-            model: self.answer_model,
-            usage: speech_usage(&json!({ "usageMetadata": self.usage })),
+        let usage = self.speech_usage();
+        out.push(Stated {
+            item: SpeechChunk::End {
+                model: self.answer_model.take(),
+                usage,
+            },
+            usage: usage.and_then(SpeechUsage::tokens),
         });
         Ok(())
+    }
+
+    fn usage(&self) -> Option<TokenUsage> {
+        self.speech_usage().and_then(SpeechUsage::tokens)
     }
 }

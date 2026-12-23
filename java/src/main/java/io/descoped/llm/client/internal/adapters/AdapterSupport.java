@@ -921,6 +921,11 @@ public final class AdapterSupport {
         return answer.getObject("usageMetadata").map(counts -> sumOf(counts, one, other)).orElse(null);
     }
 
+    /** The input and output tokens of a Gemini answer, or {@code null} when it reports none. */
+    static @Nullable TokenUsage geminiTokenCounts(JsonValue.JsonObject answer) {
+        return countedTokens(geminiInputTokens(answer), geminiOutputTokens(answer));
+    }
+
     /** The tokens as an observer and a limiter get them, or {@code null} when there are none. */
     static @Nullable TokenUsage countedTokens(
             @Nullable Long inputTokens, @Nullable Long outputTokens) {

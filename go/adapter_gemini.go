@@ -249,7 +249,7 @@ func (c geminiChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse,
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model).withMCPTokens(req),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readGeminiUsage).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -303,7 +303,7 @@ func (c geminiChat) DispatchStream(ctx context.Context, req LlmRequest) (*ChunkS
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
 	translator := &geminiStreamTranslator{model: req.Model}
-	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
+	return p.egress.spawnSSEStream(ctx, head, initial, translator), nil
 }
 
 // Embedder returns false when the credential is gcp_adc (spec §7.2).
@@ -320,6 +320,7 @@ func (p *GeminiProvider) Embedder() (Embedder, bool) {
 		applyHeaders:  p.applyHeaders,
 		classifyError: classifyGeminiEmbeddingError,
 		read:          parseGeminiEmbeddings,
+		readUsage:     readGeminiEmbeddingUsage,
 	}, true
 }
 
@@ -337,6 +338,7 @@ func (p *GeminiProvider) Transcriber() (Transcriber, bool) {
 		applyHeaders:  p.applyHeaders,
 		classifyError: classifyGeminiError,
 		read:          parseGeminiTranscript,
+		readUsage:     readGeminiTokenCounts,
 	}, true
 }
 
@@ -354,6 +356,7 @@ func (p *GeminiProvider) ImageGenerator() (ImageGenerator, bool) {
 		applyHeaders:  p.applyHeaders,
 		classifyError: classifyGeminiError,
 		read:          parseGeminiImages,
+		readUsage:     readGeminiTokenCounts,
 	}, true
 }
 
@@ -376,6 +379,7 @@ func (p *GeminiProvider) SpeechGenerator() (SpeechGenerator, bool) {
 		read: func(_ string, raw []byte, req SpeechRequest) (*SpeechResponse, error) {
 			return parseGeminiSpeech(raw, req.Model)
 		},
+		readUsage:     readGeminiTokenCounts,
 		streamURL:     func(req SpeechRequest) (string, error) { return p.endpointURL(req.Model, true), nil },
 		streamEvents:  true,
 		streamDecoder: newGeminiSpeechDecoder,
@@ -885,7 +889,8 @@ func mapGeminiFinishReason(raw string) FinishReason {
 	}
 }
 
-func parseGeminiUsage(answer map[string]any) *TokenUsage {
+// readGeminiUsage is the usage of an answer or an event.
+func readGeminiUsage(answer map[string]any) *TokenUsage {
 	usage, _ := jsonMap(answer, "usageMetadata")
 	inputTokens, outputTokens := geminiTokenCounts(answer)
 	return reportedUsage(TokenUsage{
@@ -977,7 +982,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	if !ok || modelID == "" {
 		modelID = fallbackModel
 	}
-	usage := parseGeminiUsage(val)
+	usage := readGeminiUsage(val)
 
 	cand, _ := geminiFirstCandidate(val)
 	if cand == nil {
@@ -1197,8 +1202,12 @@ type geminiStreamTranslator struct {
 	signatures uint64
 	// textSigned is whether the last block is a text that its signature ended.
 	textSigned bool
-	// usage holds the counts of usageMetadata so far.
-	usage map[string]any
+	// usageCounts holds the counts of usageMetadata so far.
+	usageCounts map[string]any
+}
+
+func (t *geminiStreamTranslator) usage() *TokenUsage {
+	return readGeminiUsage(map[string]any{"usageMetadata": t.usageCounts})
 }
 
 func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -1209,6 +1218,12 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 	val, err := decodeJSONMap([]byte(data))
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
+	}
+	// Before anything that can fail: an event that fails states its usage too (spec §6.5).
+	var usage *TokenUsage
+	if counts, ok := jsonMap(val, "usageMetadata"); ok {
+		t.usageCounts = mergeCounts(t.usageCounts, counts)
+		usage = t.usage()
 	}
 
 	if err := refuseGeminiError(val, t.model); err != nil {
@@ -1229,12 +1244,6 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 		}
 	} else if !listed {
 		finishReason = geminiBlockReason(val)
-	}
-
-	var usage *TokenUsage
-	if uMap, ok := jsonMap(val, "usageMetadata"); ok {
-		t.usage = mergeCounts(t.usage, uMap)
-		usage = parseGeminiUsage(map[string]any{"usageMetadata": t.usage})
 	}
 
 	if finishReason != nil || usage != nil {

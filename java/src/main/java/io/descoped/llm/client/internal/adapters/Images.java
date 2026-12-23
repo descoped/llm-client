@@ -226,18 +226,24 @@ final class Images {
                                                 AdapterSupport.nonEmpty(entry, "media_type")
                                                         .orElse(stated)))
                         .toList();
-        JsonValue.JsonObject counts =
-                answer.getObject("usage").orElseGet(() -> JsonValue.objectBuilder().build());
         return response(
                 images,
                 AdapterSupport.nonEmpty(answer, "model").orElse(null),
+                openAiUsage(answer),
+                route);
+    }
+
+    /** The tokens of an answer of OpenAI's dialect, or {@code null} when it reports none. */
+    static @Nullable ImageUsage openAiUsage(JsonValue.JsonObject answer) {
+        JsonValue.JsonObject counts =
+                answer.getObject("usage").orElseGet(() -> JsonValue.objectBuilder().build());
+        return usage(
                 AdapterSupport.tokenCount(counts, "input_tokens")
                         .or(() -> AdapterSupport.tokenCount(counts, "prompt_tokens"))
                         .orElse(null),
                 AdapterSupport.tokenCount(counts, "output_tokens")
                         .or(() -> AdapterSupport.tokenCount(counts, "completion_tokens"))
-                        .orElse(null),
-                route);
+                        .orElse(null));
     }
 
     /**
@@ -266,25 +272,28 @@ final class Images {
         return response(
                 images,
                 AdapterSupport.nonEmpty(answer, "modelVersion").orElse(null),
-                AdapterSupport.geminiInputTokens(answer),
-                AdapterSupport.geminiOutputTokens(answer),
+                usage(
+                        AdapterSupport.geminiInputTokens(answer),
+                        AdapterSupport.geminiOutputTokens(answer)),
                 null);
     }
 
     private static ImageResponse response(
             List<GeneratedImage> images,
             @Nullable String model,
-            @Nullable Long inputTokens,
-            @Nullable Long outputTokens,
+            @Nullable ImageUsage usage,
             @Nullable UpstreamRoute route) {
         if (images.isEmpty()) {
             throw malformed("the answer has no image");
         }
-        ImageUsage usage =
-                inputTokens == null && outputTokens == null
-                        ? null
-                        : new ImageUsage(inputTokens, outputTokens);
         return new ImageResponse(images, model, usage, route);
+    }
+
+    private static @Nullable ImageUsage usage(
+            @Nullable Long inputTokens, @Nullable Long outputTokens) {
+        return inputTokens == null && outputTokens == null
+                ? null
+                : new ImageUsage(inputTokens, outputTokens);
     }
 
     /** An image of the type the provider states, or else of the type its first bytes show. */

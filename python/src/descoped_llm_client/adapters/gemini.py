@@ -33,6 +33,7 @@ from descoped_llm_client.adapters._embeddings import (
     EmbeddingConnection,
     HttpEmbedder,
     gemini_body,
+    gemini_embedding_usage,
     gemini_text_too_long,
     read_gemini_embeddings,
 )
@@ -317,6 +318,7 @@ class GeminiProvider(Provider):
                     ),
                     request,
                 ),
+                read_usage=gemini_embedding_usage,
             )
         )
 
@@ -336,6 +338,7 @@ class GeminiProvider(Provider):
                 read=lambda raw_body, model: read_gemini_transcript(
                     _read_gemini_answer(raw_body, "transcription", model), _map_gemini_finish_reason
                 ),
+                read_usage=_read_token_counts,
             )
         )
 
@@ -355,6 +358,7 @@ class GeminiProvider(Provider):
                 read=lambda raw_body, model: read_gemini_images(
                     _read_gemini_answer(raw_body, "image", model), _map_gemini_finish_reason
                 ),
+                read_usage=_read_token_counts,
             )
         )
 
@@ -375,6 +379,7 @@ class GeminiProvider(Provider):
                     _read_gemini_answer(raw_body, "speech", request.model),
                     _map_gemini_finish_reason,
                 ),
+                read_usage=_read_token_counts,
                 streaming=SpeechStreaming(
                     url=lambda request: self._endpoint_url(request.model, stream=True),
                     headers=lambda: {**self._auth_headers(), "accept": "text/event-stream"},
@@ -396,7 +401,7 @@ class GeminiProvider(Provider):
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(req),
+            CallSpec.dispatch(req, _parse_gemini_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -427,7 +432,7 @@ class GeminiProvider(Provider):
 
         initial = [ModelIdChunk(model=req.model)]
         translator = _GeminiStreamTranslator(model=req.model)
-        return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
+        return self._egress.iter_sse_stream(head, initial, cancel, translator)
 
     async def list_models(
         self,
@@ -848,6 +853,11 @@ def _map_gemini_finish_reason(raw: str) -> FinishReason:
     return FinishReasonEndTurn()
 
 
+def _read_token_counts(answer: dict[str, Any]) -> TokenUsage | None:
+    """The input and output tokens of an answer that is an image, speech or a transcript."""
+    return reported(TokenUsage(*gemini_token_counts(answer)))
+
+
 def _parse_gemini_usage(val: Mapping[str, Any]) -> TokenUsage | None:
     input_tokens, output_tokens = gemini_token_counts(val)
     return reported(
@@ -1167,11 +1177,19 @@ class _GeminiStreamTranslator:
         # The counts of `usageMetadata` so far.
         self._usage: dict[str, Any] = {}
 
+    def usage(self) -> TokenUsage | None:
+        return _parse_gemini_usage({"usageMetadata": self._usage})
+
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
         if not data:
             return []
         val = read_event(data, "Gemini")
+        # Before anything that can fail: an event that fails states its usage too (spec §6.5).
+        usage: TokenUsage | None = None
+        if isinstance(counts := val.get("usageMetadata"), dict):
+            self._usage = merge_counts(self._usage, counts)
+            usage = self.usage()
 
         _refuse_gemini_error(val.get("error"), self._model)
 
@@ -1203,11 +1221,6 @@ class _GeminiStreamTranslator:
         else:
             finish_reason = _refused_prompt_finish(val)
 
-        usage_val = val.get("usageMetadata")
-        usage: TokenUsage | None = None
-        if isinstance(usage_val, dict):
-            self._usage = merge_counts(self._usage, usage_val)
-            usage = _parse_gemini_usage({"usageMetadata": self._usage})
         if finish_reason is not None or usage is not None:
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
         return chunks

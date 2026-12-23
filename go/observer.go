@@ -89,8 +89,9 @@ type CallEndEvent struct {
 	Attempts int `json:"attempts"`
 	// TTFTMs is streaming only: start of the call to the first output chunk.
 	TTFTMs *uint64 `json:"ttft_ms,omitempty"`
-	// Usage is the usage of the response the call produced; for embed, its input tokens. Present only when
-	// Outcome is ok and the provider reports a count, never for list_models.
+	// Usage is the latest usage the provider stated in the call's 2xx answer, whatever the Outcome; for embed, its
+	// input tokens. Nil for list_models, and when the provider stated none. The counts of a stream that did not end
+	// can be lower than those the provider bills.
 	Usage *TokenUsage `json:"usage,omitempty"`
 	// AudioSeconds is transcribe only: the length of the recording, nil when the provider does not report it.
 	AudioSeconds *float64             `json:"audio_seconds,omitempty"`
@@ -123,6 +124,8 @@ type observedCall struct {
 	model        string
 	started      time.Time
 	attempts     atomic.Int64
+	// usage is what the provider's answer has stated so far, which the call event has however the call ends.
+	usage atomic.Pointer[TokenUsage]
 }
 
 type observedCallKey struct{}
@@ -172,8 +175,8 @@ func reportAttempt(ctx context.Context, status int, headers http.Header, duratio
 	contain(func() { call.observer.OnAttemptEnd(call.ctx, event) })
 }
 
-func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duration, usage *TokenUsage) {
-	c.report(CallEndEvent{Outcome: outcome, Usage: usage}, err, ttft)
+func (c *observedCall) finish(outcome CallOutcome, err error, ttft *time.Duration) {
+	c.report(CallEndEvent{Outcome: outcome}, err, ttft)
 }
 
 // report fills event with what every call has and hands it to the observer.
@@ -185,6 +188,7 @@ func (c *observedCall) report(event CallEndEvent, err error, ttft *time.Duration
 	event.Model = c.model
 	event.DurationMs = millis(time.Since(c.started))
 	event.Attempts = int(c.attempts.Load())
+	event.Usage = c.usage.Load()
 	if ttft != nil {
 		ms := millis(*ttft)
 		event.TTFTMs = &ms
@@ -203,12 +207,12 @@ func (c *observedCall) report(event CallEndEvent, err error, ttft *time.Duration
 	contain(func() { c.observer.OnCallEnd(c.ctx, event) })
 }
 
-func (c *observedCall) finishResult(err error, usage *TokenUsage) {
+func (c *observedCall) finishResult(err error) {
 	if err != nil {
-		c.finish(CallOutcomeError, err, nil, nil)
+		c.finish(CallOutcomeError, err, nil)
 		return
 	}
-	c.finish(CallOutcomeOK, nil, nil, usage)
+	c.finish(CallOutcomeOK, nil, nil)
 }
 
 // streamWatch reports a stream's call exactly once: when it ends, fails, or is closed early.
@@ -217,18 +221,12 @@ type streamWatch struct {
 	mu          sync.Mutex
 	finished    bool
 	firstOutput *time.Duration
-	// usage is the latest usage a chunk stated: for dispatch_stream the latest non-null usage of a message_delta
-	// chunk, what StreamAggregator keeps.
-	usage *TokenUsage
 }
 
-// saw notes a chunk the caller received: whether it is output, and the usage it states (nil for none).
-func (w *streamWatch) saw(output bool, usage *TokenUsage) {
+// saw notes a chunk the caller received, and whether it is output.
+func (w *streamWatch) saw(output bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if usage != nil {
-		w.usage = usage
-	}
 	if output && w.firstOutput == nil && !w.finished {
 		elapsed := time.Since(w.call.started)
 		w.firstOutput = &elapsed
@@ -243,12 +241,8 @@ func (w *streamWatch) finish(outcome CallOutcome, err error) {
 	}
 	w.finished = true
 	ttft := w.firstOutput
-	var usage *TokenUsage
-	if outcome == CallOutcomeOK && w.usage != nil {
-		usage = cloneUsage(w.usage)
-	}
 	w.mu.Unlock()
-	w.call.finish(outcome, err, ttft, usage)
+	w.call.finish(outcome, err, ttft)
 }
 
 // isOutputChunk is true for the chunks a caller sees as output. The synthetic model_id chunk that every
@@ -301,7 +295,7 @@ func (p *observedProvider) AuthMode() ProviderAuthMode { return p.inner.AuthMode
 func (p *observedProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	ctx, call := p.begin(ctx, OperationListModels, "")
 	models, err := p.inner.ListModels(ctx)
-	call.finishResult(err, nil)
+	call.finishResult(err)
 	return models, err
 }
 
@@ -325,11 +319,7 @@ func (c *observedChat) MinOutputTokens() uint32         { return c.inner.MinOutp
 func (c *observedChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	ctx, call := c.provider.begin(ctx, OperationDispatch, req.Model)
 	resp, err := c.inner.Dispatch(ctx, req)
-	var usage *TokenUsage
-	if err == nil {
-		usage = responseUsage(resp)
-	}
-	call.finishResult(err, usage)
+	call.finishResult(err)
 	return resp, err
 }
 
@@ -337,7 +327,7 @@ func (c *observedChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 	ctx, call := c.provider.begin(ctx, OperationDispatchStream, req.Model)
 	stream, err := c.inner.DispatchStream(ctx, req)
 	if err != nil {
-		call.finish(CallOutcomeError, err, nil, nil)
+		call.finish(CallOutcomeError, err, nil)
 		return stream, err
 	}
 	stream.r.observe(call)
@@ -361,11 +351,7 @@ type observedEmbedder struct {
 func (e *observedEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingResponse, error) {
 	ctx, call := e.provider.begin(ctx, OperationEmbed, req.Model)
 	resp, err := e.inner.Embed(ctx, req)
-	var usage *TokenUsage
-	if err == nil {
-		usage = embedCallUsage(resp)
-	}
-	call.finishResult(err, usage)
+	call.finishResult(err)
 	return resp, err
 }
 
@@ -387,10 +373,10 @@ func (t *observedTranscriber) Transcribe(ctx context.Context, req TranscriptionR
 	ctx, call := t.provider.begin(ctx, OperationTranscribe, req.Model)
 	resp, err := t.inner.Transcribe(ctx, req)
 	if err != nil {
-		call.finishResult(err, nil)
+		call.finishResult(err)
 		return nil, err
 	}
-	event := CallEndEvent{Outcome: CallOutcomeOK, Usage: transcribeCallUsage(resp)}
+	event := CallEndEvent{Outcome: CallOutcomeOK}
 	if resp.Usage != nil {
 		event.AudioSeconds = resp.Usage.AudioSeconds
 	}
@@ -416,10 +402,10 @@ func (g *observedSpeechGenerator) GenerateSpeech(ctx context.Context, req Speech
 	ctx, call := g.provider.begin(ctx, OperationGenerateSpeech, req.Model)
 	resp, err := g.inner.GenerateSpeech(ctx, req)
 	if err != nil {
-		call.finishResult(err, nil)
+		call.finishResult(err)
 		return nil, err
 	}
-	call.finishResult(nil, speechCallUsage(resp))
+	call.finishResult(nil)
 	return resp, nil
 }
 
@@ -427,7 +413,7 @@ func (g *observedSpeechGenerator) GenerateSpeechStream(ctx context.Context, req 
 	ctx, call := g.provider.begin(ctx, OperationGenerateSpeechStream, req.Model)
 	stream, err := g.inner.GenerateSpeechStream(ctx, req)
 	if err != nil {
-		call.finish(CallOutcomeError, err, nil, nil)
+		call.finish(CallOutcomeError, err, nil)
 		return nil, err
 	}
 	stream.r.observe(call)
@@ -454,10 +440,10 @@ func (d *observedDecider) Decide(ctx context.Context, req DecisionRequest) (*Dec
 	ctx, call := d.provider.begin(ctx, OperationDecide, req.Model)
 	resp, err := d.inner.Decide(ctx, req)
 	if err != nil {
-		call.finishResult(err, nil)
+		call.finishResult(err)
 		return nil, err
 	}
-	call.finishResult(nil, decideCallUsage(resp))
+	call.finishResult(nil)
 	return resp, nil
 }
 
@@ -479,9 +465,9 @@ func (g *observedImageGenerator) GenerateImage(ctx context.Context, req ImageReq
 	ctx, call := g.provider.begin(ctx, OperationGenerateImage, req.Model)
 	resp, err := g.inner.GenerateImage(ctx, req)
 	if err != nil {
-		call.finishResult(err, nil)
+		call.finishResult(err)
 		return nil, err
 	}
-	call.finishResult(nil, imageCallUsage(resp))
+	call.finishResult(nil)
 	return resp, nil
 }

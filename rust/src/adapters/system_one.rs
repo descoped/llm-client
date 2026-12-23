@@ -17,7 +17,7 @@ use crate::egress::{
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{ClientOptions, Decider, Provider};
-use crate::types::ModelInfo;
+use crate::types::{ModelInfo, TokenUsage};
 use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -185,7 +185,7 @@ impl Decider for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::decide(&request.model),
+                &CallSpec::decide(&request.model, answer_usage),
                 |client| {
                     let req = client
                         .post(&url)
@@ -424,6 +424,12 @@ pub(crate) fn read_decision(
         upstream_route: None,
         vendor: body,
     })
+}
+
+/// The tokens of a decision answer's `usage`.
+pub(crate) fn answer_usage(answer: &Value) -> Option<TokenUsage> {
+    let usage = read_usage(answer.get("usage")?.clone())?;
+    Some((&usage).into())
 }
 
 /// `usage`, read as token counts; absent without `input_tokens`. Its fields that no count names are its

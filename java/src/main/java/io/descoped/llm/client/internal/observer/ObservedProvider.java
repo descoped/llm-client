@@ -27,11 +27,6 @@ import io.descoped.llm.client.Transcriber;
 import io.descoped.llm.client.TranscriptionRequest;
 import io.descoped.llm.client.TranscriptionResponse;
 import io.descoped.llm.client.TranscriptionUsage;
-import io.descoped.llm.client.internal.adapters.HttpEmbedder;
-import io.descoped.llm.client.internal.adapters.HttpImageGenerator;
-import io.descoped.llm.client.internal.adapters.HttpSpeechGenerator;
-import io.descoped.llm.client.internal.adapters.HttpTranscriber;
-import io.descoped.llm.client.internal.adapters.SystemOneProvider;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
 import io.descoped.llm.client.streaming.ChunkStream;
@@ -90,7 +85,7 @@ public final class ObservedProvider implements Provider {
     public List<ModelInfo> listModels(CancellationToken cancel) {
         CallObservation call = begin(Operation.LIST_MODELS, null);
         List<ModelInfo> models = run(call, () -> inner.listModels(cancel));
-        call.endOk(null);
+        call.endOk();
         return models;
     }
 
@@ -121,7 +116,7 @@ public final class ObservedProvider implements Provider {
         public LlmResponse dispatch(LlmRequest request, CancellationToken cancel) {
             CallObservation call = begin(Operation.DISPATCH, request.model());
             LlmResponse response = run(call, () -> chat.dispatch(request, cancel));
-            call.endOk(response.usage());
+            call.endOk();
             return response;
         }
 
@@ -142,7 +137,7 @@ public final class ObservedProvider implements Provider {
             Embedder embedder, EmbeddingRequest request, CancellationToken cancel) {
         CallObservation call = begin(Operation.EMBED, request.model());
         EmbeddingResponse response = run(call, () -> embedder.embed(request, cancel));
-        call.endOk(HttpEmbedder.callUsage(response));
+        call.endOk();
         return response;
     }
 
@@ -157,8 +152,7 @@ public final class ObservedProvider implements Provider {
         CallObservation call = begin(Operation.TRANSCRIBE, request.model());
         TranscriptionResponse response = run(call, () -> transcriber.transcribe(request, cancel));
         TranscriptionUsage usage = response.usage();
-        call.endOk(
-                HttpTranscriber.callUsage(response), usage == null ? null : usage.audioSeconds());
+        call.endOk(usage == null ? null : usage.audioSeconds());
         return response;
     }
 
@@ -185,7 +179,7 @@ public final class ObservedProvider implements Provider {
         public SpeechResponse generateSpeech(SpeechRequest request, CancellationToken cancel) {
             CallObservation call = begin(Operation.GENERATE_SPEECH, request.model());
             SpeechResponse response = run(call, () -> generator.generateSpeech(request, cancel));
-            call.endOk(HttpSpeechGenerator.callUsage(response));
+            call.endOk();
             return response;
         }
 
@@ -201,7 +195,7 @@ public final class ObservedProvider implements Provider {
             ImageGenerator generator, ImageRequest request, CancellationToken cancel) {
         CallObservation call = begin(Operation.GENERATE_IMAGE, request.model());
         ImageResponse response = run(call, () -> generator.generateImage(request, cancel));
-        call.endOk(HttpImageGenerator.callUsage(response));
+        call.endOk();
         return response;
     }
 
@@ -227,7 +221,7 @@ public final class ObservedProvider implements Provider {
         public DecisionResponse decide(DecisionRequest request, CancellationToken cancel) {
             CallObservation call = begin(Operation.DECIDE, request.model());
             DecisionResponse response = run(call, () -> decider.decide(request, cancel));
-            call.endOk(SystemOneProvider.callUsage(response));
+            call.endOk();
             return response;
         }
     }

@@ -213,24 +213,27 @@ final class Transcriptions {
                                                 seconds(entry, "end"),
                                                 speaker(entry)))
                         .toList();
-        JsonValue.JsonObject counts =
-                answer.getObject("usage").orElseGet(() -> JsonValue.objectBuilder().build());
-        Double length =
-                counts.getNumber("seconds")
-                        .map(JsonValue.JsonNumber::doubleValue)
-                        .filter(Transcriptions::isTime)
-                        .orElse(null);
         return new TranscriptionResponse(
                 text,
                 languages,
                 segments,
                 words,
                 AdapterSupport.nonEmpty(answer, MODEL).orElse(null),
-                usage(
-                        length,
-                        AdapterSupport.tokenCount(counts, "input_tokens").orElse(null),
-                        AdapterSupport.tokenCount(counts, "output_tokens").orElse(null)),
+                openAiUsage(answer),
                 route);
+    }
+
+    /** The usage of an answer of OpenAI's dialect, or {@code null} when it reports none. */
+    static @Nullable TranscriptionUsage openAiUsage(JsonValue.JsonObject answer) {
+        JsonValue.JsonObject counts =
+                answer.getObject("usage").orElseGet(() -> JsonValue.objectBuilder().build());
+        return usage(
+                counts.getNumber("seconds")
+                        .map(JsonValue.JsonNumber::doubleValue)
+                        .filter(Transcriptions::isTime)
+                        .orElse(null),
+                AdapterSupport.tokenCount(counts, "input_tokens").orElse(null),
+                AdapterSupport.tokenCount(counts, "output_tokens").orElse(null));
     }
 
     /**

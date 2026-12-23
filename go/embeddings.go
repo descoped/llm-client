@@ -95,6 +95,7 @@ type httpEmbedder struct {
 	// classifyError is the error of an answer: a text that is too long, then the errors of every operation.
 	classifyError func(r errorResponse, model string) *LlmProviderError
 	read          func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error)
+	readUsage     usageReader
 }
 
 func (e *httpEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingResponse, error) {
@@ -111,7 +112,7 @@ func (e *httpEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*Embedd
 	if err != nil {
 		return nil, err
 	}
-	return unaryCall(e.egress, ctx, embedCall(req.Model),
+	return unaryCall(e.egress, ctx, embedCall(req.Model, e.readUsage),
 		// Built at each attempt, once admitted (spec §6.2.1).
 		attemptPost{
 			request: req,
@@ -279,7 +280,7 @@ func parseOpenAIEmbeddings(kind ProviderKind, raw []byte, req EmbeddingRequest) 
 	resp := &EmbeddingResponse{
 		Embeddings: vectors,
 		Model:      nonEmptyString(rest, "model"),
-		Usage:      embeddingUsage(rest, "usage", "prompt_tokens"),
+		Usage:      openAIEmbeddingUsage(rest),
 	}
 	if kind == ProviderKindOpenRouter {
 		if resp.UpstreamRoute, err = parseOpenRouterRoute(rest); err != nil {
@@ -305,8 +306,28 @@ func parseGeminiEmbeddings(raw []byte, req EmbeddingRequest) (*EmbeddingResponse
 	}
 	return &EmbeddingResponse{
 		Embeddings: vectors,
-		Usage:      embeddingUsage(rest, "usageMetadata", "promptTokenCount"),
+		Usage:      geminiEmbeddingUsage(rest),
 	}, nil
+}
+
+// openAIEmbeddingUsage is the usage of an answer of OpenAI's dialect.
+func openAIEmbeddingUsage(answer map[string]any) *EmbeddingUsage {
+	return embeddingUsage(answer, "usage", "prompt_tokens")
+}
+
+// geminiEmbeddingUsage is the usage of an answer of Gemini.
+func geminiEmbeddingUsage(answer map[string]any) *EmbeddingUsage {
+	return embeddingUsage(answer, "usageMetadata", "promptTokenCount")
+}
+
+// readOpenAIEmbeddingUsage is openAIEmbeddingUsage as an event and a limiter get it.
+func readOpenAIEmbeddingUsage(answer map[string]any) *TokenUsage {
+	return embedCallUsage(&EmbeddingResponse{Usage: openAIEmbeddingUsage(answer)})
+}
+
+// readGeminiEmbeddingUsage is geminiEmbeddingUsage as an event and a limiter get it.
+func readGeminiEmbeddingUsage(answer map[string]any) *TokenUsage {
+	return embedCallUsage(&EmbeddingResponse{Usage: geminiEmbeddingUsage(answer)})
 }
 
 // embeddingUsage is the usage of an answer, nil when the provider reports no count.

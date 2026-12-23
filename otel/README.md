@@ -73,6 +73,9 @@ alone for `list_models`.
 The span status is `Error` when `outcome` is `error`, without a description, and unset otherwise. A stream the caller
 closed early is not an error. An attempt that was retried leaves no error on the span.
 
+A call that failed or that the caller closed early has the token counts the provider had stated by then, on the span and
+in the counters. They can be lower than those the provider bills.
+
 ## Metrics
 
 From the call event, on `dispatch`, `dispatch_stream`, `transcribe`, `generate_image`, `generate_speech`,

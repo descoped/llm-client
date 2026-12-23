@@ -526,8 +526,7 @@
                 "kind": "rate_limited",
                 "reason": "rate"
               },
-              "retry_after_ms": 1,
-              "usage": false
+              "retry_after_ms": 1
             }
           },
           {
@@ -541,7 +540,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 1 }
             }
           }
         ],
@@ -771,7 +770,8 @@
         "outcome": "error",
         "error": {
           "kind": "parse"
-        }
+        },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "embed", "outcome": "error", "error_kind": "parse", "attempts": 1, "usage": { "input_tokens": 2 } } }
       }
     },
     {
@@ -1221,7 +1221,8 @@
         "outcome": "error",
         "error": {
           "kind": "parse"
-        }
+        },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "embed", "outcome": "error", "error_kind": "parse", "attempts": 1, "usage": { "input_tokens": 2 } } }
       }
     },
     {
@@ -2793,7 +2794,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 2 }
             }
           }
         ],

@@ -640,7 +640,10 @@ type recordingPermit struct {
 }
 
 func (p recordingPermit) Release(outcome AttemptOutcome) {
-	release := map[string]any{"usage": outcome.Usage != nil}
+	release := map[string]any{}
+	if outcome.Usage != nil {
+		release["usage"] = outcome.Usage
+	}
 	if outcome.HTTPStatus != nil {
 		release["http_status"] = *outcome.HTTPStatus
 	}

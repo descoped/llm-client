@@ -1,6 +1,7 @@
 package llmclient
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"iter"
@@ -366,6 +367,11 @@ func describeAnswer(resp *LlmResponse, err error) string {
 // answeringProvider is a provider whose server answers every request with the body, or with the events, one a line.
 func answeringProvider(t *testing.T, kind ProviderKind, stream bool, body string) Provider {
 	t.Helper()
+	return answeringProviderWith(t, kind, stream, body, DefaultClientOptions())
+}
+
+func answeringProviderWith(t *testing.T, kind ProviderKind, stream bool, body string, options ClientOptions) Provider {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if !stream {
 			w.Header().Set("Content-Type", "application/json")
@@ -387,7 +393,7 @@ func answeringProvider(t *testing.T, kind ProviderKind, stream bool, body string
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider, err := CreateProvider(profile, cred, DefaultClientOptions())
+	provider, err := CreateProvider(profile, cred, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,62 +540,127 @@ func describeChunks[C any](t *testing.T, chunks iter.Seq2[C, error], err error) 
 }
 
 func TestCalls(t *testing.T) {
+	for _, tc := range callCases {
+		t.Run(fmt.Sprintf("%s %s: %s", tc.kind, tc.call, tc.name), func(t *testing.T) {
+			stream := tc.call == "chunks" || tc.call == "generate_speech_stream"
+			provider := answeringProvider(t, tc.kind, stream, tc.body)
+			if got := runCall(t, provider, tc.call); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// failedAnswers are answers that fail their call: the body, or a stream's events, one a line, and the input and output
+// tokens stated in it.
+var failedAnswers = []struct {
+	name string
+	kind ProviderKind
+	call string
+	body string
+	want string
+}{
+	{"a block without a type", "anthropic", "dispatch", `{"content":[{"text":"a"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":2}}`, "7/2"},
+	{"no answer to a question", "openai", "decide", `{"usage":{"input_tokens":7,"output_tokens":2}}`, "7/2"},
+	{"no answer to a question", "openrouter", "decide", `{"usage":{"input_tokens":7,"output_tokens":2}}`, "7/2"},
+	{"a repeated key", "openrouter", "decide", `{"answers":{},"answers":{},"usage":{"input_tokens":7,"output_tokens":2}}`, "7/2"},
+	{"no text", "openai", "transcribe", `{"usage":{"input_tokens":7,"output_tokens":2}}`, "7/2"},
+	{"no text", "openai_compatible", "transcribe", `{"usage":{"input_tokens":7,"output_tokens":2}}`, "7/2"},
+	{"no image", "openai", "generate_image", `{"data":[],"usage":{"input_tokens":7,"output_tokens":2}}`, "7/2"},
+	{"no image", "openai_compatible", "generate_image", `{"data":[],"usage":{"input_tokens":7,"output_tokens":2}}`, "7/2"},
+	{"no vector", "openai_compatible", "embed", `{"data":[],"usage":{"prompt_tokens":7}}`, "7/-"},
+	{"no vector", "gemini", "embed", `{"embeddings":[],"usageMetadata":{"promptTokenCount":7}}`, "7/-"},
+	{"a call whose args are no object", "gemini", "chunks", `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":[1]}}]}}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":2}}`, "7/2"},
+	{"an error object beside the usage", "openai_compatible", "chunks", `{"error":{"message":"m"},"usage":{"prompt_tokens":7,"completion_tokens":2}}`, "7/2"},
+	{"a failed response", "openai", "chunks", `{"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"m"},"usage":{"input_tokens":7,"output_tokens":2}}}`, "7/2"},
+	{"an error after an event without a chunk", "anthropic", "chunks", "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"m\"}}", "7/1"},
+}
+
+// endedCall keeps the event of the one call it observes.
+type endedCall struct{ event CallEndEvent }
+
+func (*endedCall) OnAttemptEnd(context.Context, AttemptEndEvent)     {}
+func (o *endedCall) OnCallEnd(_ context.Context, event CallEndEvent) { o.event = event }
+
+func TestAFailedAnswerReportsTheUsageInIt(t *testing.T) {
+	for _, tc := range failedAnswers {
+		t.Run(fmt.Sprintf("%s %s: %s", tc.kind, tc.call, tc.name), func(t *testing.T) {
+			ended := &endedCall{}
+			options := DefaultClientOptions()
+			options.Observer = ended
+			runCall(t, answeringProviderWith(t, tc.kind, tc.call == "chunks", tc.body, options), tc.call)
+			usage := ended.event.Usage
+			if usage == nil {
+				usage = &TokenUsage{}
+			}
+			got := describeCount(usage.InputTokens) + "/" + describeCount(usage.OutputTokens)
+			if ended.event.Outcome != CallOutcomeError || got != tc.want {
+				t.Errorf("%s with %s, want error with %s", ended.event.Outcome, got, tc.want)
+			}
+		})
+	}
+}
+
+// runCall makes one call of provider and tells what it gave.
+func runCall(t *testing.T, provider Provider, call string) string {
+	t.Helper()
 	outcome := func(err error) string {
 		if err != nil {
 			return describeAnswer(nil, err)
 		}
 		return "ok"
 	}
-	for _, tc := range callCases {
-		t.Run(fmt.Sprintf("%s %s: %s", tc.kind, tc.call, tc.name), func(t *testing.T) {
-			stream := tc.call == "chunks" || tc.call == "generate_speech_stream"
-			provider := answeringProvider(t, tc.kind, stream, tc.body)
-			var got string
-			switch tc.call {
-			case "chunks":
-				req := LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16}
-				chunks, err := chatOf(t, provider).DispatchStream(t.Context(), req)
-				got = describeChunks(t, chunks.All(), err)
-			case "list_models":
-				models, err := provider.ListModels(t.Context())
-				got = outcome(err)
-				for _, model := range models {
-					kinds := "-"
-					if model.InputModalities != nil {
-						kinds = strings.Join(model.InputModalities, "+")
-					}
-					got += " " + model.ID + ":" + kinds
-				}
-			case "embed":
-				embedder, _ := provider.Embedder()
-				_, err := embedder.Embed(t.Context(), EmbeddingRequest{Model: "m", Inputs: []string{"a"}})
-				got = outcome(err)
-			case "transcribe":
-				transcriber, _ := provider.Transcriber()
-				_, err := transcriber.Transcribe(t.Context(), TranscriptionRequest{
-					Model: "m", Audio: Base64Source{MediaType: "audio/wav", Data: "AAAA"},
-				})
-				got = outcome(err)
-			case "generate_image":
-				generator, _ := provider.ImageGenerator()
-				_, err := generator.GenerateImage(t.Context(), ImageRequest{Model: "m", Prompt: "a"})
-				got = outcome(err)
-			case "generate_speech":
-				generator, _ := provider.SpeechGenerator()
-				_, err := generator.GenerateSpeech(t.Context(), SpeechRequest{Model: "m", Input: "a", Format: SpeechFormatMP3})
-				got = outcome(err)
-			case "generate_speech_stream":
-				generator, _ := provider.SpeechGenerator()
-				chunks, err := generator.GenerateSpeechStream(
-					t.Context(), SpeechRequest{Model: "m", Input: "a", Format: SpeechFormatMP3},
-				)
-				got = describeChunks(t, chunks.All(), err)
-			default:
-				t.Fatalf("unknown call %q", tc.call)
+	var got string
+	switch call {
+	case "chunks":
+		req := LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16}
+		chunks, err := chatOf(t, provider).DispatchStream(t.Context(), req)
+		got = describeChunks(t, chunks.All(), err)
+	case "list_models":
+		models, err := provider.ListModels(t.Context())
+		got = outcome(err)
+		for _, model := range models {
+			kinds := "-"
+			if model.InputModalities != nil {
+				kinds = strings.Join(model.InputModalities, "+")
 			}
-			if got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
+			got += " " + model.ID + ":" + kinds
+		}
+	case "embed":
+		embedder, _ := provider.Embedder()
+		_, err := embedder.Embed(t.Context(), EmbeddingRequest{Model: "m", Inputs: []string{"a"}})
+		got = outcome(err)
+	case "transcribe":
+		transcriber, _ := provider.Transcriber()
+		_, err := transcriber.Transcribe(t.Context(), TranscriptionRequest{
+			Model: "m", Audio: Base64Source{MediaType: "audio/wav", Data: "AAAA"},
 		})
+		got = outcome(err)
+	case "generate_image":
+		generator, _ := provider.ImageGenerator()
+		_, err := generator.GenerateImage(t.Context(), ImageRequest{Model: "m", Prompt: "a"})
+		got = outcome(err)
+	case "generate_speech":
+		generator, _ := provider.SpeechGenerator()
+		_, err := generator.GenerateSpeech(t.Context(), SpeechRequest{Model: "m", Input: "a", Format: SpeechFormatMP3})
+		got = outcome(err)
+	case "generate_speech_stream":
+		generator, _ := provider.SpeechGenerator()
+		chunks, err := generator.GenerateSpeechStream(
+			t.Context(), SpeechRequest{Model: "m", Input: "a", Format: SpeechFormatMP3},
+		)
+		got = describeChunks(t, chunks.All(), err)
+	case "dispatch":
+		_, err := chatOf(t, provider).Dispatch(t.Context(), LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16})
+		got = outcome(err)
+	case "decide":
+		decider, _ := provider.Decider()
+		_, err := decider.Decide(t.Context(), DecisionRequest{
+			Model: "m", State: TextState{Text: "s"}, Questions: []Question{YesNoQuestion{ID: "q", Instructions: "Q?"}},
+		})
+		got = outcome(err)
+	default:
+		t.Fatalf("unknown call %q", call)
 	}
+	return got
 }

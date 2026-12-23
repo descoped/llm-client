@@ -7,7 +7,7 @@ import {
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
-import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
+import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse, type Translator } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
@@ -82,7 +82,13 @@ import {
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
-import { geminiEmbeddingBody, geminiTextTooLong, HttpEmbedder, parseGeminiEmbeddings } from "./embeddings.js";
+import {
+  geminiEmbeddingBody,
+  geminiEmbeddingUsage,
+  geminiTextTooLong,
+  HttpEmbedder,
+  parseGeminiEmbeddings,
+} from "./embeddings.js";
 import { geminiImageBody, HttpImageGenerator, readGeminiImages } from "./images.js";
 import {
   GeminiSpeechDecoder,
@@ -188,6 +194,7 @@ export class GeminiProvider implements Provider {
             geminiAnswer(raw, "embeddings", request.model, classifyEmbeddingError),
             request,
           ),
+        usage: geminiEmbeddingUsage,
       });
       this.transcriber = new HttpTranscriber({
         kind: profile.kind,
@@ -199,6 +206,7 @@ export class GeminiProvider implements Provider {
         classifyError: classifyGeminiError,
         read: (raw, { model }) =>
           parseGeminiTranscript(geminiAnswer(raw, "transcription", model), mapGeminiFinishReason),
+        usage: geminiTokens,
       });
       this.imageGenerator = new HttpImageGenerator({
         kind: profile.kind,
@@ -210,6 +218,7 @@ export class GeminiProvider implements Provider {
         classifyError: classifyGeminiError,
         read: (raw, { model }) =>
           readGeminiImages(geminiAnswer(raw, "image", model), mapGeminiFinishReason),
+        usage: geminiTokens,
       });
       this.speechGenerator = new HttpSpeechGenerator({
         kind: profile.kind,
@@ -221,6 +230,7 @@ export class GeminiProvider implements Provider {
         classifyError: classifyGeminiError,
         read: (raw, _contentType, { model }) =>
           readGeminiSpeech(geminiAnswer(raw, "speech", model), mapGeminiFinishReason),
+        usage: geminiTokens,
         decoder: (_contentType, { model }) =>
           new GeminiSpeechDecoder(mapGeminiFinishReason, (error) =>
             refuseUpstreamError("gemini", error, (resp) => classifyGeminiError(resp, model)),
@@ -247,7 +257,7 @@ export class GeminiProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request),
+      CallSpec.dispatch(request, parseGeminiUsage),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(request.model, false),
@@ -280,7 +290,7 @@ export class GeminiProvider implements Provider {
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
     const translator = new GeminiStreamTranslator(request.model);
-    return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
+    return this.#egress.createSseStream(head, initial, signal, translator);
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -999,6 +1009,12 @@ function mapGeminiFinishReason(raw: string): FinishReason {
   }
 }
 
+/** The input and output tokens of an answer that is an image, speech or a transcript. */
+function geminiTokens(root: Record<string, unknown>): TokenUsage | undefined {
+  const [input_tokens, output_tokens] = geminiTokenCounts(root);
+  return reportedUsage({ input_tokens, output_tokens });
+}
+
 function parseGeminiUsage(root: Record<string, unknown>): TokenUsage | undefined {
   const [input_tokens, output_tokens] = geminiTokenCounts(root);
   return reportedUsage({
@@ -1213,7 +1229,7 @@ function messageDelta(
   ];
 }
 
-class GeminiStreamTranslator {
+class GeminiStreamTranslator implements Translator<StreamingChunk> {
   readonly #model: string;
   readonly #grounding = new Grounding();
   readonly #blocks = new StreamBlocks();
@@ -1228,12 +1244,21 @@ class GeminiStreamTranslator {
     this.#model = model;
   }
 
+  usage(): TokenUsage | undefined {
+    return parseGeminiUsage({ usageMetadata: this.#usage });
+  }
+
   translate(ev: SseEvent): StreamingChunk[] {
     const data = ev.data.trim();
     if (data.length === 0) {
       return [];
     }
     const root = eventObject(data, "Gemini");
+    // Before anything that can fail: an event that fails states its usage too (spec §6.5).
+    const metadata = asRecord(root["usageMetadata"]);
+    if (metadata !== undefined) {
+      this.#usage = mergeCounts(this.#usage, metadata);
+    }
 
     refuseUpstreamError("gemini", root["error"], (resp) => classifyGeminiError(resp, this.#model));
 
@@ -1247,13 +1272,7 @@ class GeminiStreamTranslator {
     const finishReason =
       cand !== undefined ? this.#candidate(cand, chunks) : promptBlockReason(root);
 
-    const metadata = asRecord(root["usageMetadata"]);
-    if (metadata !== undefined) {
-      this.#usage = mergeCounts(this.#usage, metadata);
-    }
-    const usage = metadata !== undefined ? parseGeminiUsage({ usageMetadata: this.#usage }) : undefined;
-
-    chunks.push(...messageDelta(finishReason, usage));
+    chunks.push(...messageDelta(finishReason, metadata !== undefined ? this.usage() : undefined));
     return chunks;
   }
 

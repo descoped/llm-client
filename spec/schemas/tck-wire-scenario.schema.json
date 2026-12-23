@@ -368,7 +368,7 @@
             },
             "limiter_events": {
               "type": "array",
-              "description": "Spec §6.2.5 and §8.2: with a recording limiter, the exact sequence of acquire (its CallInfo) and release (the attempt's outcome; usage as a boolean) events.",
+              "description": "Spec §6.2.5 and §8.2: with a recording limiter, the exact sequence of acquire (its CallInfo) and release (the attempt's outcome, `usage` only when it has one) events.",
               "items": { "$ref": "#/$defs/LimiterEvent" }
             },
             "observer": {
@@ -1102,9 +1102,6 @@
         "release": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "usage"
-          ],
           "properties": {
             "http_status": {
               "type": "integer"
@@ -1143,7 +1140,7 @@
               "minimum": 0
             },
             "usage": {
-              "type": "boolean"
+              "$ref": "streaming-chunk.schema.json#/$defs/TokenUsage"
             }
           }
         }

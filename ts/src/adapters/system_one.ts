@@ -43,6 +43,7 @@ import {
   type JsonObject,
   type JsonValue,
   type ModelInfo,
+  type TokenUsage,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -162,7 +163,7 @@ export class SystemOneProvider implements Provider {
     const body = systemOneBody(request);
     return this.#egress.unary(
       signal,
-      CallSpec.decide(request.model),
+      CallSpec.decide(request.model, decisionAnswerUsage),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#url("/v1/systemone"),
@@ -488,6 +489,11 @@ export class Fields {
     const rest = Object.entries(this.#object).filter(([name]) => !this.#taken.has(name));
     return rest.length > 0 ? (Object.fromEntries(rest) as JsonObject) : undefined;
   }
+}
+
+/** The tokens of a decision answer's `usage`. */
+export function decisionAnswerUsage(root: Record<string, unknown>): TokenUsage | undefined {
+  return decisionTokens(decisionUsage(asRecord(root["usage"])));
 }
 
 /**

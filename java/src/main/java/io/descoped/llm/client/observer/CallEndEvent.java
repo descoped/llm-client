@@ -21,9 +21,10 @@ import org.jspecify.annotations.Nullable;
  * @param attempts HTTP attempts made; 0 when the call was refused before any network call
  * @param ttftMs streaming only: milliseconds from the start of the call to the first output chunk,
  *     or {@code null} when none arrived
- * @param usage with outcome {@link CallOutcome#OK}: the usage of the response the call produced,
- *     for {@code embed} its input tokens; {@code null} for {@code list_models}, and when the
- *     provider reports no count
+ * @param usage the latest usage the provider stated in the call's {@code 2xx} answer, whatever the
+ *     outcome, for {@code embed} its input tokens; {@code null} for {@code list_models}, and when the
+ *     provider stated none. The counts of a stream that did not end can be lower than those the
+ *     provider bills
  * @param audioSeconds {@code transcribe} only: the length of the recording, or {@code null} when the
  *     provider does not report it
  * @param errorKind the closed {@code LlmProviderError} kind when {@code outcome} is

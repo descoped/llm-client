@@ -21,6 +21,8 @@ import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.internal.json.Utf8;
 import io.descoped.llm.client.internal.observer.CallObservation;
 import io.descoped.llm.client.internal.tls.ProviderTls;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.limiter.AttemptOutcome;
 import io.descoped.llm.client.limiter.CallInfo;
 import io.descoped.llm.client.limiter.Limiter;
@@ -216,6 +218,18 @@ public final class HttpEgress implements AutoCloseable {
         return builder;
     }
 
+    /** Reads the usage in the JSON object of a {@code 2xx} answer, as an event and a limiter get it. */
+    @FunctionalInterface
+    public interface ReadUsage {
+        /**
+         * Reads the usage of one answer.
+         *
+         * @param answer the answer
+         * @return its usage, or {@code null} when it states none
+         */
+        @Nullable TokenUsage of(JsonValue.JsonObject answer);
+    }
+
     /**
      * The call an egress request belongs to: what the retry policy and the limiter are told. One
      * {@code listModels} call shares one spec, and so one clock, across its page requests.
@@ -223,21 +237,32 @@ public final class HttpEgress implements AutoCloseable {
      * @param operation the provider method invoked
      * @param model the requested model, or {@code null} for {@code listModels}
      * @param startedNanos {@link System#nanoTime()} when the call started
+     * @param readUsage reads the usage of a unary answer that failed (spec §6.5)
      * @param moreSecrets adds a copy of each secret the call sends beside the provider's own
      */
     public record CallSpec(
             Operation operation,
             @Nullable String model,
             long startedNanos,
+            ReadUsage readUsage,
             Consumer<List<SentSecret>> moreSecrets) {
         /** Compact constructor checking the operation. */
         public CallSpec {
             Objects.requireNonNull(operation, "operation");
+            Objects.requireNonNull(readUsage, "readUsage");
             Objects.requireNonNull(moreSecrets, "moreSecrets");
         }
 
         private CallSpec(Operation operation, @Nullable String model, long startedNanos) {
-            this(operation, model, startedNanos, _ -> {});
+            this(operation, model, startedNanos, _ -> null);
+        }
+
+        private CallSpec(
+                Operation operation,
+                @Nullable String model,
+                long startedNanos,
+                ReadUsage readUsage) {
+            this(operation, model, startedNanos, readUsage, _ -> {});
         }
 
         /**
@@ -247,17 +272,18 @@ public final class HttpEgress implements AutoCloseable {
          * @return the call
          */
         public CallSpec with(Consumer<List<SentSecret>> secrets) {
-            return new CallSpec(operation, model, startedNanos, secrets);
+            return new CallSpec(operation, model, startedNanos, readUsage, secrets);
         }
 
         /**
          * A {@code dispatch} call.
          *
          * @param model the requested model
+         * @param readUsage reads the usage of an answer that failed
          * @return the call
          */
-        public static CallSpec dispatch(String model) {
-            return new CallSpec(Operation.DISPATCH, model, System.nanoTime());
+        public static CallSpec dispatch(String model, ReadUsage readUsage) {
+            return new CallSpec(Operation.DISPATCH, model, System.nanoTime(), readUsage);
         }
 
         /**
@@ -283,40 +309,44 @@ public final class HttpEgress implements AutoCloseable {
          * An {@code embed} call.
          *
          * @param model the requested model
+         * @param readUsage reads the usage of an answer that failed
          * @return the call
          */
-        public static CallSpec embed(String model) {
-            return new CallSpec(Operation.EMBED, model, System.nanoTime());
+        public static CallSpec embed(String model, ReadUsage readUsage) {
+            return new CallSpec(Operation.EMBED, model, System.nanoTime(), readUsage);
         }
 
         /**
          * A {@code transcribe} call.
          *
          * @param model the requested model
+         * @param readUsage reads the usage of an answer that failed
          * @return the call
          */
-        public static CallSpec transcribe(String model) {
-            return new CallSpec(Operation.TRANSCRIBE, model, System.nanoTime());
+        public static CallSpec transcribe(String model, ReadUsage readUsage) {
+            return new CallSpec(Operation.TRANSCRIBE, model, System.nanoTime(), readUsage);
         }
 
         /**
          * A {@code generate_image} call.
          *
          * @param model the requested model
+         * @param readUsage reads the usage of an answer that failed
          * @return the call
          */
-        public static CallSpec generateImage(String model) {
-            return new CallSpec(Operation.GENERATE_IMAGE, model, System.nanoTime());
+        public static CallSpec generateImage(String model, ReadUsage readUsage) {
+            return new CallSpec(Operation.GENERATE_IMAGE, model, System.nanoTime(), readUsage);
         }
 
         /**
          * A {@code generate_speech} call.
          *
          * @param model the requested model
+         * @param readUsage reads the usage of an answer that failed
          * @return the call
          */
-        public static CallSpec generateSpeech(String model) {
-            return new CallSpec(Operation.GENERATE_SPEECH, model, System.nanoTime());
+        public static CallSpec generateSpeech(String model, ReadUsage readUsage) {
+            return new CallSpec(Operation.GENERATE_SPEECH, model, System.nanoTime(), readUsage);
         }
 
         /**
@@ -333,10 +363,11 @@ public final class HttpEgress implements AutoCloseable {
          * A {@code decide} call.
          *
          * @param model the requested model
+         * @param readUsage reads the usage of an answer that failed
          * @return the call
          */
-        public static CallSpec decide(String model) {
-            return new CallSpec(Operation.DECIDE, model, System.nanoTime());
+        public static CallSpec decide(String model, ReadUsage readUsage) {
+            return new CallSpec(Operation.DECIDE, model, System.nanoTime(), readUsage);
         }
 
         /** The most bytes a {@code 2xx} body of this call may have (spec section 6.1). */
@@ -398,6 +429,15 @@ public final class HttpEgress implements AutoCloseable {
             @Nullable String contentType) {}
 
     /**
+     * A chunk of a stream, with the usage the answer had stated by then (spec §6.5).
+     *
+     * @param <C> the chunks of the stream
+     * @param chunk the chunk
+     * @param usage the usage, or {@code null} when the answer had stated none
+     */
+    public record Stated<C>(C chunk, @Nullable TokenUsage usage) {}
+
+    /**
      * Turns the bytes of a response body into chunks. Each method adds the chunks it reads to
      * {@code out} as it reads them, so that the chunks before an error reach the caller before the
      * error, which it throws as {@link LlmProviderException}.
@@ -411,19 +451,37 @@ public final class HttpEgress implements AutoCloseable {
          * @param bytes the bytes, never empty
          * @param out the chunks the bytes complete, in order
          */
-        void push(byte[] bytes, List<C> out);
+        void push(byte[] bytes, List<Stated<C>> out);
 
         /**
          * Reads the end of the body.
          *
          * @param out the last chunks
          */
-        void finish(List<C> out);
+        void finish(List<Stated<C>> out);
 
         /**
-         * The usage of the stream, as the limiter gets it when the stream ended well.
+         * The usage the body has stated so far, also in a piece that failed.
          *
-         * @return the usage, or {@code null} when the stream states none
+         * @return the usage, or {@code null} when the body has stated none
+         */
+        @Nullable TokenUsage usage();
+    }
+
+    /** Turns the events of one {@code text/event-stream} into chunks. */
+    public interface Translator {
+        /**
+         * Reads one event.
+         *
+         * @param event the event
+         * @return its chunks, in order
+         */
+        List<StreamingChunk> translate(SseEvent event);
+
+        /**
+         * The usage the events have stated so far, the one that failed included.
+         *
+         * @return the usage, or {@code null} when they have stated none
          */
         @Nullable TokenUsage usage();
     }
@@ -431,7 +489,8 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * Runs a unary request through the attempt loop ({@code spec/v0.3.md} §6.2.1) within one {@code
      * unaryDeadline}, waits and admissions included, then reads and parses the {@code 2xx} body.
-     * The permit is released after the parse, with the result's usage, or with the error.
+     * The permit is released after the parse. The usage of the result, or the one {@code call} reads
+     * in a body that the parse refuses, goes to the limiter and the observer.
      *
      * @param <T> the parsed result
      * @param cancel cooperative cancellation token
@@ -440,7 +499,7 @@ public final class HttpEgress implements AutoCloseable {
      * @param classify turns a non-{@code 2xx} response into the call's error
      * @param parse turns the {@code 2xx} body into the result, throwing {@link
      *     LlmProviderException} on a malformed body
-     * @param usage the result's token usage reported to the limiter, or {@code null}
+     * @param usage the result's token usage reported to the limiter and the observer, or {@code null}
      * @return the parsed result
      */
     public <T> T unary(
@@ -465,7 +524,7 @@ public final class HttpEgress implements AutoCloseable {
      * @param requestFactory invoked on every attempt to build the outbound request
      * @param classify turns a non-{@code 2xx} response into the call's error
      * @param parse turns the {@code Content-Type} and the {@code 2xx} body into the result
-     * @param usage the result's token usage reported to the limiter, or {@code null}
+     * @param usage the result's token usage reported to the limiter and the observer, or {@code null}
      * @return the parsed result
      */
     public <T> T unaryTyped(
@@ -519,21 +578,39 @@ public final class HttpEgress implements AutoCloseable {
                                 "response body exceeds " + limit + " bytes")
                         .toException();
             }
-            T value =
-                    parse.apply(
-                            head.response().headers().firstValue("content-type").orElse(null),
-                            body);
-            permit.release(null, null, usage.apply(value));
+            String contentType =
+                    head.response().headers().firstValue("content-type").orElse(null);
+            T value;
+            try {
+                value = parse.apply(contentType, body);
+            } catch (LlmProviderException ex) {
+                permit.stated(usageIn(body, call.readUsage()));
+                throw ex;
+            }
+            permit.stated(usage.apply(value));
+            permit.release(null, null);
             return value;
         } catch (LlmProviderException ex) {
             // A new exception: the one caught holds the vendor's own text.
             LlmProviderError error = secrets.clean(ex.error());
-            permit.release(error, null, null);
+            permit.release(error, null);
             throw error.toException();
         } finally {
             permit.releaseCancelled();
             rawStream.cancel();
         }
+    }
+
+    /** The usage in the body of a {@code 2xx} answer that failed; none when the body is not JSON. */
+    private static @Nullable TokenUsage usageIn(byte[] body, ReadUsage readUsage) {
+        JsonValue answer;
+        try {
+            answer = JsonCodec.parse(body);
+        } catch (IllegalArgumentException _) {
+            // Not JSON.
+            return null;
+        }
+        return answer instanceof JsonValue.JsonObject object ? readUsage.of(object) : null;
     }
 
     /**
@@ -596,8 +673,8 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * Creates a pull-based {@link ChunkStream} driving the bounded {@link SseParser} with raw-byte
      * {@code streamIdle} liveness, cancel-biased polling, and prompt teardown on {@code close()}.
-     * The head's permit is released when the stream ends (with the latest {@code message_delta}
-     * usage), fails (before the error is thrown), or is closed early (as cancelled).
+     * The head's permit is released when the stream ends, fails (before the error is thrown), or is
+     * closed early (as cancelled), each with the usage stated in what the consumer took.
      *
      * @param head the open stream with its permit
      * @param initialChunks initial chunks emitted before wire frames (e.g. requested model ID)
@@ -609,7 +686,7 @@ public final class HttpEgress implements AutoCloseable {
             StreamHead head,
             List<StreamingChunk> initialChunks,
             CancellationToken cancel,
-            Function<SseEvent, List<StreamingChunk>> translator) {
+            Translator translator) {
         Objects.requireNonNull(head, "head");
         Objects.requireNonNull(initialChunks, "initialChunks");
         Objects.requireNonNull(cancel, "cancel");
@@ -620,8 +697,7 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * Creates the pull-based {@link SpeechStream} of a head whose body {@code decoder} reads, with
      * the raw-byte {@code streamIdle} liveness, cancellation and teardown of {@link #openSseStream}.
-     * The head's permit is released when the stream ends (with the decoder's usage), fails, or is
-     * closed early (as cancelled).
+     * The head's permit is released when the stream ends, fails, or is closed early (as cancelled).
      *
      * @param head the open stream with its permit
      * @param cancel cooperative cancellation token
@@ -672,10 +748,10 @@ public final class HttpEgress implements AutoCloseable {
                     body.length > limit
                             ? new LlmProviderError.Parse("response body exceeds " + limit + " bytes")
                             : head.secrets().clean(refuse.apply(body));
-            head.permit().release(error, null, null);
+            head.permit().release(error, null);
         } catch (LlmProviderException ex) {
             error = head.secrets().clean(ex.error());
-            head.permit().release(error, null, null);
+            head.permit().release(error, null);
         } finally {
             head.permit().releaseCancelled();
             head.rawStream().cancel();
@@ -860,7 +936,7 @@ public final class HttpEgress implements AutoCloseable {
             LlmProviderError error =
                     new LlmProviderError.Parse(
                             "response is content-encoded although identity was requested");
-            head.permit().release(error, null, null);
+            head.permit().release(error, null);
             head.response().body().cancel();
             throw error.toException();
         }
@@ -897,7 +973,7 @@ public final class HttpEgress implements AutoCloseable {
                     sent = send(cancel, requestFactory);
                 } catch (LlmProviderException ex) {
                     LlmProviderError error = secrets.clean(ex.error());
-                    permit.release(error, null, null);
+                    permit.release(error, null);
                     throw error.toException();
                 }
                 InFlightAttempt inFlight = new InFlightAttempt(observation, admitted.queued());
@@ -921,7 +997,7 @@ public final class HttpEgress implements AutoCloseable {
                     }
                     // Classified from the vendor's own text; from here on nobody sees that text.
                     failure = failure.cleaned(secrets);
-                    permit.release(failure.error(), failure.retryAfter(), null);
+                    permit.release(failure.error(), failure.retryAfter());
                     retryOrStop(decide(call, attempt, failure), inFlight, failure, cancel, bounds);
                 } finally {
                     inFlight.reportUnreported();
@@ -1233,11 +1309,13 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * An admitted attempt's permit ({@code spec/v0.3.md} §6.2.5). It is released exactly once:
      * explicitly with the attempt's outcome, or, when the attempt ends another way first, as
-     * cancelled. A fault inside {@link Permit#release} is contained.
+     * cancelled. A fault inside {@link Permit#release} is contained. The usage the attempt's answer
+     * states goes to the permit and to the observed call alike.
      */
     public static final class PermitGuard {
-        private static final PermitGuard NONE = new PermitGuard(null);
-
+        private final @Nullable CallObservation call =
+                CallObservation.CURRENT.isBound() ? CallObservation.CURRENT.get() : null;
+        private volatile @Nullable TokenUsage usage;
         private final AtomicReference<@Nullable Permit> permit;
         private volatile @Nullable Integer httpStatus;
         private volatile Map<String, String> safeHeaders = Map.of();
@@ -1249,10 +1327,10 @@ public final class HttpEgress implements AutoCloseable {
         /**
          * The guard of an attempt made without a limiter: every release is a no-op.
          *
-         * @return the shared empty guard
+         * @return a guard without a permit
          */
         public static PermitGuard none() {
-            return NONE;
+            return new PermitGuard(null);
         }
 
         /** The attempt's response head arrived. */
@@ -1263,11 +1341,19 @@ public final class HttpEgress implements AutoCloseable {
             }
         }
 
+        /** Notes the usage the answer has stated so far; {@code null} when it has stated none. */
+        void stated(@Nullable TokenUsage stated) {
+            if (stated == null) {
+                return;
+            }
+            usage = stated;
+            if (call != null) {
+                call.stated(stated);
+            }
+        }
+
         /** Releases the permit with the attempt's outcome, once; later calls are no-ops. */
-        void release(
-                @Nullable LlmProviderError error,
-                @Nullable Duration retryAfter,
-                @Nullable TokenUsage usage) {
+        void release(@Nullable LlmProviderError error, @Nullable Duration retryAfter) {
             Permit held = permit.getAndSet(null);
             if (held == null) {
                 return;
@@ -1283,7 +1369,7 @@ public final class HttpEgress implements AutoCloseable {
 
         /** Releases the permit as cancelled unless it was released already. */
         void releaseCancelled() {
-            release(new LlmProviderError.Cancelled(), null, null);
+            release(new LlmProviderError.Cancelled(), null);
         }
     }
 
@@ -1635,8 +1721,9 @@ public final class HttpEgress implements AutoCloseable {
     /**
      * The consumer's side of a stream: pulls the raw body with {@code streamIdle} liveness, has
      * {@link StreamDecoder} turn it into chunks, and owns the attempt's permit, so the release
-     * follows what the consumer saw: the end it read (with the decoder's usage), the error it read
-     * (after the chunks before it), or, when it closes the stream first, cancelled. A read that
+     * follows what the consumer saw: the end it read, the error it read (after the chunks before
+     * it), or, when it closes the stream first, cancelled. The usage is that of the last chunk it
+     * took, or all that the body stated once the consumer saw its end or its error. A read that
      * waits when another thread closes the stream fails as cancelled; one after it finds the end.
      * The call's secrets are closed once nothing is left to decode: at the end, at an error, or when
      * the consumer closes the stream.
@@ -1650,7 +1737,7 @@ public final class HttpEgress implements AutoCloseable {
         private final CancellationToken cancel;
         private final Duration idleTimeout;
         private final StreamDecoder<C> decoder;
-        private final Deque<C> pending = new ArrayDeque<>();
+        private final Deque<Stated<C>> pending = new ArrayDeque<>();
         /** The error the body ended the stream with, thrown once the chunks before it are out. */
         private @Nullable LlmProviderError failure;
         private boolean finished;
@@ -1668,7 +1755,7 @@ public final class HttpEgress implements AutoCloseable {
             this.cancel = cancel;
             this.idleTimeout = idleTimeout;
             this.decoder = decoder;
-            this.pending.addAll(initialChunks);
+            initialChunks.forEach(chunk -> pending.add(new Stated<>(chunk, null)));
         }
 
         public Optional<C> next() {
@@ -1682,12 +1769,16 @@ public final class HttpEgress implements AutoCloseable {
                     return Optional.empty();
                 }
                 if (!pending.isEmpty()) {
-                    return Optional.of(pending.removeFirst());
+                    Stated<C> next = pending.removeFirst();
+                    permit.stated(next.usage());
+                    return Optional.of(next.chunk());
                 }
                 if (failure != null) {
                     throw fail(failure);
                 }
                 if (finished) {
+                    permit.stated(decoder.usage());
+                    permit.release(null, null);
                     return Optional.empty();
                 }
 
@@ -1712,7 +1803,6 @@ public final class HttpEgress implements AutoCloseable {
                     if (failure == null) {
                         finished = true;
                         secrets.close();
-                        permit.release(null, null, decoder.usage());
                     }
                 }
                 case RawItem.Cancelled _ -> {
@@ -1727,8 +1817,8 @@ public final class HttpEgress implements AutoCloseable {
         }
 
         /** Queues the chunks one step of the decoder reads, and the error it ends with, if any. */
-        private void decode(Consumer<List<C>> step) {
-            List<C> out = new ArrayList<>();
+        private void decode(Consumer<List<Stated<C>>> step) {
+            List<Stated<C>> out = new ArrayList<>();
             try {
                 step.accept(out);
             } catch (LlmProviderException ex) {
@@ -1743,7 +1833,11 @@ public final class HttpEgress implements AutoCloseable {
          * the returned exception, so a consumer that sees the error also sees the permit released.
          */
         private LlmProviderException fail(LlmProviderError error) {
-            permit.release(error, null, null);
+            // What arrived but was not read when the call was cancelled does not count (spec §6.5).
+            if (!(error instanceof LlmProviderError.Cancelled)) {
+                permit.stated(decoder.usage());
+            }
+            permit.release(error, null);
             close();
             return error.toException();
         }
@@ -1764,7 +1858,7 @@ public final class HttpEgress implements AutoCloseable {
                 List<StreamingChunk> initialChunks,
                 CancellationToken cancel,
                 Duration idleTimeout,
-                Function<SseEvent, List<StreamingChunk>> translator) {
+                Translator translator) {
             super(head, initialChunks, cancel, idleTimeout, new SseDecoder(translator));
         }
     }
@@ -1781,21 +1875,17 @@ public final class HttpEgress implements AutoCloseable {
         }
     }
 
-    /**
-     * Reads {@code text/event-stream}, each event through the translator; the stream's usage is the
-     * latest of its {@code message_delta} chunks.
-     */
+    /** Reads {@code text/event-stream}, each event through its translator. */
     private static final class SseDecoder implements StreamDecoder<StreamingChunk> {
         private final SseParser parser = new SseParser();
-        private final Function<SseEvent, List<StreamingChunk>> translator;
-        private @Nullable TokenUsage usage;
+        private final Translator translator;
 
-        SseDecoder(Function<SseEvent, List<StreamingChunk>> translator) {
+        SseDecoder(Translator translator) {
             this.translator = translator;
         }
 
         @Override
-        public void push(byte[] bytes, List<StreamingChunk> out) {
+        public void push(byte[] bytes, List<Stated<StreamingChunk>> out) {
             List<SseEvent> events;
             try {
                 events = parser.pushBytes(bytes);
@@ -1806,7 +1896,7 @@ public final class HttpEgress implements AutoCloseable {
         }
 
         @Override
-        public void finish(List<StreamingChunk> out) {
+        public void finish(List<Stated<StreamingChunk>> out) {
             List<SseEvent> events;
             try {
                 events = parser.finish();
@@ -1818,18 +1908,14 @@ public final class HttpEgress implements AutoCloseable {
 
         @Override
         public @Nullable TokenUsage usage() {
-            return usage;
+            return translator.usage();
         }
 
-        private void translate(List<SseEvent> events, List<StreamingChunk> out) {
+        private void translate(List<SseEvent> events, List<Stated<StreamingChunk>> out) {
             for (SseEvent ev : events) {
-                for (StreamingChunk chunk : translator.apply(ev)) {
-                    if (chunk instanceof StreamingChunk.MessageDelta(_, var delta)
-                            && delta != null) {
-                        usage = delta;
-                    }
-                    out.add(chunk);
-                }
+                List<StreamingChunk> chunks = translator.translate(ev);
+                TokenUsage usage = translator.usage();
+                chunks.forEach(chunk -> out.add(new Stated<>(chunk, usage)));
             }
         }
     }

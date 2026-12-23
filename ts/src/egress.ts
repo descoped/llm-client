@@ -3,7 +3,7 @@ import https from "node:https";
 import { performance } from "node:perf_hooks";
 import { Readable } from "node:stream";
 import { urlToHttpOptions } from "node:url";
-import { bodyDelayHint, rateLimitReason, readableBody } from "./adapters/shared.js";
+import { asRecord, bodyDelayHint, parseVendorBody, rateLimitReason, readableBody } from "./adapters/shared.js";
 import {
   LlmClientError,
   type LlmProviderError,
@@ -13,11 +13,11 @@ import type { ProviderCredential } from "./credential.js";
 import { assertNever } from "./exhaustive.js";
 import type { AttemptOutcome, CallInfo, Limiter, Permit } from "./limiter.js";
 import {
-  CHAT_CHUNKS,
   contain,
+  currentCall,
   isThenable,
   reportAttemptEnd,
-  type ChunkReading,
+  type CallState,
   type Operation,
   type RetryWait,
 } from "./observer.js";
@@ -553,32 +553,39 @@ function sendNodeHttpRequest(
   });
 }
 
+/** Reads the usage in the JSON object of a `2xx` answer, as an event and a limiter get it. */
+export type ReadUsage = (root: Record<string, unknown>) => TokenUsage | undefined;
+
 /** The call an egress request belongs to: what the retry policy and the limiter are told. */
 export class CallSpec {
   readonly operation: Operation;
   readonly model: string | undefined;
   /** When the call started, on `performance.now()`. */
   readonly startedMs: number;
+  /** Reads the usage of a unary answer that failed (spec §6.5). */
+  readonly readUsage: ReadUsage;
   /** The credentials the call sends beside the provider's own: those of the request's MCP servers. */
   readonly mcpCredentials: readonly ProviderCredential[];
 
   private constructor(
     operation: Operation,
     model: string | undefined,
+    readUsage: ReadUsage = () => undefined,
     mcpCredentials: readonly ProviderCredential[] = [],
   ) {
     this.operation = operation;
     this.model = model;
     this.startedMs = performance.now();
+    this.readUsage = readUsage;
     this.mcpCredentials = mcpCredentials;
   }
 
-  static dispatch(request: LlmRequest): CallSpec {
-    return new CallSpec("dispatch", request.model, mcpCredentials(request));
+  static dispatch(request: LlmRequest, readUsage: ReadUsage): CallSpec {
+    return new CallSpec("dispatch", request.model, readUsage, mcpCredentials(request));
   }
 
   static dispatchStream(request: LlmRequest): CallSpec {
-    return new CallSpec("dispatch_stream", request.model, mcpCredentials(request));
+    return new CallSpec("dispatch_stream", request.model, undefined, mcpCredentials(request));
   }
 
   /** One `list_models` call; every page request of it shares the call's clock. */
@@ -586,28 +593,28 @@ export class CallSpec {
     return new CallSpec("list_models", undefined);
   }
 
-  static embed(model: string): CallSpec {
-    return new CallSpec("embed", model);
+  static embed(model: string, readUsage: ReadUsage): CallSpec {
+    return new CallSpec("embed", model, readUsage);
   }
 
-  static transcribe(model: string): CallSpec {
-    return new CallSpec("transcribe", model);
+  static transcribe(model: string, readUsage: ReadUsage): CallSpec {
+    return new CallSpec("transcribe", model, readUsage);
   }
 
-  static generateImage(model: string): CallSpec {
-    return new CallSpec("generate_image", model);
+  static generateImage(model: string, readUsage: ReadUsage): CallSpec {
+    return new CallSpec("generate_image", model, readUsage);
   }
 
-  static generateSpeech(model: string): CallSpec {
-    return new CallSpec("generate_speech", model);
+  static generateSpeech(model: string, readUsage: ReadUsage): CallSpec {
+    return new CallSpec("generate_speech", model, readUsage);
   }
 
   static generateSpeechStream(model: string): CallSpec {
     return new CallSpec("generate_speech_stream", model);
   }
 
-  static decide(model: string): CallSpec {
-    return new CallSpec("decide", model);
+  static decide(model: string, readUsage: ReadUsage): CallSpec {
+    return new CallSpec("decide", model, readUsage);
   }
 
   /** The most bytes a `2xx` body of this call may have (spec §6.1). */
@@ -628,6 +635,17 @@ export class CallSpec {
         return assertNever(this.operation, "unhandled Operation");
     }
   }
+}
+
+/** The usage in the body of a `2xx` answer that failed; none when the body is not JSON. */
+function usageIn(body: Uint8Array, readUsage: ReadUsage): TokenUsage | undefined {
+  let root: Record<string, unknown> | undefined;
+  try {
+    root = asRecord(parseVendorBody(body, "answer"));
+  } catch {
+    return undefined;
+  }
+  return root !== undefined ? readUsage(root) : undefined;
 }
 
 /** The `authorization` of each MCP server in a request that has one. */
@@ -700,10 +718,13 @@ const CANCELLED_OUTCOME: AttemptOutcome = { error: { kind: "cancelled" }, safe_h
 
 /**
  * An admitted attempt's permit (spec §6.2.5). It is released exactly once: with the attempt's outcome,
- * or with `cancelled` when the call gives up on it first. A throwing `release` is contained.
+ * or with `cancelled` when the call gives up on it first. A throwing `release` is contained. The usage the
+ * attempt's answer states goes to the permit and to the observed call alike.
  */
 export class PermitGuard {
   #permit: Permit | undefined;
+  readonly #call: CallState | undefined = currentCall();
+  #usage: TokenUsage | undefined;
   #httpStatus: number | undefined;
   #safeHeaders: Record<string, string> = {};
 
@@ -719,11 +740,18 @@ export class PermitGuard {
     }
   }
 
-  release(
-    error: LlmProviderError | undefined,
-    retryAfterMs: number | undefined,
-    usage: TokenUsage | undefined,
-  ): void {
+  /** Notes the usage the answer has stated so far; `undefined` when it has stated none. */
+  stated(usage: TokenUsage | undefined): void {
+    if (usage === undefined) {
+      return;
+    }
+    this.#usage = usage;
+    if (this.#call !== undefined) {
+      this.#call.usage = usage;
+    }
+  }
+
+  release(error: LlmProviderError | undefined, retryAfterMs?: number): void {
     const permit = this.#permit;
     if (permit === undefined) {
       return;
@@ -734,10 +762,16 @@ export class PermitGuard {
       ...(error !== undefined ? { error } : {}),
       ...(retryAfterMs !== undefined ? { retry_after_ms: retryAfterMs } : {}),
       safe_headers: this.#safeHeaders,
-      ...(usage !== undefined ? { usage } : {}),
+      ...(this.#usage !== undefined ? { usage: this.#usage } : {}),
     };
     contain(() => permit.release(outcome));
   }
+}
+
+/** A chunk of a stream, with the usage the answer had stated by then (spec §6.5). */
+export interface Stated<C> {
+  readonly chunk: C;
+  readonly usage: TokenUsage | undefined;
 }
 
 /**
@@ -746,31 +780,46 @@ export class PermitGuard {
  */
 export interface StreamDecoder<C> {
   /** The chunks the next bytes of the body complete. */
-  push(bytes: Uint8Array, out: C[]): void;
+  push(bytes: Uint8Array, out: Stated<C>[]): void;
   /** The last chunks, once the body ended. */
-  finish(out: C[]): void;
+  finish(out: Stated<C>[]): void;
+  /** The usage the body has stated so far, also in a piece that failed. */
+  usage(): TokenUsage | undefined;
 }
 
-/** Reads `text/event-stream`, each event through `translate`. */
+/** Turns the events of one stream into chunks. */
+export interface Translator<C> {
+  translate(event: SseEvent): readonly C[];
+  /** The usage the events have stated so far, the one that failed included. */
+  usage(): TokenUsage | undefined;
+}
+
+/** Reads `text/event-stream`, each event through its translator. */
 export class SseDecoder<C> implements StreamDecoder<C> {
   readonly #parser = new SseParser();
-  readonly #translate: (event: SseEvent) => readonly C[];
+  readonly #translator: Translator<C>;
 
-  constructor(translate: (event: SseEvent) => readonly C[]) {
-    this.#translate = translate;
+  constructor(translator: Translator<C>) {
+    this.#translator = translator;
   }
 
-  push(bytes: Uint8Array, out: C[]): void {
+  push(bytes: Uint8Array, out: Stated<C>[]): void {
     this.#translateAll(this.#parser.pushBytes(bytes), out);
   }
 
-  finish(out: C[]): void {
+  finish(out: Stated<C>[]): void {
     this.#translateAll(this.#parser.finish(), out);
   }
 
-  #translateAll(events: readonly SseEvent[], out: C[]): void {
+  usage(): TokenUsage | undefined {
+    return this.#translator.usage();
+  }
+
+  #translateAll(events: readonly SseEvent[], out: Stated<C>[]): void {
     for (const event of events) {
-      out.push(...this.#translate(event));
+      const chunks = this.#translator.translate(event);
+      const usage = this.#translator.usage();
+      out.push(...chunks.map((chunk) => ({ chunk, usage })));
     }
   }
 }
@@ -910,7 +959,7 @@ function acquirePermit(
 const ABANDONED_STREAMS = new FinalizationRegistry<Pick<StreamHead, "permit" | "secrets">>(
   ({ permit, secrets }) => {
     secrets.wipe();
-    permit.release({ kind: "cancelled" }, undefined, undefined);
+    permit.release({ kind: "cancelled" });
   },
 );
 
@@ -967,7 +1016,8 @@ export class HttpEgress {
   /**
    * Runs a unary request through the attempt loop (spec §6.2.1) within one `unaryDeadlineMs`, then
    * reads and parses the `2xx` body. `classify` turns a non-`2xx` response into the call's error;
-   * `parse` turns the `2xx` body into the result, whose `usage` is reported to the limiter.
+   * `parse` turns the `2xx` body into the result, whose `usage` is reported to the limiter and the observer.
+   * When it fails, `call` reads the usage that is in the body.
    */
   async unary<T>(
     signal: AbortSignal | undefined,
@@ -1006,6 +1056,7 @@ export class HttpEgress {
       buildRequest,
       classify,
     );
+    let answer: Uint8Array | undefined;
     try {
       if (signal?.aborted) {
         controller.abort(CANCEL_SENTINEL);
@@ -1029,12 +1080,15 @@ export class HttpEgress {
       if (body.length > call.bodyLimit) {
         throw LlmClientError.parse(`response body exceeds ${call.bodyLimit} bytes`);
       }
+      answer = body;
       const value = parse(body, firstHeader(response.headers, "content-type"));
-      permit.release(undefined, undefined, usage(value));
+      permit.stated(usage(value));
+      permit.release(undefined);
       return value;
     } catch (err) {
       const error = cleaned(secrets, err);
-      permit.release(asClientError(error, "response handling failed").error, undefined, undefined);
+      permit.stated(answer !== undefined ? usageIn(answer, call.readUsage) : undefined);
+      permit.release(asClientError(error, "response handling failed").error);
       throw error;
     }
   }
@@ -1083,7 +1137,7 @@ export class HttpEgress {
     const head = await this.#attemptLoop(signal, call, secrets, bounds, buildRequest, classify);
     if (isContentEncoded(head.response.headers)) {
       const error = LlmClientError.parse("response is content-encoded although identity was requested");
-      head.permit.release(error.error, undefined, undefined);
+      head.permit.release(error.error);
       head.controller.abort(CANCEL_SENTINEL);
       await head.response.body?.cancel().catch(() => {});
       throw error;
@@ -1117,7 +1171,7 @@ export class HttpEgress {
         // Built only once admitted: a provider closed while the call waited fails here and sends nothing.
         req = this.#traced(buildRequest(), signal);
       } catch (err) {
-        permit.release(asClientError(err, "building the request failed").error, undefined, undefined);
+        permit.release(asClientError(err, "building the request failed").error);
         throw err;
       }
 
@@ -1163,7 +1217,7 @@ export class HttpEgress {
         };
       }
       failure = { ...failure, error: secrets.clean(failure.error) };
-      permit.release(failure.error.error, failure.retryAfterMs, undefined);
+      permit.release(failure.error.error, failure.retryAfterMs);
 
       // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all before any
       // 2xx head. Never a cancellation, a refused redirect, or an answer whose vendor says not to retry.
@@ -1371,7 +1425,7 @@ export class HttpEgress {
     }
     error = secrets.clean(error);
     secrets.wipe();
-    permit.release(error.error, undefined, undefined);
+    permit.release(error.error);
     return error;
   }
 
@@ -1382,23 +1436,22 @@ export class HttpEgress {
     head: StreamHead,
     initialChunks: readonly StreamingChunk[],
     signal: AbortSignal | undefined,
-    translate: (event: SseEvent) => readonly StreamingChunk[],
+    translator: Translator<StreamingChunk>,
   ): ChunkStream {
-    return this.createStream(head, initialChunks, signal, new SseDecoder(translate), CHAT_CHUNKS);
+    return this.createStream(head, initialChunks, signal, new SseDecoder(translator));
   }
 
   /**
    * Drives an HTTP response stream whose body `decoder` reads, with raw-byte `streamIdleMs` liveness, biased
    * cancel, and prompt teardown when the consumer stops iterating. The permit is released when the stream
-   * ends (with the latest usage a chunk stated), fails (before the error reaches the consumer), or is
-   * closed, cancelled or garbage-collected first (as `cancelled`), and the call's secrets are wiped with it.
+   * ends, fails (before the error reaches the consumer), or is closed, cancelled or garbage-collected first (as
+   * `cancelled`), each with the usage stated in what the consumer took, and the call's secrets are wiped with it.
    */
   createStream<C>(
     head: StreamHead,
     initialChunks: readonly C[],
     signal: AbortSignal | undefined,
     decoder: StreamDecoder<C>,
-    reading: ChunkReading<C>,
   ): AsyncIterable<C> {
     const idleMs = this.#options.streamIdleMs;
     const { response, controller, permit, secrets } = head;
@@ -1406,8 +1459,6 @@ export class HttpEgress {
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let readerDone = false;
     let teardownPromise: Promise<void> | undefined;
-    // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
-    let usage: TokenUsage | undefined;
 
     const onAbort = (): void => {
       void teardown();
@@ -1419,7 +1470,7 @@ export class HttpEgress {
       }
       signal?.removeEventListener("abort", onAbort);
       secrets.wipe();
-      permit.release({ kind: "cancelled" }, undefined, undefined);
+      permit.release({ kind: "cancelled" });
       teardownPromise = (async () => {
         if (!readerDone) {
           controller.abort(CANCEL_SENTINEL);
@@ -1447,16 +1498,16 @@ export class HttpEgress {
       signal?.addEventListener("abort", onAbort, { once: true });
     }
 
-    /** Yields the chunks in order, noting the latest usage, then throws the failure of decoding them. */
+    /** Yields the chunks in order, noting the usage stated by then, then throws the failure of decoding them. */
     function* deliver(
-      chunks: readonly C[],
+      chunks: readonly Stated<C>[],
       failure: { readonly error: unknown } | undefined,
     ): Generator<C, void, void> {
-      for (const chunk of chunks) {
+      for (const { chunk, usage } of chunks) {
         if (signal?.aborted) {
           throw LlmClientError.cancelled();
         }
-        usage = reading.usage(chunk) ?? usage;
+        permit.stated(usage);
         yield chunk;
       }
       if (failure !== undefined) {
@@ -1465,8 +1516,8 @@ export class HttpEgress {
     }
 
     /** Runs one step of the decoder, keeping the chunks it read before any error, which is cleaned at once. */
-    function decode(step: (out: C[]) => void): Generator<C, void, void> {
-      const out: C[] = [];
+    function decode(step: (out: Stated<C>[]) => void): Generator<C, void, void> {
+      const out: Stated<C>[] = [];
       try {
         step(out);
       } catch (err) {
@@ -1484,7 +1535,10 @@ export class HttpEgress {
         // Read again after it ended or was closed: nothing is left.
         return;
       }
-      yield* deliver(initialChunks, undefined);
+      yield* deliver(
+        initialChunks.map((chunk) => ({ chunk, usage: undefined })),
+        undefined,
+      );
 
       const body = response.body;
       if (body !== null) {
@@ -1513,10 +1567,16 @@ export class HttpEgress {
     async function* generate(): AsyncGenerator<C, void, void> {
       try {
         yield* chunks();
-        permit.release(undefined, undefined, usage);
+        permit.stated(decoder.usage());
+        permit.release(undefined);
       } catch (err) {
+        const { error } = asClientError(err, "stream failed");
+        // What arrived but was not read when the call was cancelled does not count (spec §6.5).
+        if (error.kind !== "cancelled") {
+          permit.stated(decoder.usage());
+        }
         // Released before the error reaches the consumer.
-        permit.release(asClientError(err, "stream failed").error, undefined, undefined);
+        permit.release(error);
         throw err;
       } finally {
         await teardown();

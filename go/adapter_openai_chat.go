@@ -351,7 +351,7 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readChatUsage),
 		p.chatRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -406,7 +406,7 @@ func (c chatCompletionsChat) DispatchStream(ctx context.Context, req LlmRequest)
 		kind:  p.Kind(),
 		model: req.Model,
 	}
-	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
+	return p.egress.spawnSSEStream(ctx, head, initial, translator), nil
 }
 
 // chatRequest builds the request of a dispatch at each attempt, once it is admitted (spec §6.2.1): its text
@@ -450,6 +450,7 @@ func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
 		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
 			return parseOpenAIEmbeddings(p.Kind(), raw, req)
 		},
+		readUsage: readOpenAIEmbeddingUsage,
 	}, true
 }
 
@@ -475,6 +476,7 @@ func (p *OpenAIChatProvider) Transcriber() (Transcriber, bool) {
 		read: func(raw []byte, model string) (*TranscriptionResponse, error) {
 			return parseOpenAITranscript(p.Kind(), raw, model)
 		},
+		readUsage: readOpenAITranscriptUsage,
 	}, true
 }
 
@@ -512,6 +514,7 @@ func (p *OpenAIChatProvider) ImageGenerator() (ImageGenerator, bool) {
 		read: func(raw []byte, model string) (*ImageResponse, error) {
 			return parseOpenAIImages(p.Kind(), raw, model)
 		},
+		readUsage: readOpenAIImageUsage,
 	}, true
 }
 
@@ -547,7 +550,7 @@ func (d openRouterDecider) Decide(ctx context.Context, req DecisionRequest) (*De
 	if err != nil {
 		return nil, err
 	}
-	return unaryCall(p.egress, ctx, decideCall(req.Model),
+	return unaryCall(p.egress, ctx, decideCall(req.Model, readDecisionUsage),
 		// Built at each attempt, once admitted (spec §6.2.1).
 		attemptPost{
 			request: req,
@@ -610,6 +613,7 @@ func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
 		read: func(contentType string, raw []byte, req SpeechRequest) (*SpeechResponse, error) {
 			return readAudio(p.Kind(), contentType, raw, req)
 		},
+		readUsage:     nil, // The dialect's speech answers state no usage.
 		streamURL:     func(SpeechRequest) (string, error) { return p.endpointURL("audio/speech") },
 		streamDecoder: openAIAudioDecoder,
 	}, true
@@ -1143,6 +1147,12 @@ func sameField(a, b map[string]any, key string) bool {
 	return inA == inB && reflect.DeepEqual(va, vb)
 }
 
+// readChatUsage is the usage of a unary answer.
+func readChatUsage(answer map[string]any) *TokenUsage {
+	usage, _ := jsonMap(answer, "usage")
+	return parseChatUsage(usage)
+}
+
 func parseChatUsage(usageVal map[string]any) *TokenUsage {
 	details, _ := jsonMap(usageVal, "prompt_tokens_details")
 	searches, _ := jsonMap(usageVal, "server_tool_use_details")
@@ -1243,7 +1253,6 @@ func parseChatBody(val map[string]any, fallbackModel string, kind ProviderKind) 
 	if !ok || modelID == "" {
 		modelID = fallbackModel
 	}
-	usageMap, _ := jsonMap(val, "usage")
 
 	var route *UpstreamRoute
 	if kind == ProviderKindOpenRouter {
@@ -1256,7 +1265,7 @@ func parseChatBody(val map[string]any, fallbackModel string, kind ProviderKind) 
 	return &LlmResponse{
 		Content:       content,
 		FinishReason:  finishReason,
-		Usage:         parseChatUsage(usageMap),
+		Usage:         readChatUsage(val),
 		ModelID:       modelID,
 		UpstreamRoute: route,
 	}, nil
@@ -1435,8 +1444,8 @@ type chatStreamTranslator struct {
 	reasoningDetails reasoningDetails
 	// blocks keeps apart the refusal (0) and the content (1) of the message.
 	blocks streamBlocks
-	// usage holds the counts of usage so far.
-	usage map[string]any
+	// usageCounts holds the counts of usage so far.
+	usageCounts map[string]any
 }
 
 // appendReasoningDetails appends the collected reasoning_details, once the answer's last block has
@@ -1452,6 +1461,8 @@ func (t *chatStreamTranslator) appendReasoningDetails(chunks []StreamingChunk) (
 	return chunks, nil
 }
 
+func (t *chatStreamTranslator) usage() *TokenUsage { return parseChatUsage(t.usageCounts) }
+
 func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
 	data := strings.TrimSpace(ev.Data)
 	if data == "" {
@@ -1464,6 +1475,12 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	val, err := decodeJSONMap([]byte(data))
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Chat SSE JSON: %v", err))
+	}
+	// Before anything that can fail: an event that fails states its usage too (spec §6.5).
+	var usage *TokenUsage
+	if counts, ok := jsonMap(val, "usage"); ok {
+		t.usageCounts = mergeCounts(t.usageCounts, counts)
+		usage = t.usage()
 	}
 
 	if err := refuseOpenAIDialectError(t.kind, val, t.model); err != nil {
@@ -1490,11 +1507,8 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 		}
 	}
 
-	if uMap, ok := jsonMap(val, "usage"); ok {
-		t.usage = mergeCounts(t.usage, uMap)
-		if usage := parseChatUsage(t.usage); usage != nil {
-			chunks = append(chunks, MessageDeltaChunk{Usage: usage})
-		}
+	if usage != nil {
+		chunks = append(chunks, MessageDeltaChunk{Usage: usage})
 	}
 
 	return chunks, nil

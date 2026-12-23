@@ -13,6 +13,7 @@ import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.json.JsonValue;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.Objects;
@@ -44,6 +45,9 @@ public final class HttpImageGenerator implements ImageGenerator {
         LlmProviderError classifyImageError(HttpEgress.ErrorResponse resp, String model);
 
         ImageResponse readImages(byte[] body, String model);
+
+        /** The tokens of an answer, as {@link #callUsage} gives them. */
+        @Nullable TokenUsage readImageUsage(JsonValue.JsonObject answer);
     }
 
     private final Connection connection;
@@ -66,7 +70,7 @@ public final class HttpImageGenerator implements ImageGenerator {
                 .egress()
                 .unary(
                         cancel,
-                        HttpEgress.CallSpec.generateImage(model),
+                        HttpEgress.CallSpec.generateImage(model, connection::readImageUsage),
                         // Built at each attempt, once it is admitted (spec §6.2.1).
                         () -> connection.post(connection.imageUri(request), payload),
                         resp -> connection.classifyImageError(resp, model),
@@ -81,7 +85,10 @@ public final class HttpImageGenerator implements ImageGenerator {
      * @return its tokens, or {@code null} when the provider reports none
      */
     public static @Nullable TokenUsage callUsage(ImageResponse response) {
-        ImageUsage usage = response.usage();
+        return callUsage(response.usage());
+    }
+
+    static @Nullable TokenUsage callUsage(@Nullable ImageUsage usage) {
         return usage == null
                 ? null
                 : AdapterSupport.countedTokens(usage.inputTokens(), usage.outputTokens());

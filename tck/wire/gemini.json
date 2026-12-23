@@ -2553,7 +2553,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+      "expected": { "outcome": "error", "error": { "kind": "parse" }, "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch", "outcome": "error", "error_kind": "parse", "attempts": 1, "usage": { "input_tokens": 5, "output_tokens": 1 } } } }
     },
     {
       "id": "wire/gemini/streaming-usage-counts-left-out-later",
@@ -4580,8 +4580,7 @@
                 "kind": "rate_limited",
                 "reason": "rate"
               },
-              "retry_after_ms": 2,
-              "usage": false
+              "retry_after_ms": 2
             }
           },
           {
@@ -4595,7 +4594,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ]
@@ -8292,7 +8291,8 @@
             "finish_reason": { "kind": "end_turn" },
             "usage": { "input_tokens": 4, "output_tokens": 2 }
           }
-        ]
+        ],
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch_stream", "outcome": "error", "error_kind": "http", "attempts": 1, "usage": { "input_tokens": 4, "output_tokens": 2 } } }
       }
     },
     {

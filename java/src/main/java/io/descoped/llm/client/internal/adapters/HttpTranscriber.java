@@ -11,6 +11,7 @@ import io.descoped.llm.client.TranscriptionUsage;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.json.JsonValue;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.Objects;
@@ -44,6 +45,9 @@ public final class HttpTranscriber implements Transcriber {
         LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model);
 
         TranscriptionResponse readTranscript(byte[] body, String model);
+
+        /** The tokens of an answer, as {@link #callUsage} gives them. */
+        @Nullable TokenUsage readTranscriptUsage(JsonValue.JsonObject answer);
     }
 
     private final Connection connection;
@@ -67,7 +71,7 @@ public final class HttpTranscriber implements Transcriber {
                 .egress()
                 .unary(
                         cancel,
-                        HttpEgress.CallSpec.transcribe(model),
+                        HttpEgress.CallSpec.transcribe(model, connection::readTranscriptUsage),
                         // Built at each attempt, once it is admitted (spec §6.2.1).
                         () -> connection.post(connection.transcriptionUri(model), payload),
                         resp -> connection.classifyError(resp, model),
@@ -84,7 +88,10 @@ public final class HttpTranscriber implements Transcriber {
      * @return its tokens, or {@code null} when the provider reports none
      */
     public static @Nullable TokenUsage callUsage(TranscriptionResponse response) {
-        TranscriptionUsage usage = response.usage();
+        return callUsage(response.usage());
+    }
+
+    static @Nullable TokenUsage callUsage(@Nullable TranscriptionUsage usage) {
         return usage == null
                 ? null
                 : AdapterSupport.countedTokens(usage.inputTokens(), usage.outputTokens());

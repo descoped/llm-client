@@ -465,7 +465,17 @@ final class SecurityAndRegressionTest {
                                     new StreamingChunk.ModelId("m1"),
                                     new StreamingChunk.TextDelta("buffered-after-close")),
                             CancellationToken.none(),
-                            _ -> List.of());
+                            new HttpEgress.Translator() {
+                                @Override
+                                public List<StreamingChunk> translate(SseEvent event) {
+                                    return List.of();
+                                }
+
+                                @Override
+                                public TokenUsage usage() {
+                                    return null;
+                                }
+                            });
             assertEquals(Optional.of(new StreamingChunk.ModelId("m1")), stream.next());
             stream.close();
             assertEquals(Optional.empty(), stream.next());

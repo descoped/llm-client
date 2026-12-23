@@ -3885,7 +3885,8 @@
         "error": {
           "kind": "transient",
           "detail": "server_error: The model failed to generate a response."
-        }
+        },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch", "outcome": "error", "error_kind": "transient", "attempts": 1, "usage": { "input_tokens": 12, "output_tokens": 32 } } }
       }
     },
     {
@@ -7895,8 +7896,7 @@
                 "kind": "rate_limited",
                 "reason": "rate"
               },
-              "retry_after_ms": 0,
-              "usage": false
+              "retry_after_ms": 0
             }
           },
           {
@@ -7910,7 +7910,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ],
@@ -8231,7 +8231,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ]
@@ -8319,8 +8319,7 @@
               "http_status": 200,
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ]
@@ -8412,8 +8411,7 @@
               "http_status": 200,
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -8521,8 +8519,7 @@
               "http_status": 200,
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -9786,7 +9783,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ],
@@ -9919,7 +9916,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ],
@@ -10039,7 +10036,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ],
@@ -10151,8 +10148,7 @@
               "error": {
                 "kind": "transient",
                 "status": 503
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -10271,8 +10267,7 @@
               "error": {
                 "kind": "transient",
                 "status": 503
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -10396,8 +10391,7 @@
             "release": {
               "error": {
                 "kind": "http"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -10521,8 +10515,7 @@
                 "kind": "rate_limited",
                 "reason": "rate"
               },
-              "retry_after_ms": 5000,
-              "usage": false
+              "retry_after_ms": 5000
             }
           }
         ],
@@ -10819,7 +10812,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ],
@@ -10969,7 +10962,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ],
@@ -11120,7 +11113,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ],
@@ -11271,7 +11264,7 @@
           {
             "release": {
               "http_status": 200,
-              "usage": true
+              "usage": { "input_tokens": 3, "output_tokens": 2 }
             }
           }
         ],
@@ -11391,8 +11384,7 @@
               "http_status": 200,
               "error": {
                 "kind": "upstream_timeout"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -11508,8 +11500,7 @@
               "http_status": 200,
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -11627,8 +11618,7 @@
             "release": {
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -11746,8 +11736,7 @@
             "release": {
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -11863,8 +11852,7 @@
               "http_status": 200,
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -12043,8 +12031,7 @@
               "http_status": 200,
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -20303,6 +20290,7 @@
         "error": {
           "kind": "parse"
         },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch", "outcome": "error", "error_kind": "parse", "attempts": 1, "has_usage": false } },
         "limiter_events": [
           {
             "acquire": {
@@ -20317,8 +20305,7 @@
               "http_status": 200,
               "error": {
                 "kind": "parse"
-              },
-              "usage": false
+              }
             }
           }
         ]
@@ -20415,8 +20402,7 @@
             "release": {
               "error": {
                 "kind": "cancelled"
-              },
-              "usage": false
+              }
             }
           }
         ]
@@ -21655,8 +21641,7 @@
           {
             "release": {
               "http_status": 402,
-              "error": { "kind": "rate_limited", "reason": "quota" },
-              "usage": false
+              "error": { "kind": "rate_limited", "reason": "quota" }
             }
           }
         ]

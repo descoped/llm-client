@@ -465,6 +465,15 @@
         "go/unit_test.go::TestClientOptionsValidation"
       ]
     },
+    "a-failed-answer-reports-the-usage-in-it": {
+      "in": [
+        "rust/tests/answers.rs::a_failed_answer_reports_the_usage_in_it",
+        "ts/tests/answers.test.ts::reports the usage that a failed answer has",
+        "python/tests/test_answers.py::test_a_failed_answer_reports_the_usage_in_it",
+        "java/src/test/java/io/descoped/llm/client/AnswersTest.java::aFailedAnswerReportsTheUsageInIt",
+        "go/answers_test.go::TestAFailedAnswerReportsTheUsageInIt"
+      ]
+    },
     "transport-error-does-not-echo-the-request-url": {
       "in": [
         "rust/tests/error_text.rs::transport_error_does_not_echo_the_request_url",
@@ -2005,9 +2014,9 @@
       {"rule": "is `rate_limited` with no hint and is never retried", "cases": ["wire/gemini/streaming-error-event-429", "wire/gemini/streaming-error-event-402", "wire/openai-responses/err-stream-error-event-code-402", "wire/openai-chat/err-stream-error-code-402"]},
       {"rule": "Its `reason` is read by these rules from the error object", "cases": ["wire/anthropic/streaming-error-event-spend-limit-quota", "wire/anthropic/streaming-error-event-rate-limit", "wire/gemini/streaming-error-event-429", "wire/gemini/streaming-error-event-429-daily-quota", "wire/openai-responses/err-stream-error-event-insufficient-quota", "wire/openai-chat/err-stream-error-chunk-insufficient-quota"]}
     ] },
-    { "section": "6.2.5", "digest": "c3d976f40128", "text": "Limiter {\n  acquire(info: CallInfo, cancellation) -> Permit | LlmProviderError\n}", "rules": [
+    { "section": "6.2.5", "digest": "362d833af38f", "text": "Limiter {\n  acquire(info: CallInfo, cancellation) -> Permit | LlmProviderError\n}", "rules": [
       {"rule": "error?: LlmProviderError      // absent when the attempt succeeded", "cases": ["wire/openai-responses/recording-limiter-acquire-and-release", "wire/gemini/recording-limiter-gets-body-hint"]},
-      {"rule": "of the response the attempt produced, as in CallEndEvent", "cases": ["wire/openai-responses/recording-limiter-stream-drained", "wire/openai-chat/unary-without-usage", "wire/openai-chat/streaming-without-usage"]}
+      {"rule": "stated in the attempt's 2xx answer, with or without an error", "cases": ["wire/openai-responses/recording-limiter-stream-drained", "wire/anthropic/resilient-no-retry-after-2xx-head", "wire/openai-chat/unary-without-usage", "wire/openai-chat/streaming-without-usage"]}
     ] },
     { "section": "6.2.5", "digest": "a4285a36d3da", "text": "- `acquire` may wait. It MUST end with `cancelled` at once when the call is canc", "rules": [
       {"rule": "and it may refuse with `rate_limited { reason: \"limiter\", retry_after_seconds?", "cases": ["wire/openai-responses/aimd-refuses-while-paused"]},
@@ -2024,6 +2033,10 @@
     ] },
     { "section": "6.2.5", "digest": "1982b13a7b22", "text": "- The time an attempt spent in `acquire` is reported as `AttemptEndEvent.queued_", "rules": [
       {"rule": "is reported as `AttemptEndEvent.queued_ms` (§6.5).", "cases": ["wire/openai-responses/recording-limiter-acquire-and-release"]}
+    ] },
+    { "section": "6.2.5", "digest": "d55ec8535e30", "text": "- `usage` is read as `CallEndEvent.usage` is (§6.5), also with an `error`. An at", "rules": [
+      {"rule": "is read as `CallEndEvent.usage` is (§6.5), also with an `error`", "cases": ["wire/anthropic/stream-abandoned-after-usage", "wire/anthropic/err-stream-cancelled-after-usage", "wire/anthropic/err-stream-idle-after-usage", "wire/anthropic/resilient-no-retry-after-2xx-head"]},
+      {"rule": "An attempt that got no `2xx` head has none.", "cases": ["wire/openai-chat/recording-limiter-429-then-unusable-answer"]}
     ] },
     { "section": "6.2.5", "digest": "534df4ddcae4", "text": "- `safe_headers` and `usage` are there for limiters that keep a budget of reques" },
     { "section": "6.2.6", "digest": "0152b4cedcf8", "text": "An additive-increase, multiplicative-decrease concurrency limit per key." },
@@ -2198,11 +2211,12 @@
     { "section": "6.5", "digest": "d12e71f5048a", "text": "| `attempts` | `integer` | Number of HTTP attempts made (`0` when refused pre-fl", "rules": [
       {"rule": "Number of HTTP attempts made (`0` when refused pre-flight). |", "cases": ["wire/anthropic/err-429-zero-retries-caller-paces", "wire/preflight/err-already-cancelled", "wire/preflight/err-capability-unsupported-tool-use"]}
     ] },
-    { "section": "6.5", "digest": "bb6c399636f1", "text": "| `usage` | `TokenUsage` (optional) | When `outcome` is `\"ok\"`. For `dispatch` a", "rules": [
+    { "section": "6.5", "digest": "e17c12d8e862", "text": "| `usage` | `TokenUsage` (optional) | The latest usage the provider stated in th", "rules": [
       {"rule": "it is exactly the `usage` of the `LlmResponse` the call produced, and absent when that has none", "cases": ["wire/openai-responses/streaming-tool-call-parity", "wire/anthropic/retry-429-resends-the-request", "wire/embeddings/openai-base64-out-of-order", "wire/embeddings/gemini-without-usage", "wire/decisions/every-type", "wire/speech/gemini-wav", "wire/speech/stream-gemini-usage-counts-left-out-later", "wire/openai-chat/unary-without-usage", "wire/openai-chat/streaming-without-usage"]},
       {"rule": "For `transcribe`, `generate_image` and `generate_speech` it has the `input_tokens` and", "cases": ["wire/transcription/openai-plain", "wire/transcription/gemini-plain", "wire/images/openai-plain", "wire/images/gemini-plain"]},
       {"rule": "A count the response does not have is absent here too.", "cases": ["wire/decisions/without-confidence", "wire/embeddings/openai-base64-out-of-order"]},
-      {"rule": "Absent for `error`, `abandoned` and `list_models`. |", "cases": ["wire/list-models/gemini-developer-paginated", "wire/speech/stream-compat-abandoned"]}
+      {"rule": "Absent for `list_models`. |", "cases": ["wire/list-models/gemini-developer-paginated", "wire/list-models/err-closed-between-pages"]},
+      {"rule": "absent when it stated none, and never estimated", "cases": ["wire/speech/stream-compat-abandoned", "wire/openai-chat/unary-without-usage", "wire/openai-responses/stream-abandoned-after-first-output"]}
     ] },
     { "section": "6.5", "digest": "8bc8a7ff3dbd", "text": "| `audio_seconds` | `number` (optional) | The `audio_seconds` of the `Transcript", "rules": [
       {"rule": "The `audio_seconds` of the `TranscriptionResponse`, when it has one. |", "cases": ["wire/transcription/openai-plain"]}
@@ -2215,6 +2229,25 @@
     ] },
     { "section": "6.5", "digest": "05326e522f42", "text": "| `timeout_phase` | `UpstreamTimeoutPhase` (optional) | Present alongside `error", "rules": [
       {"rule": "Present alongside `error_kind: \"upstream_timeout\"`. |", "cases": ["wire/openai-responses/err-stream-idle-timeout", "wire/speech/err-stream-compat-idle"]}
+    ] },
+    { "section": "6.5", "digest": "3b29cc10de9d", "text": "**Usage of a call that did not end well:** A provider can bill an answer that fa", "rules": [
+      {"rule": "so the counts it stated are reported", "cases": ["wire/anthropic/streaming-midstream-overloaded-error", "wire/anthropic/stream-abandoned-after-usage", "wire/anthropic/err-stream-cancelled-after-usage", "wire/anthropic/err-stream-idle-after-usage"]}
+    ] },
+    { "section": "6.5", "digest": "e9976c9ef8dd", "text": "- A unary `2xx` body that ends the call with an error, whatever its kind, states", "rules": [
+      {"rule": "states the usage that is in it", "cases": ["wire/decisions/err-missing-answer", "wire/decisions/err-truncated", "wire/embeddings/err-too-few-vectors", "wire/embeddings/err-base64-not-whole-floats", "wire/gemini/err-unary-without-finish-reason", "wire/images/err-gemini-no-image", "wire/images/err-gemini-cut-off", "wire/openai-chat/err-empty-choices", "wire/openai-chat/err-unary-tool-args-number-overflows-double", "wire/openrouter/err-content-part-without-type", "wire/openai-responses/err-failed-response-unary", "wire/speech/err-gemini-cut-off", "wire/transcription/err-gemini-cut-off"], "tests": ["a-failed-answer-reports-the-usage-in-it"]},
+      {"rule": "A body that is not JSON (§7), is not complete", "cases": ["wire/anthropic/err-unary-text-lone-surrogate", "wire/openai-responses/recording-limiter-parse-error-after-2xx", "wire/openai-responses/err-body-cut-off"]}
+    ] },
+    { "section": "6.5", "digest": "3da199a7623a", "text": "- A stream states its usage as of the last event that its reader took a chunk of", "rules": [
+      {"rule": "as of the last event that its reader took a chunk of", "cases": ["wire/anthropic/stream-abandoned-after-usage", "wire/anthropic/err-stream-cancelled-after-usage"]},
+      {"rule": "When the stream fails, every event before the failure counts too", "cases": ["wire/anthropic/streaming-midstream-overloaded-error", "wire/anthropic/err-stream-idle-after-usage", "wire/anthropic/err-stream-cut-off-after-its-last-event", "wire/gemini/err-stream-cut-off-after-its-last-event", "wire/openrouter/err-stream-cut-off-after-its-last-event", "wire/speech/err-stream-gemini-error-event", "wire/speech/err-stream-gemini-cut-off"]},
+      {"rule": "and so does the event that fails", "cases": ["wire/speech/err-stream-gemini-safety"], "tests": ["a-failed-answer-reports-the-usage-in-it"]},
+      {"rule": "What has arrived but was not read when the call is cancelled or closed does not count", "cases": ["wire/anthropic/stream-abandoned-after-usage", "wire/openai-responses/recording-limiter-stream-abandoned-after-answer-arrived"]}
+    ] },
+    { "section": "6.5", "digest": "a64cca29724f", "text": "- An answer without a `2xx` status states none. Of a call of several attempts on", "rules": [
+      {"rule": "so `usage` is that attempt's and never a sum", "cases": ["wire/openai-chat/recording-limiter-429-then-unusable-answer"]}
+    ] },
+    { "section": "6.5", "digest": "1beb0054760c", "text": "- The counts of a stream that did not end can be lower than those the provider b", "rules": [
+      {"rule": "Anthropic states the input tokens in its first event", "cases": ["wire/anthropic/stream-abandoned-after-usage"]}
     ] },
     { "section": "6.5", "digest": "90aca8362c6b", "text": "Finish reasons are omitted from `CallEndEvent` because the caller already receiv" },
     { "section": "6.6", "digest": "856f3299a22f", "text": "A server with a certificate from a private authority, or one that asks its calle", "rules": [
@@ -3809,7 +3842,7 @@
     { "section": "8.2", "digest": "e69078b2880d", "text": "- Whenever an observer is installed, the runner asserts that serialized observer" },
     { "section": "8.2", "digest": "208133775b4d", "text": "Scenarios set the retry policy and limiter (§6.2) through `client_options`:" },
     { "section": "8.2", "digest": "0d5f0d879a39", "text": "- `retry_policy` names a shipped policy with its parameters (`{\"kind\": \"rate_lim" },
-    { "section": "8.2", "digest": "9957fe958f6c", "text": "- `limiter` names `{\"kind\": \"aimd\", ...}` with its parameters, or `{\"kind\": \"rec" },
+    { "section": "8.2", "digest": "335d0571e206", "text": "- `limiter` names `{\"kind\": \"aimd\", ...}` with its parameters, or `{\"kind\": \"rec" },
     { "section": "8.3", "digest": "612f7521a65c", "text": "Each language test runner writes a `tck-report-<lang>.json` listing every case I", "rules": [
       {"rule": "and a report must list exactly those. `tck/verify_parity.py` validates `tck/manifest.json`", "reason": "A rule for `tck/verify_parity.py`."}
     ] },

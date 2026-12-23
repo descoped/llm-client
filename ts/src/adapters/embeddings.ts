@@ -1,7 +1,7 @@
 // The embedder of every adapter that has one (`spec/v0.3.md` §7.2): the pre-flight, the request bodies, the
 // refusal of a text that is too long, and the vectors of the answer.
 
-import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
+import { CallSpec, type ErrorResponse, type HttpEgress, type ReadUsage } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { callUsage } from "../observer.js";
@@ -13,6 +13,7 @@ import {
   type EmbeddingRequest,
   type EmbeddingResponse,
   type JsonValue,
+  type TokenUsage,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -36,6 +37,8 @@ export interface EmbeddingConnection {
   body(request: EmbeddingRequest): Record<string, unknown>;
   classifyError(resp: ErrorResponse, model: string): LlmClientError;
   read(raw: Uint8Array, request: EmbeddingRequest): EmbeddingResponse;
+  /** The usage in the JSON of an answer. */
+  readonly usage: ReadUsage;
 }
 
 export class HttpEmbedder implements Embedder {
@@ -51,7 +54,7 @@ export class HttpEmbedder implements Embedder {
     const body = connection.body(request);
     return connection.egress.unary(
       signal,
-      CallSpec.embed(request.model),
+      CallSpec.embed(request.model, connection.usage),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: connection.url(request.model),
@@ -204,6 +207,16 @@ export function parseGeminiEmbeddings(
     embeddings: vectorsInOrder(root["embeddings"], "values", request),
     ...embeddingUsage(asRecord(root["usageMetadata"]), "promptTokenCount"),
   };
+}
+
+/** The input tokens of an answer of OpenAI's dialect. */
+export function openAiEmbeddingUsage(root: Record<string, unknown>): TokenUsage | undefined {
+  return callUsage(embeddingUsage(asRecord(root["usage"]), "prompt_tokens").usage);
+}
+
+/** The input tokens of an answer of Gemini. */
+export function geminiEmbeddingUsage(root: Record<string, unknown>): TokenUsage | undefined {
+  return callUsage(embeddingUsage(asRecord(root["usageMetadata"]), "promptTokenCount").usage);
 }
 
 /** The `usage` of a response, or nothing when the provider reports no count. */

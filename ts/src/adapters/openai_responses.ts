@@ -11,7 +11,7 @@ import {
   type DecisionRequest,
   type DecisionResponse,
 } from "../decision.js";
-import { CallSpec, HttpEgress } from "../egress.js";
+import { CallSpec, HttpEgress, type Translator } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { decisionTokens } from "../observer.js";
@@ -85,8 +85,8 @@ import {
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { errorAfterHead, openAiDialectError, refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
-import { HttpEmbedder, openAiEmbeddingBody, openAiEmbeddingError } from "./embeddings.js";
-import { HttpImageGenerator, openAiImageBody } from "./images.js";
+import { HttpEmbedder, openAiEmbeddingBody, openAiEmbeddingError, openAiEmbeddingUsage } from "./embeddings.js";
+import { HttpImageGenerator, openAiImageBody, openAiImageUsage } from "./images.js";
 import { parseOpenAiEmbeddings, parseOpenAiImages, parseOpenAiTranscript } from "./openai_chat.js";
 import {
   checkOpenAiState,
@@ -95,7 +95,8 @@ import {
   openAiDecisionError,
   parseOpenAiDecision,
 } from "./openai_decisions.js";
-import { HttpTranscriber, openAiTranscriptionBody } from "./transcription.js";
+import { HttpTranscriber, openAiTranscriptionBody, openAiTranscriptUsage } from "./transcription.js";
+import { decisionAnswerUsage } from "./system_one.js";
 
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com";
 
@@ -173,6 +174,7 @@ export class OpenAiResponsesProvider implements Provider {
       body: (request) => openAiEmbeddingBody(request, "base64"),
       classifyError: openAiEmbeddingError,
       read: (raw, request) => parseOpenAiEmbeddings("openai", raw, request),
+      usage: openAiEmbeddingUsage,
     });
     this.transcriber = new HttpTranscriber({
       kind: profile.kind,
@@ -183,6 +185,7 @@ export class OpenAiResponsesProvider implements Provider {
       body: (request, audio) => openAiTranscriptionBody(request, audio, "languages[]"),
       classifyError: openAiDialectError,
       read: (raw, { model }) => parseOpenAiTranscript("openai", raw, model),
+      usage: openAiTranscriptUsage,
     });
     this.imageGenerator = new HttpImageGenerator({
       kind: profile.kind,
@@ -194,6 +197,7 @@ export class OpenAiResponsesProvider implements Provider {
       body: openAiImageBody,
       classifyError: openAiDialectError,
       read: (raw, { model }) => parseOpenAiImages("openai", raw, model),
+      usage: openAiImageUsage,
     });
     this.decider = {
       capabilities: openAiDecisionCapabilities,
@@ -219,7 +223,7 @@ export class OpenAiResponsesProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request),
+      CallSpec.dispatch(request, readUsage),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(),
@@ -259,7 +263,7 @@ export class OpenAiResponsesProvider implements Provider {
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
     const translator = new ResponsesStreamTranslator(request.model);
-    return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
+    return this.#egress.createSseStream(head, initial, signal, translator);
   }
 
   /** One decision over OpenAI's `POST {base}/v1/decisions` (`spec/v0.3.md` §7.6, OpenAI). */
@@ -272,7 +276,7 @@ export class OpenAiResponsesProvider implements Provider {
     const body = openAiDecisionBody(request);
     return this.#egress.unary(
       signal,
-      CallSpec.decide(request.model),
+      CallSpec.decide(request.model, decisionAnswerUsage),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#decisionsUrl(),
@@ -697,8 +701,9 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
   return withOptions(body, request);
 }
 
-function parseResponsesUsage(usage: unknown): TokenUsage | undefined {
-  const counts = asRecord(usage);
+/** The usage of a response object. */
+function readUsage(response: Record<string, unknown>): TokenUsage | undefined {
+  const counts = asRecord(response["usage"]);
   return reportedUsage({
     input_tokens: nonNegIntField(counts, "input_tokens"),
     // OpenAI's output_tokens already include reasoning_tokens: never add them.
@@ -972,7 +977,7 @@ function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string
   return {
     content: output.content,
     finish_reason: finishReason,
-    ...defined("usage", parseResponsesUsage(root["usage"])),
+    ...defined("usage", readUsage(root)),
     model_id: modelId,
   };
 }
@@ -1020,8 +1025,10 @@ function joinedParts(parts: unknown): string {
 /** The two forms of a `reasoning` item's text: the model's own, and a summary of it. */
 type ThinkingForm = "content" | "summary";
 
-class ResponsesStreamTranslator {
+class ResponsesStreamTranslator implements Translator<StreamingChunk> {
   readonly #model: string;
+  /** The usage of the event that ended the answer. */
+  #usage: TokenUsage | undefined;
   readonly #openItems = new Map<number, { kind: string; args: string; phase: string | undefined }>();
   /** The output indexes of the open items whose text came in deltas. */
   readonly #streamed = new Set<number>();
@@ -1038,6 +1045,10 @@ class ResponsesStreamTranslator {
 
   constructor(model: string) {
     this.#model = model;
+  }
+
+  usage(): TokenUsage | undefined {
+    return this.#usage;
   }
 
   translate(ev: SseEvent): StreamingChunk[] {
@@ -1326,6 +1337,7 @@ class ResponsesStreamTranslator {
    */
   #responseEnded(eventName: string, root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const resp = asRecord(root["response"]) ?? root;
+    this.#usage = readUsage(resp);
     const status = asString(resp["status"]) ?? "";
     if (status === "failed" || eventName === "response.failed") {
       throw failedResponseError(resp, this.#model);
@@ -1348,7 +1360,7 @@ class ResponsesStreamTranslator {
     chunks.push({
       kind: "message_delta",
       finish_reason: finishReason,
-      ...defined("usage", parseResponsesUsage(resp["usage"])),
+      ...defined("usage", this.#usage),
     });
   }
 }

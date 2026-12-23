@@ -38,6 +38,11 @@ and exceptions from `release` are ignored. Time spent in `acquire` is recorded a
 Every permit is released exactly once. Unary attempts release on parse completion or failure; streams release on
 termination or failure, with early closure reported as `cancelled` alongside the `2xx` status.
 
+`AttemptOutcome.usage` has the counts the provider stated in the attempt's `2xx` answer, also when the attempt has an
+error or its stream was closed early. An attempt without a `2xx` answer has none. The counts of a stream that did not
+reach its end can be lower than those the provider bills; see
+[Usage of a call that did not finish](observer.md#usage-of-a-call-that-did-not-finish).
+
 ## AimdLimiter
 
 `AimdLimiter` maintains an additive-increase, multiplicative-decrease (AIMD) concurrency limit per key:

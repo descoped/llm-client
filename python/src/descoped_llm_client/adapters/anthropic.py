@@ -264,7 +264,7 @@ class AnthropicProvider(Provider):
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(req),
+            CallSpec.dispatch(req, _read_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -296,7 +296,7 @@ class AnthropicProvider(Provider):
 
         initial = [ModelIdChunk(model=req.model)]
         translator = _AnthropicStreamTranslator(model=req.model)
-        return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
+        return self._egress.iter_sse_stream(head, initial, cancel, translator)
 
     async def list_models(
         self,
@@ -710,6 +710,11 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     return with_options(body, request.provider_options)
 
 
+def _read_usage(answer: dict[str, Any]) -> TokenUsage | None:
+    """The usage of a unary answer."""
+    return _parse_anthropic_usage(answer.get("usage"))
+
+
 def _parse_anthropic_usage(usage: Any) -> TokenUsage | None:
     return reported(
         TokenUsage(
@@ -807,7 +812,7 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     return LlmResponse(
         content=tuple(content),
         finish_reason=finish_reason,
-        usage=_parse_anthropic_usage(val.get("usage")),
+        usage=_read_usage(val),
         model_id=model_id,
         upstream_route=None,
     )
@@ -936,6 +941,9 @@ class _AnthropicStreamTranslator:
                 )
             data = {**data, "input": tool_input}
         chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=data))
+
+    def usage(self) -> TokenUsage | None:
+        return _parse_anthropic_usage(self._usage)
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -1081,7 +1089,7 @@ class _AnthropicStreamTranslator:
         if isinstance(usage_val, dict):
             self._usage = merge_counts(self._usage, usage_val)
         # Without a new count those of `message_start` stand (spec §7).
-        usage = _parse_anthropic_usage(self._usage)
+        usage = self.usage()
         if (container := _container_data(delta)) is not None:
             chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=container))
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))

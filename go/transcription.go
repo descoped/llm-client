@@ -149,6 +149,7 @@ type httpTranscriber struct {
 	applyHeaders  func(req *http.Request, stream bool) error
 	classifyError func(r errorResponse, model string) *LlmProviderError
 	read          func(raw []byte, model string) (*TranscriptionResponse, error)
+	readUsage     usageReader
 }
 
 func (t *httpTranscriber) Transcribe(ctx context.Context, req TranscriptionRequest) (*TranscriptionResponse, error) {
@@ -166,7 +167,7 @@ func (t *httpTranscriber) Transcribe(ctx context.Context, req TranscriptionReque
 	if err != nil {
 		return nil, err
 	}
-	return unaryCall(t.egress, ctx, transcribeCall(req.Model),
+	return unaryCall(t.egress, ctx, transcribeCall(req.Model, t.readUsage),
 		// Built at each attempt, once admitted (spec §6.2.1).
 		attemptPost{
 			request:     req,
@@ -428,7 +429,8 @@ func parseOpenAITranscript(kind ProviderKind, raw []byte, model string) (*Transc
 	if seconds, ok := jsonSeconds(usage["seconds"]); ok {
 		length = &seconds
 	}
-	resp.Usage = transcriptionUsage(length, tokenCountSum(usage, "input_tokens"), tokenCountSum(usage, "output_tokens"))
+	inputTokens, outputTokens := openAITranscriptTokens(answer)
+	resp.Usage = transcriptionUsage(length, inputTokens, outputTokens)
 	if kind == ProviderKindOpenRouter {
 		if resp.UpstreamRoute, err = parseOpenRouterRoute(answer); err != nil {
 			return nil, err
@@ -565,6 +567,17 @@ func transcriptSpeaker(entry map[string]any) *string {
 		return &label
 	}
 	return nil
+}
+
+// openAITranscriptTokens is the input and output tokens of an answer of OpenAI's dialect, nil when it reports none.
+func openAITranscriptTokens(answer map[string]any) (inputTokens, outputTokens *uint64) {
+	usage, _ := jsonMap(answer, "usage")
+	return tokenCountSum(usage, "input_tokens"), tokenCountSum(usage, "output_tokens")
+}
+
+// readOpenAITranscriptUsage is openAITranscriptTokens as an event and a limiter get them.
+func readOpenAITranscriptUsage(answer map[string]any) *TokenUsage {
+	return countedTokens(openAITranscriptTokens(answer))
 }
 
 func transcriptionUsage(audioSeconds *float64, inputTokens, outputTokens *uint64) *TranscriptionUsage {

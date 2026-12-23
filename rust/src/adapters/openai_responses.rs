@@ -4,13 +4,14 @@ use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, StreamBlocks, canonical_json, citation_span, embeddings, event_object,
     images, json_entry, json_object, media_url, no_answer, no_open_call, non_empty,
     openai_decisions, openai_dialect_error, parse_openai_models_list, put, split_opening_system,
-    tool_arguments, tool_result_output, transcription, typed_entry, url_citation, wire_location,
+    system_one, tool_arguments, tool_result_output, transcription, typed_entry, url_citation,
+    wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
     DecisionCapabilities, DecisionRequest, DecisionResponse, check_decision_request,
 };
-use crate::egress::{CallSpec, HttpEgress, sensitive_header_value};
+use crate::egress::{CallSpec, HttpEgress, Translator, sensitive_header_value};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
@@ -232,7 +233,7 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model).with_mcp_tokens(&request),
+                &CallSpec::dispatch(model, read_usage).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| openai_dialect_error(resp, model),
                 |raw_body| {
@@ -273,15 +274,13 @@ impl Chat for Connection {
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
-        let mut translator = ResponsesStreamTranslator {
+        let translator = ResponsesStreamTranslator {
             model: request.model,
             ..Default::default()
         };
         Ok(self
             .egress
-            .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
-                translator.translate(ev)
-            }))
+            .spawn_sse_stream(head, initial, cancel.clone(), translator))
     }
 }
 
@@ -324,7 +323,9 @@ impl ImageGenerator for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::generate_image(&request.model),
+                &CallSpec::generate_image(&request.model, |answer| {
+                    images::openai_usage(answer).and_then(ImageUsage::tokens)
+                }),
                 |client| Ok(self.apply_auth_header(client.post(&url))?.json(&body)),
                 |resp| openai_dialect_error(resp, &request.model),
                 |raw_body| images::parse_openai(ProviderKind::Openai, raw_body, &request),
@@ -347,7 +348,9 @@ impl Transcriber for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::transcribe(&request.model),
+                &CallSpec::transcribe(&request.model, |answer| {
+                    transcription::openai_usage(answer).and_then(TranscriptionUsage::tokens)
+                }),
                 |client| {
                     let request = client.post(&url).header("content-type", &form.content_type);
                     Ok(self.apply_auth_header(request)?.body(form.body.clone()))
@@ -373,7 +376,9 @@ impl Embedder for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::embed(&request.model),
+                &CallSpec::embed(&request.model, |answer| {
+                    embeddings::openai_usage(answer).map(Into::into)
+                }),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| embeddings::openai_error(resp, &request.model),
                 |raw_body| embeddings::parse_openai(ProviderKind::Openai, raw_body, &request),
@@ -405,7 +410,7 @@ impl Decider for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::decide(&request.model),
+                &CallSpec::decide(&request.model, system_one::answer_usage),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| openai_decisions::classify_error(resp, &request.model),
                 |raw| openai_decisions::parse_answer(&request, raw),
@@ -770,8 +775,9 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     with_options(Value::Object(body), &request.provider_options)
 }
 
-fn parse_responses_usage(usage: Option<&Value>) -> Option<TokenUsage> {
-    let usage = usage?;
+/// The usage of a response object.
+fn read_usage(response: &Value) -> Option<TokenUsage> {
+    let usage = response.get("usage")?;
     let count = |path: &str| usage.pointer(path).and_then(super::token_count);
     super::reported(TokenUsage {
         input_tokens: count("/input_tokens"),
@@ -1094,7 +1100,7 @@ fn parse_responses_body(
     Ok(LlmResponse {
         content,
         finish_reason,
-        usage: parse_responses_usage(val.get("usage")),
+        usage: read_usage(val),
         model_id,
         upstream_route: None,
     })
@@ -1150,6 +1156,8 @@ fn push_breaks(chunks: &mut Vec<StreamingChunk>, breaks: usize) {
 #[derive(Default)]
 struct ResponsesStreamTranslator {
     model: String,
+    /// The usage of the event that ended the answer.
+    usage: Option<TokenUsage>,
     open_items: BTreeMap<u64, String>,
     /// The `phase` of each open `message`, by output index.
     phases: BTreeMap<u64, String>,
@@ -1425,12 +1433,13 @@ impl ResponsesStreamTranslator {
     /// `response.completed`, `response.incomplete` or `response.failed`: the answer ends, with its
     /// finish reason and usage, or fails.
     fn finish(
-        &self,
+        &mut self,
         event_name: &str,
         val: &Value,
         chunks: &mut Vec<StreamingChunk>,
     ) -> Result<(), LlmProviderError> {
         let resp = val.get("response").unwrap_or(val);
+        self.usage = read_usage(resp);
         let status = resp.get("status").and_then(Value::as_str).unwrap_or("");
         if status == "failed" || event_name == "response.failed" {
             return Err(failed_response_error(resp, &self.model));
@@ -1445,12 +1454,17 @@ impl ResponsesStreamTranslator {
         }
         let incomplete = status == "incomplete" || event_name == "response.incomplete";
         let finish_reason = answer_finish(resp, incomplete, self.saw_refusal, self.saw_tool_call);
-        let usage = parse_responses_usage(resp.get("usage"));
         chunks.push(StreamingChunk::MessageDelta {
             finish_reason: Some(finish_reason),
-            usage,
+            usage: self.usage,
         });
         Ok(())
+    }
+}
+
+impl Translator<StreamingChunk> for ResponsesStreamTranslator {
+    fn usage(&self) -> Option<TokenUsage> {
+        self.usage
     }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {

@@ -1,14 +1,12 @@
 package io.descoped.llm.client.internal.observer;
 
-import io.descoped.llm.client.TokenUsage;
 import java.util.Objects;
 import java.util.Optional;
-import org.jspecify.annotations.Nullable;
 
 /**
  * Wraps a stream so its call event is reported exactly once: {@code ok} at the end, {@code error}
  * when {@code next()} throws, {@code abandoned} when closed before the end. The first output chunk
- * stamps the time to first output, and the latest usage a chunk states is the call's usage.
+ * stamps the time to first output.
  *
  * @param <C> the chunks of the stream
  */
@@ -16,7 +14,6 @@ abstract class ObservedStream<C> {
     private final CallObservation call;
     private volatile boolean finished;
     private volatile boolean closing;
-    private @Nullable TokenUsage usage;
 
     /**
      * @param call the call the stream belongs to
@@ -34,9 +31,6 @@ abstract class ObservedStream<C> {
     /** Whether the chunk is output, for the time to the first one. */
     abstract boolean isOutput(C chunk);
 
-    /** The usage the chunk states, or {@code null}. */
-    abstract @Nullable TokenUsage usageOf(C chunk);
-
     public Optional<C> next() {
         Optional<C> item;
         try {
@@ -53,17 +47,12 @@ abstract class ObservedStream<C> {
             // The end a read finds because the stream is being closed is not the answer's.
             if (!closing) {
                 finished = true;
-                call.endOk(usage);
+                call.endOk();
             }
             return item;
         }
-        C chunk = item.get();
-        if (isOutput(chunk)) {
+        if (isOutput(item.get())) {
             call.firstOutput();
-        }
-        TokenUsage stated = usageOf(chunk);
-        if (stated != null) {
-            usage = stated;
         }
         return item;
     }

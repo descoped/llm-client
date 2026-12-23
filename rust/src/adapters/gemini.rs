@@ -7,7 +7,8 @@ use crate::adapters::{
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
-    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
+    CallSpec, ErrorResponse, HttpEgress, Translator, classify_generic_status,
+    sensitive_header_value,
 };
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
@@ -272,7 +273,7 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model).with_mcp_tokens(&request),
+                &CallSpec::dispatch(model, parse_gemini_usage).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, model),
                 |raw_body| {
@@ -313,7 +314,7 @@ impl Chat for Connection {
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
-        let mut translator = GeminiStreamTranslator {
+        let translator = GeminiStreamTranslator {
             model: request.model,
             grounding: Grounding::default(),
             blocks: StreamBlocks::default(),
@@ -323,9 +324,7 @@ impl Chat for Connection {
         };
         Ok(self
             .egress
-            .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
-                translator.translate(ev)
-            }))
+            .spawn_sse_stream(head, initial, cancel.clone(), translator))
     }
 }
 
@@ -450,7 +449,7 @@ impl ImageGenerator for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::generate_image(&request.model),
+                &CallSpec::generate_image(&request.model, read_token_counts),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, &request.model),
                 |raw_body| images::parse_gemini(raw_body, &request),
@@ -473,7 +472,7 @@ impl SpeechGenerator for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::generate_speech(&request.model),
+                &CallSpec::generate_speech(&request.model, read_token_counts),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, &request.model),
                 |raw_body| speech::parse_gemini(raw_body, &request),
@@ -521,7 +520,7 @@ impl Transcriber for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::transcribe(&request.model),
+                &CallSpec::transcribe(&request.model, read_token_counts),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, &request.model),
                 |raw_body| transcription::parse_gemini(raw_body, &request),
@@ -544,7 +543,9 @@ impl Embedder for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::embed(&request.model),
+                &CallSpec::embed(&request.model, |answer| {
+                    embeddings::gemini_usage(answer).map(Into::into)
+                }),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| embeddings::gemini_error(resp, &request.model),
                 |raw_body| embeddings::parse_gemini(raw_body, &request),
@@ -1000,6 +1001,16 @@ fn map_gemini_finish_reason(raw: &str) -> FinishReason {
     }
 }
 
+/// The input and output tokens of an answer that is an image, speech or a transcript.
+fn read_token_counts(answer: &Value) -> Option<TokenUsage> {
+    let (input_tokens, output_tokens) = gemini_token_counts(answer);
+    super::reported(TokenUsage {
+        input_tokens,
+        output_tokens,
+        ..TokenUsage::default()
+    })
+}
+
 fn parse_gemini_usage(answer: &Value) -> Option<TokenUsage> {
     let (input_tokens, output_tokens) = gemini_token_counts(answer);
     super::reported(TokenUsage {
@@ -1441,6 +1452,12 @@ impl GeminiStreamTranslator {
         }
         Ok(())
     }
+}
+
+impl Translator<StreamingChunk> for GeminiStreamTranslator {
+    fn usage(&self) -> Option<TokenUsage> {
+        parse_gemini_usage(&json!({ "usageMetadata": self.usage }))
+    }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
@@ -1448,6 +1465,11 @@ impl GeminiStreamTranslator {
             return Ok(Vec::new());
         }
         let val = event_object(data, "Gemini")?;
+        // Before anything that can fail: an event that fails states its usage too (spec §6.5).
+        let counts = val.get("usageMetadata").and_then(Value::as_object);
+        if let Some(counts) = counts {
+            merge_counts(&mut self.usage, counts);
+        }
 
         upstream_error(ProviderKind::Gemini, val.get("error"), |resp| {
             classify_gemini_error(resp, &self.model)
@@ -1504,13 +1526,7 @@ impl GeminiStreamTranslator {
             finish_reason = block_reason(&val);
         }
 
-        let usage = val
-            .get("usageMetadata")
-            .and_then(Value::as_object)
-            .and_then(|usage| {
-                merge_counts(&mut self.usage, usage);
-                parse_gemini_usage(&json!({ "usageMetadata": self.usage }))
-            });
+        let usage = counts.and_then(|_| self.usage());
 
         if finish_reason.is_some() || usage.is_some() {
             chunks.push(StreamingChunk::MessageDelta {

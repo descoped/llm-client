@@ -44,6 +44,7 @@ from descoped_llm_client.adapters._embeddings import (
     embedding_usage,
     openai_body,
     openai_embedding_error,
+    openai_embedding_usage,
     vectors_in_order,
 )
 from descoped_llm_client.adapters._errors import (
@@ -55,6 +56,7 @@ from descoped_llm_client.adapters._images import (
     HttpImageGenerator,
     ImageConnection,
     compat_body,
+    openai_image_usage,
     read_openai_images,
 )
 from descoped_llm_client.adapters._images import openrouter_body as openrouter_image_body
@@ -72,6 +74,7 @@ from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     Recording,
     TranscriptionConnection,
+    openai_transcription_usage,
     openrouter_body,
     read_openai_transcript,
 )
@@ -84,6 +87,7 @@ from descoped_llm_client.adapters.system_one import (
     _read_body,
     _read_decision,
     _request_body,
+    decision_usage,
 )
 from descoped_llm_client.cassette import jcs_canonicalize
 from descoped_llm_client.credential import (
@@ -443,6 +447,7 @@ class OpenAiChatProvider(Provider):
                 read=lambda raw_body, request: parse_openai_embeddings(
                     self.kind(), raw_body, request
                 ),
+                read_usage=openai_embedding_usage,
             )
         )
 
@@ -457,6 +462,7 @@ class OpenAiChatProvider(Provider):
                 body=self._transcription_body,
                 classify_error=openai_dialect_error,
                 read=lambda raw_body, model: parse_openai_transcript(self.kind(), raw_body, model),
+                read_usage=openai_transcription_usage,
             )
         )
 
@@ -482,6 +488,7 @@ class OpenAiChatProvider(Provider):
                 body=self._image_body,
                 classify_error=openai_dialect_error,
                 read=lambda raw_body, model: parse_openai_images(self.kind(), raw_body, model),
+                read_usage=openai_image_usage,
             )
         )
 
@@ -503,6 +510,8 @@ class OpenAiChatProvider(Provider):
                 read=lambda content_type, raw_body, request: read_audio(
                     content_type, raw_body, request, self.kind()
                 ),
+                # The dialect's speech answers state no usage.
+                read_usage=lambda _answer: None,
                 streaming=SpeechStreaming(
                     url=lambda _request: self._endpoint_url("audio/speech"),
                     headers=self._auth_and_vendor_headers,
@@ -525,7 +534,7 @@ class OpenAiChatProvider(Provider):
         model = req.model
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(req),
+            CallSpec.dispatch(req, _read_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -562,7 +571,7 @@ class OpenAiChatProvider(Provider):
 
         initial = [ModelIdChunk(model=req.model)]
         translator = _ChatStreamTranslator(kind=self.kind(), model=req.model)
-        return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
+        return self._egress.iter_sse_stream(head, initial, cancel, translator)
 
     async def list_models(
         self,
@@ -622,7 +631,7 @@ class _OpenRouterDecider(Decider):
         url = provider._endpoint_url("decisions")
         return await provider._egress.unary(
             cancel,
-            CallSpec.decide(req.model),
+            CallSpec.decide(req.model, decision_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST", url, headers=provider._headers(stream=False), content=json_body(body)
@@ -1091,6 +1100,11 @@ class _ReasoningDetails:
         return _details_json(items)
 
 
+def _read_usage(answer: dict[str, Any]) -> TokenUsage | None:
+    """The usage of a unary answer."""
+    return _parse_chat_usage(answer.get("usage"))
+
+
 def _parse_chat_usage(usage: Any) -> TokenUsage | None:
     return reported(
         TokenUsage(
@@ -1402,7 +1416,7 @@ def _parse_chat_body(
     return LlmResponse(
         content=tuple(content),
         finish_reason=finish_reason,
-        usage=_parse_chat_usage(val.get("usage")),
+        usage=_read_usage(val),
         model_id=model_id,
         upstream_route=_parse_openrouter_route(val) if kind is ProviderKind.OPENROUTER else None,
     )
@@ -1468,6 +1482,9 @@ class _ChatStreamTranslator:
             return []
         return [ThinkingEncryptedChunk(provider=ProviderKind.OPENROUTER, encrypted=encrypted)]
 
+    def usage(self) -> TokenUsage | None:
+        return _parse_chat_usage(self._usage)
+
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
         if not data:
@@ -1475,6 +1492,11 @@ class _ChatStreamTranslator:
         if data == "[DONE]":
             return self._done()
         val = read_event(data, "Chat")
+        # Before anything that can fail: an event that fails states its usage too (spec §6.5).
+        usage: TokenUsage | None = None
+        if isinstance(counts := val.get("usage"), dict):
+            self._usage = merge_counts(self._usage, counts)
+            usage = self.usage()
 
         refuse_upstream_error(
             self._kind, val.get("error"), lambda resp: openai_dialect_error(resp, self._model)
@@ -1490,12 +1512,8 @@ class _ChatStreamTranslator:
             if raw_fr is not None:
                 chunks.extend(self._finish(raw_fr))
 
-        usage_val = val.get("usage")
-        if isinstance(usage_val, dict):
-            self._usage = merge_counts(self._usage, usage_val)
-            usage = _parse_chat_usage(self._usage)
-            if usage is not None:
-                chunks.append(MessageDeltaChunk(finish_reason=None, usage=usage))
+        if usage is not None:
+            chunks.append(MessageDeltaChunk(finish_reason=None, usage=usage))
         return chunks
 
     def _done(self) -> list[StreamingChunk]:

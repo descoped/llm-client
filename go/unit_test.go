@@ -503,7 +503,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 
 	translator := &chatStreamTranslator{kind: ProviderKindOpenAICompatible, model: "test-model"}
 	head := &streamHead{resp: resp, cancelReq: cancelReq, secrets: newSentSecrets(nil), end: func() {}}
-	stream := egress.spawnSSEStream(callerCtx, head, nil, translator.translate)
+	stream := egress.spawnSSEStream(callerCtx, head, nil, translator)
 
 	done := make(chan error, 1)
 	go func() {
@@ -1409,7 +1409,7 @@ func assertClosedProviderOrder(t *testing.T, cancelledCtx context.Context, name 
 
 // channelStream is a ChunkStream of the items on ch, whose Close calls closeFn: a test sees that it was closed.
 func channelStream(ch <-chan chunkItem[StreamingChunk], closeFn func()) *ChunkStream {
-	return &ChunkStream{r: newChunkReader(context.Background(), ch, closeFn, chatChunks)}
+	return &ChunkStream{r: newChunkReader(context.Background(), ch, closeFn, isOutputChunk)}
 }
 
 func TestCollectStreamContract(t *testing.T) {

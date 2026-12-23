@@ -245,7 +245,8 @@ public final class GeminiProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model).with(tokens::copies),
+                    HttpEgress.CallSpec.dispatch(model, GeminiProvider::parseUsage)
+                            .with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(model, false), tokens.encode(wire), false),
@@ -276,7 +277,7 @@ public final class GeminiProvider implements Provider {
 
             List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
             GeminiStreamTranslator translator = new GeminiStreamTranslator(request.model());
-            return egress.openSseStream(head, initial, cancel, translator::translate);
+            return egress.openSseStream(head, initial, cancel, translator);
         }
     }
 
@@ -476,6 +477,11 @@ public final class GeminiProvider implements Provider {
         }
 
         @Override
+        public @Nullable TokenUsage readEmbeddingUsage(JsonValue.JsonObject answer) {
+            return HttpEmbedder.callUsage(Embeddings.geminiUsage(answer));
+        }
+
+        @Override
         public URI transcriptionUri(String model) {
             return endpointUri(model, false);
         }
@@ -495,6 +501,11 @@ public final class GeminiProvider implements Provider {
         public TranscriptionResponse readTranscript(byte[] body, String model) {
             return Transcriptions.readGemini(
                     readAnswer(body, "transcription", model), GeminiProvider::mapFinishReason);
+        }
+
+        @Override
+        public @Nullable TokenUsage readTranscriptUsage(JsonValue.JsonObject answer) {
+            return AdapterSupport.geminiTokenCounts(answer);
         }
 
         @Override
@@ -520,6 +531,11 @@ public final class GeminiProvider implements Provider {
         }
 
         @Override
+        public @Nullable TokenUsage readImageUsage(JsonValue.JsonObject answer) {
+            return AdapterSupport.geminiTokenCounts(answer);
+        }
+
+        @Override
         public URI speechUri(SpeechRequest request) {
             return endpointUri(request.model(), false);
         }
@@ -540,6 +556,11 @@ public final class GeminiProvider implements Provider {
                 @Nullable String contentType, byte[] body, SpeechRequest request) {
             return HttpSpeechGenerator.readGemini(
                     readAnswer(body, "speech", request.model()), GeminiProvider::mapFinishReason);
+        }
+
+        @Override
+        public @Nullable TokenUsage readSpeechUsage(JsonValue.JsonObject answer) {
+            return AdapterSupport.geminiTokenCounts(answer);
         }
 
         @Override
@@ -1222,7 +1243,7 @@ public final class GeminiProvider implements Provider {
         return answer;
     }
 
-    private static final class GeminiStreamTranslator {
+    private static final class GeminiStreamTranslator implements HttpEgress.Translator {
         private final String model;
         private final GeminiGrounding grounding = new GeminiGrounding();
         private final StreamBlocks<Long> blocks = new StreamBlocks<>();
@@ -1237,12 +1258,24 @@ public final class GeminiProvider implements Provider {
             this.model = model;
         }
 
-        List<StreamingChunk> translate(SseEvent ev) {
+        @Override
+        public @Nullable TokenUsage usage() {
+            return parseUsage(
+                    JsonValue.objectBuilder()
+                            .put(USAGE_METADATA, new JsonValue.JsonObject(usageCounts))
+                            .build());
+        }
+
+        @Override
+        public List<StreamingChunk> translate(SseEvent ev) {
             String data = ev.data().trim();
             if (data.isEmpty()) {
                 return List.of();
             }
             JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Gemini");
+            // Before anything that can fail: an event that fails states its usage too (spec §6.5).
+            Optional<JsonValue.JsonObject> counts = val.getObject(USAGE_METADATA);
+            counts.ifPresent(next -> AdapterSupport.mergeCounts(usageCounts, next));
 
             VendorErrors.refuse(ProviderKind.GEMINI, val, resp -> classifyError(resp, model));
 
@@ -1263,17 +1296,7 @@ public final class GeminiProvider implements Provider {
                                     .map(GeminiProvider::mapFinishReason)
                                     .orElse(null);
 
-            Optional<JsonValue.JsonObject> metadata = val.getObject(USAGE_METADATA);
-            metadata.ifPresent(counts -> AdapterSupport.mergeCounts(usageCounts, counts));
-            TokenUsage usage =
-                    metadata.isPresent()
-                            ? parseUsage(
-                                    JsonValue.objectBuilder()
-                                            .put(
-                                                    USAGE_METADATA,
-                                                    new JsonValue.JsonObject(usageCounts))
-                                            .build())
-                            : null;
+            TokenUsage usage = counts.isPresent() ? usage() : null;
             if (finishReason != null || usage != null) {
                 chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
             }

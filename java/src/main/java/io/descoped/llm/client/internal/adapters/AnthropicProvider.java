@@ -221,7 +221,8 @@ public final class AnthropicProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model).with(tokens::copies),
+                    HttpEgress.CallSpec.dispatch(model, AnthropicProvider::readUsage)
+                            .with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
@@ -249,7 +250,7 @@ public final class AnthropicProvider implements Provider {
 
             List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
             AnthropicStreamTranslator translator = new AnthropicStreamTranslator(request.model());
-            return egress.openSseStream(head, initial, cancel, translator::translate);
+            return egress.openSseStream(head, initial, cancel, translator);
         }
     }
 
@@ -829,6 +830,11 @@ public final class AnthropicProvider implements Provider {
         }
     }
 
+    /** The usage of a unary answer. */
+    private static @Nullable TokenUsage readUsage(JsonValue.JsonObject answer) {
+        return parseUsage(answer.getObject(USAGE).orElseGet(JsonValue::emptyObject));
+    }
+
     private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject usage) {
         return AdapterSupport.reported(
                 new TokenUsage(
@@ -930,7 +936,7 @@ public final class AnthropicProvider implements Provider {
         return new LlmResponse(
                 content,
                 finishReason,
-                parseUsage(obj.getObject(USAGE).orElseGet(JsonValue::emptyObject)),
+                readUsage(obj),
                 modelId,
                 null);
     }
@@ -999,10 +1005,10 @@ public final class AnthropicProvider implements Provider {
                 .toException();
     }
 
-    private static final class AnthropicStreamTranslator {
+    private static final class AnthropicStreamTranslator implements HttpEgress.Translator {
         private final String requestedModel;
         /** The usage so far: counts of {@code message_delta} replace those before them. */
-        private final Map<String, JsonValue> usage = new HashMap<>();
+        private final Map<String, JsonValue> usageCounts = new HashMap<>();
 
         /** The open calls and the open blocks that are kept whole, by the index of their block. */
         private final Map<Long, OpenBlock> open = new HashMap<>();
@@ -1093,7 +1099,13 @@ public final class AnthropicProvider implements Provider {
                                     .toException());
         }
 
-        List<StreamingChunk> translate(SseEvent ev) {
+        @Override
+        public @Nullable TokenUsage usage() {
+            return parseUsage(new JsonValue.JsonObject(usageCounts));
+        }
+
+        @Override
+        public List<StreamingChunk> translate(SseEvent ev) {
             String data = ev.data().trim();
             if (data.isEmpty()) {
                 return List.of();
@@ -1143,7 +1155,7 @@ public final class AnthropicProvider implements Provider {
             msg.getString(MODEL)
                     .filter(m -> !m.isEmpty())
                     .ifPresent(m -> chunks.add(new StreamingChunk.ModelId(m)));
-            msg.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usage, counts));
+            msg.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usageCounts, counts));
         }
 
         /** {@code content_block_start}: a block opens, with what it already has. */
@@ -1268,9 +1280,8 @@ public final class AnthropicProvider implements Provider {
                     deltaOpt.flatMap(d -> d.getObject("stop_details"));
             FinishReason fr = stopReason.map(sr -> mapStopReason(sr, stopDetails)).orElse(null);
             // Without a new count those of message_start stand (spec §7).
-            val.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usage, counts));
-            chunks.add(
-                    new StreamingChunk.MessageDelta(fr, parseUsage(new JsonValue.JsonObject(usage))));
+            val.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usageCounts, counts));
+            chunks.add(new StreamingChunk.MessageDelta(fr, usage()));
         }
     }
 

@@ -48,7 +48,7 @@ func (d openAIDecider) Decide(ctx context.Context, req DecisionRequest) (*Decisi
 	if err != nil {
 		return nil, err
 	}
-	return unaryCall(p.egress, ctx, decideCall(req.Model),
+	return unaryCall(p.egress, ctx, decideCall(req.Model, readDecisionUsage),
 		// Built at each attempt, once admitted (spec §6.2.1).
 		attemptPost{
 			request: req,

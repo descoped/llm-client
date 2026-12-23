@@ -68,29 +68,15 @@ func (c SpeechEndChunk) MarshalJSON() ([]byte, error) {
 	}{Type: "end", Model: c.Model, Usage: c.Usage})
 }
 
-// speechChunks is the kind of GenerateSpeechStream: its output is the audio, and its usage that of the end chunk.
-var speechChunks = chunkKind[SpeechChunk]{
-	isOutput: func(chunk SpeechChunk) bool {
-		switch chunk.(type) {
-		case SpeechAudioChunk:
-			return true
-		case SpeechEndChunk:
-			return false
-		}
+// isSpeechOutput is whether a chunk is output, for the time to the first one.
+func isSpeechOutput(chunk SpeechChunk) bool {
+	switch chunk.(type) {
+	case SpeechAudioChunk:
+		return true
+	case SpeechEndChunk:
 		return false
-	},
-	usage: func(chunk SpeechChunk) *TokenUsage {
-		switch c := chunk.(type) {
-		case SpeechAudioChunk:
-			return nil
-		case SpeechEndChunk:
-			if c.Usage == nil {
-				return nil
-			}
-			return countedTokens(c.Usage.InputTokens, c.Usage.OutputTokens)
-		}
-		return nil
-	},
+	}
+	return false
 }
 
 // SpeechStream is the audio of SpeechGenerator.GenerateSpeechStream as it is made, with Close() and
@@ -109,7 +95,7 @@ func NewSpeechStream(ctx context.Context, chunks iter.Seq2[SpeechChunk, error]) 
 	if chunks == nil {
 		return &SpeechStream{}
 	}
-	return &SpeechStream{r: sequenceReader(ctx, chunks, speechChunks)}
+	return &SpeechStream{r: sequenceReader(ctx, chunks, isSpeechOutput)}
 }
 
 // Next pulls the next SpeechChunk from the stream.
@@ -259,6 +245,8 @@ type httpSpeechGenerator struct {
 	classifyError func(r errorResponse, model string) *LlmProviderError
 	// read reads the answer; contentType is its header, empty when it has none.
 	read func(contentType string, raw []byte, req SpeechRequest) (*SpeechResponse, error)
+	// readUsage reads the usage of a unary answer; nil when the provider's answers state none.
+	readUsage usageReader
 	// streamURL is the URL of GenerateSpeechStream.
 	streamURL func(req SpeechRequest) (string, error)
 	// streamEvents is whether the stream is text/event-stream.
@@ -282,7 +270,7 @@ func (g *httpSpeechGenerator) GenerateSpeech(ctx context.Context, req SpeechRequ
 	if err != nil {
 		return nil, err
 	}
-	return unaryTypedCall(g.egress, ctx, generateSpeechCall(req.Model),
+	return unaryTypedCall(g.egress, ctx, generateSpeechCall(req.Model, g.readUsage),
 		g.request(req, payload, g.url, false),
 		func(r errorResponse) *LlmProviderError { return g.classifyError(r, req.Model) },
 		func(contentType string, raw []byte) (*SpeechResponse, error) { return g.read(contentType, raw, req) },
@@ -322,7 +310,7 @@ func (g *httpSpeechGenerator) GenerateSpeechStream(ctx context.Context, req Spee
 			return NewParseError("the answer is not audio")
 		})
 	}
-	return &SpeechStream{r: spawnStream(g.egress, ctx, head, nil, decoder, speechChunks)}, nil
+	return &SpeechStream{r: spawnStream(g.egress, ctx, head, nil, decoder, isSpeechOutput)}, nil
 }
 
 // speechCallUsage is the tokens of a GenerateSpeech call as an event and a limiter get them, nil when the provider
@@ -527,17 +515,19 @@ type audioDecoder struct {
 	heard     bool
 }
 
-func (d *audioDecoder) push(data []byte) ([]SpeechChunk, error) {
+func (d *audioDecoder) push(data []byte) ([]chunkItem[SpeechChunk], error) {
 	d.heard = true
-	return []SpeechChunk{SpeechAudioChunk{Data: data, MediaType: d.mediaType}}, nil
+	return statedItems([]SpeechChunk{SpeechAudioChunk{Data: data, MediaType: d.mediaType}}, nil), nil
 }
 
-func (d *audioDecoder) finish() ([]SpeechChunk, error) {
+func (d *audioDecoder) finish() ([]chunkItem[SpeechChunk], error) {
 	if !d.heard {
 		return nil, NewParseError(errNoAudio)
 	}
-	return []SpeechChunk{SpeechEndChunk{}}, nil
+	return statedItems([]SpeechChunk{SpeechEndChunk{}}, nil), nil
 }
+
+func (d *audioDecoder) usage() *TokenUsage { return nil }
 
 // parseGeminiSpeech reads an answer of Gemini.
 func parseGeminiSpeech(raw []byte, model string) (*SpeechResponse, error) {
@@ -606,7 +596,7 @@ type geminiSpeechDecoder struct {
 	parser      *SSEParser
 	model       string
 	answerModel *string
-	usage       map[string]any
+	usageCounts map[string]any
 	heard       bool
 	finished    bool
 }
@@ -615,7 +605,11 @@ func newGeminiSpeechDecoder(_ string, req SpeechRequest) chunkDecoder[SpeechChun
 	return &geminiSpeechDecoder{parser: NewSSEParser(), model: req.Model}
 }
 
-func (d *geminiSpeechDecoder) push(data []byte) ([]SpeechChunk, error) {
+func (d *geminiSpeechDecoder) usage() *TokenUsage {
+	return readGeminiTokenCounts(map[string]any{"usageMetadata": d.usageCounts})
+}
+
+func (d *geminiSpeechDecoder) push(data []byte) ([]chunkItem[SpeechChunk], error) {
 	events, err := d.parser.PushBytes(data)
 	if err != nil {
 		return nil, sseErrorToProviderError(err)
@@ -623,7 +617,7 @@ func (d *geminiSpeechDecoder) push(data []byte) ([]SpeechChunk, error) {
 	return d.events(events)
 }
 
-func (d *geminiSpeechDecoder) finish() ([]SpeechChunk, error) {
+func (d *geminiSpeechDecoder) finish() ([]chunkItem[SpeechChunk], error) {
 	events, err := d.parser.Finish()
 	if err != nil {
 		return nil, sseErrorToProviderError(err)
@@ -638,14 +632,15 @@ func (d *geminiSpeechDecoder) finish() ([]SpeechChunk, error) {
 	if !d.finished {
 		return out, noAnswer("speech", "finishReason")
 	}
-	usage := geminiSpeechUsage(map[string]any{"usageMetadata": d.usage})
-	return append(out, SpeechEndChunk{Model: d.answerModel, Usage: usage}), nil
+	usage := geminiSpeechUsage(map[string]any{"usageMetadata": d.usageCounts})
+	end := chunkItem[SpeechChunk]{chunk: SpeechEndChunk{Model: d.answerModel, Usage: usage}, usage: d.usage()}
+	return append(out, end), nil
 }
 
 // events reads events as an answer of generate_speech is read; an event that the answer's rules refuse ends the
 // stream with that error, after the audio of the events before it.
-func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
-	var out []SpeechChunk
+func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]chunkItem[SpeechChunk], error) {
+	var out []chunkItem[SpeechChunk]
 	for _, ev := range events {
 		data := strings.TrimSpace(ev.Data)
 		if data == "" {
@@ -655,14 +650,15 @@ func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 		if err != nil {
 			return out, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
 		}
+		// Before anything that can fail: an event that fails states its usage too (spec §6.5).
+		if usage, ok := jsonMap(val, "usageMetadata"); ok {
+			d.usageCounts = mergeCounts(d.usageCounts, usage)
+		}
 		if err := refuseGeminiError(val, d.model); err != nil {
 			return out, err
 		}
 		if model := nonEmptyString(val, "modelVersion"); model != nil {
 			d.answerModel = model
-		}
-		if usage, ok := jsonMap(val, "usageMetadata"); ok {
-			d.usage = mergeCounts(d.usage, usage)
 		}
 		_, hasCandidates := val["candidates"]
 		_, hasFeedback := val["promptFeedback"]
@@ -683,7 +679,7 @@ func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 		}
 		d.finished = d.finished || finished
 		d.heard = d.heard || len(pieces) > 0
-		out = append(out, pieces...)
+		out = append(out, statedItems(pieces, d.usage())...)
 	}
 	return out, nil
 }

@@ -21,8 +21,16 @@ from descoped_llm_client.adapters._common import (
     finished_gemini_candidate,
     gemini_token_counts,
     non_empty_str,
+    reported,
+    usage_count,
 )
-from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress, parse_proto_seconds
+from descoped_llm_client.egress import (
+    CallSpec,
+    ErrorResponse,
+    HttpEgress,
+    ReadUsage,
+    parse_proto_seconds,
+)
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import CancellationToken, Transcriber, _is_blank
@@ -30,6 +38,7 @@ from descoped_llm_client.types import (
     Base64Source,
     FinishReason,
     ProviderKind,
+    TokenUsage,
     TranscriptionRequest,
     TranscriptionResponse,
     TranscriptionUsage,
@@ -62,6 +71,7 @@ class TranscriptionConnection:
     body: Callable[[TranscriptionRequest, Recording | UrlSource], CallBody]
     classify_error: Callable[[ErrorResponse, str], LlmProviderError]
     read: Callable[[bytes, str], TranscriptionResponse]
+    read_usage: ReadUsage
 
 
 class HttpTranscriber(Transcriber):
@@ -78,7 +88,7 @@ class HttpTranscriber(Transcriber):
         body = connection.body(req, audio)
         return await connection.egress.unary(
             cancel,
-            CallSpec.transcribe(req.model),
+            CallSpec.transcribe(req.model, connection.read_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -349,6 +359,16 @@ def read_openai_transcript(val: dict[str, Any]) -> TranscriptionResponse:
             as_token_count_or_none(counts.get("input_tokens")),
             as_token_count_or_none(counts.get("output_tokens")),
         ),
+    )
+
+
+def openai_transcription_usage(answer: dict[str, Any]) -> TokenUsage | None:
+    """The tokens of an answer of OpenAI's dialect."""
+    return reported(
+        TokenUsage(
+            usage_count(answer, "usage", "input_tokens"),
+            usage_count(answer, "usage", "output_tokens"),
+        )
     )
 
 

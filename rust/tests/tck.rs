@@ -1615,7 +1615,10 @@ impl Limiter for RecordingLimiter {
 
 impl Permit for RecordingPermit {
     fn release(self: Box<Self>, outcome: AttemptOutcome) {
-        let mut release = json!({ "usage": outcome.usage.is_some() });
+        let mut release = json!({});
+        if let Some(usage) = &outcome.usage {
+            release["usage"] = json!(usage);
+        }
         if let Some(status) = outcome.http_status {
             release["http_status"] = json!(status);
         }

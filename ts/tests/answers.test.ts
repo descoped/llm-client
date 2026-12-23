@@ -10,6 +10,8 @@ import {
   ProviderCredential,
   ProviderProfile,
   userMessage,
+  type CallEndEvent,
+  type ClientOptions,
   type LlmResponse,
   type Provider,
   type ProviderKind,
@@ -335,6 +337,7 @@ async function answered(
   stream: boolean,
   body: string,
   call: (provider: Provider) => Promise<string>,
+  options: ClientOptions = {},
 ): Promise<string> {
   const server = createServer((req, res) => {
     req.resume().on("end", () => {
@@ -349,7 +352,7 @@ async function answered(
       kind,
       base_url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     });
-    using provider = createProvider(profile, ProviderCredential.apiKey("k"));
+    using provider = createProvider(profile, ProviderCredential.apiKey("k"), options);
     return await call(provider);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -397,6 +400,8 @@ it("an error names the unknown type and quotes nothing else", async () => {
 
 type Call =
   | "chunks"
+  | "dispatch"
+  | "decide"
   | "embed"
   | "transcribe"
   | "generate_image"
@@ -478,6 +483,12 @@ function run(provider: Provider, call: Call): Promise<string> {
           (models) => ["ok", ...models.map((m) => `${m.id}:${m.input_modalities?.join("+") ?? "-"}`)].join(" "),
           describeError,
         );
+    case "dispatch":
+      return outcome(provider.chat!.dispatch(request));
+    case "decide": {
+      const questions = [{ kind: "yes_no", id: "q", instructions: "Q?" }] as const;
+      return outcome(provider.decider!.decide({ model: "m", state: { kind: "text", text: "s" }, questions }));
+    }
     case "embed":
       return outcome(provider.embedder!.embed({ model: "m", inputs: ["a"] }));
     case "transcribe":
@@ -496,4 +507,79 @@ function run(provider: Provider, call: Call): Promise<string> {
 it.each(CALLS)("%s (%s, %s)", async (_name, kind, call, body, expected) => {
   const stream = call === "chunks" || call === "generate_speech_stream";
   expect(await answered(kind, stream, body, (provider) => run(provider, call))).toBe(expected);
+});
+
+/**
+ * Name, kind, call, the body or one event a line, and the input and output tokens stated in it. The body fails the
+ * call.
+ */
+const FAILED: ReadonlyArray<readonly [string, ProviderKind, Call, string, string]> = [
+  [
+    "a block without a type",
+    "anthropic",
+    "dispatch",
+    '{"content":[{"text":"a"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":2}}',
+    "7/2",
+  ],
+  ["no answer to a question", "openai", "decide", '{"usage":{"input_tokens":7,"output_tokens":2}}', "7/2"],
+  ["no answer to a question", "openrouter", "decide", '{"usage":{"input_tokens":7,"output_tokens":2}}', "7/2"],
+  [
+    "a repeated key",
+    "openrouter",
+    "decide",
+    '{"answers":{},"answers":{},"usage":{"input_tokens":7,"output_tokens":2}}',
+    "7/2",
+  ],
+  ["no text", "openai", "transcribe", '{"usage":{"input_tokens":7,"output_tokens":2}}', "7/2"],
+  ["no text", "openai_compatible", "transcribe", '{"usage":{"input_tokens":7,"output_tokens":2}}', "7/2"],
+  ["no image", "openai", "generate_image", '{"data":[],"usage":{"input_tokens":7,"output_tokens":2}}', "7/2"],
+  [
+    "no image",
+    "openai_compatible",
+    "generate_image",
+    '{"data":[],"usage":{"input_tokens":7,"output_tokens":2}}',
+    "7/2",
+  ],
+  ["no vector", "openai_compatible", "embed", '{"data":[],"usage":{"prompt_tokens":7}}', "7/-"],
+  ["no vector", "gemini", "embed", '{"embeddings":[],"usageMetadata":{"promptTokenCount":7}}', "7/-"],
+  [
+    "a call whose args are no object",
+    "gemini",
+    "chunks",
+    '{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":[1]}}]}}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":2}}',
+    "7/2",
+  ],
+  [
+    "an error object beside the usage",
+    "openai_compatible",
+    "chunks",
+    '{"error":{"message":"m"},"usage":{"prompt_tokens":7,"completion_tokens":2}}',
+    "7/2",
+  ],
+  [
+    "a failed response",
+    "openai",
+    "chunks",
+    '{"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"m"},"usage":{"input_tokens":7,"output_tokens":2}}}',
+    "7/2",
+  ],
+  [
+    "an error after an event without a chunk",
+    "anthropic",
+    "chunks",
+    `{"type":"message_start","message":{"usage":{"input_tokens":7,"output_tokens":1}}}
+{"type":"error","error":{"type":"overloaded_error","message":"m"}}`,
+    "7/1",
+  ],
+];
+
+it("reports the usage that a failed answer has", async () => {
+  for (const [name, kind, call, body, expected] of FAILED) {
+    const ended: CallEndEvent[] = [];
+    const observer = { onAttemptEnd: () => {}, onCallEnd: (event: CallEndEvent) => void ended.push(event) };
+    await answered(kind, call === "chunks", body, (provider) => run(provider, call), { observer });
+    const { outcome, usage } = ended[0]!;
+    const got = `${usage?.input_tokens ?? "-"}/${usage?.output_tokens ?? "-"}`;
+    expect.soft(`${outcome} ${got}`, `${kind} ${call}, ${name}`).toBe(`error ${expected}`);
+  }
 });

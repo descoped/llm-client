@@ -88,8 +88,9 @@ export interface CallEndEvent {
   /** Streaming only: start of the call to the first output chunk. */
   readonly ttft_ms?: number;
   /**
-   * With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens. Absent for
-   * `list_models`, and when the provider reports no count.
+   * The latest usage the provider stated in the call's `2xx` answer, whatever the outcome; for `embed`, its input
+   * tokens. Absent for `list_models`, and when the provider stated none. The counts of a stream that did not end
+   * can be lower than those the provider bills.
    */
   readonly usage?: TokenUsage;
   /** `transcribe` only: the length of the recording, when the provider reports it. */
@@ -109,13 +110,15 @@ export interface LlmObserver {
   onCallEnd(event: CallEndEvent): void;
 }
 
-interface CallState {
+export interface CallState {
   readonly observer: LlmObserver;
   readonly callId: number;
   readonly operation: Operation;
   readonly provider: Provider;
   readonly model: string | undefined;
   attempts: number;
+  /** What the provider stated in the `2xx` answer so far. */
+  usage: TokenUsage | undefined;
 }
 
 const CALL = new AsyncLocalStorage<CallState>();
@@ -139,6 +142,11 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
     value !== null &&
     typeof (value as { then?: unknown }).then === "function"
   );
+}
+
+/** The observed call in scope, for a stream that outlives the scope. */
+export function currentCall(): CallState | undefined {
+  return CALL.getStore();
 }
 
 /**
@@ -175,44 +183,19 @@ export function reportAttemptEnd(
   });
 }
 
-/** What the egress and the observer read of a stream's chunks, whatever the stream carries. */
-export interface ChunkReading<C> {
-  /** Whether the chunk is output, for the time to the first one. */
-  isOutput(chunk: C): boolean;
-  /** The usage the chunk states; the last one stated is the stream's. */
-  usage(chunk: C): TokenUsage | undefined;
+/** Whether a chunk of `generate_speech_stream` is output, for the time to the first one. */
+function isSpeechOutput(chunk: SpeechChunk): boolean {
+  switch (chunk.type) {
+    case "audio":
+      return true;
+    case "end":
+      return false;
+    default:
+      return assertNever(chunk, "unhandled SpeechChunk type");
+  }
 }
 
-/** The chunks of `dispatch_stream`: the latest non-null `usage` of a `message_delta` is what `StreamAggregator` keeps. */
-export const CHAT_CHUNKS: ChunkReading<StreamingChunk> = {
-  isOutput: isChatOutput,
-  usage: (chunk) => (chunk.kind === "message_delta" ? chunk.usage : undefined),
-};
-
-/** The chunks of `generate_speech_stream`: audio is output, and the `end` chunk has the usage. */
-export const SPEECH_CHUNKS: ChunkReading<SpeechChunk> = {
-  isOutput: (chunk) => {
-    switch (chunk.type) {
-      case "audio":
-        return true;
-      case "end":
-        return false;
-      default:
-        return assertNever(chunk, "unhandled SpeechChunk type");
-    }
-  },
-  usage: (chunk) => {
-    switch (chunk.type) {
-      case "audio":
-        return undefined;
-      case "end":
-        return countedTokens(chunk.usage);
-      default:
-        return assertNever(chunk, "unhandled SpeechChunk type");
-    }
-  },
-};
-
+/** Whether a chunk of `dispatch_stream` is output, for the time to the first one. */
 function isChatOutput(chunk: StreamingChunk): boolean {
   switch (chunk.kind) {
     case "text_delta":
@@ -251,7 +234,7 @@ class Call {
     provider: Provider,
     model: string | undefined,
   ) {
-    this.state = { observer, callId, operation, provider, model, attempts: 0 };
+    this.state = { observer, callId, operation, provider, model, attempts: 0, usage: undefined };
   }
 
   elapsedMs(): number {
@@ -262,9 +245,9 @@ class Call {
     outcome: CallOutcome,
     error: unknown,
     ttftMs: number | undefined,
-    usage: TokenUsage | undefined,
     audioSeconds?: number,
   ): void {
+    const { usage } = this.state;
     const failure = error instanceof LlmClientError ? error.error : undefined;
     const kind = error === undefined ? undefined : (failure?.kind ?? "internal");
     contain(() => {
@@ -372,10 +355,10 @@ class ObservedProvider implements Provider {
     const call = this.#begin("list_models", undefined);
     try {
       const models = await CALL.run(call.state, () => this.#inner.listModels(signal));
-      call.finish("ok", undefined, undefined, undefined);
+      call.finish("ok", undefined, undefined);
       return models;
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
   }
@@ -388,10 +371,10 @@ class ObservedProvider implements Provider {
     const call = this.#begin("dispatch", request.model);
     try {
       const response = await CALL.run(call.state, () => chat.dispatch(request, signal));
-      call.finish("ok", undefined, undefined, response.usage);
+      call.finish("ok", undefined, undefined);
       return response;
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
   }
@@ -406,10 +389,10 @@ class ObservedProvider implements Provider {
     try {
       inner = await CALL.run(call.state, () => chat.dispatchStream(request, signal));
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
-    return observedStream(inner, call, CHAT_CHUNKS);
+    return observedStream(inner, call, isChatOutput);
   }
 
   async #embed(
@@ -420,10 +403,10 @@ class ObservedProvider implements Provider {
     const call = this.#begin("embed", request.model);
     try {
       const response = await CALL.run(call.state, () => embedder.embed(request, signal));
-      call.finish("ok", undefined, undefined, callUsage(response.usage));
+      call.finish("ok", undefined, undefined);
       return response;
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
   }
@@ -436,11 +419,10 @@ class ObservedProvider implements Provider {
     const call = this.#begin("transcribe", request.model);
     try {
       const response = await CALL.run(call.state, () => transcriber.transcribe(request, signal));
-      const { usage } = response;
-      call.finish("ok", undefined, undefined, countedTokens(usage), usage?.audio_seconds);
+      call.finish("ok", undefined, undefined, response.usage?.audio_seconds);
       return response;
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
   }
@@ -453,10 +435,10 @@ class ObservedProvider implements Provider {
     const call = this.#begin("generate_image", request.model);
     try {
       const response = await CALL.run(call.state, () => generator.generateImage(request, signal));
-      call.finish("ok", undefined, undefined, countedTokens(response.usage));
+      call.finish("ok", undefined, undefined);
       return response;
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
   }
@@ -469,10 +451,10 @@ class ObservedProvider implements Provider {
     const call = this.#begin("generate_speech", request.model);
     try {
       const response = await CALL.run(call.state, () => generator.generateSpeech(request, signal));
-      call.finish("ok", undefined, undefined, countedTokens(response.usage));
+      call.finish("ok", undefined, undefined);
       return response;
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
   }
@@ -487,10 +469,10 @@ class ObservedProvider implements Provider {
     try {
       inner = await CALL.run(call.state, () => generator.generateSpeechStream(request, signal));
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
-    return observedStream(inner, call, SPEECH_CHUNKS);
+    return observedStream(inner, call, isSpeechOutput);
   }
 
   async #decide(
@@ -501,10 +483,10 @@ class ObservedProvider implements Provider {
     const call = this.#begin("decide", request.model);
     try {
       const response = await CALL.run(call.state, () => decider.decide(request, signal));
-      call.finish("ok", undefined, undefined, decisionTokens(response.usage));
+      call.finish("ok", undefined, undefined);
       return response;
     } catch (err) {
-      call.finish("error", err, undefined, undefined);
+      call.finish("error", err, undefined);
       throw err;
     }
   }
@@ -553,7 +535,7 @@ export function countedTokens(
 function observedStream<C>(
   inner: AsyncIterable<C>,
   call: Call,
-  reading: ChunkReading<C>,
+  isOutput: (chunk: C) => boolean,
 ): AsyncIterable<C> {
   return {
     [Symbol.asyncIterator](): AsyncIterator<C> {
@@ -561,12 +543,10 @@ function observedStream<C>(
       let finished = false;
       let closed = false;
       let firstOutputMs: number | undefined;
-      // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
-      let usage: TokenUsage | undefined;
       const settle = (outcome: CallOutcome, error: unknown): void => {
         if (!finished) {
           finished = true;
-          call.finish(outcome, error, firstOutputMs, outcome === "ok" ? usage : undefined);
+          call.finish(outcome, error, firstOutputMs);
         }
       };
       return {
@@ -578,12 +558,8 @@ function observedStream<C>(
               if (!closed) {
                 settle("ok", undefined);
               }
-            } else {
-              const chunk = result.value;
-              if (firstOutputMs === undefined && reading.isOutput(chunk)) {
-                firstOutputMs = call.elapsedMs();
-              }
-              usage = reading.usage(chunk) ?? usage;
+            } else if (firstOutputMs === undefined && isOutput(result.value)) {
+              firstOutputMs = call.elapsedMs();
             }
             return result;
           } catch (err) {

@@ -279,7 +279,6 @@ pub(crate) fn parse_openai(
             )
         })
         .collect::<Result<_, _>>()?;
-    let count = |key: &str| answer.pointer(&format!("/usage/{key}"));
     complete(
         request,
         TranscriptionResponse {
@@ -288,13 +287,7 @@ pub(crate) fn parse_openai(
             segments,
             words,
             model: non_empty(&answer, "model"),
-            usage: usage(
-                count("seconds")
-                    .and_then(Value::as_f64)
-                    .filter(|s| *s >= 0.0),
-                count("input_tokens").and_then(token_count),
-                count("output_tokens").and_then(token_count),
-            ),
+            usage: openai_usage(&answer),
             upstream_route: (kind == ProviderKind::Openrouter)
                 .then(|| parse_openrouter_route(&answer))
                 .flatten(),
@@ -435,6 +428,20 @@ fn speaker(value: &Value) -> Option<String> {
                 .and_then(token_count)
                 .map(|n| n.to_string())
         })
+}
+
+/// The usage of an answer of OpenAI's dialect.
+pub(crate) fn openai_usage(answer: &Value) -> Option<TranscriptionUsage> {
+    let counts = answer.get("usage")?;
+    let count = |key: &str| counts.get(key).and_then(token_count);
+    usage(
+        counts
+            .get("seconds")
+            .and_then(Value::as_f64)
+            .filter(|s| *s >= 0.0),
+        count("input_tokens"),
+        count("output_tokens"),
+    )
 }
 
 fn usage(

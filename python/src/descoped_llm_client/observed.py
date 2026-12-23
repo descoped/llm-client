@@ -5,7 +5,6 @@ from __future__ import annotations
 import inspect
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass
 from typing import Any, Generic, Self, TypeVar, assert_never
 
 from descoped_llm_client.decision import DecisionCapabilities, DecisionRequest, DecisionResponse
@@ -86,16 +85,6 @@ def counted_tokens(
 C = TypeVar("C")
 
 
-@dataclass(frozen=True, slots=True)
-class StreamItem(Generic[C]):
-    """What the egress and the observer read of the chunks of a stream, whatever it carries."""
-
-    #: Whether a chunk is output, for the time to the first one (spec §6.5 `ttft_ms`).
-    is_output: Callable[[C], bool]
-    #: The usage a chunk states; the last one stated is the stream's.
-    usage: Callable[[C], TokenUsage | None]
-
-
 def _is_output(chunk: StreamingChunk) -> bool:
     """True for the chunks that count as first output (spec §6.5 `ttft_ms`)."""
     match chunk:
@@ -126,13 +115,8 @@ def _is_output(chunk: StreamingChunk) -> bool:
             assert_never(chunk)
 
 
-def _delta_usage(chunk: StreamingChunk) -> TokenUsage | None:
-    """The usage of a `message_delta` chunk: the latest non-null one is what `StreamAggregator`
-    keeps."""
-    return chunk.usage if isinstance(chunk, MessageDeltaChunk) else None
-
-
 def _is_audio(chunk: SpeechChunk) -> bool:
+    """As `_is_output`, for the chunks of `generate_speech_stream`."""
     match chunk:
         case SpeechAudioChunk():
             return True
@@ -140,22 +124,6 @@ def _is_audio(chunk: SpeechChunk) -> bool:
             return False
         case _:
             assert_never(chunk)
-
-
-def _end_usage(chunk: SpeechChunk) -> TokenUsage | None:
-    match chunk:
-        case SpeechAudioChunk():
-            return None
-        case SpeechEndChunk():
-            return counted_tokens(chunk)
-        case _:
-            assert_never(chunk)
-
-
-#: The chunks of `dispatch_stream`.
-CHAT_CHUNKS: StreamItem[StreamingChunk] = StreamItem(_is_output, _delta_usage)
-#: The chunks of `generate_speech_stream`: output is audio, and the usage is the end chunk's.
-SPEECH_CHUNKS: StreamItem[SpeechChunk] = StreamItem(_is_audio, _end_usage)
 
 
 def _model_of(
@@ -184,14 +152,12 @@ def _model_of(
 class ObservedStream(AsyncIterator[C], Generic[C]):
     """Reports the call when the stream ends, fails, or is closed early (`abandoned`)."""
 
-    def __init__(self, inner: AsyncIterator[C], call: Call, items: StreamItem[C]) -> None:
+    def __init__(self, inner: AsyncIterator[C], call: Call, is_output: Callable[[C], bool]) -> None:
         self._inner = inner
         self._call = call
-        self._items = items
+        self._is_output = is_output
         self._ttft: float | None = None
         self._closing = False
-        #: The latest usage a chunk stated.
-        self._usage: TokenUsage | None = None
 
     def __aiter__(self) -> Self:
         return self
@@ -202,18 +168,15 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
         except StopAsyncIteration:
             # The end a read finds because the stream is being closed is not the answer's.
             if not self._closing:
-                self._call.finish(CallOutcome.OK, ttft=self._ttft, usage=self._usage)
+                self._call.finish(CallOutcome.OK, ttft=self._ttft)
             raise
         except BaseException as exc:
             # A read that ends because another task closed the stream does not report an error.
             if not self._closing:
                 self._call.finish(CallOutcome.ERROR, exc, self._ttft)
             raise
-        if self._ttft is None and self._items.is_output(chunk):
+        if self._ttft is None and self._is_output(chunk):
             self._ttft = time.monotonic() - self._call.started
-        stated = self._items.usage(chunk)
-        if stated is not None:
-            self._usage = stated
         return chunk
 
     async def aclose(self) -> None:
@@ -330,7 +293,7 @@ class _ObservedChat(Chat):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        call.finish(CallOutcome.OK, usage=response.usage)
+        call.finish(CallOutcome.OK)
         return response
 
     async def dispatch_stream(
@@ -347,7 +310,7 @@ class _ObservedChat(Chat):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        return ObservedStream(stream, call, CHAT_CHUNKS)
+        return ObservedStream(stream, call, _is_output)
 
 
 class _ObservedEmbedder(Embedder):
@@ -371,7 +334,7 @@ class _ObservedEmbedder(Embedder):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        call.finish(CallOutcome.OK, usage=embed_call_usage(response))
+        call.finish(CallOutcome.OK)
         return response
 
 
@@ -398,7 +361,6 @@ class _ObservedTranscriber(Transcriber):
         call.leave(token)
         call.finish(
             CallOutcome.OK,
-            usage=counted_tokens(response),
             audio_seconds=None if response.usage is None else response.usage.audio_seconds,
         )
         return response
@@ -427,7 +389,7 @@ class _ObservedImageGenerator(ImageGenerator):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        call.finish(CallOutcome.OK, usage=counted_tokens(response))
+        call.finish(CallOutcome.OK)
         return response
 
 
@@ -454,7 +416,7 @@ class _ObservedSpeechGenerator(SpeechGenerator):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        call.finish(CallOutcome.OK, usage=counted_tokens(response))
+        call.finish(CallOutcome.OK)
         return response
 
     async def generate_speech_stream(
@@ -471,7 +433,7 @@ class _ObservedSpeechGenerator(SpeechGenerator):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        return _ObservedSpeechStream(stream, call, SPEECH_CHUNKS)
+        return _ObservedSpeechStream(stream, call, _is_audio)
 
 
 class _ObservedDecider(Decider):
@@ -498,5 +460,5 @@ class _ObservedDecider(Decider):
             call.finish(CallOutcome.ERROR, exc)
             raise
         call.leave(token)
-        call.finish(CallOutcome.OK, usage=decision_call_usage(response))
+        call.finish(CallOutcome.OK)
         return response

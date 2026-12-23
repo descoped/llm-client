@@ -546,11 +546,18 @@ func (e *httpEgress) secretsOf(call *callSpec) (*sentSecrets, *LlmProviderError)
 
 type reqBuilder func(ctx context.Context) (*http.Request, error)
 
+// usageReader reads the usage in the JSON object of a 2xx answer, as an event and a limiter get it; nil when it states
+// none.
+type usageReader func(answer map[string]any) *TokenUsage
+
 // callSpec is the call an egress request belongs to: what the retry policy and the limiter are told.
 type callSpec struct {
 	operation Operation
 	model     string
 	started   time.Time
+	// readUsage reads the usage of a unary answer that failed (spec §6.5); nil for a call whose answers state none, and
+	// for a stream.
+	readUsage usageReader
 	// mcpTokens are the credentials the call sends beside the provider's own.
 	mcpTokens []*ProviderCredential
 }
@@ -571,8 +578,8 @@ func (c *callSpec) withMCPTokens(req LlmRequest) *callSpec {
 	return c
 }
 
-func dispatchCall(model string) *callSpec {
-	return &callSpec{operation: OperationDispatch, model: model, started: time.Now()}
+func dispatchCall(model string, readUsage usageReader) *callSpec {
+	return &callSpec{operation: OperationDispatch, model: model, started: time.Now(), readUsage: readUsage}
 }
 
 func dispatchStreamCall(model string) *callSpec {
@@ -584,28 +591,28 @@ func listModelsCall() *callSpec {
 	return &callSpec{operation: OperationListModels, started: time.Now()}
 }
 
-func embedCall(model string) *callSpec {
-	return &callSpec{operation: OperationEmbed, model: model, started: time.Now()}
+func embedCall(model string, readUsage usageReader) *callSpec {
+	return &callSpec{operation: OperationEmbed, model: model, started: time.Now(), readUsage: readUsage}
 }
 
-func transcribeCall(model string) *callSpec {
-	return &callSpec{operation: OperationTranscribe, model: model, started: time.Now()}
+func transcribeCall(model string, readUsage usageReader) *callSpec {
+	return &callSpec{operation: OperationTranscribe, model: model, started: time.Now(), readUsage: readUsage}
 }
 
-func generateImageCall(model string) *callSpec {
-	return &callSpec{operation: OperationGenerateImage, model: model, started: time.Now()}
+func generateImageCall(model string, readUsage usageReader) *callSpec {
+	return &callSpec{operation: OperationGenerateImage, model: model, started: time.Now(), readUsage: readUsage}
 }
 
-func generateSpeechCall(model string) *callSpec {
-	return &callSpec{operation: OperationGenerateSpeech, model: model, started: time.Now()}
+func generateSpeechCall(model string, readUsage usageReader) *callSpec {
+	return &callSpec{operation: OperationGenerateSpeech, model: model, started: time.Now(), readUsage: readUsage}
 }
 
 func generateSpeechStreamCall(model string) *callSpec {
 	return &callSpec{operation: OperationGenerateSpeechStream, model: model, started: time.Now()}
 }
 
-func decideCall(model string) *callSpec {
-	return &callSpec{operation: OperationDecide, model: model, started: time.Now()}
+func decideCall(model string, readUsage usageReader) *callSpec {
+	return &callSpec{operation: OperationDecide, model: model, started: time.Now(), readUsage: readUsage}
 }
 
 // bodyLimit is the most bytes a 2xx body of this call may have (spec §6.1).
@@ -669,19 +676,19 @@ func classifyGenericStatus(r errorResponse, message string) *LlmProviderError {
 
 // permitGuard is an admitted attempt's permit (spec §6.2.5). It is released exactly once: with the
 // attempt's outcome, or as cancelled with the 2xx status when a stream is closed or cancelled first. A
-// panicking Release is recovered. A nil guard (no limiter) does nothing.
+// panicking Release is recovered. The usage the attempt's answer states goes to the permit and to the observed call
+// alike. A nil guard does nothing.
 type permitGuard struct {
 	mu          sync.Mutex
-	permit      Permit
+	permit      Permit        // nil without a limiter
+	call        *observedCall // nil without an observer
+	usage       *TokenUsage
 	httpStatus  *int
 	safeHeaders map[string]string
 }
 
-func newPermitGuard(permit Permit) *permitGuard {
-	if permit == nil {
-		return nil
-	}
-	return &permitGuard{permit: permit}
+func newPermitGuard(ctx context.Context, permit Permit) *permitGuard {
+	return &permitGuard{permit: permit, call: callFromContext(ctx)}
 }
 
 // head records that the attempt's response head arrived.
@@ -691,11 +698,28 @@ func (g *permitGuard) head(status int, headers http.Header) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.permit == nil {
+		return
+	}
 	g.httpStatus = &status
 	g.safeHeaders = CaptureSafeHeaders(headers)
 }
 
-func (g *permitGuard) release(err *LlmProviderError, retryAfter *time.Duration, usage *TokenUsage) {
+// stated notes the usage the answer has stated so far; nil when it has stated none.
+func (g *permitGuard) stated(usage *TokenUsage) {
+	if g == nil || usage == nil {
+		return
+	}
+	// Each holder gets its own copy: the caller has the one in a chunk or in the response.
+	g.mu.Lock()
+	g.usage = cloneUsage(usage)
+	g.mu.Unlock()
+	if g.call != nil {
+		g.call.usage.Store(cloneUsage(usage))
+	}
+}
+
+func (g *permitGuard) release(err *LlmProviderError, retryAfter *time.Duration) {
 	if g == nil {
 		return
 	}
@@ -712,7 +736,7 @@ func (g *permitGuard) release(err *LlmProviderError, retryAfter *time.Duration, 
 		Error:       err,
 		RetryAfter:  retryAfter,
 		SafeHeaders: g.safeHeaders,
-		Usage:       usage,
+		Usage:       g.usage,
 	}
 	g.mu.Unlock()
 	if permit == nil {
@@ -725,7 +749,7 @@ func (g *permitGuard) release(err *LlmProviderError, retryAfter *time.Duration, 
 }
 
 func (g *permitGuard) releaseCancelled() {
-	g.release(NewCancelledError(), nil, nil)
+	g.release(NewCancelledError(), nil)
 }
 
 // bounds is how one kind of request bounds its attempts: a unary call by one deadline over the whole
@@ -762,7 +786,8 @@ type failure struct {
 
 // unaryCall runs a unary request through the attempt loop (spec §6.2.1) within one unary_deadline,
 // then reads and parses the 2xx body. classify turns a non-2xx response into the call's error; parse
-// turns the 2xx body into the result, whose usage is reported to the limiter.
+// turns the 2xx body into the result, whose usage is reported to the limiter and the observer. When it fails, call
+// reads the usage that is in the body.
 func unaryCall[T any](
 	e *httpEgress,
 	ctx context.Context,
@@ -801,17 +826,31 @@ func unaryTypedCall[T any](
 	body, readErr := e.readSuccessBody(ctx, resp, cancelReq, b, call.bodyLimit())
 	if readErr != nil {
 		readErr = secrets.clean(readErr)
-		permit.release(readErr, nil, nil)
+		permit.release(readErr, nil)
 		return zero, readErr
 	}
 	value, parseErr := parse(resp.Header.Get(headerContentType), body)
 	if parseErr != nil {
 		pe := secrets.clean(asProviderError(parseErr))
-		permit.release(pe, nil, nil)
+		permit.stated(usageIn(body, call.readUsage))
+		permit.release(pe, nil)
 		return zero, pe
 	}
-	permit.release(nil, nil, usage(value))
+	permit.stated(usage(value))
+	permit.release(nil, nil)
 	return value, nil
+}
+
+// usageIn is the usage in the body of a 2xx answer that failed; nil when the body is not JSON.
+func usageIn(body []byte, readUsage usageReader) *TokenUsage {
+	if readUsage == nil {
+		return nil
+	}
+	answer, err := decodeJSONMap(body)
+	if err != nil {
+		return nil
+	}
+	return readUsage(answer)
 }
 
 // noUsage is the usage function of a request whose result carries none (a list_models page).
@@ -987,11 +1026,11 @@ func (e *httpEgress) attempts(
 		}
 		stepTimeout, remErr := e.remaining(b)
 		if remErr != nil {
-			permit.release(remErr, nil, nil)
+			permit.release(remErr, nil)
 			return nil, nil, nil, remErr
 		}
 		if err := e.ended(ctx); err != nil {
-			permit.release(err, nil, nil)
+			permit.release(err, nil)
 			return nil, nil, nil, err
 		}
 		// Built only once admitted: what was closed while the call waited fails here and sends nothing.
@@ -1005,7 +1044,7 @@ func (e *httpEgress) attempts(
 		if err != nil {
 			cancelReq()
 			buildErr := secrets.clean(asProviderError(err))
-			permit.release(buildErr, nil, nil)
+			permit.release(buildErr, nil)
 			return nil, nil, nil, buildErr
 		}
 		// Every request asks for a body as it is (spec §6.1); a header of our own also stops net/http from
@@ -1021,14 +1060,14 @@ func (e *httpEgress) attempts(
 				_ = sent.resp.Body.Close()
 				cancelReq()
 				refused := NewParseError("response is content-encoded although identity was requested")
-				permit.release(refused, nil, nil)
+				permit.release(refused, nil)
 				return nil, nil, nil, refused
 			}
 			return sent.resp, cancelReq, permit, nil
 		}
 		// Classified from the vendor's own text; from here on nobody sees that text (spec §2.6).
 		f.err = secrets.clean(f.err)
-		permit.release(f.err, f.retryAfter, nil)
+		permit.release(f.err, f.retryAfter)
 
 		delay, stopErr := e.decideRetry(ctx, call, attempt, f, queued)
 		if stopErr != nil {
@@ -1238,7 +1277,7 @@ func (e *httpEgress) readErrorBody(
 func (e *httpEgress) admit(ctx context.Context, call *callSpec, b bounds) (*permitGuard, *time.Duration, *LlmProviderError) {
 	limiter := e.options.Limiter
 	if limiter == nil {
-		return nil, nil, nil
+		return newPermitGuard(ctx, nil), nil, nil
 	}
 	info := e.callInfo(call)
 	acquireCtx, cancel := context.WithCancel(callerContext(ctx))
@@ -1256,7 +1295,7 @@ func (e *httpEgress) admit(ctx context.Context, call *callSpec, b bounds) (*perm
 		return nil, nil, NewInternalError("limiter acquire panicked")
 	}
 	if ctx.Err() != nil {
-		newPermitGuard(permit).releaseCancelled()
+		newPermitGuard(ctx, permit).releaseCancelled()
 		return nil, nil, NewCancelledError()
 	}
 	if err != nil {
@@ -1277,7 +1316,7 @@ func (e *httpEgress) admit(ctx context.Context, call *callSpec, b bounds) (*perm
 	if permit == nil {
 		return nil, nil, NewInternalError("limiter acquire returned neither a permit nor an error")
 	}
-	return newPermitGuard(permit), &queued, nil
+	return newPermitGuard(ctx, permit), &queued, nil
 }
 
 // acquireContained calls Acquire, recovering a panic.
@@ -1382,30 +1421,50 @@ func (e *httpEgress) refuseStream(
 		}
 	}
 	err = head.secrets.clean(err)
-	head.permit.release(err, nil, nil)
+	head.permit.release(err, nil)
 	return err
+}
+
+// statedItems is chunks, each with the usage the answer had stated by then (spec §6.5).
+func statedItems[C any](chunks []C, usage *TokenUsage) []chunkItem[C] {
+	items := make([]chunkItem[C], len(chunks))
+	for i, chunk := range chunks {
+		items[i] = chunkItem[C]{chunk: chunk, usage: usage}
+	}
+	return items
 }
 
 // chunkDecoder turns the bytes of a response body into chunks. Each method returns the chunks it read before
 // an error together with that error, so that they reach the caller before it. push owns data.
 type chunkDecoder[C any] interface {
 	// push returns the chunks the next bytes of the body complete.
-	push(data []byte) ([]C, error)
+	push(data []byte) ([]chunkItem[C], error)
 	// finish returns the last chunks, once the body ended.
-	finish() ([]C, error)
+	finish() ([]chunkItem[C], error)
+	// usage is the usage the body has stated so far, also in a piece that failed; nil when it has stated none.
+	usage() *TokenUsage
 }
 
-// sseDecoder reads text/event-stream, each event through translate.
+// eventTranslator turns the events of one stream into chunks.
+type eventTranslator[C any] interface {
+	translate(ev SSEEvent) ([]C, error)
+	// usage is the usage the events have stated so far, the one that failed included; nil when they have stated none.
+	usage() *TokenUsage
+}
+
+// sseDecoder reads text/event-stream, each event through its translator.
 type sseDecoder[C any] struct {
-	parser    *SSEParser
-	translate func(SSEEvent) ([]C, error)
+	parser     *SSEParser
+	translator eventTranslator[C]
 }
 
-func newSSEDecoder[C any](translate func(SSEEvent) ([]C, error)) *sseDecoder[C] {
-	return &sseDecoder[C]{parser: NewSSEParser(), translate: translate}
+func newSSEDecoder[C any](translator eventTranslator[C]) *sseDecoder[C] {
+	return &sseDecoder[C]{parser: NewSSEParser(), translator: translator}
 }
 
-func (d *sseDecoder[C]) push(data []byte) ([]C, error) {
+func (d *sseDecoder[C]) usage() *TokenUsage { return d.translator.usage() }
+
+func (d *sseDecoder[C]) push(data []byte) ([]chunkItem[C], error) {
 	events, err := d.parser.PushBytes(data)
 	if err != nil {
 		return nil, sseErrorToProviderError(err)
@@ -1413,7 +1472,7 @@ func (d *sseDecoder[C]) push(data []byte) ([]C, error) {
 	return d.translateAll(events)
 }
 
-func (d *sseDecoder[C]) finish() ([]C, error) {
+func (d *sseDecoder[C]) finish() ([]chunkItem[C], error) {
 	events, err := d.parser.Finish()
 	if err != nil {
 		return nil, sseErrorToProviderError(err)
@@ -1422,14 +1481,14 @@ func (d *sseDecoder[C]) finish() ([]C, error) {
 }
 
 // translateAll translates events in order; an event that fails adds no chunk.
-func (d *sseDecoder[C]) translateAll(events []SSEEvent) ([]C, error) {
-	var out []C
+func (d *sseDecoder[C]) translateAll(events []SSEEvent) ([]chunkItem[C], error) {
+	var out []chunkItem[C]
 	for _, ev := range events {
-		chunks, err := d.translate(ev)
+		chunks, err := d.translator.translate(ev)
 		if err != nil {
 			return out, err
 		}
-		out = append(out, chunks...)
+		out = append(out, statedItems(chunks, d.translator.usage())...)
 	}
 	return out, nil
 }
@@ -1440,22 +1499,23 @@ func (e *httpEgress) spawnSSEStream(
 	ctx context.Context,
 	head *streamHead,
 	initialChunks []StreamingChunk,
-	translate func(SSEEvent) ([]StreamingChunk, error),
+	translator eventTranslator[StreamingChunk],
 ) *ChunkStream {
-	return &ChunkStream{r: spawnStream(e, ctx, head, initialChunks, newSSEDecoder(translate), chatChunks)}
+	return &ChunkStream{r: spawnStream(e, ctx, head, initialChunks, newSSEDecoder(translator), isOutputChunk)}
 }
 
 // spawnStream drives a response stream whose body decoder reads, with raw-byte stream_idle liveness, biased
 // cancellation, and prompt teardown when the consumer calls Close(). The permit is released with what the consumer
-// saw: the end it read, with the latest usage a chunk stated, the error it read, or cancelled when it closes the
-// stream or cancels the call first, however far the producer had got.
+// saw: the end it read, the error it read, or cancelled when it closes the stream or cancels the call first, however
+// far the producer had got. The usage is that of the last chunk it took, or all that the body stated once it saw the
+// end or the error.
 func spawnStream[C any](
 	e *httpEgress,
 	ctx context.Context,
 	head *streamHead,
 	initialChunks []C,
 	decoder chunkDecoder[C],
-	kind chunkKind[C],
+	isOutput func(C) bool,
 ) *chunkReader[C] {
 	p := &streamProducer[C]{
 		resp:         head.resp,
@@ -1464,7 +1524,6 @@ func spawnStream[C any](
 		secrets:      head.secrets,
 		end:          head.end,
 		decoder:      decoder,
-		kind:         kind,
 		idle:         e.options.StreamIdle,
 		outCh:        make(chan chunkItem[C], 32),
 		consumerDone: make(chan struct{}),
@@ -1488,14 +1547,16 @@ func spawnStream[C any](
 		p.run(ctx, initialChunks)
 	}()
 
-	reader := newChunkReader(ctx, p.outCh, closeFn, kind)
+	reader := newChunkReader(ctx, p.outCh, closeFn, isOutput)
+	reader.stated = p.permit.stated
 	reader.settle = func(err error) {
 		unwatch()
 		switch {
 		case err != nil:
-			p.permit.release(asProviderError(err), nil, nil)
+			p.permit.release(asProviderError(err), nil)
 		case p.completed:
-			p.permit.release(nil, nil, p.usage)
+			p.permit.stated(p.usage)
+			p.permit.release(nil, nil)
 		default:
 			p.permit.releaseCancelled()
 		}
@@ -1512,12 +1573,11 @@ type streamProducer[C any] struct {
 	secrets      *sentSecrets
 	end          func()
 	decoder      chunkDecoder[C]
-	kind         chunkKind[C]
 	idle         time.Duration
 	outCh        chan chunkItem[C]
 	consumerDone chan struct{}
-	// usage is the latest usage a chunk stated: for DispatchStream what StreamAggregator keeps. The consumer reads it
-	// and completed, whether the response ended cleanly, once outCh is closed.
+	// usage is what a body that ended cleanly stated. The consumer reads it and completed, whether the response ended
+	// cleanly, once outCh is closed.
 	usage     *TokenUsage
 	completed bool
 }
@@ -1532,7 +1592,7 @@ func (p *streamProducer[C]) run(ctx context.Context, initialChunks []C) {
 		close(p.outCh)
 	}()
 
-	if !p.sendAll(ctx, initialChunks, nil) {
+	if !p.sendAll(ctx, statedItems(initialChunks, nil), nil) {
 		return
 	}
 
@@ -1617,7 +1677,7 @@ func (p *streamProducer[C]) expireIdle(ctx context.Context) {
 		return
 	}
 	idleErr := NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
-	p.deliverLast(ctx, chunkItem[C]{err: idleErr})
+	p.deliverLast(ctx, p.failed(idleErr))
 }
 
 // handleRead hands over the chunks a read's bytes complete and restarts the idle timer, then ends the
@@ -1654,6 +1714,7 @@ func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 	if errors.Is(readErr, io.EOF) {
 		chunks, err := p.decoder.finish()
 		p.completed = p.sendAll(ctx, chunks, err)
+		p.usage = p.decoder.usage()
 		return
 	}
 	if ctx.Err() != nil {
@@ -1665,7 +1726,7 @@ func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 	} else {
 		errOut = p.secrets.clean(NewHTTPError(transportErrorText(readErr)))
 	}
-	p.deliverLast(ctx, chunkItem[C]{err: errOut})
+	p.deliverLast(ctx, p.failed(errOut))
 }
 
 // sendItem hands one item to the consumer; false once the stream ended (the consumer closed it, or the
@@ -1681,11 +1742,6 @@ func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) boo
 	if item.err == nil && ctx.Err() != nil {
 		return false
 	}
-	if item.err == nil {
-		if stated := p.kind.usage(item.chunk); stated != nil {
-			p.usage = stated
-		}
-	}
 	select {
 	case <-p.consumerDone:
 		return false
@@ -1696,15 +1752,21 @@ func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) boo
 	}
 }
 
-// fail delivers the stream's error, without the secrets the call sent.
-func (p *streamProducer[C]) fail(ctx context.Context, err error) {
-	_ = p.sendItem(ctx, chunkItem[C]{err: p.secrets.clean(asProviderError(err))})
+// failed is the item of the error that ends the stream, with the usage of every event before it and of the one that
+// failed (spec §6.5).
+func (p *streamProducer[C]) failed(err error) chunkItem[C] {
+	return chunkItem[C]{err: err, usage: p.decoder.usage()}
 }
 
-// sendAll hands chunks over in order, then fails with err when there is one; false once the stream ended.
-func (p *streamProducer[C]) sendAll(ctx context.Context, chunks []C, err error) bool {
-	for _, chunk := range chunks {
-		if !p.sendItem(ctx, chunkItem[C]{chunk: chunk}) {
+// fail delivers the stream's error, without the secrets the call sent.
+func (p *streamProducer[C]) fail(ctx context.Context, err error) {
+	_ = p.sendItem(ctx, p.failed(p.secrets.clean(asProviderError(err))))
+}
+
+// sendAll hands items over in order, then fails with err when there is one; false once the stream ended.
+func (p *streamProducer[C]) sendAll(ctx context.Context, items []chunkItem[C], err error) bool {
+	for _, item := range items {
+		if !p.sendItem(ctx, item) {
 			return false
 		}
 	}

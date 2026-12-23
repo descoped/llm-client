@@ -38,6 +38,7 @@ from descoped_llm_client.adapters._embeddings import (
     HttpEmbedder,
     openai_body,
     openai_embedding_error,
+    openai_embedding_usage,
 )
 from descoped_llm_client.adapters._errors import (
     error_after_head,
@@ -47,6 +48,7 @@ from descoped_llm_client.adapters._errors import (
 from descoped_llm_client.adapters._images import (
     HttpImageGenerator,
     ImageConnection,
+    openai_image_usage,
 )
 from descoped_llm_client.adapters._images import openai_body as openai_image_body
 from descoped_llm_client.adapters._models import parse_openai_models_list
@@ -63,12 +65,16 @@ from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._transcription import (
     HttpTranscriber,
     TranscriptionConnection,
+    openai_transcription_usage,
 )
 from descoped_llm_client.adapters._transcription import openai_body as openai_transcription_body
 from descoped_llm_client.adapters.openai_chat import (
     parse_openai_embeddings,
     parse_openai_images,
     parse_openai_transcript,
+)
+from descoped_llm_client.adapters.system_one import (
+    decision_usage,
 )
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -283,6 +289,7 @@ class OpenAiResponsesProvider(Provider):
                 read=lambda raw_body, request: parse_openai_embeddings(
                     self.kind(), raw_body, request
                 ),
+                read_usage=openai_embedding_usage,
             )
         )
 
@@ -301,6 +308,7 @@ class OpenAiResponsesProvider(Provider):
                 ),
                 classify_error=openai_dialect_error,
                 read=lambda raw_body, model: parse_openai_transcript(self.kind(), raw_body, model),
+                read_usage=openai_transcription_usage,
             )
         )
 
@@ -318,6 +326,7 @@ class OpenAiResponsesProvider(Provider):
                 body=openai_image_body,
                 classify_error=openai_dialect_error,
                 read=lambda raw_body, model: parse_openai_images(self.kind(), raw_body, model),
+                read_usage=openai_image_usage,
             )
         )
 
@@ -334,7 +343,7 @@ class OpenAiResponsesProvider(Provider):
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(req),
+            CallSpec.dispatch(req, _read_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -365,7 +374,7 @@ class OpenAiResponsesProvider(Provider):
 
         initial = [ModelIdChunk(model=req.model)]
         translator = _ResponsesStreamTranslator(model=req.model)
-        return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
+        return self._egress.iter_sse_stream(head, initial, cancel, translator)
 
     async def list_models(
         self,
@@ -423,7 +432,7 @@ class _OpenAiDecider(Decider):
         body = decision_request_body(req)
         return await provider._egress.unary(
             cancel,
-            CallSpec.decide(req.model),
+            CallSpec.decide(req.model, decision_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -792,7 +801,9 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     return with_options(body, request.provider_options)
 
 
-def _parse_responses_usage(usage: Any) -> TokenUsage | None:
+def _read_usage(response: dict[str, Any]) -> TokenUsage | None:
+    """The usage of a response object."""
+    usage = response.get("usage")
     return reported(
         TokenUsage(
             input_tokens=usage_count(usage, "input_tokens"),
@@ -1005,7 +1016,7 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     return LlmResponse(
         content=tuple(output.content),
         finish_reason=finish_reason,
-        usage=_parse_responses_usage(val.get("usage")),
+        usage=_read_usage(val),
         model_id=non_empty_str(val.get("model")) or fallback_model,
         upstream_route=None,
     )
@@ -1061,6 +1072,11 @@ class _ResponsesStreamTranslator:
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
         self._blocks = StreamBlocks()
+        # The usage of the event that ended the answer.
+        self._usage: TokenUsage | None = None
+
+    def usage(self) -> TokenUsage | None:
+        return self._usage
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -1285,6 +1301,7 @@ class _ResponsesStreamTranslator:
         """The last event: the response completed, was cut short, or failed."""
         resp_obj = val.get("response")
         resp = resp_obj if isinstance(resp_obj, dict) else val
+        self._usage = _read_usage(resp)
         status = resp.get("status")
         if status == "failed" or event_name == _RESPONSE_FAILED:
             raise _failed_response_error(resp, self._model)
@@ -1301,5 +1318,4 @@ class _ResponsesStreamTranslator:
             finish_reason = FinishReasonToolUse()
         else:
             finish_reason = FinishReasonEndTurn()
-        usage = _parse_responses_usage(resp.get("usage"))
-        chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
+        chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=self._usage))
