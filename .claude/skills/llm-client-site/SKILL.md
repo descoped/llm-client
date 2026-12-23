@@ -63,17 +63,18 @@ the code backs it and its row kind are in `references/landing-sections.md`.
 2. Request lifecycle and architecture
 3. Preflight validation and secret safety
 4. Typed responses and verbatim multi-turn replay
-5. Streaming with unary parity
-6. Embeddings, transcription, speech and images
-7. Provider-hosted tools and computer use
-8. Pluggable retries, timeouts and limiters
-9. Observability with hooks and OpenTelemetry
-10. Native clients for six languages
-11. Offline testing with cross-language cassettes
-12. One specification, one conformance suite
-13. Strict scope, zero framework lock-in
-14. Documentation for developers and AI assistants
-15. Add it to your project
+5. Switch models mid-conversation
+6. Streaming with unary parity
+7. Embeddings, transcription, speech and images
+8. Provider-hosted tools and computer use
+9. Pluggable retries, timeouts and limiters
+10. Observability with hooks and OpenTelemetry
+11. Native clients for six languages
+12. Offline testing with cross-language cassettes
+13. One specification, one conformance suite
+14. Strict scope, zero framework lock-in
+15. Documentation for developers and AI assistants
+16. Add it to your project
 
 The page is made of what the code does (the product inventory), not of sentences lifted from the documentation. Every
 claim is found in the code or shown by running it, and every command shown was run. A consequence ("so a retry can
