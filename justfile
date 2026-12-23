@@ -126,6 +126,10 @@ smoke-go *args:
 load *args:
     python3 tck/live_load.py {{args}}
 
+# Load check of the five clients on loopback, for a quality gate: `just gate-load [--lang rust,ts,...] [--no-build]`.
+gate-load *args:
+    python3 gate/load/run.py {{args}}
+
 # Run the documentation site (site/, krantho static, docs/ as pages) on http://localhost:3000.
 site-dev:
     pnpm --dir site install --frozen-lockfile
