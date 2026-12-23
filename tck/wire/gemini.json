@@ -6330,8 +6330,8 @@
       }
     },
     {
-      "id": "wire/gemini/err-two-system-messages",
-      "description": "A second system message has no place in this request: configuration, and nothing is sent",
+      "id": "wire/gemini/two-opening-system-messages",
+      "description": "Two opening system messages are sent apart, in their order: one part of systemInstruction for each",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
@@ -6379,10 +6379,83 @@
         },
         "sampling": {}
       },
-      "exchanges": [],
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hi"
+                    }
+                  ]
+                }
+              ],
+              "systemInstruction": {
+                "parts": [
+                  {
+                    "text": "Be brief."
+                  },
+                  {
+                    "text": "Answer in Norwegian."
+                  }
+                ]
+              },
+              "generationConfig": {
+                "maxOutputTokens": 64
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "Hei."
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 20,
+                "candidatesTokenCount": 3
+              }
+            }
+          }
+        }
+      ],
       "expected": {
-        "outcome": "error",
-        "error": { "kind": "configuration" }
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hei."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 3
+          },
+          "model_id": "gemini-3.8-flash"
+        }
       }
     },
     {

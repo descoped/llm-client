@@ -176,6 +176,7 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.TOOL_SEARCH,
         ChatCapability.COMPUTER_USE,
         ChatCapability.FILE_SEARCH,
+        ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES,
         ChatCapability.LATER_SYSTEM_MESSAGE,
     }
 )
@@ -754,17 +755,19 @@ def _text_format(rf: ResponseFormat) -> dict[str, Any] | None:
 
 
 def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
-    instructions, conversation = split_opening_system(request.messages)
+    opening, conversation = split_opening_system(request.messages)
+    # ``instructions`` takes one text: every further opening message starts the input.
+    input_messages = [*request.messages[1 : len(opening)], *conversation]
     toolsets = toolsets_by_id(request.messages)
     body: dict[str, Any] = {
         "model": request.model,
-        "input": [item for msg in conversation for item in _message_items(msg, toolsets)],
+        "input": [item for msg in input_messages for item in _message_items(msg, toolsets)],
         "max_output_tokens": request.max_tokens,
         "store": False,
         "stream": stream,
     }
-    if instructions is not None:
-        body["instructions"] = instructions
+    if opening:
+        body["instructions"] = opening[0]
     if request.tools or request.provider_tools or request.computer_use is not None:
         body["tools"] = _wire_tools(request)
     for provider_tool in request.provider_tools:

@@ -648,27 +648,22 @@ impl<K: PartialEq> StreamBlocks<K> {
     }
 }
 
-/// The text of the opening `system` message, if there is one, and the messages from the first `user` or
-/// `assistant` message on, which hold the later `system` messages in their places (`spec/v0.3.md` §2.4).
-/// Every `system` message holds text alone, and more than one opening message is refused.
+/// The text of each opening `system` message, and the messages from the first `user` or `assistant` message
+/// on, which hold the later `system` messages in their places (`spec/v0.3.md` §2.4). Every `system` message
+/// holds text alone.
 pub(crate) fn split_opening_system(
     messages: &[Message],
-) -> Result<(Option<String>, &[Message]), LlmProviderError> {
+) -> Result<(Vec<String>, &[Message]), LlmProviderError> {
     let start = messages
         .iter()
         .position(|msg| msg.role != Role::System)
         .unwrap_or(messages.len());
     let (opening, conversation) = messages.split_at(start);
-    if opening.len() > 1 {
-        return Err(LlmProviderError::configuration(
-            "at most one system message is allowed before the first user or assistant message",
-        ));
-    }
     for msg in conversation.iter().filter(|msg| msg.role == Role::System) {
         system_text(msg)?;
     }
-    let text = opening.first().map(system_text).transpose()?;
-    Ok((text, conversation))
+    let texts = opening.iter().map(system_text).collect::<Result<_, _>>()?;
+    Ok((texts, conversation))
 }
 
 /// The text blocks of a `system` message, joined; any other block is refused.

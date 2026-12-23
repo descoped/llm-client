@@ -432,17 +432,11 @@ func textAndMedia(text, textType string, media []MediaBlock, part func(ContentBl
 	return parts, nil
 }
 
-// splitOpeningSystem is the text of the opening system message, nil without one, and the messages from the first user
-// or assistant message on, which hold the later system messages in their places (spec §2.4). Every system message
-// holds text alone, and more than one opening message is refused.
-func splitOpeningSystem(messages []Message) (*string, []Message, error) {
-	start := 0
-	for start < len(messages) && messages[start].Role == RoleSystem {
-		start++
-	}
-	if start > 1 {
-		return nil, nil, NewConfigurationError("at most one system message is allowed before the first user or assistant message")
-	}
+// splitOpeningSystem is the text of each opening system message, and the messages from the first user or assistant
+// message on, which hold the later system messages in their places (spec §2.4). Every system message holds text
+// alone.
+func splitOpeningSystem(messages []Message) ([]string, []Message, error) {
+	start := openingSystemMessages(messages)
 	conversation := messages[start:]
 	for _, msg := range conversation {
 		if msg.Role == RoleSystem {
@@ -451,14 +445,15 @@ func splitOpeningSystem(messages []Message) (*string, []Message, error) {
 			}
 		}
 	}
-	if start == 0 {
-		return nil, conversation, nil
+	opening := make([]string, start)
+	for i, msg := range messages[:start] {
+		text, err := systemText(msg)
+		if err != nil {
+			return nil, nil, err
+		}
+		opening[i] = text
 	}
-	text, err := systemText(messages[0])
-	if err != nil {
-		return nil, nil, err
-	}
-	return &text, conversation, nil
+	return opening, conversation, nil
 }
 
 // systemText is the text blocks of a system message, joined; any other block is refused.

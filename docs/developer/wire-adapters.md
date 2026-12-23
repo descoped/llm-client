@@ -69,13 +69,13 @@ Every concrete adapter enforces identical safety, capability, and transport inva
 - **Minimum output tokens**: the chat of `openai` enforces `min_output_tokens` of `16`, while `openai_compatible`,
   `openrouter`, `gemini`, and `anthropic` enforce `1`. Pre-flight checks compare `request.max_tokens` against this floor
   before any HTTP request.
-- **Default capability sets**: every kind's chat advertises `streaming`, `tool_use`, and
-  `structured_outputs`. `openai`, `gemini`, and `anthropic` add `prompt_caching`; those three and `openrouter` add
-  `web_search`; `gemini`, `anthropic`, and `openrouter` add `web_fetch`; `openai`, `gemini`, and `anthropic` add
-  `code_execution`; `openai` and `gemini` add `file_search`; `openai`, `gemini`, and `anthropic` add `mcp` and
-  `computer_use`; `openai` and `anthropic` add `tool_search`; every kind but `gemini` adds `later_system_message`.
-  Callers can override defaults via `ClientOptions.chat_capabilities_override`, though provider tools, computer use and
-  a later `system` message with no wire representation on that kind remain rejected.
+- **Default capability sets**: every kind's chat advertises `streaming`, `tool_use`, `structured_outputs`, and
+  `multiple_opening_system_messages`. `openai`, `gemini`, and `anthropic` add `prompt_caching`; those three and
+  `openrouter` add `web_search`; `gemini`, `anthropic`, and `openrouter` add `web_fetch`; `openai`, `gemini`, and
+  `anthropic` add `code_execution`; `openai` and `gemini` add `file_search`; `openai`, `gemini`, and `anthropic` add
+  `mcp` and `computer_use`; `openai` and `anthropic` add `tool_search`; every kind but `gemini` adds
+  `later_system_message`. Callers can override defaults via `ClientOptions.chat_capabilities_override`, though provider
+  tools, computer use and a later `system` message with no wire representation on that kind remain rejected.
 - **Adapter capabilities vs. model metadata**: the chat's `capabilities()` reports what the wire adapter supports and
   is checked by `preflight_check`. Per-model limits and features come exclusively from `list_models`.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, every timeout, and the

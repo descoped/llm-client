@@ -429,32 +429,26 @@ public final class AdapterSupport {
     }
 
     /**
-     * The messages of a request without the opening {@link Role#SYSTEM} message ({@code
+     * The messages of a request without the opening {@link Role#SYSTEM} messages ({@code
      * spec/v0.3.md} §2.4).
      *
-     * @param systemText the text of the opening message, empty without one
+     * @param opening the text of each opening message, in their order
      * @param messages the messages from the first user or assistant message on, which hold the
      *     later system messages in their places
      */
-    record Conversation(Optional<String> systemText, List<Message> messages) {}
+    record Conversation(List<String> opening, List<Message> messages) {}
 
     /**
-     * Splits the opening {@link Role#SYSTEM} message from the conversation ({@code spec/v0.3.md}
-     * §2.4). Every system message holds text alone, and more than one opening message is refused.
+     * Splits the opening {@link Role#SYSTEM} messages from the conversation ({@code spec/v0.3.md}
+     * §2.4). Every system message holds text alone.
      *
      * @param messages the messages of a request
-     * @return the opening text and the messages after it
+     * @return the opening texts and the messages after them
      */
     static Conversation splitOpeningSystem(List<Message> messages) {
         int start = 0;
         while (start < messages.size() && messages.get(start).role() == Role.SYSTEM) {
             start++;
-        }
-        if (start > 1) {
-            throw new LlmProviderError.Configuration(
-                            "at most one system message is allowed before the first user or"
-                                    + " assistant message")
-                    .toException();
         }
         List<Message> conversation = messages.subList(start, messages.size());
         for (Message msg : conversation) {
@@ -463,7 +457,7 @@ public final class AdapterSupport {
             }
         }
         return new Conversation(
-                start == 0 ? Optional.empty() : Optional.of(systemText(messages.getFirst())),
+                messages.subList(0, start).stream().map(AdapterSupport::systemText).toList(),
                 conversation);
     }
 

@@ -102,6 +102,7 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ChatCapability[] = [
   "mcp",
   "tool_search",
   "computer_use",
+  "multiple_opening_system_messages",
   "later_system_message",
 ];
 
@@ -538,7 +539,7 @@ function wireComputerUse(computerUse: ComputerUse): Record<string, unknown> {
 }
 
 function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
-  const { systemText, conversation } = splitOpeningSystem(request.messages);
+  const { opening, conversation } = splitOpeningSystem(request.messages);
   const lastMsg = conversation.findLast((m) => m.role !== "system");
   if (lastMsg === undefined || (lastMsg.role !== "user" && !continuesPausedAnswer(lastMsg))) {
     throw LlmClientError.configuration(
@@ -552,8 +553,8 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
     max_tokens: request.max_tokens,
     messages: conversation.map((msg) => wireMessage(msg, toolsets)),
   };
-  if (systemText !== undefined) {
-    body["system"] = systemText;
+  if (opening.length > 0) {
+    body["system"] = opening.length === 1 ? opening[0] : opening.map((text) => ({ type: "text", text }));
   }
   if (stream) {
     body["stream"] = true;

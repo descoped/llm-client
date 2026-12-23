@@ -1835,6 +1835,8 @@ pub enum ChatCapability {
     Mcp,
     ToolSearch,
     ComputerUse,
+    /// More than one `system` message before the first `user` or `assistant` message.
+    MultipleOpeningSystemMessages,
     /// A `system` message after the first `user` or `assistant` message.
     LaterSystemMessage,
 }
@@ -1851,6 +1853,7 @@ closed_names!(ChatCapability, "capability", {
     Mcp => "mcp",
     ToolSearch => "tool_search",
     ComputerUse => "computer_use",
+    MultipleOpeningSystemMessages => "multiple_opening_system_messages",
     LaterSystemMessage => "later_system_message",
 });
 

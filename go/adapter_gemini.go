@@ -79,6 +79,7 @@ func NewGeminiProvider(
 		CapabilityCodeExecution,
 		CapabilityComputerUse,
 		CapabilityFileSearch,
+		CapabilityMultipleOpeningSystemMessages,
 	}
 	// Vertex AI has no MCP servers in generateContent (spec §2.5).
 	if !isVertex {
@@ -544,7 +545,7 @@ func geminiComputerUse(use ComputerUse) map[string]any {
 }
 
 func buildGeminiBody(req LlmRequest) (map[string]any, error) {
-	system, conversation, err := splitOpeningSystem(req.Messages)
+	opening, conversation, err := splitOpeningSystem(req.Messages)
 	if err != nil {
 		return nil, err
 	}
@@ -561,10 +562,12 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 		"contents":         contents,
 		"generationConfig": genCfg,
 	}
-	if system != nil {
-		body["systemInstruction"] = map[string]any{
-			"parts": []any{map[string]any{"text": *system}},
+	if len(opening) > 0 {
+		parts := make([]any, len(opening))
+		for i, text := range opening {
+			parts[i] = map[string]any{"text": text}
 		}
+		body["systemInstruction"] = map[string]any{"parts": parts}
 	}
 	tools, err := geminiTools(req)
 	if err != nil {

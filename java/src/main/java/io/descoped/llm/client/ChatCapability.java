@@ -29,6 +29,8 @@ public enum ChatCapability {
     TOOL_SEARCH("tool_search"),
     /** Actions on a screen, which the caller carries out. */
     COMPUTER_USE("computer_use"),
+    /** More than one {@code system} message before the first {@code user} or {@code assistant} message. */
+    MULTIPLE_OPENING_SYSTEM_MESSAGES("multiple_opening_system_messages"),
     /** A {@code system} message after the first {@code user} or {@code assistant} message. */
     LATER_SYSTEM_MESSAGE("later_system_message");
 
@@ -68,6 +70,7 @@ public enum ChatCapability {
             case "mcp" -> MCP;
             case "tool_search" -> TOOL_SEARCH;
             case "computer_use" -> COMPUTER_USE;
+            case "multiple_opening_system_messages" -> MULTIPLE_OPENING_SYSTEM_MESSAGES;
             case "later_system_message" -> LATER_SYSTEM_MESSAGE;
             default ->
                     throw new IllegalArgumentException(

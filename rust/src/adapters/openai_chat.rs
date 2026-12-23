@@ -91,6 +91,7 @@ impl OpenAiChatProvider {
                     ChatCapability::Streaming,
                     ChatCapability::ToolUse,
                     ChatCapability::StructuredOutputs,
+                    ChatCapability::MultipleOpeningSystemMessages,
                     ChatCapability::LaterSystemMessage,
                 ])
             });
@@ -130,6 +131,7 @@ impl OpenAiChatProvider {
                     ChatCapability::StructuredOutputs,
                     ChatCapability::WebSearch,
                     ChatCapability::WebFetch,
+                    ChatCapability::MultipleOpeningSystemMessages,
                     ChatCapability::LaterSystemMessage,
                 ])
             });

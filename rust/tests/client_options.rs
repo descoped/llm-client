@@ -194,7 +194,12 @@ fn every_kind_advertises_its_own_capabilities() {
         ),
     ] {
         let provider = provider.unwrap();
-        let every = [Streaming, ToolUse, StructuredOutputs];
+        let every = [
+            Streaming,
+            ToolUse,
+            StructuredOutputs,
+            MultipleOpeningSystemMessages,
+        ];
         let expected = every.into_iter().chain(more).collect();
         let kind = provider.kind();
         assert_eq!(

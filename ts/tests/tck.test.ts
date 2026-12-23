@@ -3197,6 +3197,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "mcp":
         case "tool_search":
         case "computer_use":
+        case "multiple_opening_system_messages":
         case "later_system_message":
           break;
         default:

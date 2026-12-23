@@ -226,7 +226,7 @@ async def test_every_kind_advertises_its_own_capabilities(
     async with create_provider(ProviderProfile.create(params), credential) as provider:
         chat = provider.chat()
         assert chat is not None
-        every = "streaming tool_use structured_outputs"
+        every = "streaming tool_use structured_outputs multiple_opening_system_messages"
         assert {c.value for c in chat.capabilities()} == {*every.split(), *more.split()}
 
 

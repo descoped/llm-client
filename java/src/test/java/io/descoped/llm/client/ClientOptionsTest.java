@@ -216,7 +216,7 @@ class ClientOptionsTest {
                 "web_search web_fetch later_system_message");
     }
 
-    /** Every chat advertises the first three, and {@code more} beside them. */
+    /** Every chat advertises the first four, and {@code more} beside them. */
     private static void assertAdvertises(ProviderKind kind, ProviderCredential credential, String more) {
         ProviderProfileParams.Builder params = ProviderProfileParams.builder("p", kind);
         if (kind == ProviderKind.OPENAI_COMPATIBLE) {
@@ -224,7 +224,8 @@ class ClientOptionsTest {
         }
         try (credential;
                 Provider provider = LlmProviders.create(ProviderProfile.of(params.build()), credential)) {
-            Set<String> expected = new TreeSet<>(List.of("streaming", "tool_use", "structured_outputs"));
+            Set<String> expected = new TreeSet<>(
+                    List.of("streaming", "tool_use", "structured_outputs", "multiple_opening_system_messages"));
             expected.addAll(List.of(more.split(" ")));
             Set<String> got = new TreeSet<>();
             provider.chat()

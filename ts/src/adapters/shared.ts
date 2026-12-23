@@ -504,29 +504,22 @@ export class StreamBlocks {
 }
 
 /**
- * The text of the opening `system` message, if there is one, and the messages from the first `user` or `assistant`
- * message on, which hold the later `system` messages in their places (`spec/v0.3.md` §2.4). Every `system` message
- * holds text alone, and more than one opening message is refused.
+ * The text of each opening `system` message, and the messages from the first `user` or `assistant` message on, which
+ * hold the later `system` messages in their places (`spec/v0.3.md` §2.4). Every `system` message holds text alone.
  */
 export function splitOpeningSystem(messages: readonly Message[]): {
-  systemText: string | undefined;
+  opening: readonly string[];
   conversation: readonly Message[];
 } {
   const first = messages.findIndex((msg) => msg.role !== "system");
   const start = first === -1 ? messages.length : first;
-  if (start > 1) {
-    throw LlmClientError.configuration(
-      "at most one system message is allowed before the first user or assistant message",
-    );
-  }
   const conversation = messages.slice(start);
   for (const msg of conversation) {
     if (msg.role === "system") {
       systemMessageText(msg);
     }
   }
-  const opening = messages.slice(0, start).map(systemMessageText);
-  return { systemText: opening[0], conversation };
+  return { opening: messages.slice(0, start).map(systemMessageText), conversation };
 }
 
 /** The text blocks of a `system` message, joined; any other block is refused. */

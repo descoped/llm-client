@@ -55,6 +55,7 @@ func NewOpenAIResponsesProvider(
 		CapabilityToolSearch,
 		CapabilityComputerUse,
 		CapabilityFileSearch,
+		CapabilityMultipleOpeningSystemMessages,
 		CapabilityLaterSystemMessage,
 	)
 
@@ -495,11 +496,12 @@ func computerScreenshot(media []MediaBlock) (map[string]any, error) {
 }
 
 func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
-	instructions, conversation, err := splitOpeningSystem(req.Messages)
+	opening, _, err := splitOpeningSystem(req.Messages)
 	if err != nil {
 		return nil, err
 	}
-	inputItems, err := responsesInputItems(conversation)
+	// instructions takes one text: every further opening message starts the input.
+	inputItems, err := responsesInputItems(req.Messages[min(1, len(opening)):])
 	if err != nil {
 		return nil, err
 	}
@@ -511,8 +513,8 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 		"store":             false,
 		"stream":            stream,
 	}
-	if instructions != nil {
-		body["instructions"] = *instructions
+	if len(opening) > 0 {
+		body["instructions"] = opening[0]
 	}
 	if err := responsesTools(body, req); err != nil {
 		return nil, err

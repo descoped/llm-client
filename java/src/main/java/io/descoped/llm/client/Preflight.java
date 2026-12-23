@@ -126,6 +126,12 @@ public final class Preflight {
             throw new LlmProviderError.CapabilityUnsupported(ChatCapability.COMPUTER_USE)
                     .toException();
         }
+        if (openingSystemMessages(request.messages()) > 1
+                && !caps.contains(ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES)) {
+            throw new LlmProviderError.CapabilityUnsupported(
+                            ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES)
+                    .toException();
+        }
         if (hasLaterSystemMessage(request.messages())
                 && !(caps.contains(ChatCapability.LATER_SYSTEM_MESSAGE)
                         && takesLaterSystemMessage(kind))) {
@@ -204,6 +210,14 @@ public final class Preflight {
 
     private static boolean isPresent(@Nullable String value) {
         return value != null && !value.isEmpty();
+    }
+
+    /**
+     * How many {@code system} messages stand before the first {@code user} or {@code assistant}
+     * message ({@code spec/v0.3.md} §2.4).
+     */
+    private static long openingSystemMessages(List<Message> messages) {
+        return messages.stream().takeWhile(message -> message.role() == Role.SYSTEM).count();
     }
 
     /**
