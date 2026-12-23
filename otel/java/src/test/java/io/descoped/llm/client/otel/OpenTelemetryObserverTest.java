@@ -1,7 +1,9 @@
 package io.descoped.llm.client.otel;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.CancellationToken;
@@ -38,6 +40,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** The observer on a real provider with the OpenTelemetry SDK: what the events alone do not show. */
 class OpenTelemetryObserverTest {
@@ -222,5 +226,23 @@ class OpenTelemetryObserverTest {
     @Test
     void withoutAnSdkTheCallIsUntouched() throws Exception {
         assertEquals("hi", streamAfterA429(new OpenTelemetryObserver(OpenTelemetry.noop())));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "0.4.0, 0.4.0", "0.4.0, 0.4.7", "0.4.2, 0.4.0", "0.4.0, 0.4.1-SNAPSHOT", "1.2.0, 1.9.3", "0.4.0,"
+    })
+    void takesAClientOfItsMinorVersion(String version, String client) {
+        assertDoesNotThrow(() -> OpenTelemetryObserver.requireSameMinor(version, client));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0.4.0, 0.3.2", "0.4.0, 0.5.0", "0.4.0, 0.40.0", "0.4.0, 0.5.0-SNAPSHOT", "1.2.0, 2.0.0"})
+    void refusesAClientOfAnotherMinorVersion(String version, String client) {
+        IllegalStateException error =
+                assertThrows(
+                        IllegalStateException.class,
+                        () -> OpenTelemetryObserver.requireSameMinor(version, client));
+        assertTrue(error.getMessage().contains("found " + client), error.getMessage());
     }
 }

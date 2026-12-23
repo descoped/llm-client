@@ -23,7 +23,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "descoped-llm-client>=0.3.0",
+    "descoped-llm-client>=0.3.0,<0.4",
     "opentelemetry-api>=1.30.0,<2",
 ]
 

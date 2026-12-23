@@ -115,6 +115,8 @@ public final class OpenTelemetryObserver implements LlmObserver {
      *
      * @param openTelemetry the application's OpenTelemetry, such as {@code
      *     GlobalOpenTelemetry.get()}
+     * @throws IllegalStateException when the {@code llm-client} is of another minor version (from 1.0
+     *     on, major version) than this package
      */
     public OpenTelemetryObserver(OpenTelemetry openTelemetry) {
         this(openTelemetry, Map.of());
@@ -126,10 +128,18 @@ public final class OpenTelemetryObserver implements LlmObserver {
      * @param openTelemetry the application's OpenTelemetry
      * @param providerNames the {@code gen_ai.provider.name} of a profile by its id, for an endpoint
      *     the kind alone does not name, such as {@code Map.of("laptop", "ollama")}
+     * @throws IllegalStateException when the {@code llm-client} is of another minor version (from 1.0
+     *     on, major version) than this package
      */
     public OpenTelemetryObserver(OpenTelemetry openTelemetry, Map<String, String> providerNames) {
         this.providerNames = Map.copyOf(providerNames);
-        String version = version();
+        String version = version(OpenTelemetryObserver.class, "version.properties");
+        // Maven writes this file into the client's jar. A client that was repackaged can be without it.
+        requireSameMinor(
+                version,
+                version(
+                        CallEndEvent.class,
+                        "/META-INF/maven/io.descoped.llm/llm-client/pom.properties"));
         this.tracer =
                 openTelemetry
                         .tracerBuilder(SCOPE)
@@ -393,15 +403,40 @@ public final class OpenTelemetryObserver implements LlmObserver {
         };
     }
 
-    private static String version() {
+    private static @Nullable String version(Class<?> owner, String resource) {
         Properties properties = new Properties();
-        try (InputStream in =
-                OpenTelemetryObserver.class.getResourceAsStream("version.properties")) {
+        try (InputStream in = owner.getResourceAsStream(resource)) {
+            if (in == null) {
+                return null;
+            }
             properties.load(in);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         return properties.getProperty("version");
+    }
+
+    /**
+     * Refuses a client whose events this observer does not read. The client contains what an observer
+     * throws, so the telemetry of every call would be missing without a sign.
+     */
+    static void requireSameMinor(String version, @Nullable String client) {
+        if (client != null && !minor(client).equals(minor(version))) {
+            throw new IllegalStateException(
+                    "llm-client-otel "
+                            + version
+                            + " works with llm-client "
+                            + minor(version)
+                            + ".x and found "
+                            + client
+                            + ": use the same version of both");
+        }
+    }
+
+    /** The part of a version that changes when the events can: {@code 0.4}, and from 1.0 on {@code 1}. */
+    private static String minor(String version) {
+        String[] parts = version.split("[.-]", 3);
+        return parts[0].equals("0") ? "0." + parts[1] : parts[0];
     }
 
     private static double seconds(long ms) {

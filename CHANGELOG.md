@@ -49,6 +49,10 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Upgrade the OpenTelemetry package together with the client.** Version 0.3.0 and earlier read the old counts. With
   this client, the one of Java loses the span and the call metrics of every call that has token counts, the one of
   Python those of every call without a cached count, and the one of Go does not compile. The calls themselves work.
+- **An OpenTelemetry package takes only the clients it works with.** Those are the clients of its own minor version, as
+  it already was in Rust. The packages of TypeScript and Python say so to the installer. The one of Java throws an
+  `IllegalStateException` that names both versions when the observer is made, and no longer loses the telemetry
+  without a sign.
 - **OpenTelemetry: a reported 0 is on the span.** `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` are set
   when the event has the count, also when it is 0. The cache count and the counters still take only a count above 0, as
   the conventions ask.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks a release before anything is published (RELEASING.md): every package of the repository carries the version,
-# every OpenTelemetry package requires the same lowest client, and the version's CHANGELOG.md section says which
-# packages the release publishes, on a line such as
+# every OpenTelemetry package takes the clients of that minor version and no others, and the version's CHANGELOG.md
+# section says which packages the release publishes, on a line such as
 #
 #   Published: Go, Python, Go OpenTelemetry
 #
@@ -28,8 +28,9 @@ TypeScript OpenTelemetry
 Python OpenTelemetry
 Java OpenTelemetry
 Go OpenTelemetry"
-# The first client the OpenTelemetry observers work with: every OpenTelemetry package requires the client from this
-# version on. It moves to the released version when an observer no longer compiles with older clients.
+# The lowest client the OpenTelemetry packages take. An OpenTelemetry package works with the clients of its own minor
+# version (from 1.0 on, major version), so this moves to the released version with every such release. It also moves
+# when a patch release's observers need something its clients did not have before.
 client_floor=0.3.0
 failed=false
 
@@ -103,26 +104,39 @@ check otel/go/observer.go "$(sed -n 's/^[[:space:]]*Version = "\([^"]*\)"/\1/p' 
 # The Rust lock file also holds the client itself, which a publish with --locked refuses at another version.
 check otel/rust/Cargo.lock "$(locked otel/rust/Cargo.lock descoped-llm-client)"
 
-# The lowest client each OpenTelemetry package accepts, as the registries read it.
-floor() {
+# The clients each OpenTelemetry package takes, as the registries read it: from the lowest one to the end of its minor
+# version (from 1.0 on, major version). Another client can lose the telemetry of every call without a sign, because the
+# client contains what an observer throws.
+takes() {
   local file="$1" found="$2" expected="$3"
-  [[ "$found" = "$expected" ]] || fail "$file requires the client at '$found', expected '$expected'"
+  [[ "$found" = "$expected" ]] || fail "$file takes the client '$found', expected '$expected'"
 }
-# Cargo reads a 0.x requirement as that minor version only ("0.2.0" is >=0.2.0, <0.3.0), and two minor versions of
-# the client in one build are two sets of types. So the Rust requirement is the released minor version, and moves
-# with every minor release; from 1.0 on it is the major version, whose caret takes every later minor version. It is
-# never below the lowest client.
-IFS=. read -r major minor _ <<< "$version"
-if [[ "$major" = 0 ]]; then rust_floor="0.$minor.0"; else rust_floor="$major.0.0"; fi
-rust_floor="$(printf '%s\n' "$rust_floor" "$client_floor" | sort -V | tail -n 1)"
-floor otel/rust/Cargo.toml \
-  "$(sed -n 's/^descoped-llm-client = { version = "\([^"]*\)".*/\1/p' otel/rust/Cargo.toml)" "$rust_floor"
-floor otel/ts/package.json "$(json otel/ts/package.json ".peerDependencies['@descoped/llm-client']")" ">=$client_floor"
-floor otel/python/pyproject.toml \
-  "$(sed -n 's/^ *"descoped-llm-client\([^"]*\)",*$/\1/p' otel/python/pyproject.toml)" ">=$client_floor"
-floor otel/java/pom.xml \
+# The minor (from 1.0 on, major) version of a version, and the one after it.
+line_of() {
+  local major minor
+  IFS=. read -r major minor _ <<< "$1"
+  if [[ "$major" = 0 ]]; then echo "0.$minor"; else echo "$major"; fi
+}
+next_line() {
+  local major minor
+  IFS=. read -r major minor _ <<< "$1"
+  if [[ "$major" = 0 ]]; then echo "0.$((minor + 1))"; else echo "$((major + 1))"; fi
+}
+[[ "$(line_of "$client_floor")" = "$(line_of "$version")" ]] ||
+  fail "the OpenTelemetry packages take the client from $client_floor on, not the clients of $(line_of "$version"): \
+move client_floor and their manifests to $version"
+# Cargo and npm read a version of 0.x, with a caret in npm, as that minor version only, and from 1.0 on as the major
+# version. Maven and Go have no upper limit that holds: a Maven range replaces the client the application asked for. The
+# Java observer checks its client when it is made, and with Go a client that does not fit does not compile.
+takes otel/rust/Cargo.toml \
+  "$(sed -n 's/^descoped-llm-client = { version = "\([^"]*\)".*/\1/p' otel/rust/Cargo.toml)" "$client_floor"
+takes otel/ts/package.json "$(json otel/ts/package.json ".peerDependencies['@descoped/llm-client']")" "^$client_floor"
+takes otel/python/pyproject.toml \
+  "$(sed -n 's/^ *"descoped-llm-client\([^"]*\)",*$/\1/p' otel/python/pyproject.toml)" \
+  ">=$client_floor,<$(next_line "$client_floor")"
+takes otel/java/pom.xml \
   "$(sed -n 's/.*<llm-client.version>\(.*\)<\/llm-client.version>.*/\1/p' otel/java/pom.xml)" "$client_floor"
-floor otel/go/go.mod \
+takes otel/go/go.mod \
   "$(awk '$1 == "github.com/descoped/llm-client/go" && $2 ~ /^v/ { print $2; exit }' otel/go/go.mod)" "v$client_floor"
 # The observers work with the lowest client. The five read the same fields and name the same operations, so Go's stands
 # for all: it is compiled with the client of that tag, laid out as in the repository, where the go.mod replaces the
@@ -150,10 +164,18 @@ for i in 0 1 2; do
   break
 done
 
-section="$(awk -v v="$version" '
-  $0 ~ "^## " { if (found) exit; if ($2 == v) { found = 1; next } }
-  found { print }
-' CHANGELOG.md)"
+# The CHANGELOG.md section of a version, without its heading.
+section_of() {
+  awk -v v="$1" '
+    $0 ~ "^## " { if (found) exit; if ($2 == v) { found = 1; next } }
+    found { print }
+  ' CHANGELOG.md
+}
+# The packages a version's section names, one per line; none when it has no such line.
+published_by() {
+  section_of "$1" | sed -n 's/^Published: //p' | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+section="$(section_of "$version")"
 if ! command grep -q '[^[:space:]]' <<< "$section"; then
   fail "CHANGELOG.md has no section '## $version'"
   exit 1
@@ -181,18 +203,26 @@ while IFS= read -r name; do
   fi
 done < <(tr ',' '\n' <<< "${line#Published: }")
 [[ -n "$published" ]] || fail "CHANGELOG.md '## $version' publishes no package"
-# An OpenTelemetry package that requires this version of its client needs that client on the registry.
+# An OpenTelemetry package needs its lowest client on the registry.
+at_floor="$(published_by "$client_floor")"
 while IFS= read -r name; do
   [[ "$name" = *" OpenTelemetry" ]] || continue
   client="${name% OpenTelemetry}"
-  if [[ "$client" = Rust ]]; then required="$rust_floor"; else required="$client_floor"; fi
-  [[ "$required" != "$version" ]] || has "$published" "$client" ||
-    fail "CHANGELOG.md '## $version' publishes $name, which requires the client at $version, without $client"
+  has "$at_floor" "$client" ||
+    fail "CHANGELOG.md '## $version' publishes $name, which takes $client from $client_floor on, but $client_floor \
+does not publish $client"
 done <<< "$published"
-# No released Rust OpenTelemetry crate accepts a client of a new minor (from 1.0 on, major) version.
-if [[ "$rust_floor" = "$version" ]] && has "$published" Rust && ! has "$published" "Rust OpenTelemetry"; then
-  fail "CHANGELOG.md '## $version' publishes Rust without Rust OpenTelemetry, whose earlier versions refuse it"
-fi
+# No client is published without an OpenTelemetry package that takes it: one of its minor (from 1.0 on, major) version.
+with_line="$published"
+while IFS= read -r earlier; do
+  [[ "$(line_of "$earlier")" = "$(line_of "$version")" ]] || continue
+  with_line+=$'\n'"$(published_by "$earlier")"
+done < <(awk '$1 == "##" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ { print $2 }' CHANGELOG.md)
+while IFS= read -r name; do
+  [[ "$name" != *" OpenTelemetry" ]] || continue
+  has "$with_line" "$name OpenTelemetry" ||
+    fail "CHANGELOG.md '## $version' publishes $name without $name OpenTelemetry, whose earlier versions do not take it"
+done <<< "$published"
 
 if [[ -n "$package" ]] && ! has "$published" "$package"; then
   fail "$version does not publish $package (Published: $(listed "$published")): nothing to do"
