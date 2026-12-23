@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 /**
  * Answers typed questions about one state with probabilities, with the provider's credential,
- * limiter, retry policy and observer ({@code spec/v0.1.md} §7.6). {@link Provider#decider()} gives
+ * limiter, retry policy and observer ({@code spec/v0.3.md} §7.6). {@link Provider#decider()} gives
  * it out; closing the provider ends it.
  */
 public interface Decider {

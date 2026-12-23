@@ -192,7 +192,7 @@ class LlmCassette:
 
 class RecordingProvider(Provider):
     """Wraps a provider and records the successful unary ``dispatch`` responses of its chat as
-    cassette entries (`spec/v0.1.md` §6.4). It gives out what the inner provider gives out; only
+    cassette entries (`spec/v0.3.md` §6.4). It gives out what the inner provider gives out; only
     the chat's calls are recorded."""
 
     def __init__(self, inner: Provider) -> None:
@@ -272,8 +272,16 @@ class _RecordingChat(Chat):
         cancel: CancellationToken | None = None,
     ) -> LlmResponse:
         req = coerce_request(request)
-        digest = request_digest(req)
+        # Of the request as it is now. Its error waits, so that a request the provider refuses
+        # fails with the provider's.
+        digest: str | LlmProviderError
+        try:
+            digest = request_digest(req)
+        except LlmProviderError as exc:
+            digest = exc
         resp = await self._inner.dispatch(req, cancel=cancel)
+        if isinstance(digest, LlmProviderError):
+            raise digest
         # The cassette owns a copy: a caller's change to resp never reaches the recording
         # (docs/guide/cassettes.md).
         self.entries.append(CassetteEntry(request_digest=digest, response=copy.deepcopy(resp)))
@@ -288,7 +296,7 @@ class _RecordingChat(Chat):
 
 
 class ReplayProvider(Provider):
-    """Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays
+    """Serves a cassette's entries with no network access (`spec/v0.3.md` §6.4). Its chat replays
     them in FIFO order per request digest; it gives out no other call interface, no decider either,
     whatever its kind."""
 
@@ -342,7 +350,7 @@ class _ReplayChat(Chat):
         return self._capabilities
 
     def _check(self, cancel: CancellationToken | None) -> None:
-        """Cancellation first, then a closed provider (`spec/v0.1.md` §6.4)."""
+        """Cancellation first, then a closed provider (`spec/v0.3.md` §6.4)."""
         if cancel is not None and cancel.is_cancelled:
             raise LlmProviderError.cancelled()
         if self._is_closed():

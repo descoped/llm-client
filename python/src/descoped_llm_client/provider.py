@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import dataclasses
 import inspect
-import math
 import re
 import threading
 import unicodedata
@@ -25,8 +24,8 @@ from descoped_llm_client.limiter import Limiter
 from descoped_llm_client.observer import LlmObserver
 from descoped_llm_client.profile import WHITE_SPACE, _is_blank
 from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
-from descoped_llm_client.schema import DialectViolationError, validate_dialect
 from descoped_llm_client.types import (
+    MAX_COUNT,
     Base64Source,
     ChatCapability,
     CodeExecution,
@@ -53,6 +52,7 @@ from descoped_llm_client.types import (
     RedactedThinkingBlock,
     ResponseFormatJsonSchema,
     Role,
+    Sampling,
     SpeechChunk,
     SpeechRequest,
     SpeechResponse,
@@ -70,6 +70,7 @@ from descoped_llm_client.types import (
     WebFetch,
     WebSearch,
     _check_image_source,
+    is_finite,
 )
 
 DEFAULT_CONNECT_TIMEOUT: float = 30.0
@@ -80,43 +81,44 @@ MAX_MODEL_LIST_PAGES: int = 20
 
 
 class CancellationToken:
-    """Thread-safe cooperative cancellation token backed by asyncio.Event."""
+    """Thread-safe cooperative cancellation token: ``cancel`` wakes every waiter, whatever event
+    loop it waits in."""
 
-    __slots__ = ("_cancelled", "_event", "_lock", "_loop")
+    __slots__ = ("_cancelled", "_events", "_lock")
 
     def __init__(self) -> None:
         self._cancelled: bool = False
-        self._event: asyncio.Event | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
+        #: The event of each loop a waiter has waited in.
+        self._events: dict[asyncio.AbstractEventLoop, asyncio.Event] = {}
         self._lock: threading.Lock = threading.Lock()
 
     def _get_event(self) -> asyncio.Event:
         loop = asyncio.get_running_loop()
+        # Under the lock that sets the flag, so that no event is made between the flag and the wake.
         with self._lock:
-            if self._event is None or self._loop is not loop:
-                self._loop = loop
-                self._event = asyncio.Event()
+            event = self._events.get(loop)
+            if event is None:
+                for ended in [known for known in self._events if known.is_closed()]:
+                    del self._events[ended]
+                event = self._events[loop] = asyncio.Event()
                 if self._cancelled:
-                    self._event.set()
-            return self._event
+                    event.set()
+            return event
 
     def cancel(self) -> None:
-        with self._lock:
-            self._cancelled = True
-            event = self._event
-            loop = self._loop
-        if event is None:
-            return
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:
             running = None
-        if loop is not None and running is not loop:
-            if not loop.is_closed():
-                with contextlib.suppress(RuntimeError):
-                    loop.call_soon_threadsafe(event.set)
-        else:
-            event.set()
+        with self._lock:
+            self._cancelled = True
+            for loop, event in self._events.items():
+                if loop is running:
+                    event.set()
+                else:
+                    # A loop that is closed has no waiter left.
+                    with contextlib.suppress(RuntimeError):
+                        loop.call_soon_threadsafe(event.set)
 
     @property
     def is_cancelled(self) -> bool:
@@ -158,7 +160,7 @@ class ClientOptions:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be a number")
-            if not (math.isfinite(value) and value > 0):
+            if not (is_finite(value) and value > 0):
                 raise LlmProviderError.configuration(f"ClientOptions.{name} must be positive")
 
     def _check_hooks(self) -> None:
@@ -181,16 +183,19 @@ class ClientOptions:
             )
 
     def _check_openrouter_headers(self) -> None:
-        """OpenRouter's attribution headers are single-line printable ASCII."""
+        """OpenRouter's attribution headers are single-line printable ASCII, with no space at
+        either end: a header value has none (RFC 9110 §5.5)."""
         for name in ("openrouter_referer", "openrouter_title"):
             text = getattr(self, name)
             if text is not None and (
                 not isinstance(text, str)
                 or not text.strip()
+                or text != text.strip(" ")
                 or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in text)
             ):
                 raise LlmProviderError.configuration(
-                    f"ClientOptions.{name} must be non-blank single-line printable ASCII"
+                    f"ClientOptions.{name} must be non-blank single-line printable ASCII "
+                    "with no space at either end"
                 )
 
 
@@ -202,7 +207,7 @@ def coerce_request(request: LlmRequest | Mapping[str, Any]) -> LlmRequest:
 
 class Provider(ABC):
     """The connection to one provider instance: its profile, its credential and the egress
-    (`spec/v0.1.md` §2.5).
+    (`spec/v0.3.md` §2.5).
 
     Apart from `list_models` it makes no call of its own. Each kind of call goes through a call
     interface it gives out, which shares its credential, limiter, retry policy, timeouts and
@@ -227,30 +232,30 @@ class Provider(ABC):
         self,
         cancel: CancellationToken | None = None,
     ) -> list[ModelInfo]:
-        """Live model discovery (`spec/v0.1.md` §7.1)."""
+        """Live model discovery (`spec/v0.3.md` §7.1)."""
 
     def chat(self) -> Chat | None:
-        """The provider's chat (`spec/v0.1.md` §2.5); None when it has none."""
+        """The provider's chat (`spec/v0.3.md` §2.5); None when it has none."""
         return None
 
     def embedder(self) -> Embedder | None:
-        """The provider's embeddings (`spec/v0.1.md` §7.2); None when it has none."""
+        """The provider's embeddings (`spec/v0.3.md` §7.2); None when it has none."""
         return None
 
     def transcriber(self) -> Transcriber | None:
-        """The provider's speech to text (`spec/v0.1.md` §7.3); None when it has none."""
+        """The provider's speech to text (`spec/v0.3.md` §7.3); None when it has none."""
         return None
 
     def image_generator(self) -> ImageGenerator | None:
-        """The provider's image models (`spec/v0.1.md` §7.4); None when it has none."""
+        """The provider's image models (`spec/v0.3.md` §7.4); None when it has none."""
         return None
 
     def speech_generator(self) -> SpeechGenerator | None:
-        """The provider's text to speech (`spec/v0.1.md` §7.5); None when it has none."""
+        """The provider's text to speech (`spec/v0.3.md` §7.5); None when it has none."""
         return None
 
     def decider(self) -> Decider | None:
-        """The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one`,
+        """The provider's decisions (`spec/v0.3.md` §7.6): given out by `system_one`,
         `openrouter` and `openai`; None when it has none."""
         return None
 
@@ -266,7 +271,7 @@ class Provider(ABC):
 
 class Chat(ABC):
     """Sends a conversation and returns the model's answer, with the provider's credential,
-    limiter, retry policy and observer (`spec/v0.1.md` §2.5). `Provider.chat` gives it out;
+    limiter, retry policy and observer (`spec/v0.3.md` §2.5). `Provider.chat` gives it out;
     closing the provider ends it."""
 
     @abstractmethod
@@ -297,7 +302,7 @@ class Chat(ABC):
 
 class Embedder(ABC):
     """Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
-    (`spec/v0.1.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it."""
+    (`spec/v0.3.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it."""
 
     @abstractmethod
     async def embed(
@@ -310,7 +315,7 @@ class Embedder(ABC):
 
 class Decider(ABC):
     """Answers typed questions about one state with probabilities, with the provider's credential,
-    limiter, retry policy and observer (`spec/v0.1.md` §7.6). `Provider.decider` gives it out;
+    limiter, retry policy and observer (`spec/v0.3.md` §7.6). `Provider.decider` gives it out;
     closing the provider ends it."""
 
     @abstractmethod
@@ -329,7 +334,7 @@ class Decider(ABC):
 
 class Transcriber(ABC):
     """Turns a recording into text, with the provider's credential, limiter, retry policy and
-    observer (`spec/v0.1.md` §7.3). `Provider.transcriber` gives it out; closing the provider
+    observer (`spec/v0.3.md` §7.3). `Provider.transcriber` gives it out; closing the provider
     ends it."""
 
     @abstractmethod
@@ -343,7 +348,7 @@ class Transcriber(ABC):
 
 class ImageGenerator(ABC):
     """Makes an image from a text, or from a text and images, with the provider's credential,
-    limiter, retry policy and observer (`spec/v0.1.md` §7.4). `Provider.image_generator` gives it
+    limiter, retry policy and observer (`spec/v0.3.md` §7.4). `Provider.image_generator` gives it
     out; closing the provider ends it."""
 
     @abstractmethod
@@ -357,7 +362,7 @@ class ImageGenerator(ABC):
 
 class SpeechGenerator(ABC):
     """Reads a text aloud, with the provider's credential, limiter, retry policy and observer
-    (`spec/v0.1.md` §7.5). `Provider.speech_generator` gives it out; closing the provider ends
+    (`spec/v0.3.md` §7.5). `Provider.speech_generator` gives it out; closing the provider ends
     it."""
 
     @abstractmethod
@@ -374,7 +379,7 @@ class SpeechGenerator(ABC):
         request: SpeechRequest | Mapping[str, Any],
         cancel: CancellationToken | None = None,
     ) -> SpeechStream:
-        """The same audio as it is made (`spec/v0.1.md` §7.5, "Streaming"). Closing the stream
+        """The same audio as it is made (`spec/v0.3.md` §7.5, "Streaming"). Closing the stream
         ends the call."""
 
 
@@ -404,7 +409,7 @@ def preflight_check(
     streaming: bool,
     cancel: CancellationToken | None = None,
 ) -> None:
-    """Normative pre-flight guards executed before any outbound HTTP call (spec/v0.1.md §2.5), for
+    """Normative pre-flight guards executed before any outbound HTTP call (spec/v0.3.md §2.5), for
     a request to ``chat``, which a provider of ``kind`` with a credential of ``auth_mode`` gave
     out."""
     if cancel is not None and cancel.is_cancelled:
@@ -420,10 +425,11 @@ def preflight_check(
         raise LlmProviderError.configuration(
             f"request.max_tokens ({request.max_tokens}) is below min_output_tokens ({min_out})"
         )
+    _check_counts(request)
     _check_tool_definitions(request)
     _check_capabilities(chat.capabilities(), kind, request, streaming)
-    _check_schema_dialect(request)
     _check_sampling_and_reasoning(kind, request)
+    _check_reasoning_blocks(request)
     for message in request.messages:
         for block in message.content:
             _check_media(kind, auth_mode, message.role, block)
@@ -436,6 +442,30 @@ def preflight_check(
         )
     _check_computer_use(kind, request)
     _check_result_data(kind, request)
+
+
+def _check_counts(request: LlmRequest) -> None:
+    """Refuses a count that is negative or above the largest every language can hold (spec §2.5,
+    step 3)."""
+    counts = [("max_tokens", request.max_tokens), ("sampling.top_k", request.sampling.top_k)]
+    for tool in request.provider_tools:
+        match tool:
+            case WebSearch():
+                counts.append(("max_uses", tool.max_uses))
+            case WebFetch():
+                counts.append(("max_uses", tool.max_uses))
+                counts.append(("max_content_tokens", tool.max_content_tokens))
+            case FileSearch():
+                counts.append(("max_results", tool.max_results))
+            case CodeExecution() | Mcp() | ToolSearch():
+                pass
+            case _:
+                assert_never(tool)
+    for name, value in counts:
+        if value is not None and not 0 <= value <= MAX_COUNT:
+            raise LlmProviderError.configuration(
+                f"request.{name} must be an integer from 0 to {MAX_COUNT}"
+            )
 
 
 def _check_tool_definitions(request: LlmRequest) -> None:
@@ -486,45 +516,51 @@ def _check_capabilities(
         raise LlmProviderError.capability_unsupported(ChatCapability.COMPUTER_USE)
 
 
-def _check_schema_dialect(request: LlmRequest) -> None:
-    """A structured-output schema keeps to the dialect of §5.2 (§2.5, step 6)."""
-    if isinstance(request.response_format, ResponseFormatJsonSchema):
-        try:
-            validate_dialect(request.response_format.schema)
-        except DialectViolationError as exc:
-            v = exc.violation
-            raise LlmProviderError.configuration(
-                f"response_format schema violation at '{v.path}': {v.reason}"
-            ) from exc
-
-
 def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> None:
-    """Refuse sampling and reasoning settings this provider kind cannot take (§2.5, steps 7
-    and 8)."""
+    """Refuse sampling and reasoning settings this provider kind cannot take (§2.5, steps 6
+    and 7)."""
     for field, value in (
         ("temperature", request.sampling.temperature),
         ("top_p", request.sampling.top_p),
     ):
-        if value is not None and not math.isfinite(value):
+        if value is not None and not is_finite(value):
             raise LlmProviderError.configuration(f"sampling.{field} must be a finite number")
     match kind:
-        case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
+        case ProviderKind.OPENAI:
             if request.sampling.top_k is not None:
-                raise LlmProviderError.configuration(
-                    "sampling.top_k is not supported by OpenAI-family providers"
-                )
+                raise LlmProviderError.configuration("sampling.top_k is not supported by OpenAI")
         case ProviderKind.GEMINI:
             if request.reasoning is ReasoningEffort.NONE:
                 raise LlmProviderError.configuration(
                     "reasoning none is not supported by Gemini: "
                     "thinkingLevel cannot turn thinking off"
                 )
-        case ProviderKind.ANTHROPIC | ProviderKind.SYSTEM_ONE:
-            # Anthropic takes top_k and every reasoning effort, none included; system_one has no
-            # chat, which the first step refuses.
+        case ProviderKind.ANTHROPIC:
+            if request.sampling != Sampling():
+                raise LlmProviderError.configuration(
+                    "Anthropic's API has no temperature, top_p or top_k"
+                )
+        case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER | ProviderKind.SYSTEM_ONE:
+            # These take top_k and every reasoning effort, none included; system_one has no chat,
+            # which the first step refuses.
             pass
         case _:
             assert_never(kind)
+
+
+def _check_reasoning_blocks(request: LlmRequest) -> None:
+    """Refuse a signed or encrypted ``thinking`` block that does not say who can read it (§2.5,
+    step 7)."""
+    for message in request.messages:
+        for block in message.content:
+            if (
+                isinstance(block, ThinkingBlock)
+                and block.provider is None
+                and (block.signature or block.encrypted)
+            ):
+                raise LlmProviderError.configuration(
+                    "a thinking block with a signature or encrypted value needs its provider"
+                )
 
 
 def _has_computer_use(kind: ProviderKind) -> bool:
@@ -540,7 +576,7 @@ def _has_computer_use(kind: ProviderKind) -> bool:
 
 
 def _check_computer_use(kind: ProviderKind, request: LlmRequest) -> None:
-    """Refuse computer use this provider cannot be sent (§2.5, step 12)."""
+    """Refuse computer use this provider cannot be sent (§2.5, step 11)."""
     computer_use = request.computer_use
     if computer_use is None:
         return
@@ -568,7 +604,7 @@ def _check_computer_use(kind: ProviderKind, request: LlmRequest) -> None:
 
 
 def _check_result_data(kind: ProviderKind, request: LlmRequest) -> None:
-    """Refuse a tool result whose own form this provider cannot be sent (§2.5, step 12)."""
+    """Refuse a tool result whose own form this provider cannot be sent (§2.5, step 11)."""
     toolsets = toolsets_by_id(request.messages)
     results = (
         block
@@ -704,14 +740,14 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
 def _check_provider_tool(
     kind: ProviderKind, auth_mode: ProviderAuthMode, request: LlmRequest, tool: ProviderTool
 ) -> None:
-    """Refuse a provider tool whose options this provider cannot be sent (§2.5, step 10)."""
+    """Refuse a provider tool whose options this provider cannot be sent (§2.5, step 9)."""
     if kind is ProviderKind.GEMINI and isinstance(request.tool_choice, ToolChoiceNone):
         raise LlmProviderError.configuration(
             "Gemini uses a provider tool even when tool_choice is none; leave the tool out"
         )
     match tool:
         case WebSearch() | WebFetch():
-            _check_web_tool(kind, request, tool)
+            _check_web_tool(kind, auth_mode, request, tool)
         case CodeExecution(container=container):
             if container == "":
                 raise LlmProviderError.configuration("code_execution.container must not be empty")
@@ -729,7 +765,7 @@ def _check_provider_tool(
 
 
 def _check_file_search(kind: ProviderKind, tool: FileSearch) -> None:
-    """Refuse file_search options this provider cannot be sent (§2.5, step 10)."""
+    """Refuse file_search options this provider cannot be sent (§2.5, step 9)."""
     if not tool.stores or "" in tool.stores:
         raise LlmProviderError.configuration(
             "file_search needs at least one store, and none may be empty"
@@ -741,7 +777,7 @@ def _check_file_search(kind: ProviderKind, tool: FileSearch) -> None:
 
 
 def _check_deferred(request: LlmRequest) -> None:
-    """Refuse a deferred tool or MCP server without a tool search to load it (§2.5, step 10)."""
+    """Refuse a deferred tool or MCP server without a tool search to load it (§2.5, step 9)."""
     deferred = any(tool.defer_loading is True for tool in request.tools)
     searched = False
     for provider_tool in request.provider_tools:
@@ -762,7 +798,7 @@ def _check_deferred(request: LlmRequest) -> None:
 
 
 def _check_mcp(kind: ProviderKind, auth_mode: ProviderAuthMode, mcp: Mcp) -> None:
-    """Refuse MCP servers this provider cannot be sent (§2.5, step 10)."""
+    """Refuse MCP servers this provider cannot be sent (§2.5, step 9)."""
     if not mcp.servers:
         raise LlmProviderError.configuration("mcp needs at least one server")
     if kind is ProviderKind.GEMINI and auth_mode is ProviderAuthMode.GCP_ADC:
@@ -816,7 +852,7 @@ def _check_mcp_authorization(server: McpServer) -> None:
 def _is_https_url(url: str) -> bool:
     """``https://`` (the scheme in any ASCII case) and a non-empty authority, which ends at the
     first ``/``, ``?`` or ``#``, with no whitespace or control character anywhere (§2.5, step
-    10)."""
+    9)."""
     if any(ch in WHITE_SPACE or unicodedata.category(ch) == "Cc" for ch in url):
         return False
     scheme, separator, rest = url.partition("://")
@@ -824,7 +860,12 @@ def _is_https_url(url: str) -> bool:
     return bool(separator) and scheme.isascii() and scheme.lower() == "https" and bool(authority)
 
 
-def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | WebFetch) -> None:
+def _check_web_tool(
+    kind: ProviderKind,
+    auth_mode: ProviderAuthMode,
+    request: LlmRequest,
+    tool: WebSearch | WebFetch,
+) -> None:
     allowed, blocked = tool.allowed_domains, tool.blocked_domains
     if allowed is not None and blocked is not None:
         raise LlmProviderError.configuration(
@@ -834,11 +875,16 @@ def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | W
         raise LlmProviderError.configuration("a provider tool's domain list must not be empty")
     if isinstance(tool, WebSearch) and tool.user_location == UserLocation():
         raise LlmProviderError.configuration("user_location needs at least one field")
+    time_range = tool.time_range if isinstance(tool, WebSearch) else None
+    if time_range is not None and (
+        kind is not ProviderKind.GEMINI or auth_mode is ProviderAuthMode.GCP_ADC
+    ):
+        raise LlmProviderError.configuration("only the Gemini API's web search takes a time_range")
     match kind:
         case ProviderKind.GEMINI:
-            if tool not in (WebSearch(), WebFetch()):
+            if tool not in (WebSearch(time_range=time_range), WebFetch()):
                 raise LlmProviderError.configuration(
-                    "Gemini's web search and fetch take no options"
+                    "Gemini's web search takes only a time_range, and its web fetch no option"
                 )
         case ProviderKind.OPENAI:
             if tool.max_uses is not None and len(request.provider_tools) > 1:
@@ -860,7 +906,7 @@ def _check_web_tool(kind: ProviderKind, request: LlmRequest, tool: WebSearch | W
 
 
 def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bool) -> None:
-    """Refuse media a tool result cannot carry to a provider of this kind (§2.5, step 9)."""
+    """Refuse media a tool result cannot carry to a provider of this kind (§2.5, step 8)."""
     if not isinstance(block, (ImageBlock, DocumentBlock)):
         raise LlmProviderError.configuration(
             "the media of a tool result holds only image and document blocks"
@@ -890,7 +936,7 @@ def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bo
 def _check_media(
     kind: ProviderKind, auth_mode: ProviderAuthMode, role: Role, block: ContentBlock
 ) -> None:
-    """Refuse an image or a document no provider of this kind can be sent (§2.5, step 9)."""
+    """Refuse an image or a document no provider of this kind can be sent (§2.5, step 8)."""
     match block:
         case ImageBlock() | DocumentBlock():
             # Checked below the match: the role of the message, then the source.
@@ -939,7 +985,7 @@ async def collect_stream(
     stream: AsyncIterator[StreamingChunk],
     on_chunk: Callable[[StreamingChunk], None] | None = None,
 ) -> LlmResponse:
-    """Drain a chunk stream through StreamAggregator into a final LlmResponse (spec/v0.1.md §4.3).
+    """Drain a chunk stream through StreamAggregator into a final LlmResponse (spec/v0.3.md §4.3).
 
     Calls ``agg.push(chunk)`` first and invokes ``on_chunk(chunk)`` only for chunks that pushed
     cleanly. Always closes ``stream`` (awaiting ``aclose()`` if present) even when the stream,

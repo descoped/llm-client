@@ -2,7 +2,7 @@
 
 Direct, zero-framework TypeScript LLM client library for Node.js (`>= 24.0.0`) with **zero runtime dependencies**.
 
-Implements the `spec/v0.1.md` contract across six wire adapters:
+Implements the `spec/v0.3.md` contract across six wire adapters:
 
 - `openai` — OpenAI Responses API (`/v1/responses`, `/v1/models`)
 - `openai_compatible` — OpenAI Chat Completions (generic/loopback uses `/v1/chat/completions` and `/v1/models`; Azure profiles with `deployment` + `api_version` use `/openai/deployments/{deployment}/chat/completions?api-version={api_version}` and `/openai/models?api-version={api_version}`)
@@ -153,7 +153,7 @@ if (toolCalls.length > 0) {
 
 ## Structured Outputs
 
-Schemas are validated against the cross-provider portable JSON Schema dialect before any outbound network call (`validateDialect`). `responseParseJson` strictly parses `responseText(response)` without stripping markdown fences.
+The schema goes out as you wrote it, and a provider that does not take it answers with its own `400`. `validateDialect(schema)` checks a schema meant for several providers. `responseParseJson` strictly parses the text of the final answer without stripping markdown fences.
 
 ```ts
 import {
@@ -376,7 +376,7 @@ To keep the catalog in step with a platform, compare the output of `listModels()
 
 ## Live Smoke Test
 
-The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`, skipped in CI) that exercises every smoke check (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks) across all six provider configurations against `tck/server` during every `pnpm test` run.
+The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`, skipped in CI) that exercises every smoke check (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks) across all provider configurations against `tck/server` during every `pnpm test` run.
 
 To run the same checks against live vendor endpoints, set `LLM_CLIENT_LIVE_SMOKE=1` together with credentials for one or more providers:
 
@@ -395,6 +395,7 @@ Supported environment variables:
 | `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`), `SMOKE_AZURE_MODEL` (deployment) |
 | `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
+| `system_one` | `SMOKE_SYSTEM_ONE_BASE_URL`, `SMOKE_SYSTEM_ONE_MODEL` | `SMOKE_SYSTEM_ONE_API_KEY` |
 
 Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail instead of exiting cleanly when no vendor environment variables are configured; `just smoke-ts` sets it for you.
 

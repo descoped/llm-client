@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Closed 3-variant model routing error sum type ({@code spec/v0.1.md} §5.1).
+ * Closed 3-variant model routing error sum type ({@code spec/v0.3.md} §5.1).
  */
 public sealed interface ModelRouteError
         permits ModelRouteError.NotInCatalog,

@@ -7,7 +7,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Function tool definition ({@code spec/v0.1.md} §2.4).
+ * Function tool definition ({@code spec/v0.3.md} §2.4).
  *
  * @param name unique tool name
  * @param description human-readable tool description
@@ -118,8 +118,9 @@ public record ToolDefinition(
                                                         "ToolDefinition missing 'description'")
                                                 .toException());
         JsonValue schema = obj.get(INPUT_SCHEMA_KEY);
-        if (schema == null || schema.isNull()) {
-            throw new LlmProviderError.Configuration("ToolDefinition missing 'input_schema'")
+        if (!(schema instanceof JsonValue.JsonObject)) {
+            throw new LlmProviderError.Configuration(
+                            "ToolDefinition.input_schema must be a JSON object")
                     .toException();
         }
         JsonFields fields = new JsonFields(obj, "ToolDefinition");

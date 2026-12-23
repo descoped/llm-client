@@ -14,7 +14,7 @@ class UpstreamTimeoutPhase(StrEnum):
 
 
 class RateLimitReason(StrEnum):
-    """Why a call ended as `rate_limited` (spec/v0.1.md §2.6, §6.2.4)."""
+    """Why a call ended as `rate_limited` (spec/v0.3.md §2.6, §6.2.4)."""
 
     #: The vendor's rate limit answered `429`; retrying later can succeed.
     RATE = "rate"
@@ -52,8 +52,6 @@ class CapabilityUnsupportedErrorDetail:
 @dataclass(frozen=True, slots=True)
 class ContextExceededErrorDetail:
     model: str
-    limit_tokens: int | None = None
-    requested_tokens: int | None = None
     kind: Literal["context_exceeded"] = "context_exceeded"
 
 
@@ -202,19 +200,8 @@ class LlmProviderError(Exception):
         return cls(CapabilityUnsupportedErrorDetail(capability=capability))
 
     @classmethod
-    def context_exceeded(
-        cls,
-        model: str,
-        limit_tokens: int | None = None,
-        requested_tokens: int | None = None,
-    ) -> LlmProviderError:
-        return cls(
-            ContextExceededErrorDetail(
-                model=model,
-                limit_tokens=limit_tokens,
-                requested_tokens=requested_tokens,
-            )
-        )
+    def context_exceeded(cls, model: str) -> LlmProviderError:
+        return cls(ContextExceededErrorDetail(model=model))
 
     @classmethod
     def filtered(cls, reason: SafetyCategory) -> LlmProviderError:
@@ -253,7 +240,7 @@ class LlmProviderError(Exception):
         return cls(InternalErrorDetail(detail=detail))
 
 
-# --- Closed ProfileError variants (9) ---
+# --- Closed ProfileError variants ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,7 +318,7 @@ def _format_profile_error(detail: ProfileErrorDetail) -> str:
 
 
 class ProfileError(Exception):
-    """Closed 9-variant profile validation error."""
+    """Closed profile validation error."""
 
     def __init__(self, detail: ProfileErrorDetail) -> None:
         self.detail: ProfileErrorDetail = detail

@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A text to read aloud with {@link SpeechGenerator#generateSpeech(SpeechRequest,
- * CancellationToken)} ({@code spec/v0.1.md} §7.5).
+ * CancellationToken)} ({@code spec/v0.3.md} §7.5).
  *
  * @param model model ID
  * @param input the text to read
@@ -18,7 +18,7 @@ import org.jspecify.annotations.Nullable;
  * @param instructions how to speak: tone, pace, accent
  * @param speed how fast, {@code 1.0} being the model's own pace
  * @param providerOptions settings of the provider that the request has no field for, by its own
- *     names ({@code spec/v0.1.md} §7); default empty
+ *     names ({@code spec/v0.3.md} §7); default empty
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record SpeechRequest(

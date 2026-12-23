@@ -1,9 +1,10 @@
-// Adds a request's `provider_options` to the body the adapter built (`spec/v0.1.md` §7, Provider options): an
+// Adds a request's `provider_options` to the body the adapter built (`spec/v0.3.md` §7, Provider options): an
 // option adds a field and never replaces one.
 
 import { LlmClientError } from "../error.js";
+import { compareCodePoints } from "../routing.js";
 import { isPlainObject, readProviderOptions, type JsonObject, type JsonValue } from "../types.js";
-import { compareCodePoints, jsonInString } from "./shared.js";
+import { jsonInString } from "./shared.js";
 
 interface HasOptions {
   readonly provider_options?: JsonObject;

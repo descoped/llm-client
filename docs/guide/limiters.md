@@ -57,8 +57,8 @@ termination or failure, with early closure reported as `cancelled` alongside the
 - **Admission.** An attempt proceeds immediately when its key is unpaused and active in-flight attempts are below
   `floor(limit)`; additional attempts queue in FIFO order. If waiting would exceed `max_queue_wait`, admission fails
   immediately with `rate_limited` (`limiter`) and sets `retry_after_seconds` to the remaining pause.
-- **Success (`2xx` head, no error).** After `floor(limit)` consecutive successes for a key, `limit` increments by `1`,
-  capped at `max_limit`.
+- **Success (`2xx` head, no error).** After `floor(limit)` successes for a key since the last increase or cut, `limit`
+  increments by `1`, capped at `max_limit`. Other errors in between do not start the count again.
 - **Rate limit (`rate_limited` with reason `rate`).** Cuts `limit` once per overload epoch (preventing burst responses
   from compounding reductions), floored at `min_limit`. When a delay hint is present, the key pauses for the hint
   duration capped at `max_pause`.

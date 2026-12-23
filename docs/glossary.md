@@ -28,8 +28,8 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 
 ## Capability
 
-A closed `ChatCapability` value (`streaming`, `tool_use`, `structured_outputs`, `multi_turn_reasoning`,
-`prompt_caching`, `web_search`, `web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`, or `computer_use`)
+A closed `ChatCapability` value (`streaming`, `tool_use`, `structured_outputs`, `prompt_caching`, `web_search`,
+`web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`, or `computer_use`)
 advertised by a provider's chat. A plain completion needs none. Preflight rejects requests requiring an unadvertised
 capability with `capability_unsupported` before any network call. See [Requests](guide/requests.md).
 
@@ -75,9 +75,9 @@ question. See [Decisions](guide/decisions.md).
 
 ## Dialect
 
-The cross-provider JSON Schema subset validated by `validate_dialect` before sending a `json_schema` response format. It
-requires `additionalProperties: false` on every object, rejects external or cyclic `$ref` links, and caps optional
-properties and `anyOf` branches. See [Structured output](guide/structured-output.md).
+The JSON Schema subset that OpenAI, Anthropic and Gemini all take. `validate_dialect` checks a schema against it when
+the caller asks; no call runs it. The subset is a closed list of keywords, and any other keyword is refused.
+See [Structured output](guide/structured-output.md).
 
 ## Egress
 
@@ -135,14 +135,14 @@ each language's report against the manifest in CI. See [TCK](developer/tck.md).
 ## Preflight
 
 The local validation pass (`preflight_check`) executed before any network I/O. It validates cancellation state, `model`,
-`max_tokens`, unique non-empty tool names, advertised capabilities, JSON Schema dialect rules, finite `temperature` and
-`top_p`, `sampling.top_k`, `reasoning: none` on Gemini, image and PDF inputs, provider-tool options, `strict` tools on
+`max_tokens`, unique non-empty tool names, advertised capabilities, finite `temperature` and `top_p`,
+sampling fields the API has, `reasoning: none` on Gemini, image and PDF inputs, provider-tool options, `strict` tools on
 Gemini, and computer use. See [Requests](guide/requests.md).
 
 ## Profile
 
 A validated, immutable, secret-free `ProviderProfile` describing one configured endpoint (`id`, `kind`, optional
-`base_url`, Azure fields, `reasoning_field`, `serves`, and defaults). Construction rejects unknown fields and invalid or
+`base_url`, Azure fields, `reasoning_field`, and `serves`). Construction rejects unknown fields and invalid or
 non-loopback `http://` URLs with `ProfileError`. See [Providers](guide/providers.md).
 
 ## Provider
@@ -166,9 +166,9 @@ A server-side tool executed by the vendor during a request (`ProviderTool`: `web
 
 ## Reasoning signature
 
-An opaque vendor token carried on `thinking`, `tool_use`, or `redacted_thinking` blocks (`signature`, `encrypted`, or
-`data`). llm-client preserves these tokens verbatim across multi-turn conversations via `to_assistant_message` without
-decoding or altering them. See [Reasoning](guide/reasoning.md).
+An opaque vendor token carried on `thinking`, `tool_use`, `text`, or `redacted_thinking` blocks (`signature`,
+`encrypted`, or `data`). llm-client preserves these tokens verbatim across multi-turn conversations via
+`to_assistant_message` without decoding or altering them. See [Reasoning](guide/reasoning.md).
 
 ## Request digest
 
@@ -204,7 +204,7 @@ sequence. See [Text to speech](guide/speech.md).
 ## Tool coercion
 
 An explicit opt-in fallback (`coerce_via_tool_use` and `extract_coerced_response`) that obtains structured JSON by
-forcing one tool call (`ToolChoice.tool`). It deliberately bypasses `validate_dialect` and is never invoked
+forcing one tool call (`ToolChoice.tool`). It does not check the schema and is never invoked
 automatically. See [Structured output](guide/structured-output.md).
 
 ## Transcription

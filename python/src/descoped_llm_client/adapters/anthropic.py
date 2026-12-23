@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, assert_never
 from urllib.parse import quote
 
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
-    TextBlocks,
+    NO_ERROR_MESSAGE,
+    StreamBlocks,
     as_nonneg_int,
     as_token_count,
     as_token_count_or_none,
@@ -15,14 +18,20 @@ from descoped_llm_client.adapters._common import (
     entries,
     extract_single_system_text,
     has_mcp,
-    is_well_formed,
     json_body,
+    json_in_string,
     mcp_token,
+    merge_counts,
+    no_answer,
+    no_open_call,
     non_empty_str,
     rate_limit_reason,
+    read_answer,
+    read_event,
     set_options,
     sum_token_counts,
     text_and_media,
+    tool_arguments,
     wire_domains,
     wire_location,
 )
@@ -116,7 +125,7 @@ from descoped_llm_client.types import (
 )
 
 ANTHROPIC_DEFAULT_BASE_URL: str = "https://api.anthropic.com"
-ANTHROPIC_VERSION: str = "2023-06-01"
+ANTHROPIC_VERSION: str = "2026-10-21"
 ANTHROPIC_OAUTH_BETA: str = "oauth-2025-04-20"
 #: The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).
 ANTHROPIC_MCP_BETA: str = "mcp-client-2026-11-21"
@@ -126,7 +135,6 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.STREAMING,
         ChatCapability.TOOL_USE,
         ChatCapability.STRUCTURED_OUTPUTS,
-        ChatCapability.MULTI_TURN_REASONING,
         ChatCapability.PROMPT_CACHING,
         ChatCapability.WEB_SEARCH,
         ChatCapability.WEB_FETCH,
@@ -173,7 +181,7 @@ class AnthropicProvider(Provider):
         self._credential: ApiKeyCredential | OauthBearerCredential = cloned
         self._auth_mode = cloned.auth_mode()
         try:
-            self._egress = HttpEgress(opts, profile)
+            self._egress = HttpEgress(opts, profile, cloned)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             cloned.close()
@@ -249,17 +257,11 @@ class AnthropicProvider(Provider):
         model = req.model
 
         def parse(raw_body: bytes) -> LlmResponse:
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Anthropic JSON: {exc}") from exc
-            if not isinstance(val, dict):
-                raise LlmProviderError.parse("invalid Anthropic JSON: root must be object")
-            return _parse_anthropic_body(val, model)
+            return _parse_anthropic_body(read_answer(raw_body, "Anthropic"), model)
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(model),
+            CallSpec.dispatch(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -278,7 +280,7 @@ class AnthropicProvider(Provider):
 
         head = await self._egress.stream(
             cancel,
-            CallSpec.dispatch_stream(req.model),
+            CallSpec.dispatch_stream(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -365,7 +367,7 @@ def _model_info(item: Any) -> ModelInfo:
 
 
 def _next_cursor(page: dict[str, Any], seen: set[str]) -> str | None:
-    """The cursor of the page after ``page``, or None when it is the last; a missing, malformed or
+    """The cursor of the page after ``page``, or None when it is the last; a missing or
     repeated cursor fails as ``parse`` (§7.1)."""
     if page.get("has_more") is not True:
         return None
@@ -373,10 +375,6 @@ def _next_cursor(page: dict[str, Any], seen: set[str]) -> str | None:
     if not isinstance(last_id, str) or not last_id:
         raise LlmProviderError.parse(
             "Anthropic models response set has_more=true without non-empty last_id"
-        )
-    if not is_well_formed(last_id):
-        raise LlmProviderError.parse(
-            "Anthropic models list last_id cursor is not well-formed Unicode"
         )
     if last_id in seen:
         raise LlmProviderError.parse("Anthropic models list repeated last_id cursor")
@@ -507,7 +505,7 @@ def _wire_computer_use(computer_use: ComputerUse) -> dict[str, Any]:
         case ComputerEnvironment.DESKTOP:
             toolset = "computer_toolset_20260801"
         case ComputerEnvironment.MOBILE:
-            # Refused pre-flight (spec §2.5 step 12).
+            # Refused pre-flight (spec §2.5 step 11).
             raise LlmProviderError.configuration(
                 "Anthropic's computer use has a desktop and a browser, no mobile"
             )
@@ -542,17 +540,27 @@ def _wire_messages(conversation: Sequence[Message]) -> list[dict[str, Any]]:
                 continue
             case _:
                 assert_never(msg.role)
-        wire = (_wire_block(block, toolsets) for block in msg.content)
+        wire = (_wire_block(msg.role, block, toolsets) for block in msg.content)
         messages.append({"role": role, "content": [block for block in wire if block is not None]})
     return messages
 
 
-def _wire_block(block: ContentBlock, toolsets: Mapping[str, str]) -> dict[str, Any] | None:
+def _wire_id(call_id: str) -> str:
+    """The id of a call as Anthropic takes it: it refuses every other character (spec §7)."""
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", call_id)
+
+
+def _wire_block(
+    role: Role, block: ContentBlock, toolsets: Mapping[str, str]
+) -> dict[str, Any] | None:
     """One block of a message as Anthropic takes it back; None for one it is not sent."""
     match block:
+        case TextBlock(text="", signature=str()):
+            return None
         case TextBlock(text=text, citations=citations):
             text_block: dict[str, Any] = {"type": "text", "text": text}
-            if wire_citations := _wire_citations(citations):
+            # Anthropic refuses citations in a user message (spec §7).
+            if role is Role.ASSISTANT and (wire_citations := _wire_citations(citations)):
                 text_block["citations"] = wire_citations
             return text_block
         case ProviderToolBlock(provider=provider, data=tool_data):
@@ -564,7 +572,7 @@ def _wire_block(block: ContentBlock, toolsets: Mapping[str, str]) -> dict[str, A
         case ToolUseBlock(id=id_, name=name, input=inp, toolset=toolset):
             return {
                 "type": "tool_use",
-                "id": id_,
+                "id": _wire_id(id_),
                 "name": name,
                 "input": inp,
                 **_toolset_name(toolset),
@@ -577,16 +585,15 @@ def _wire_block(block: ContentBlock, toolsets: Mapping[str, str]) -> dict[str, A
                 media_blocks.append(own)
             return {
                 "type": "tool_result",
-                "tool_use_id": tid,
+                "tool_use_id": _wire_id(tid),
                 "content": text_and_media(output, "text", media_blocks),
                 "is_error": is_error,
                 **_toolset_name(toolsets.get(tid)),
             }
-        case ThinkingBlock(text=text, signature=sig):
-            if not sig:
-                raise LlmProviderError.configuration(
-                    "replayed Anthropic thinking block requires a non-empty signature"
-                )
+        case ThinkingBlock(text=text, signature=sig, provider=provider):
+            # Anthropic signs all its thinking and refuses a block without a signature.
+            if provider is not ProviderKind.ANTHROPIC or not sig:
+                return None
             return {"type": "thinking", "thinking": text, "signature": sig}
         case RedactedThinkingBlock(data=data):
             return {"type": "redacted_thinking", "data": data}
@@ -695,13 +702,6 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
             output_config["effort"] = effort
     if output_config:
         body["output_config"] = output_config
-    body.update(
-        set_options(
-            temperature=request.sampling.temperature,
-            top_p=request.sampling.top_p,
-            top_k=request.sampling.top_k,
-        )
-    )
     return with_options(body, request.provider_options)
 
 
@@ -762,8 +762,8 @@ def _container_data(obj: Any) -> dict[str, Any] | None:
     return {"container": container} if isinstance(container, dict) else None
 
 
-def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishReason:
-    if stop_reason is None or stop_reason == "end_turn":
+def _map_anthropic_stop_reason(stop_reason: str, stop_details: Any) -> FinishReason:
+    if stop_reason == "end_turn":
         return FinishReasonEndTurn()
     if stop_reason in ("max_tokens", "model_context_window_exceeded"):
         return FinishReasonMaxTokens()
@@ -775,9 +775,7 @@ def _map_anthropic_stop_reason(stop_reason: Any, stop_details: Any) -> FinishRea
         return FinishReasonPaused()
     if stop_reason == "refusal":
         return FinishReasonFiltered(reason=_refusal_category(stop_details))
-    if isinstance(stop_reason, str):
-        return FinishReasonFiltered(reason=SafetyCategoryOther(reason=stop_reason))
-    return FinishReasonEndTurn()
+    return FinishReasonFiltered(reason=SafetyCategoryOther(reason=stop_reason))
 
 
 def _refusal_category(stop_details: Any) -> SafetyCategory:
@@ -797,12 +795,24 @@ def _refusal_category(stop_details: Any) -> SafetyCategory:
 
 
 def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
+    if isinstance(val.get("error"), dict):
+        raise _stream_error(val, fallback_model)
+    if not isinstance(val.get("content"), list):
+        raise no_answer("Anthropic", "content")
     parsed = (_content_block(b) for b in entries(val.get("content")))
     content = [block for block in parsed if block is not None]
 
-    finish_reason = _map_anthropic_stop_reason(val.get("stop_reason"), val.get("stop_details"))
+    stop_reason = non_empty_str(val.get("stop_reason"))
+    if stop_reason is None:
+        raise no_answer("Anthropic", "stop_reason")
+    finish_reason = _map_anthropic_stop_reason(stop_reason, val.get("stop_details"))
+    # As the stream aggregator does (spec §4.2).
+    called = any(isinstance(block, ToolUseBlock) for block in content)
+    if called and isinstance(finish_reason, FinishReasonEndTurn):
+        finish_reason = FinishReasonToolUse()
     # A call cut off by the token limit: a stream never closes its block (spec §7).
-    if isinstance(finish_reason, FinishReasonMaxTokens) and content and _is_call(content[-1]):
+    last = entries(val.get("content"))[-1:]
+    if isinstance(finish_reason, FinishReasonMaxTokens) and last and _is_call(last[0]):
         content.pop()
     if (container := _container_data(val)) is not None:
         content.append(ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=container))
@@ -829,7 +839,11 @@ def _content_block(b: dict[str, Any]) -> ContentBlock | None:
     if btype == "thinking":
         raw_t = b.get("thinking")
         text = raw_t if isinstance(raw_t, str) else ""
-        return ThinkingBlock(text=text, signature=non_empty_str(b.get("signature")), encrypted=None)
+        signature = non_empty_str(b.get("signature"))
+        if not text and signature is None:
+            return None
+        provider = None if signature is None else ProviderKind.ANTHROPIC
+        return ThinkingBlock(text=text, signature=signature, provider=provider)
     if btype == "redacted_thinking":
         d = b.get("data")
         return RedactedThinkingBlock(data=d) if isinstance(d, str) else None
@@ -845,7 +859,7 @@ def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:
     if raw_inp is None:
         inp: dict[str, Any] = {}
     elif isinstance(raw_inp, dict):
-        inp = dict(raw_inp)
+        inp = raw_inp
     else:
         raise LlmProviderError.parse("Anthropic tool_use.input must be a JSON object")
     raw_id = b.get("id")
@@ -858,12 +872,9 @@ def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:
     )
 
 
-def _is_call(block: ContentBlock) -> bool:
+def _is_call(block: dict[str, Any]) -> bool:
     """A call whose input comes in pieces: a tool use, or a call of a server tool or MCP tool."""
-    return isinstance(block, ToolUseBlock) or (
-        isinstance(block, ProviderToolBlock)
-        and block.data.get("type") in ("server_tool_use", "mcp_tool_use")
-    )
+    return block.get("type") in ("tool_use", "server_tool_use", "mcp_tool_use")
 
 
 def _is_anthropic_context_overflow(lower: str) -> bool:
@@ -881,27 +892,25 @@ class _AnthropicStreamTranslator:
         self._model = model
         # The `usage` object so far: counts of `message_delta` replace those of `message_start`.
         self._usage: dict[str, Any] = {}
-        self._block_kinds: dict[int, str] = {}
-        self._text = TextBlocks()
-        # The citations of the open text block, which arrive before its text.
-        self._citations: list[Citation] = []
-        # The open provider tool block and the fragments of its input.
-        self._provider_tool: tuple[dict[str, Any], list[str]] | None = None
+        # The open calls by index: the tool_use or provider tool block as it started, and the pieces
+        # of its input.
+        self._calls: dict[int, tuple[dict[str, Any], list[str]]] = {}
+        self._blocks = StreamBlocks()
+        # The citations not sent yet, by the index of their text block: they arrive before the text
+        # they follow.
+        self._citations: list[tuple[int, Citation]] = []
 
-    def _add_usage(self, usage: Any) -> None:
-        """Take over the counts ``usage`` reports; one that is no token count is unreported."""
-        if not isinstance(usage, dict):
+    def _close_call(
+        self, data: dict[str, Any], fragments: list[str], chunks: list[StreamingChunk]
+    ) -> None:
+        """The end of a call: a tool call's stop, or a server tool's block whole."""
+        if data["type"] == "tool_use":
+            # Without a piece the input is the one the block started with.
+            started = _tool_use_block(data).input
+            if started and not fragments:
+                chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(started)))
+            chunks.append(ToolUseStopChunk())
             return
-        for name, value in usage.items():
-            reported = _web_searches(usage) if name == "server_tool_use" else value
-            if as_token_count_or_none(reported) is not None:
-                self._usage[name] = value
-
-    def _close_provider_tool(self, chunks: list[StreamingChunk]) -> None:
-        if self._provider_tool is None:
-            return
-        data, fragments = self._provider_tool
-        self._provider_tool = None
         if fragments:
             try:
                 tool_input = _loads_strict_json("".join(fragments))
@@ -918,12 +927,7 @@ class _AnthropicStreamTranslator:
         data = ev.data.strip()
         if not data:
             return []
-        try:
-            val = _loads_strict_json(data)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Anthropic SSE JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            return []
+        val = read_event(data, "Anthropic")
 
         raw_ty = val.get("type")
         ty = raw_ty if isinstance(raw_ty, str) else (ev.event or "")
@@ -940,8 +944,8 @@ class _AnthropicStreamTranslator:
         elif ty == "message_delta":
             self._message_delta(val, chunks)
         elif ty == "error":
-            raise _stream_error(val.get("error"), data, self._model)
-        self._text.after(chunks)
+            raise _stream_error(val, self._model)
+        self._blocks.after(chunks, as_nonneg_int(val.get("index")))
         return chunks
 
     def _message_start(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
@@ -952,7 +956,9 @@ class _AnthropicStreamTranslator:
         m = msg.get("model")
         if isinstance(m, str) and m:
             chunks.append(ModelIdChunk(model=m))
-        self._add_usage(msg.get("usage"))
+        usage = msg.get("usage")
+        if isinstance(usage, dict):
+            self._usage = merge_counts(self._usage, usage)
 
     def _block_start(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A block opens: a tool call starts, a redacted thinking comes whole, or a server tool
@@ -962,23 +968,31 @@ class _AnthropicStreamTranslator:
             return
         raw_kind = cb.get("type")
         kind = raw_kind if isinstance(raw_kind, str) else ""
-        self._block_kinds[as_nonneg_int(val.get("index"))] = kind
-        if kind == "tool_use":
-            raw_id = cb.get("id")
-            raw_name = cb.get("name")
-            chunks.append(
-                ToolUseStartChunk(
-                    id=raw_id if isinstance(raw_id, str) else "",
-                    name=raw_name if isinstance(raw_name, str) else "",
-                    toolset=non_empty_str(cb.get("toolset_name")),
+        idx = as_nonneg_int(val.get("index"))
+        self._send_citations(chunks)
+        # What the start already has comes before the deltas (spec §7).
+        if kind == "text":
+            citations = citations_in(cb.get("citations"), _parse_citation)
+            self._citations += [(idx, c) for c in citations]
+            if (text := non_empty_str(cb.get("text"))) is not None:
+                self._blocks.push(chunks, idx, text)
+        elif kind == "thinking":
+            if (thinking := non_empty_str(cb.get("thinking"))) is not None:
+                chunks.append(ThinkingDeltaChunk(text=thinking))
+            if (signature := non_empty_str(cb.get("signature"))) is not None:
+                chunks.append(
+                    ThinkingSignatureChunk(provider=ProviderKind.ANTHROPIC, signature=signature)
                 )
-            )
+        elif kind == "tool_use":
+            call = _tool_use_block(cb)
+            self._calls[idx] = (cb, [])
+            chunks.append(ToolUseStartChunk(id=call.id, name=call.name, toolset=call.toolset))
         elif kind == "redacted_thinking":
             d = cb.get("data")
             if isinstance(d, str):
                 chunks.append(RedactedThinkingChunk(data=d))
         elif kind in _PROVIDER_TOOL_BLOCKS:
-            self._provider_tool = (cb, [])
+            self._calls[idx] = (cb, [])
 
     def _block_delta(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A piece of the open block: text, a citation, thinking, its signature or tool input."""
@@ -988,74 +1002,94 @@ class _AnthropicStreamTranslator:
         dtype = delta.get("type")
         if dtype == "text_delta":
             if (text := non_empty_str(delta.get("text"))) is not None:
-                self._text.push(chunks, as_nonneg_int(val.get("index")), text)
+                self._blocks.push(chunks, as_nonneg_int(val.get("index")), text)
         elif dtype == "citations_delta":
-            self._citations += citations_in([delta.get("citation")], _parse_citation)
+            idx = as_nonneg_int(val.get("index"))
+            citations = citations_in([delta.get("citation")], _parse_citation)
+            self._citations += [(idx, c) for c in citations]
         elif dtype == "thinking_delta":
             if (thinking := non_empty_str(delta.get("thinking"))) is not None:
                 chunks.append(ThinkingDeltaChunk(text=thinking))
         elif dtype == "signature_delta":
             if (signature := non_empty_str(delta.get("signature"))) is not None:
-                chunks.append(ThinkingSignatureChunk(signature=signature))
+                chunks.append(
+                    ThinkingSignatureChunk(provider=ProviderKind.ANTHROPIC, signature=signature)
+                )
         elif dtype == "input_json_delta":
-            self._input_fragment(delta.get("partial_json"), chunks)
+            self._input_fragment(as_nonneg_int(val.get("index")), delta.get("partial_json"), chunks)
 
-    def _input_fragment(self, partial_json: Any, chunks: list[StreamingChunk]) -> None:
-        """A piece of a call's input: the open server tool block keeps it, a call streams it."""
-        fragment = non_empty_str(partial_json)
-        if fragment is None:
+    def _input_fragment(self, idx: int, partial_json: Any, chunks: list[StreamingChunk]) -> None:
+        """A piece of the input of the open call at ``idx``; a tool call streams it too."""
+        fragment = tool_arguments(partial_json)
+        if not fragment:
             return
-        if self._provider_tool is not None:
-            self._provider_tool[1].append(fragment)
-        else:
+        call = self._calls.get(idx)
+        if call is None:
+            raise no_open_call()
+        block, fragments = call
+        fragments.append(fragment)
+        if block["type"] == "tool_use":
             chunks.append(ToolUseDeltaChunk(partial_args=fragment))
 
     def _block_stop(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
-        """A block closes: a tool call stops, a text gives its citations, a server tool block its
-        whole call."""
+        """A block closes: the call with its index ends, or a text gives its citations."""
         idx = as_nonneg_int(val.get("index"))
-        if self._block_kinds.pop(idx, None) == "tool_use":
-            chunks.append(ToolUseStopChunk())
-        if self._text.is_open(idx):
-            chunks.extend(CitationChunk(citation=c) for c in self._citations)
-        self._citations = []
-        self._close_provider_tool(chunks)
+        self._send_citations(chunks)
+        self._citations = [held for held in self._citations if held[0] != idx]
+        if (call := self._calls.pop(idx, None)) is not None:
+            self._close_call(*call, chunks)
+
+    def _send_citations(self, chunks: list[StreamingChunk]) -> None:
+        """The citations of the text that is still open, before a block that starts or ends closes
+        it."""
+        held: list[tuple[int, Citation]] = []
+        for idx, citation in self._citations:
+            if self._blocks.is_open(idx):
+                chunks.append(CitationChunk(citation=citation))
+            else:
+                held.append((idx, citation))
+        self._citations = held
 
     def _message_delta(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """The end of the answer: why it stopped, the counts so far and the container that ran
         code."""
         delta = val.get("delta")
-        stop_reason = delta.get("stop_reason") if isinstance(delta, dict) else None
+        stop_reason = non_empty_str(delta.get("stop_reason")) if isinstance(delta, dict) else None
         stop_details = delta.get("stop_details") if isinstance(delta, dict) else None
         finish_reason = (
             _map_anthropic_stop_reason(stop_reason, stop_details)
-            if isinstance(stop_reason, str)
+            if stop_reason is not None
             else None
         )
         usage_val = val.get("usage")
-        usage: TokenUsage | None = None
         if isinstance(usage_val, dict):
-            self._add_usage(usage_val)
-            usage = _parse_anthropic_usage(self._usage)
+            self._usage = merge_counts(self._usage, usage_val)
+        # Without a new count those of `message_start` stand (spec §7).
+        stated = isinstance(usage_val, dict) or self._usage
+        usage = _parse_anthropic_usage(self._usage) if stated else None
         if (container := _container_data(delta)) is not None:
             chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=container))
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
 
 
-def _stream_error(err_obj: Any, data: str, model: str) -> LlmProviderError:
-    """The error an ``error`` event of a stream reports; ``data`` is the event's JSON."""
+def _stream_error(val: dict[str, Any], model: str) -> LlmProviderError:
+    """The error of an ``error`` event, or of a unary ``2xx`` body with an ``error`` object
+    (spec §7)."""
+    err_obj = val.get("error")
     err = err_obj if isinstance(err_obj, dict) else {}
     raw_err_ty = err.get("type")
     err_ty = raw_err_ty if isinstance(raw_err_ty, str) else ""
     raw_msg = err.get("message")
-    msg = raw_msg if isinstance(raw_msg, str) else data
+    msg = raw_msg if isinstance(raw_msg, str) else NO_ERROR_MESSAGE
     if err_ty == "overloaded_error":
         return LlmProviderError.transient(status=529, detail=f"overloaded_error: {msg}")
     if err_ty == "api_error":
         return LlmProviderError.transient(status=500, detail=f"api_error: {msg}")
+    if err_ty == "timeout_error":
+        return LlmProviderError.transient(status=504, detail=f"timeout_error: {msg}")
     if err_ty == "rate_limit_error":
         return LlmProviderError.rate_limited(
-            rate_limit_reason(ProviderKind.ANTHROPIC, data.encode("utf-8"))
+            rate_limit_reason(ProviderKind.ANTHROPIC, json.dumps(val).encode())
         )
     if err_ty == "invalid_request_error" and _is_anthropic_context_overflow(msg.lower()):
         return LlmProviderError.context_exceeded(model=model)

@@ -43,7 +43,6 @@ func NewOpenAIResponsesProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
-		CapabilityMultiTurnReasoning,
 		CapabilityPromptCaching,
 		CapabilityWebSearch,
 		CapabilityCodeExecution,
@@ -57,7 +56,7 @@ func NewOpenAIResponsesProvider(
 		profile:          profile,
 		authMode:         cred.AuthMode(),
 		authHeader:       newSecretBytes(authHeader),
-		egress:           newHTTPEgress(options, profile),
+		egress:           newHTTPEgress(options, profile, cred),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -217,13 +216,13 @@ func (c responsesChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := decodeJSONMap(rawBody)
+			val, err := readAnswer(rawBody, "Responses")
 			if err != nil {
-				return nil, NewParseError(fmt.Sprintf("invalid Responses JSON: %v", err))
+				return nil, err
 			}
 			return parseResponsesBody(val, req.Model)
 		},
@@ -261,7 +260,7 @@ func (c responsesChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 		return nil, err
 	}
 
-	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
+	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, true),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
 	)
@@ -273,6 +272,7 @@ func (c responsesChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 	translator := &responsesStreamTranslator{
 		model:     req.Model,
 		openItems: make(map[uint64]string),
+		phases:    make(map[uint64]*string),
 		callArgs:  make(map[uint64]*strings.Builder),
 	}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
@@ -476,9 +476,8 @@ func responsesMediaPart(block ContentBlock) (map[string]any, error) {
 
 // computerCallStart is the start of a computer call, which has no name on the wire.
 func computerCallStart(item map[string]any) ToolUseStartChunk {
-	id, _ := jsonString(item, "call_id")
 	toolset := openAIComputerCall
-	return ToolUseStartChunk{ID: id, Name: "computer", Toolset: &toolset}
+	return ToolUseStartChunk{ID: responsesCallID(item), Name: "computer", Toolset: &toolset}
 }
 
 // computerInput is what a computer_call item asks for; false when it was cut off.
@@ -598,19 +597,33 @@ func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, erro
 	}
 	var items []any
 	var pendingParts []any
+	var pendingPhase *string
 	flushParts := func() {
 		if len(pendingParts) > 0 {
-			items = append(items, map[string]any{
+			item := map[string]any{
 				"type":    "message",
 				"role":    roleStr,
 				"content": pendingParts,
-			})
+			}
+			if pendingPhase != nil {
+				item["phase"] = *pendingPhase
+			}
+			items = append(items, item)
 			pendingParts = nil
 		}
 	}
 	for _, block := range msg.Content {
 		switch b := block.(type) {
 		case TextBlock:
+			// Only Gemini reads a signature, and without a text nothing else is there.
+			if b.Text == "" && b.Signature != nil {
+				continue
+			}
+			// OpenAI asks for the phase of every assistant message back (spec §7).
+			if msg.Role == RoleAssistant && !equalStrings(b.Phase, pendingPhase) {
+				flushParts()
+				pendingPhase = b.Phase
+			}
 			pendingParts = append(pendingParts, map[string]any{
 				"type": textPartType,
 				"text": b.Text,
@@ -698,9 +711,10 @@ func responsesToolResultItem(b ToolResultBlock, toolsets map[string]string) (map
 }
 
 // responsesReasoningItem is the reasoning item of a thinking block: its summary and encrypted
-// value; false for a block with neither.
+// value; false for a block with neither or of another provider.
 func responsesReasoningItem(b ThinkingBlock) (map[string]any, bool) {
-	if b.Text == "" && b.Encrypted == nil {
+	isForeign := b.Provider != "" && b.Provider != ProviderKindOpenAI
+	if isForeign || (b.Text == "" && b.Encrypted == nil) {
 		return nil, false
 	}
 	summary := []any{}
@@ -803,14 +817,34 @@ func parseResponsesUsage(usageVal map[string]any) TokenUsage {
 	}
 }
 
+// checkResponseEnded refuses a response that has not ended, such as a queued or a cancelled one; one without
+// a status has (spec §7).
+func checkResponseEnded(status string) error {
+	switch status {
+	case "", "completed", "incomplete":
+		return nil
+	}
+	return NewParseError("the Responses answer is not final: its status is " + status)
+}
+
 func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
 	statusStr, _ := jsonString(val, "status")
 	if statusStr == "failed" {
 		return nil, failedResponseError(val, fallbackModel)
 	}
 
+	if errObj, ok := jsonMap(val, "error"); ok {
+		return nil, classifyErrorObject(errObj, fallbackModel)
+	}
+	if err := checkResponseEnded(statusStr); err != nil {
+		return nil, err
+	}
+
 	output := responsesOutput{content: []ContentBlock{}}
-	items, _ := jsonSlice(val, "output")
+	items, ok := jsonSlice(val, "output")
+	if !ok {
+		return nil, noAnswer("Responses", "output")
+	}
 	for _, rawItem := range items {
 		item, ok := rawItem.(map[string]any)
 		if !ok {
@@ -862,7 +896,7 @@ func (o *responsesOutput) addItem(item map[string]any) error {
 	case openAIComputerCall:
 		return o.addComputerCall(item)
 	case "refusal":
-		o.addRefusal(item)
+		o.addRefusal(item, nil)
 	default:
 		if isResponsesProviderTool(ty) {
 			o.content = append(o.content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
@@ -873,6 +907,7 @@ func (o *responsesOutput) addItem(item map[string]any) error {
 
 // addMessage adds a message item's text and refusal parts.
 func (o *responsesOutput) addMessage(item map[string]any) {
+	phase := nonEmptyString(item, "phase")
 	parts, _ := jsonSlice(item, "content")
 	for _, rawPart := range parts {
 		p, ok := rawPart.(map[string]any)
@@ -886,20 +921,21 @@ func (o *responsesOutput) addMessage(item map[string]any) {
 				o.content = append(o.content, TextBlock{
 					Text:      t,
 					Citations: citationsIn(p, "annotations", parseResponsesAnnotation),
+					Phase:     phase,
 				})
 			}
 		case "refusal":
-			o.addRefusal(p)
+			o.addRefusal(p, phase)
 		}
 	}
 }
 
 // addRefusal adds a refusal, an item or a message part; it makes the answer filtered even when its
 // text is empty.
-func (o *responsesOutput) addRefusal(refusal map[string]any) {
+func (o *responsesOutput) addRefusal(refusal map[string]any, phase *string) {
 	o.refused = true
 	if t, ok := jsonString(refusal, "refusal"); ok && t != "" {
-		o.content = append(o.content, TextBlock{Text: t})
+		o.content = append(o.content, TextBlock{Text: t, Phase: phase})
 	}
 }
 
@@ -917,10 +953,11 @@ func (o *responsesOutput) addReasoning(item map[string]any) {
 	summaryText := strings.Join(summaryParts, "\n")
 	encrypted := nonEmptyString(item, "encrypted_content")
 	if summaryText != "" || encrypted != nil {
-		o.content = append(o.content, ThinkingBlock{
-			Text:      summaryText,
-			Encrypted: encrypted,
-		})
+		block := ThinkingBlock{Text: summaryText}
+		if encrypted != nil {
+			block.Encrypted, block.Provider = encrypted, ProviderKindOpenAI
+		}
+		o.content = append(o.content, block)
 	}
 }
 
@@ -931,7 +968,10 @@ func (o *responsesOutput) addFunctionCall(item map[string]any) error {
 	if o.cutCall {
 		return NewParseError("OpenAI function_call item after a cut-off function_call")
 	}
-	argsStr, _ := jsonString(item, "arguments")
+	argsStr, err := toolArguments(item, "arguments")
+	if err != nil {
+		return err
+	}
 	input, complete := toolArgsObject(argsStr)
 	if itemStatus, _ := jsonString(item, "status"); itemStatus == "incomplete" || !complete {
 		o.cutCall = true
@@ -995,13 +1035,15 @@ func (o *responsesOutput) finishReason(val map[string]any, statusStr string) (Fi
 	return finishReason, nil
 }
 
-// responsesCallID is a function_call item's call_id, else its id.
+// responsesCallID is the id of a call's item: its call_id, else its id, else a minted one (spec §7).
 func responsesCallID(item map[string]any) string {
 	if id, ok := jsonString(item, "call_id"); ok && id != "" {
 		return id
 	}
-	id, _ := jsonString(item, "id")
-	return id
+	if id, ok := jsonString(item, "id"); ok && id != "" {
+		return id
+	}
+	return "openai-call:" + mintUUIDv7()
 }
 
 // responsesIncompleteReason is the finish reason of an incomplete response, by its
@@ -1046,19 +1088,15 @@ func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError 
 	}
 	msg, ok := jsonString(errObj, "message")
 	if !ok {
-		msg = "upstream stream error"
+		msg = noErrorMessage
 	}
 	if isOpenAIContextOverflow(code, ty, msg) {
-		return NewContextExceededError(model, nil, nil)
+		return NewContextExceededError(model)
 	}
 	if quota := isOpenAIQuotaCode(code); quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" {
 		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
 	}
-	if ty == "server_error" || ty == "api_error" || ty == "overloaded_error" || code == "server_error" || code == "overloaded" {
-		status := uint16(500)
-		if ty == "overloaded_error" || code == "overloaded" {
-			status = 529
-		}
+	if status := openAITransientStatus(code, ty); status != 0 {
 		// The detail names the error's code (else its type), then its message; the status is a
 		// field of its own.
 		name := code
@@ -1079,11 +1117,18 @@ func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError 
 type responsesStreamTranslator struct {
 	model     string
 	openItems map[uint64]string
+	// phases holds the phase of each open message, by output index.
+	phases map[uint64]*string
 	// callArgs holds the joined argument deltas of each open function_call, by output index.
-	callArgs    map[uint64]*strings.Builder
+	callArgs map[uint64]*strings.Builder
+	// streamed holds the output indexes of the open items whose text or summary came in deltas.
+	streamed map[uint64]bool
+	// heldBreaks holds back the line breaks between the parts of a summary, by output index: they go before
+	// the next delta of the item, and are dropped when no delta came (spec §7).
+	heldBreaks  map[uint64][]StreamingChunk
 	sawRefusal  bool
 	sawToolCall bool
-	text        textBlocks
+	blocks      streamBlocks
 }
 
 // responsesPart names the part an event is about.
@@ -1104,13 +1149,8 @@ func toolArgsObject(args string) (map[string]any, bool) {
 }
 
 func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
-	chunks, err := t.translateEvent(ev)
-	t.text.after(chunks)
-	return chunks, err
-}
-
-func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChunk, error) {
-	if strings.TrimSpace(ev.Data) == "" {
+	// OpenRouter ends a stream with [DONE], after the event that ends the answer (spec §7).
+	if data := strings.TrimSpace(ev.Data); data == "" || data == "[DONE]" {
 		return nil, nil
 	}
 	val, err := decodeJSONMap([]byte(ev.Data))
@@ -1126,7 +1166,12 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 	if eventName == "" {
 		return nil, nil
 	}
+	chunks, err := t.translateEvent(eventName, val)
+	block, _ := jsonUint64(val, "output_index")
+	return t.blocks.after(chunks, block), err
+}
 
+func (t *responsesStreamTranslator) translateEvent(eventName string, val map[string]any) ([]StreamingChunk, error) {
 	switch eventName {
 	case "error":
 		errObj, ok := jsonMap(val, "error")
@@ -1138,7 +1183,7 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 		resp, _ := jsonMap(val, "response")
 		return responsesModelChunks(resp), nil
 	case "response.output_item.added":
-		return t.outputItemAdded(val), nil
+		return t.outputItemAdded(val)
 	case "response.output_item.done":
 		return t.outputItemDone(val)
 	case "response.output_text.delta":
@@ -1149,15 +1194,25 @@ func (t *responsesStreamTranslator) translateEvent(ev SSEEvent) ([]StreamingChun
 		t.sawRefusal = true
 		return t.textDelta(val), nil
 	case "response.function_call_arguments.delta":
-		return t.functionCallArgumentsDelta(val), nil
+		return t.functionCallArgumentsDelta(val)
+	case "response.function_call_arguments.done":
+		return t.functionCallArgumentsDone(val)
 	case "response.reasoning_summary_part.added":
 		// Unary joins the parts of a summary with a line break; so does the stream (spec §7).
 		if index, _ := jsonUint64(val, "summary_index"); index > 0 {
-			return []StreamingChunk{ThinkingDeltaChunk{Text: "\n"}}, nil
+			idx, _ := jsonUint64(val, "output_index")
+			if t.heldBreaks == nil {
+				t.heldBreaks = map[uint64][]StreamingChunk{}
+			}
+			t.heldBreaks[idx] = append(t.heldBreaks[idx], ThinkingDeltaChunk{Text: "\n"})
 		}
 	case "response.reasoning_summary_text.delta":
 		if delta, ok := responsesEventDelta(val); ok {
-			return []StreamingChunk{ThinkingDeltaChunk{Text: delta}}, nil
+			t.markStreamed(val)
+			idx, _ := jsonUint64(val, "output_index")
+			breaks := t.heldBreaks[idx]
+			delete(t.heldBreaks, idx)
+			return append(breaks, ThinkingDeltaChunk{Text: delta}), nil
 		}
 	case "response.completed", "response.incomplete", eventResponseFailed:
 		return t.responseFinished(eventName, val)
@@ -1180,67 +1235,132 @@ func responsesModelChunks(response map[string]any) []StreamingChunk {
 }
 
 // outputItemAdded opens an output item; a function_call starts a tool call.
-func (t *responsesStreamTranslator) outputItemAdded(val map[string]any) []StreamingChunk {
+func (t *responsesStreamTranslator) outputItemAdded(val map[string]any) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(val, "output_index")
 	item, ok := jsonMap(val, "item")
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	ty, _ := jsonString(item, "type")
 	t.openItems[idx] = ty
+	t.phases[idx] = nonEmptyString(item, "phase")
 	if ty != "function_call" {
-		return nil
-	}
-	id := responsesCallID(item)
-	if id == "" {
-		id = "openai-call:" + mintUUIDv7()
-	}
-	name, _ := jsonString(item, "name")
-	t.callArgs[idx] = &strings.Builder{}
-	return []StreamingChunk{ToolUseStartChunk{ID: id, Name: name, Namespace: nonEmptyString(item, "namespace")}}
-}
-
-// outputItemDone closes an open output item by its type: a function_call or computer_call ends its
-// tool call, a reasoning item gives its encrypted value, and an OpenAI tool's item is passed on.
-func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]StreamingChunk, error) {
-	idx, _ := jsonUint64(val, "output_index")
-	ty, exists := t.openItems[idx]
-	if !exists {
 		return nil, nil
 	}
-	delete(t.openItems, idx)
-	item, hasItem := jsonMap(val, "item")
-	switch {
-	case ty == "function_call":
-		return t.functionCallDone(idx, item), nil
-	case hasItem && ty == openAIComputerCall:
-		return t.computerCallDone(item)
-	case ty == "reasoning":
-		if enc, ok := jsonString(item, "encrypted_content"); ok && enc != "" {
-			return []StreamingChunk{ThinkingEncryptedChunk{Encrypted: enc}}, nil
-		}
-	case hasItem:
-		if itemType, _ := jsonString(item, "type"); isResponsesProviderTool(itemType) {
-			return []StreamingChunk{ProviderToolChunk{Provider: ProviderKindOpenAI, Data: item}}, nil
-		}
+	if _, err := toolArguments(item, "arguments"); err != nil {
+		return nil, err
 	}
-	return nil, nil
+	t.callArgs[idx] = &strings.Builder{}
+	return []StreamingChunk{functionCallStart(item)}, nil
 }
 
-// functionCallDone ends a function_call's tool call. An incomplete or cut-off call stays open: the
-// aggregator discards it under max_tokens or filtered and fails closed otherwise (spec §7).
-func (t *responsesStreamTranslator) functionCallDone(idx uint64, item map[string]any) []StreamingChunk {
-	itemStatus, _ := jsonString(item, "status")
+// functionCallStart is the start of a function_call item's tool call.
+func functionCallStart(item map[string]any) StreamingChunk {
+	name, _ := jsonString(item, "name")
+	return ToolUseStartChunk{ID: responsesCallID(item), Name: name, Namespace: nonEmptyString(item, "namespace")}
+}
+
+// markStreamed notes that the text or the summary of an event's item comes in deltas.
+func (t *responsesStreamTranslator) markStreamed(val map[string]any) {
+	idx, _ := jsonUint64(val, "output_index")
+	if t.streamed == nil {
+		t.streamed = map[uint64]bool{}
+	}
+	t.streamed[idx] = true
+}
+
+// outputItemDone ends an output item, which is whole here, by its type. What no delta brought is read from
+// it, also when no added came before it (spec §7).
+func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]StreamingChunk, error) {
+	idx, _ := jsonUint64(val, "output_index")
+	item, hasItem := jsonMap(val, "item")
+	ty := t.openItems[idx]
+	if ty == "" {
+		ty, _ = jsonString(item, "type")
+	}
+	streamed := t.streamed[idx]
+	delete(t.openItems, idx)
+	delete(t.phases, idx)
+	delete(t.streamed, idx)
+	var breaks []StreamingChunk
+	if streamed {
+		breaks = t.heldBreaks[idx]
+	}
+	delete(t.heldBreaks, idx)
+	switch {
+	case ty == "function_call":
+		return t.functionCallDone(idx, item)
+	case !hasItem:
+		return breaks, nil
+	case ty == openAIComputerCall:
+		return t.computerCallDone(item)
+	case isResponsesProviderTool(ty):
+		return []StreamingChunk{ProviderToolChunk{Provider: ProviderKindOpenAI, Data: item}}, nil
+	}
+	var whole responsesOutput
+	switch ty {
+	case "message":
+		whole.addMessage(item)
+	case "refusal":
+		whole.addRefusal(item, nil)
+	case "reasoning":
+		whole.addReasoning(item)
+	}
+	t.sawRefusal = t.sawRefusal || whole.refused
+	return append(breaks, t.contentDone(idx, whole.content, streamed)...), nil
+}
+
+// contentDone is what an item's blocks add at its end: the text and the summary when no delta came, and the
+// encrypted value.
+func (t *responsesStreamTranslator) contentDone(idx uint64, content []ContentBlock, streamed bool) []StreamingChunk {
+	var chunks []StreamingChunk
+	part := uint64(0)
+	for _, block := range content {
+		if text, ok := block.(TextBlock); ok && !streamed {
+			chunks = t.blocks.pushInPhase(chunks, textBlockKey{idx, part}, text.Text, text.Phase)
+			for _, citation := range text.Citations {
+				chunks = append(chunks, CitationChunk{Citation: citation})
+			}
+		}
+		if thinking, ok := block.(ThinkingBlock); ok {
+			if thinking.Text != "" && !streamed {
+				chunks = append(chunks, ThinkingDeltaChunk{Text: thinking.Text})
+			}
+			if thinking.Encrypted != nil {
+				chunks = append(chunks, ThinkingEncryptedChunk{Provider: ProviderKindOpenAI, Encrypted: *thinking.Encrypted})
+			}
+		}
+		part++
+	}
+	return chunks
+}
+
+// functionCallDone ends a function_call's tool call, with the arguments of its item when no delta brought
+// any. An incomplete or cut-off call stays open: the aggregator discards it under max_tokens or filtered and
+// fails closed otherwise (spec §7).
+func (t *responsesStreamTranslator) functionCallDone(idx uint64, item map[string]any) ([]StreamingChunk, error) {
+	whole, err := toolArguments(item, "arguments")
+	if err != nil {
+		return nil, err
+	}
+	var chunks []StreamingChunk
 	args := ""
 	if b, open := t.callArgs[idx]; open {
 		args = b.String()
+	} else {
+		chunks = append(chunks, functionCallStart(item))
 	}
 	delete(t.callArgs, idx)
+	if args == "" && whole != "" {
+		args = whole
+		chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: whole})
+	}
+	itemStatus, _ := jsonString(item, "status")
 	if _, complete := toolArgsObject(args); itemStatus != "incomplete" && complete {
 		t.sawToolCall = true
-		return []StreamingChunk{ToolUseStopChunk{}}
+		chunks = append(chunks, ToolUseStopChunk{})
 	}
-	return nil
+	return chunks, nil
 }
 
 // computerCallDone is a computer_call's tool call, which comes whole: its start, then, unless it was
@@ -1265,13 +1385,15 @@ func (t *responsesStreamTranslator) textDelta(val map[string]any) []StreamingChu
 	if !ok {
 		return nil
 	}
-	return t.text.push(nil, responsesPart(val), delta)
+	t.markStreamed(val)
+	idx, _ := jsonUint64(val, "output_index")
+	return t.blocks.pushInPhase(nil, responsesPart(val), delta, t.phases[idx])
 }
 
 // annotationAdded is the citation of an annotation on a text part that is still open.
 func (t *responsesStreamTranslator) annotationAdded(val map[string]any) []StreamingChunk {
 	annotation, ok := jsonMap(val, "annotation")
-	if !ok || !t.text.isOpen(responsesPart(val)) {
+	if !ok || !t.blocks.isOpen(responsesPart(val)) {
 		return nil
 	}
 	citation, ok := parseResponsesAnnotation(annotation)
@@ -1281,18 +1403,42 @@ func (t *responsesStreamTranslator) annotationAdded(val map[string]any) []Stream
 	return []StreamingChunk{CitationChunk{Citation: citation}}
 }
 
-// functionCallArgumentsDelta passes on a function_call's argument delta and joins it to the call's
-// arguments.
-func (t *responsesStreamTranslator) functionCallArgumentsDelta(val map[string]any) []StreamingChunk {
-	delta, ok := responsesEventDelta(val)
-	if !ok {
-		return nil
+// functionCallArgumentsDelta passes on a piece of a function_call's arguments and joins it to the call's.
+func (t *responsesStreamTranslator) functionCallArgumentsDelta(val map[string]any) ([]StreamingChunk, error) {
+	delta, err := toolArguments(val, "delta")
+	if err != nil || delta == "" {
+		return nil, err
 	}
+	args, err := t.openCall(val)
+	if err != nil {
+		return nil, err
+	}
+	args.WriteString(delta)
+	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: delta}}, nil
+}
+
+// functionCallArgumentsDone passes on the whole arguments of a function_call when no delta was sent.
+func (t *responsesStreamTranslator) functionCallArgumentsDone(val map[string]any) ([]StreamingChunk, error) {
+	whole, err := toolArguments(val, "arguments")
+	if err != nil || whole == "" {
+		return nil, err
+	}
+	args, err := t.openCall(val)
+	if err != nil || args.Len() > 0 {
+		return nil, err
+	}
+	args.WriteString(whole)
+	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: whole}}, nil
+}
+
+// openCall is the arguments so far of the open function_call an event is about.
+func (t *responsesStreamTranslator) openCall(val map[string]any) (*strings.Builder, error) {
 	idx, _ := jsonUint64(val, "output_index")
-	if b, open := t.callArgs[idx]; open {
-		b.WriteString(delta)
+	args, open := t.callArgs[idx]
+	if !open {
+		return nil, noOpenCall()
 	}
-	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: delta}}
+	return args, nil
 }
 
 // responseFinished ends the answer at response.completed or response.incomplete with its model,
@@ -1306,6 +1452,9 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 	if status == "failed" || eventName == eventResponseFailed {
 		return nil, failedResponseError(resp, t.model)
 	}
+	if err := checkResponseEnded(status); err != nil {
+		return nil, err
+	}
 	chunks := responsesModelChunks(resp)
 	incomplete := status == "incomplete" || eventName == "response.incomplete"
 	var finishReason FinishReason
@@ -1314,7 +1463,7 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
 	case incomplete:
 		finishReason = responsesIncompleteReason(resp)
-	case t.sawToolCall && status == "completed":
+	case t.sawToolCall:
 		finishReason = FinishReasonToolUse{}
 	default:
 		finishReason = FinishReasonEndTurn{}

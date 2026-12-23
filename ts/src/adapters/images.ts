@@ -1,4 +1,4 @@
-// The image generator of every adapter that has one (`spec/v0.1.md` §7.4): the pre-flight, the request bodies
+// The image generator of every adapter that has one (`spec/v0.3.md` §7.4): the pre-flight, the request bodies
 // and the answer.
 
 import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
@@ -313,7 +313,7 @@ export function readOpenAiImages(root: Record<string, unknown>): ImageResponse {
 /** The images in an answer of Gemini; `finishReason` maps its reasons (spec §7). */
 export function readGeminiImages(
   root: Record<string, unknown>,
-  finishReason: (reason: string | undefined) => FinishReason,
+  finishReason: (reason: string) => FinishReason,
 ): ImageResponse {
   const candidate = finishedGeminiCandidate(root, "image", finishReason);
   const images = entries(asRecord(candidate["content"])?.["parts"])

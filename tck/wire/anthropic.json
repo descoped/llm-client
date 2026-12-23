@@ -29,7 +29,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -71,6 +71,389 @@
       }
     },
     {
+      "id": "wire/anthropic/retry-429-resends-the-request",
+      "description": "The retry sends the same headers and body as the first attempt",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi Claude"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "rate_limit_error",
+                "message": "This request would exceed your organization's rate limit."
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_01",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-5-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Hello!"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 20,
+                "cache_read_input_tokens": 30,
+                "output_tokens": 5
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hello!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 5,
+            "cached_tokens": 30
+          },
+          "model_id": "claude-sonnet-4-5-202610"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/retry-429-schema-compilation",
+      "description": "A 429 whose error.details.error_code is schema_compilation_rate_limit_exceeded is a rate limit like any other and is retried",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi Claude"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "rate_limit_error",
+                "message": "Too much time was spent compiling JSON output schemas.",
+                "details": {
+                  "error_code": "schema_compilation_rate_limit_exceeded"
+                }
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_01",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-5-6-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Hello!"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 20,
+                "cache_read_input_tokens": 30,
+                "output_tokens": 5
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hello!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 5,
+            "cached_tokens": 30
+          },
+          "model_id": "claude-opus-5-6-202610"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 2
+          }
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/prompt-caching-top-level-cache-control",
       "description": "Anthropic sends the top-level cache_control ephemeral marker when prompt_caching is true, and reads the cache tokens back",
       "mode": "unary",
@@ -98,7 +481,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "content-type": "application/json"
             },
             "forbidden_headers": ["authorization", "anthropic-beta", "x-goog-api-key"],
@@ -148,13 +531,28 @@
         "id": "anthropic-oauth",
         "kind": "anthropic"
       },
-      "credential": { "kind": "oauth_bearer", "token": "oauth-tck-token" },
+      "credential": {
+        "kind": "oauth_bearer",
+        "token": "oauth-tck-token"
+      },
       "request": {
         "model": "claude-sonnet-4-5",
-        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Refuse test" }] }],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Refuse test"
+              }
+            ]
+          }
+        ],
         "max_tokens": 64,
         "tools": [],
-        "response_format": { "kind": "auto" },
+        "response_format": {
+          "kind": "auto"
+        },
         "sampling": {}
       },
       "exchanges": [
@@ -165,22 +563,36 @@
             "required_headers": {
               "authorization": "Bearer oauth-tck-token",
               "anthropic-beta": "oauth-2025-04-20",
-              "anthropic-version": "2023-06-01"
+              "anthropic-version": "2026-10-21"
             },
-            "forbidden_headers": ["x-api-key"]
+            "forbidden_headers": [
+              "x-api-key"
+            ]
           },
           "response": {
             "status": 200,
-            "headers": { "content-type": "application/json" },
+            "headers": {
+              "content-type": "application/json"
+            },
             "body_json": {
               "id": "msg_02",
               "type": "message",
               "role": "assistant",
               "model": "claude-sonnet-4-5",
-              "content": [{ "type": "text", "text": "I cannot assist with that." }],
+              "content": [
+                {
+                  "type": "text",
+                  "text": "I cannot assist with that."
+                }
+              ],
               "stop_reason": "refusal",
-              "stop_details": { "category": "cyber" },
-              "usage": { "input_tokens": 8, "output_tokens": 6 }
+              "stop_details": {
+                "category": "cyber"
+              },
+              "usage": {
+                "input_tokens": 8,
+                "output_tokens": 6
+              }
             }
           }
         }
@@ -188,10 +600,38 @@
       "expected": {
         "outcome": "ok",
         "response": {
-          "content": [{ "kind": "text", "text": "I cannot assist with that." }],
-          "finish_reason": { "kind": "filtered", "reason": { "kind": "cyber" } },
-          "usage": { "input_tokens": 8, "output_tokens": 6, "cached_tokens": 0 },
+          "content": [
+            {
+              "kind": "text",
+              "text": "I cannot assist with that."
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "cyber"
+            }
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 6,
+            "cached_tokens": 0
+          },
           "model_id": "claude-sonnet-4-5"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 1
+          }
         }
       }
     },
@@ -226,7 +666,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             },
@@ -273,19 +713,355 @@
           {"kind": "model_id", "model": "claude-sonnet-4-5"},
           {"kind": "model_id", "model": "claude-sonnet-4-5"},
           {"kind": "thinking_delta", "text": "Planning..."},
-          {"kind": "thinking_signature", "signature": "anth-sig-1"},
+          {"kind": "thinking_signature", "signature": "anth-sig-1", "provider": "anthropic"},
           {"kind": "tool_use_start", "id": "toolu_cut", "name": "write_note"},
           {"kind": "tool_use_delta", "partial_args": "{\"body\":\"half"},
           {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}, "usage": {"input_tokens": 15, "output_tokens": 64, "cached_tokens": 3}}
         ],
         "response": {
           "content": [
-            { "kind": "thinking", "text": "Planning...", "signature": "anth-sig-1" }
+            { "kind": "thinking", "text": "Planning...", "signature": "anth-sig-1", "provider": "anthropic" }
           ],
           "finish_reason": { "kind": "max_tokens" },
           "usage": { "input_tokens": 15, "output_tokens": 64, "cached_tokens": 3 },
           "model_id": "claude-sonnet-4-5"
         }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-schema-enforcement-failed-open-tool",
+      "description": "A strict tool call that never matches its schema stays open at the end of the stream and is left out",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Think and call tool"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write note",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "body": {
+                  "type": "string"
+                }
+              }
+            },
+            "strict": true
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Think and call tool"
+                    }
+                  ]
+                }
+              ],
+              "stream": true,
+              "tools": [
+                {
+                  "name": "write_note",
+                  "description": "Write note",
+                  "input_schema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "body"
+                    ],
+                    "properties": {
+                      "body": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "strict": true
+                }
+              ],
+              "tool_choice": {
+                "type": "auto"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s1\",\"model\":\"claude-opus-5-6\",\"usage\":{\"input_tokens\":12,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":3,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Planning...\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"anth-sig-1\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_cut\",\"name\":\"write_note\",\"input\":{}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"body\\\":\\\"half\"}}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"schema_enforcement_failed\"},\"usage\":{\"output_tokens\":64}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-opus-5-6"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-opus-5-6"
+          },
+          {
+            "kind": "thinking_delta",
+            "text": "Planning..."
+          },
+          {
+            "kind": "thinking_signature",
+            "signature": "anth-sig-1",
+            "provider": "anthropic"
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "toolu_cut",
+            "name": "write_note"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"body\":\"half"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "filtered",
+              "reason": {
+                "kind": "other",
+                "reason": "schema_enforcement_failed"
+              }
+            },
+            "usage": {
+              "input_tokens": 15,
+              "output_tokens": 64,
+              "cached_tokens": 3
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Planning...",
+              "signature": "anth-sig-1",
+              "provider": "anthropic"
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "other",
+              "reason": "schema_enforcement_failed"
+            }
+          },
+          "usage": {
+            "input_tokens": 15,
+            "output_tokens": 64,
+            "cached_tokens": 3
+          },
+          "model_id": "claude-opus-5-6"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-redacted-thinking",
+      "description": "A redacted_thinking block has its whole data at content_block_start",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"redacted_thinking\", \"data\": \"EmwKAhgB==\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"text_delta\", \"text\": \"Hi.\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 1}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\", \"stop_sequence\": null}, \"usage\": {\"output_tokens\": 9}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "redacted_thinking",
+              "data": "EmwKAhgB=="
+            },
+            {
+              "kind": "text",
+              "text": "Hi."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "data": "EmwKAhgB==",
+            "kind": "redacted_thinking"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hi."
+          },
+          {
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
       }
     },
     {
@@ -392,7 +1168,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             },
@@ -482,7 +1258,7 @@
             "path": "/v1/messages",
             "required_headers": {
               "x-api-key": "sk-ant-tck",
-              "anthropic-version": "2023-06-01",
+              "anthropic-version": "2026-10-21",
               "accept": "text/event-stream",
               "accept-encoding": "identity"
             }
@@ -544,7 +1320,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -637,7 +1413,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -693,6 +1469,113 @@
       }
     },
     {
+      "id": "wire/anthropic/reasoning-low",
+      "description": "reasoning low is adaptive thinking with the effort low",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "low"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "low"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Hi."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "stop_sequence": null,
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/reasoning-none-disables-thinking",
       "description": "reasoning none is sent as thinking disabled, with no effort",
       "mode": "unary",
@@ -730,7 +1613,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -835,7 +1718,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -939,7 +1822,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-sonnet-4-5",
               "max_tokens": 4096,
@@ -969,6 +1852,130 @@
           "kind": "status",
           "status": 400,
           "message": "invalid_request_error: \"thinking.type.adaptive\" is not supported for this model."
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-context-exceeded-input-and-max-tokens",
+      "description": "Anthropic refuses a prompt that leaves no room for max_tokens",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "input length and `max_tokens` exceed context limit: 190034 + 21333 > 200000, decrease input length or `max_tokens` and try again"
+              },
+              "request_id": "req_1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-context-exceeded-prompt-too-long",
+      "description": "Anthropic refuses a prompt larger than the context window",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "prompt is too long: 215034 tokens > 200000 maximum"
+              },
+              "request_id": "req_1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "claude-haiku-5-5"
         }
       }
     },
@@ -1139,7 +2146,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" }
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" }
           },
           "response": {
             "status": 429,
@@ -1181,6 +2188,94 @@
             "provider": "anthropic-tck",
             "provider_kind": "anthropic",
             "model": "claude-sonnet-4-5",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-429-hint-past-max-retry-after",
+      "description": "With the default policy a hint longer than max_retry_after ends the call at once with the hint: a wait would hit the 2 s deadline as upstream_timeout",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "unary_deadline_ms": 2000
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi Claude"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21"
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "61"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "rate_limit_error",
+                "message": "Number of requests has exceeded your rate limit."
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "retry_after_seconds": 61
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "safe_headers": {
+                "retry-after": "61"
+              }
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
             "outcome": "error",
             "attempts": 1,
             "error_kind": "rate_limited"
@@ -1443,6 +2538,393 @@
       }
     },
     {
+      "id": "wire/anthropic/streaming-error-event-context-exceeded",
+      "description": "The same refusal as an event of a stream whose headers are out",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\": \"error\", \"error\": {\"type\": \"invalid_request_error\", \"message\": \"prompt is too long: 215034 tokens > 200000 maximum\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "claude-haiku-5-5"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-error-event-timeout",
+      "description": "A timeout_error inside the stream is transient with 504, the status Anthropic documents for it",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\": \"error\", \"error\": {\"type\": \"timeout_error\", \"message\": \"Request timed out\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 504,
+          "detail": "timeout_error: Request timed out"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-error-event-permission-error",
+      "description": "An error type that no server-side failure or rate limit has is status 400 inside the stream",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\": \"error\", \"error\": {\"type\": \"permission_error\", \"message\": \"Your API key does not have permission to use the specified resource.\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "permission_error: Your API key does not have permission to use the specified resource."
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/anthropic/err-stream-should-retry-false",
+      "description": "An answer with x-should-retry: false is not sent again, although ResilientRetry retries a 500",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient"
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 500,
+            "headers": {
+              "content-type": "application/json",
+              "x-should-retry": "false"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "api_error",
+                "message": "Internal server error"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "api_error: Internal server error"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 500
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "transient"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-error-event-api-error",
+      "description": "An api_error inside the stream is transient with status 500, after the text before it",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Hel\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\": \"error\", \"error\": {\"type\": \"api_error\", \"message\": \"Internal server error\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "api_error: Internal server error"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/anthropic/streaming-error-event-spend-limit-quota",
       "description": "A rate_limit_error inside the stream whose details.error_code is enforced_spend_limit_reached is reason quota, as it is in a 429's body",
       "mode": "stream",
@@ -1623,7 +3105,7 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/messages",
-            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2023-06-01" },
+            "required_headers": { "x-api-key": "sk-ant-tck", "anthropic-version": "2026-10-21" },
             "body": {
               "model": "claude-opus-4-8",
               "max_tokens": 4096,
@@ -1680,7 +3162,7 @@
     },
     {
       "id": "wire/anthropic/request-required-tool",
-      "description": "A required tool call, with a system text, a strict and a non-strict tool schema, and temperature",
+      "description": "A required tool call, with a system text, a strict and a non-strict tool schema",
       "mode": "unary",
       "profile": { "id": "anthropic-tck", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
@@ -1713,7 +3195,7 @@
           }
         ],
         "response_format": { "kind": "auto" },
-        "sampling": { "temperature": 0.5 },
+        "sampling": {},
         "tool_choice": { "kind": "required" }
       },
       "exchanges": [
@@ -1749,8 +3231,7 @@
                 }
               ],
               "system": "Be brief.",
-              "tool_choice": { "type": "any" },
-              "temperature": 0.5
+              "tool_choice": { "type": "any" }
             }
           },
           "response": {
@@ -1775,6 +3256,64 @@
           "finish_reason": { "kind": "tool_use" },
           "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
           "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-two-system-messages",
+      "description": "A second system message has no place in this request: internal, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
         }
       }
     },
@@ -1877,7 +3416,7 @@
     },
     {
       "id": "wire/anthropic/request-named-tool-after-tool-results",
-      "description": "One named tool is forced after two tool results, one of them an error, with top_p",
+      "description": "One named tool is forced after two tool results, one of them an error",
       "mode": "unary",
       "profile": { "id": "anthropic-tck", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
@@ -1924,7 +3463,7 @@
           }
         ],
         "response_format": { "kind": "auto" },
-        "sampling": { "top_p": 0.9 },
+        "sampling": {},
         "tool_choice": { "kind": "tool", "name": "find_places" }
       },
       "exchanges": [
@@ -1974,8 +3513,7 @@
                   }
                 }
               ],
-              "tool_choice": { "type": "tool", "name": "find_places" },
-              "top_p": 0.9
+              "tool_choice": { "type": "tool", "name": "find_places" }
             }
           },
           "response": {
@@ -2005,7 +3543,7 @@
     },
     {
       "id": "wire/anthropic/request-no-tool-json-schema",
-      "description": "Tools that may not be called, with a JSON schema for the answer, and top_k",
+      "description": "Tools that may not be called, with a JSON schema for the answer",
       "mode": "unary",
       "profile": { "id": "anthropic-tck", "kind": "anthropic" },
       "credential": { "kind": "api_key", "key": "sk-ant-tck" },
@@ -2044,7 +3582,7 @@
             "additionalProperties": false
           }
         },
-        "sampling": { "top_k": 40 },
+        "sampling": {},
         "tool_choice": { "kind": "none" }
       },
       "exchanges": [
@@ -2090,8 +3628,7 @@
                     "additionalProperties": false
                   }
                 }
-              },
-              "top_k": 40
+              }
             }
           },
           "response": {
@@ -2120,6 +3657,378 @@
       }
     },
     {
+      "id": "wire/anthropic/schema-keys-in-the-given-order",
+      "description": "The keys of a json_schema and of a tool's input_schema go out in the order given, at every level: a model writes its answer in that order",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "near": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "near"
+              ]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "reasoning": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "object",
+                "properties": {
+                  "unit": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "unit",
+                  "amount"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "reasoning",
+              "answer"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {},
+        "tool_choice": {
+          "kind": "none"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "name": "find_places",
+                  "description": "Find places near a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "near": {
+                        "type": "string"
+                      },
+                      "limit": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "near"
+                    ]
+                  }
+                }
+              ],
+              "tool_choice": {
+                "type": "none"
+              },
+              "output_config": {
+                "format": {
+                  "type": "json_schema",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "reasoning": {
+                        "type": "string"
+                      },
+                      "answer": {
+                        "type": "object",
+                        "properties": {
+                          "unit": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "unit",
+                          "amount"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "reasoning",
+                      "answer"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "key_order": {
+              "output_config.format.schema": [
+                "type",
+                "properties",
+                "required",
+                "additionalProperties"
+              ],
+              "output_config.format.schema.properties": [
+                "reasoning",
+                "answer"
+              ],
+              "output_config.format.schema.properties.answer.properties": [
+                "unit",
+                "amount"
+              ],
+              "tools.1.input_schema.properties": [
+                "near",
+                "limit"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"answer\":\"Sunny\"}"
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 50,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"answer\":\"Sunny\"}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-400-schema-keyword",
+      "description": "Claude takes no minimum or maximum: the schema goes out as the caller wrote it, and Anthropic's own 400 names the keywords",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Rate the film Alien from 1 to 5."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "rating",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rating": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              }
+            },
+            "required": [
+              "rating"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Rate the film Alien from 1 to 5."
+                    }
+                  ]
+                }
+              ],
+              "output_config": {
+                "format": {
+                  "type": "json_schema",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "rating": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5
+                      }
+                    },
+                    "required": [
+                      "rating"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "output_config.format.schema: For 'integer' type, properties maximum, minimum are not supported"
+              },
+              "request_id": "req_tck_schema"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "invalid_request_error: output_config.format.schema: For 'integer' type, properties maximum, minimum are not supported"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/request-thinking-replayed",
       "description": "Signed and redacted thinking go back unchanged and in order, before the text and the tool calls",
       "mode": "unary",
@@ -2132,7 +4041,7 @@
           {
             "role": "assistant",
             "content": [
-              { "kind": "thinking", "text": "Two cities, two calls.", "signature": "EqQBsig==" },
+              { "kind": "thinking", "text": "Two cities, two calls.", "signature": "EqQBsig==", "provider": "anthropic" },
               { "kind": "redacted_thinking", "data": "EmwKredacted==" },
               { "kind": "text", "text": "I will check both." },
               { "kind": "tool_use", "id": "call_a", "name": "get_weather", "input": { "city": "Oslo" } },
@@ -2249,6 +4158,625 @@
       }
     },
     {
+      "id": "wire/anthropic/conversation-of-another-provider",
+      "description": "An answer of Gemini sent on to Claude: its signed thinking, its signatures and its text block without text are left out, and so is thinking without a signature, which Anthropic refuses",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Look it up."
+              },
+              {
+                "kind": "thinking",
+                "text": "Two calls.",
+                "signature": "sig-1",
+                "provider": "gemini"
+              },
+              {
+                "kind": "text",
+                "text": "",
+                "signature": "sig-2"
+              },
+              {
+                "kind": "text",
+                "text": "I will check.",
+                "signature": "sig-3"
+              },
+              {
+                "kind": "tool_use",
+                "id": "fc-1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                },
+                "signature": "sig-4"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "fc-1",
+                "output": "4 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "I will check."
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "fc-1",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Oslo"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "fc-1",
+                      "content": "4 C",
+                      "is_error": false
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Sunny in Oslo; Bergen timed out."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 50,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Sunny in Oslo; Bergen timed out."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/tool-call-ids-of-another-provider",
+      "description": "Ids of calls that hold a character Anthropic refuses are sent with _ in its place, on the call and on its result",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "gemini:get_weather:0199f3c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "functions.get_weather:1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Bergen"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "gemini:get_weather:0199f3c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f",
+                "output": "4 C",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "functions.get_weather:1",
+                "output": "6 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "gemini_get_weather_0199f3c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Oslo"
+                      }
+                    },
+                    {
+                      "type": "tool_use",
+                      "id": "functions_get_weather_1",
+                      "name": "get_weather",
+                      "input": {
+                        "city": "Bergen"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "gemini_get_weather_0199f3c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f",
+                      "content": "4 C",
+                      "is_error": false
+                    },
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "functions_get_weather_1",
+                      "content": "6 C",
+                      "is_error": false
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_req",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-4-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Sunny in Oslo; Bergen timed out."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 50,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Sunny in Oslo; Bergen timed out."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/message-phase-left-out",
+      "description": "An answer of OpenAI goes to another provider without its phase",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is 2 + 2?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will add them.",
+                "phase": "commentary"
+              },
+              {
+                "kind": "text",
+                "text": "The sum is 4.",
+                "phase": "final_answer"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "What is 2 + 2?"
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "I will add them."
+                    },
+                    {
+                      "type": "text",
+                      "text": "The sum is 4."
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Thanks"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Any time."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "stop_sequence": null,
+              "usage": {
+                "input_tokens": 20,
+                "output_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Any time."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/unary-thinking-and-redacted-thinking",
+      "description": "thinking keeps its signature, redacted_thinking its data",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "reasoning": "max"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "thinking": {
+                "type": "adaptive"
+              },
+              "output_config": {
+                "effort": "max"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "thinking",
+                  "thinking": "A greeting.",
+                  "signature": "EqQBsig=="
+                },
+                {
+                  "type": "redacted_thinking",
+                  "data": "EmwKAhgB=="
+                },
+                {
+                  "type": "text",
+                  "text": "Hi."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "stop_sequence": null,
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "A greeting.",
+              "signature": "EqQBsig==",
+              "provider": "anthropic"
+            },
+            {
+              "kind": "redacted_thinking",
+              "data": "EmwKAhgB=="
+            },
+            {
+              "kind": "text",
+              "text": "Hi."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/stop-sequence-unary",
       "description": "stop_reason stop_sequence maps to stop_sequence",
       "mode": "unary",
@@ -2289,6 +4817,142 @@
           "usage": { "input_tokens": 8, "output_tokens": 4, "cached_tokens": 0 },
           "model_id": "claude-sonnet-4-5"
         }
+      }
+    },
+    {
+      "id": "wire/anthropic/stop-sequence-stream",
+      "description": "stop_reason stop_sequence on a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "stop_sequences": [
+            "3"
+          ]
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "stop_sequences": [
+                "3"
+              ],
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"1, 2, \"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"stop_sequence\", \"stop_sequence\": \"3\"}, \"usage\": {\"output_tokens\": 9}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "1, 2, "
+            }
+          ],
+          "finish_reason": {
+            "kind": "stop_sequence"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "text_delta",
+            "text": "1, 2, "
+          },
+          {
+            "finish_reason": {
+              "kind": "stop_sequence"
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
       }
     },
     {
@@ -2451,6 +5115,379 @@
           "finish_reason": { "kind": "filtered", "reason": { "kind": "other", "reason": "reasoning_extraction" } },
           "usage": { "input_tokens": 8, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "claude-sonnet-4-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-refusal-category",
+      "description": "A refusal in the middle of a stream has its stop_details in the delta of message_delta; the text before it is kept",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "content-type": "application/json",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"First, \"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"refusal\", \"stop_sequence\": null, \"stop_details\": {\"type\": \"refusal\", \"category\": \"cyber\", \"explanation\": \"This request was declined.\"}}, \"usage\": {\"output_tokens\": 9}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "First, "
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "cyber"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "text_delta",
+            "text": "First, "
+          },
+          {
+            "finish_reason": {
+              "kind": "filtered",
+              "reason": {
+                "kind": "cyber"
+              }
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/anthropic/refusal-general-harms-category",
+      "description": "A refusal of the category general_harms",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [],
+              "stop_reason": "refusal",
+              "stop_sequence": null,
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 9
+              },
+              "stop_details": {
+                "type": "refusal",
+                "category": "general_harms",
+                "explanation": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "general_harms"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/refusal-frontier-llm-category",
+      "description": "A refusal of the category frontier_llm",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [],
+              "stop_reason": "refusal",
+              "stop_sequence": null,
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 9
+              },
+              "stop_details": {
+                "type": "refusal",
+                "category": "frontier_llm",
+                "explanation": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "frontier_llm"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/refusal-bio-category",
+      "description": "A refusal of the category bio",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [],
+              "stop_reason": "refusal",
+              "stop_sequence": null,
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 9
+              },
+              "stop_details": {
+                "type": "refusal",
+                "category": "bio",
+                "explanation": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "bio"
+            }
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
         }
       }
     },
@@ -3422,6 +6459,121 @@
       }
     },
     {
+      "id": "wire/anthropic/user-text-with-citations",
+      "description": "The text of an answer in a user message goes out without its citations, which Anthropic refuses there",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "1.100.1",
+                "citations": [
+                  {
+                    "url": "https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/",
+                    "title": "Announcing Rust 1.100.1",
+                    "cited_text": "The Rust team has published a new point release",
+                    "encrypted": "Eo8BCioIFxgC=="
+                  }
+                ]
+              },
+              {
+                "kind": "text",
+                "text": "Is this the newest stable Rust?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 1024,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "1.100.1"
+                    },
+                    {
+                      "type": "text",
+                      "text": "Is this the newest stable Rust?"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_ws",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Any time."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 9000,
+                "output_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Any time."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 9000,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/web-search-beside-own-tool",
       "description": "A search asked for together with the caller's tool runs when the tool result is sent back: the next answer starts with its result",
       "mode": "unary",
@@ -3774,6 +6926,188 @@
           "usage": { "input_tokens": 13710, "output_tokens": 430, "cached_tokens": 0, "web_search_requests": 1 },
           "model_id": "claude-haiku-5-5"
         }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-conversation-ends-on-assistant",
+      "description": "Anthropic continues no plain assistant message: internal, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello, I"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "internal"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/pause-turn-stream",
+      "description": "stop_reason pause_turn on a stream is paused, and the block of the search that goes on is kept",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"server_tool_use\", \"id\": \"srvtoolu_01\", \"name\": \"web_search\", \"input\": {}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"query\\\": \\\"Oslo\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"pause_turn\", \"stop_sequence\": null}, \"usage\": {\"output_tokens\": 9}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "anthropic",
+              "data": {
+                "type": "server_tool_use",
+                "id": "srvtoolu_01",
+                "name": "web_search",
+                "input": {
+                  "query": "Oslo"
+                }
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "paused"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "data": {
+              "id": "srvtoolu_01",
+              "input": {
+                "query": "Oslo"
+              },
+              "name": "web_search",
+              "type": "server_tool_use"
+            },
+            "kind": "provider_tool",
+            "provider": "anthropic"
+          },
+          {
+            "finish_reason": {
+              "kind": "paused"
+            },
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 12,
+              "output_tokens": 9
+            }
+          }
+        ]
       }
     },
     {
@@ -5273,6 +8607,180 @@
       }
     },
     {
+      "id": "wire/anthropic/computer-use-desktop-replayed",
+      "description": "An action of the desktop toolset goes back with toolset_name computer, on the call and on its result",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Take a look."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "toolu_1",
+                "name": "screenshot",
+                "input": {},
+                "toolset": "computer"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "toolu_1",
+                "output": "",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": {
+                      "kind": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgo="
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "computer_use": {
+          "environment": "desktop"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Take a look."
+                    }
+                  ]
+                },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "tool_use",
+                      "id": "toolu_1",
+                      "name": "screenshot",
+                      "input": {},
+                      "toolset_name": "computer"
+                    }
+                  ]
+                },
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "tool_use_id": "toolu_1",
+                      "toolset_name": "computer",
+                      "content": [
+                        {
+                          "type": "image",
+                          "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": "iVBORw0KGgo="
+                          }
+                        }
+                      ],
+                      "is_error": false
+                    }
+                  ]
+                }
+              ],
+              "tools": [
+                {
+                  "type": "computer_toolset_20260801"
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-haiku-5-5",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Done."
+                }
+              ],
+              "stop_reason": "end_turn",
+              "stop_sequence": null,
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "claude-haiku-5-5"
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/web-fetch-failed-page",
       "description": "A page that could not be read is a result like any other, not an error of the call",
       "mode": "unary",
@@ -6333,7 +9841,7 @@
         "docs": {
           "kind": "oauth_bearer",
           "token": "mcp-token-tck",
-          "close_after_ms": 200
+          "close_after_ms": 500
         }
       },
       "request": {
@@ -6412,7 +9920,7 @@
         "docs": {
           "kind": "oauth_bearer",
           "token": "mcp-token-tck",
-          "close_after_ms": 200
+          "close_after_ms": 500
         }
       },
       "request": {
@@ -7126,6 +10634,91 @@
       }
     },
     {
+      "id": "wire/anthropic/streaming-blocks-whole-at-their-start",
+      "description": "Anthropic's schema gives a block's start the fields of the whole block: a text and an input that are already there are not lost",
+      "mode": "stream",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-sonnet-4-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 9, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"Let me\", \"citations\": null}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \" look.\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"get_weather\", \"input\": {\"city\": \"Oslo\"}}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 1}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\", \"stop_sequence\": null}, \"usage\": {\"output_tokens\": 12}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "text", "text": "Let me look." },
+            { "kind": "tool_use", "id": "toolu_1", "name": "get_weather", "input": { "city": "Oslo" } }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 },
+          "model_id": "claude-sonnet-4-5"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "claude-sonnet-4-5" },
+          { "kind": "model_id", "model": "claude-sonnet-4-5" },
+          { "kind": "text_delta", "text": "Let me" },
+          { "kind": "text_delta", "text": " look." },
+          { "kind": "tool_use_start", "id": "toolu_1", "name": "get_weather" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}" },
+          { "kind": "tool_use_stop" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "tool_use" },
+            "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/anthropic/tool-use-namespace-left-out",
       "description": "A call that OpenAI gave a namespace goes to Anthropic without it",
       "mode": "unary",
@@ -7373,6 +10966,724 @@
           "kind": "configuration"
         },
         "limiter_events": []
+      }
+    },
+    {
+      "id": "wire/anthropic/err-unary-tool-input-lone-surrogate",
+      "description": "A unary body whose tool_use input holds a lone surrogate written as an escape is refused as parse, never replaced",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\":\"msg_big\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"weather\",\"input\":{\"x\":\"a\\ud800b\"}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":5,\"output_tokens\":3}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-stream-text-lone-surrogate",
+      "description": "A text delta that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "stop_sequences": [
+            "3"
+          ]
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-5-5",
+              "max_tokens": 64,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "stop_sequences": [
+                "3"
+              ],
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"a\\ud800b\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"stop_sequence\", \"stop_sequence\": \"3\"}, \"usage\": {\"output_tokens\": 9}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/anthropic/err-stream-server-tool-input-lone-surrogate",
+      "description": "The input of a server tool, joined from its fragments, that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "web_search"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"server_tool_use\", \"id\": \"srvtoolu_01\", \"name\": \"web_search\", \"input\": {}}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"query\\\": \\\"a\\\\ud800b\\\"}\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"pause_turn\", \"stop_sequence\": null}, \"usage\": {\"output_tokens\": 9}}\n\n"
+              },
+              {
+                "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-haiku-5-5"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/anthropic/err-unary-body-not-utf8",
+      "description": "A unary answer whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJpZCI6ICJtc2dfMSIsICJ0eXBlIjogIm1lc3NhZ2UiLCAicm9sZSI6ICJhc3Npc3RhbnQiLCAibW9kZWwiOiAiY2xhdWRlLWhhaWt1LTUtNSIsICJjb250ZW50IjogW10sICJzdG9wX3JlYXNvbiI6ICJyZWZ1c2FsIiwgInN0b3Bfc2VxdWVuY2UiOiBudWxsLCAidXNhZ2UiOiB7ImlucHV0X3Rva2VucyI6IDEyLCAib3V0cHV0X3Rva2VucyI6IDl9LCAic3RvcF9kZXRhaWxzIjogeyJ0eXBlIjogInJlZnVzYWwiLCAiY2F0ZWdvcnkiOiAiYmlvIiwgImV4cGxhbmF0aW9uIjogImNhZukifX0="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-unary-text-lone-surrogate",
+      "description": "An answer that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-haiku-5-5\", \"content\": [], \"stop_reason\": \"refusal\", \"stop_sequence\": null, \"usage\": {\"input_tokens\": 12, \"output_tokens\": 9}, \"stop_details\": {\"type\": \"refusal\", \"category\": \"bio\", \"explanation\": \"a\\ud800b\"}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-401-repeats-the-oauth-token",
+      "description": "An OAuth token the vendor repeats is redacted by its own kind",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "oauth_bearer",
+        "token": "sk-ant-oat-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "authentication_error",
+                "message": "invalid bearer token sk-ant-oat-tck"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "authentication_error: invalid bearer token <redacted:oauth_bearer>"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-400-repeats-the-mcp-token",
+      "description": "The token of an MCP server is redacted too, although it is not the credential of the provider",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "oauth_bearer",
+        "token": "sk-ant-oat-tck"
+      },
+      "mcp_authorization": {
+        "docs": {
+          "kind": "oauth_bearer",
+          "token": "mcp-token-tck"
+        }
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is the Responses API? Use the docs server."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "docs",
+                "url": "https://mcp.example.com/mcp",
+                "allowed_tools": [
+                  "search_docs",
+                  "fetch_doc"
+                ]
+              },
+              {
+                "name": "tickets",
+                "url": "https://tools.example.org/mcp"
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "MCP server docs refused the token mcp-token-tck"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "invalid_request_error: MCP server docs refused the token <redacted:oauth_bearer>"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/stop-reason-schema-enforcement-failed",
+      "description": "A stop reason the library has no name for is kept",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi Claude"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "required_headers": {
+              "x-api-key": "sk-ant-tck",
+              "anthropic-version": "2026-10-21",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "anthropic-beta",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "claude-sonnet-4-5",
+              "max_tokens": 256,
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hi Claude"
+                    }
+                  ]
+                }
+              ],
+              "system": "Be precise."
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "msg_01",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-5-202610",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Hello!"
+                }
+              ],
+              "stop_reason": "schema_enforcement_failed",
+              "usage": {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 20,
+                "cache_read_input_tokens": 30,
+                "output_tokens": 5
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hello!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "other",
+              "reason": "schema_enforcement_failed"
+            }
+          },
+          "usage": {
+            "input_tokens": 60,
+            "output_tokens": 5,
+            "cached_tokens": 30
+          },
+          "model_id": "claude-sonnet-4-5-202610"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-context-exceeded-input-too-long",
+      "description": "The third text an overflow comes with, in the words of a gateway to Claude on Amazon Bedrock",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "invalid_request_error",
+                "message": "Input is too long for requested model."
+              },
+              "request_id": "req_1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "claude-haiku-5-5"
+        }
       }
     }
   ]

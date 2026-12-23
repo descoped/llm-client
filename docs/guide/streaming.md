@@ -82,13 +82,15 @@ Each vendor adapter maps wire SSE frames into a closed set of `StreamingChunk` k
 
 | Chunk kind | Python class | Fields and meaning |
 | --- | --- | --- |
-| `text_delta` | `TextDeltaChunk` | `text`; answer text fragment |
+| `text_delta` | `TextDeltaChunk` | `text`, optional [`phase`](responses.md#commentary-and-final-answer); answer text fragment |
+| `text_signature` | `TextSignatureChunk` | `signature`; opaque signature of the open text block, which it closes (Gemini) |
 | `text_stop` | `TextStopChunk` | Closes the open text block; emitted only when another text block follows directly |
+| `thinking_stop` | `ThinkingStopChunk` | Closes the open reasoning block; emitted only when another one follows directly |
 | `citation` | `CitationChunk` | `citation`; [citation source](provider-tools.md#citations-and-sources) attached to the open text block, or to the last text block when none is open |
 | `provider_tool` | `ProviderToolChunk` | `provider`, `data`; complete [`provider_tool` block](provider-tools.md#provider-tool-blocks-and-replay) |
 | `thinking_delta` | `ThinkingDeltaChunk` | `text`; reasoning text fragment |
-| `thinking_signature` | `ThinkingSignatureChunk` | `signature`; opaque signature fragment for the open thinking block |
-| `thinking_encrypted` | `ThinkingEncryptedChunk` | `encrypted`; encrypted reasoning fragment for the open thinking block |
+| `thinking_signature` | `ThinkingSignatureChunk` | `provider`, `signature`; opaque signature fragment for the open thinking block |
+| `thinking_encrypted` | `ThinkingEncryptedChunk` | `provider`, `encrypted`; encrypted reasoning fragment for the open thinking block |
 | `redacted_thinking` | `RedactedThinkingChunk` | `data`; opaque reasoning block withheld by the vendor |
 | `tool_use_start` | `ToolUseStartChunk` | `id`, `name`, optional `toolset`; opens a tool call |
 | `tool_use_delta` | `ToolUseDeltaChunk` | `partial_args`; JSON argument fragment for the open tool call |
@@ -121,8 +123,8 @@ Preflight checks the `streaming` capability before any network call and fails wi
 `ReplayProvider` always refuses `dispatch_stream` with `capability_unsupported` because cassettes record unary responses
 only.
 
-Streaming egress sends `Accept-Encoding: identity` and rejects any `2xx` streaming response with a non-`identity`
-`Content-Encoding` header as `parse`. `SseParser` caps each line at `MAX_SSE_LINE_BYTES` (32 MiB, excluding line
+As every request does, a streaming one sends `Accept-Encoding: identity`, and a `2xx` response with another
+`Content-Encoding` fails as `parse`. `SseParser` caps each line at `MAX_SSE_LINE_BYTES` (32 MiB, excluding line
 endings) and fails with `parse` immediately when exceeded mid-line. It also caps each event's combined `data:` payload
 (joined with `\n`) at `MAX_SSE_EVENT_BYTES` (32 MiB, matching the unary body cap), failing with `parse` on the
 overflowing `data:` line so missing blank lines cannot cause unbounded growth.
@@ -138,4 +140,5 @@ Cancelling a stream discards undelivered chunks.
 `collect_stream` closes the stream in a `finally` block even when `on_chunk` or the aggregator raises. In Python,
 `dispatch_stream` returns a `ChunkStream` (typed as `AsyncIterator[StreamingChunk]` on `Chat`) supporting
 `aclose()` and `async with`. When iterating manually and stopping early, close the stream explicitly so any attached
-[observer](observer.md) records the outcome as `abandoned`.
+[observer](observer.md) records the outcome as `abandoned`. A read that waits in another task, thread or goroutine when
+the stream is closed fails as `cancelled`; a read after the close finds the end.

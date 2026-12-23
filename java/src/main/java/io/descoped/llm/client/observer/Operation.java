@@ -1,6 +1,6 @@
 package io.descoped.llm.client.observer;
 
-/** The provider operation an observer event belongs to ({@code spec/v0.1.md} §6.5). */
+/** The provider operation an observer event belongs to ({@code spec/v0.3.md} §6.5). */
 public enum Operation {
     /** {@code dispatch}. */
     DISPATCH("dispatch"),

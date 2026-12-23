@@ -1,9 +1,8 @@
-"""The embedder of every adapter that has one (`spec/v0.1.md` §7.2): the pre-flight, the request
+"""The embedder of every adapter that has one (`spec/v0.3.md` §7.2): the pre-flight, the request
 bodies, the refusal of a text that is too long, and the vectors of the answer."""
 
 from __future__ import annotations
 
-import base64
 import math
 import sys
 from array import array
@@ -13,8 +12,8 @@ from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import (
     as_token_count_or_none,
+    decode_base64,
     json_body,
-    read_answer,
 )
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
@@ -205,8 +204,7 @@ def gemini_body(request: EmbeddingRequest) -> dict[str, Any]:
     }
 
 
-def parse_gemini_embeddings(raw_body: bytes, request: EmbeddingRequest) -> EmbeddingResponse:
-    val = read_answer(raw_body, "embeddings")
+def read_gemini_embeddings(val: dict[str, Any], request: EmbeddingRequest) -> EmbeddingResponse:
     return EmbeddingResponse(
         embeddings=vectors_in_order(val.get("embeddings"), "values", request),
         usage=embedding_usage(val.get("usageMetadata"), "promptTokenCount"),
@@ -253,12 +251,10 @@ def _read_vector(value: Any) -> list[float]:
     """One vector: a list of numbers, or base64 of little-endian 32-bit floats."""
     floats = array("f")
     if isinstance(value, str):
-        try:
-            floats.frombytes(base64.b64decode(value, validate=True))
-        except ValueError as exc:
-            raise LlmProviderError.parse(
-                "a vector is not base64 that holds whole 32-bit floats"
-            ) from exc
+        decoded = decode_base64(value)
+        if decoded is None or len(decoded) % floats.itemsize != 0:
+            raise LlmProviderError.parse("a vector is not base64 that holds whole 32-bit floats")
+        floats.frombytes(decoded)
         if sys.byteorder == "big":
             floats.byteswap()
     elif isinstance(value, list) and all(type(n) in (int, float) for n in value):

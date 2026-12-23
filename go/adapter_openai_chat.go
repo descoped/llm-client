@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,7 +88,6 @@ func NewOpenAICompatibleProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
-		CapabilityMultiTurnReasoning,
 	)
 
 	return &OpenAIChatProvider{
@@ -96,7 +96,7 @@ func NewOpenAICompatibleProvider(
 		authHeader:       newSecretBytes(authHeader),
 		hasAuth:          hasAuth,
 		dialect:          dialect,
-		egress:           newHTTPEgress(options, profile),
+		egress:           newHTTPEgress(options, profile, cred),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -121,7 +121,6 @@ func NewOpenRouterProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
-		CapabilityMultiTurnReasoning,
 		CapabilityWebSearch,
 		CapabilityWebFetch,
 	)
@@ -132,7 +131,7 @@ func NewOpenRouterProvider(
 		authHeader:       newSecretBytes(authHeader),
 		hasAuth:          true,
 		dialect:          chatDialectOpenRouter,
-		egress:           newHTTPEgress(options, profile),
+		egress:           newHTTPEgress(options, profile, cred),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -319,7 +318,7 @@ func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error 
 func (p *OpenAIChatProvider) classifyError(r errorResponse, model string) *LlmProviderError {
 	if p.dialect == chatDialectOpenRouter {
 		r.body = withProviderMessage(r.body)
-		if err := classifyOpenRouterError(r.status, r.body, model); err != nil {
+		if err := classifyOpenRouterError(r, model); err != nil {
 			return err
 		}
 	}
@@ -346,21 +345,21 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 		p.chatRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return p.classifyError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := decodeJSONMap(rawBody)
+			val, err := readAnswer(rawBody, "Chat Completions")
 			if err != nil {
-				return nil, NewParseError(fmt.Sprintf("invalid Chat Completions JSON: %v", err))
+				return nil, err
 			}
 			// A 2xx body can carry a top-level error instead of a completion (OpenRouter sends one when the
 			// upstream provider fails after the headers went out); it is classified like the same error in a
 			// stream chunk.
 			if errObj, ok := jsonMap(val, "error"); ok {
-				return nil, classifyChatStreamError(val, errObj, req.Model, p.dialect == chatDialectOpenRouter)
+				return nil, classifyChatStreamError(errObj, req.Model, p.dialect == chatDialectOpenRouter)
 			}
 			// A provider that failed after part of the answer: OpenRouter puts the error on the choice.
 			if choices, _ := jsonSlice(val, "choices"); p.dialect == chatDialectOpenRouter && len(choices) > 0 {
 				choice, _ := choices[0].(map[string]any)
 				if errObj, ok := jsonMap(choice, "error"); ok {
-					return nil, classifyChatStreamError(map[string]any{"error": errObj}, errObj, req.Model, true)
+					return nil, classifyChatStreamError(errObj, req.Model, true)
 				}
 			}
 			return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
@@ -412,10 +411,18 @@ func (p *OpenAIChatProvider) chatRequest(req LlmRequest, body map[string]any, st
 	}.build
 }
 
+// openRouterPreferences is the provider object of OpenRouter's request bodies, or nil.
+func (p *OpenAIChatProvider) openRouterPreferences() any {
+	if preferences := p.egress.Options().OpenRouterProviderPreferences; preferences != nil {
+		return wellFormedJSON{preferences}
+	}
+	return nil
+}
+
 func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any, error) {
 	switch p.dialect {
 	case chatDialectOpenRouter:
-		return openAIEmbeddingBody(req, "base64", p.egress.Options().OpenRouterProviderPreferences)
+		return openAIEmbeddingBody(req, "base64", p.openRouterPreferences())
 	case chatDialectAzure, chatDialectGenericCompat:
 		return openAIEmbeddingBody(req, "float", nil)
 	}
@@ -424,13 +431,18 @@ func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any
 
 func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
 	return &httpEmbedder{
-		kind:          p.Kind(),
-		egress:        p.egress,
-		checkOpen:     p.checkOpen,
-		url:           func(string) (string, error) { return p.endpointURL("embeddings") },
-		body:          p.embeddingBody,
-		applyHeaders:  p.applyHeaders,
-		textTooLong:   openAITextTooLong,
+		kind:         p.Kind(),
+		egress:       p.egress,
+		checkOpen:    p.checkOpen,
+		url:          func(string) (string, error) { return p.endpointURL("embeddings") },
+		body:         p.embeddingBody,
+		applyHeaders: p.applyHeaders,
+		textTooLong: func(r errorResponse, model string) *LlmProviderError {
+			if p.dialect == chatDialectOpenRouter {
+				r.body = withProviderMessage(r.body)
+			}
+			return openAITextTooLong(r, model)
+		},
 		classifyError: p.classifyError,
 		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
 			return parseOpenAIEmbeddings(raw, req, p.dialect == chatDialectOpenRouter)
@@ -441,7 +453,7 @@ func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
 func (p *OpenAIChatProvider) transcriptionBody(req TranscriptionRequest, audio recording) (callBody, error) {
 	switch p.dialect {
 	case chatDialectOpenRouter:
-		return openRouterTranscriptionBody(req, audio, p.egress.Options().OpenRouterProviderPreferences)
+		return openRouterTranscriptionBody(req, audio, p.openRouterPreferences())
 	case chatDialectAzure, chatDialectGenericCompat:
 		return openAITranscriptionBody(req, audio, "language")
 	}
@@ -476,7 +488,7 @@ func (p *OpenAIChatProvider) imageURL(req ImageRequest) (string, error) {
 func (p *OpenAIChatProvider) imageBody(req ImageRequest) (callBody, error) {
 	switch p.dialect {
 	case chatDialectOpenRouter:
-		return openRouterImageBody(req, p.egress.Options().OpenRouterProviderPreferences)
+		return openRouterImageBody(req, p.openRouterPreferences())
 	case chatDialectAzure:
 		return compatImageBody(req, false)
 	case chatDialectGenericCompat:
@@ -528,7 +540,7 @@ func (d openRouterDecider) Decide(ctx context.Context, req DecisionRequest) (*De
 	if err := CheckDecisionRequest(req, d.Capabilities()); err != nil {
 		return nil, err
 	}
-	body, err := systemOneBody(req, p.egress.Options().OpenRouterProviderPreferences)
+	body, err := systemOneBody(req, p.openRouterPreferences())
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +549,7 @@ func (d openRouterDecider) Decide(ctx context.Context, req DecisionRequest) (*De
 		attemptPost{
 			request: req,
 			url:     func() (string, error) { return p.endpointURL("decisions") },
-			encode:  func() ([]byte, error) { return body, nil },
+			encode:  func() ([]byte, error) { return attemptBody(body, "System One request") },
 			headers: func(r *http.Request) error { return p.applyHeaders(r, false) },
 		}.build,
 		func(r errorResponse) *LlmProviderError {
@@ -585,7 +597,7 @@ func openRouterErrorMessage(body []byte) string {
 func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
 	var preferences any
 	if p.dialect == chatDialectOpenRouter {
-		preferences = p.egress.Options().OpenRouterProviderPreferences
+		preferences = p.openRouterPreferences()
 	}
 	return &httpSpeechGenerator{
 		kind:          p.Kind(),
@@ -664,9 +676,9 @@ func withProviderMessage(body []byte) []byte {
 	return named
 }
 
-func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProviderError {
-	raw := string(rawBody)
-	val, _ := decodeJSONMap(rawBody)
+func classifyOpenRouterError(r errorResponse, model string) *LlmProviderError {
+	raw := string(r.body)
+	val, _ := decodeJSONMap(r.body)
 	errObj, _ := jsonMap(val, "error")
 	msg, ok := jsonString(errObj, "message")
 	if !ok {
@@ -675,11 +687,15 @@ func classifyOpenRouterError(status int, rawBody []byte, model string) *LlmProvi
 	meta, _ := jsonMap(errObj, "metadata")
 	errorType, _ := jsonString(meta, "error_type")
 	if errorType == "context_length_exceeded" {
-		return NewContextExceededError(model, nil, nil)
+		return NewContextExceededError(model)
 	}
 
-	switch status {
+	switch r.status {
 	case 402:
+		if source, _ := jsonString(meta, "limit_source"); source == "openrouter_in_flight_budget" {
+			// The account's other calls hold its budget for now: the credit is not spent (spec §7).
+			return NewRateLimitedErrorWithReason(RateLimitReasonRate, r.retryAfterSeconds())
+		}
 		return NewConfigurationError(msg)
 	case 403:
 		if meta["reasons"] != nil || errorType == "content_policy_violation" || errorType == "refusal" {
@@ -729,8 +745,6 @@ func chatFilePart(b DocumentBlock, dialect chatDialect) (map[string]any, error) 
 	return map[string]any{"type": "file", "file": file}, nil
 }
 
-// buildChatBody builds the wire request. reasoningField is the profile's: the message field that takes
-// reasoning text back, or nil to send none. OpenRouter's is its own.
 // openRouterTool is a tool OpenRouter runs; no other Chat Completions provider advertises one
 // (spec §7). OpenRouter ignores a parameter it does not know, and names the blocked domains of its
 // search differently.
@@ -762,6 +776,8 @@ func parseChatAnnotation(annotation map[string]any) (Citation, bool) {
 	return urlCitation(source)
 }
 
+// buildChatBody builds the wire request. reasoningField is the profile's: the message field that takes
+// reasoning text back, or nil to send none. OpenRouter's is its own.
 func buildChatBody(
 	req LlmRequest,
 	stream bool,
@@ -826,6 +842,9 @@ func buildChatBody(
 	if req.Sampling.TopP != nil {
 		body["top_p"] = *req.Sampling.TopP
 	}
+	if req.Sampling.TopK != nil {
+		body["top_k"] = *req.Sampling.TopK
+	}
 	if req.Reasoning != nil {
 		switch dialect {
 		case chatDialectOpenRouter:
@@ -835,7 +854,7 @@ func buildChatBody(
 		}
 	}
 	if dialect == chatDialectOpenRouter && opts.OpenRouterProviderPreferences != nil {
-		body["provider"] = opts.OpenRouterProviderPreferences
+		body["provider"] = wellFormedJSON{opts.OpenRouterProviderPreferences}
 	}
 	return withProviderOptions(body, req.ProviderOptions)
 }
@@ -969,12 +988,11 @@ func chatAssistantMessage(msg Message, dialect chatDialect, reasoningField *Reas
 			})
 			continue
 		case ThinkingBlock:
-			// Never into the visible content. A block with another vendor's signature or
-			// encrypted value means nothing to this one, so it is left out.
+			// Never into the visible content. What another provider signed or encrypted is left out.
 			switch {
-			case b.Encrypted != nil:
+			case b.Encrypted != nil && b.Provider == ProviderKindOpenRouter:
 				details = append(details, parseReasoningDetails(*b.Encrypted)...)
-			case b.Signature == nil:
+			case b.Encrypted == nil && b.Signature == nil:
 				reasoning.WriteString(b.Text)
 			}
 			continue
@@ -1246,11 +1264,10 @@ func endsMidCall(finishReason string) bool {
 	return finishReason == "length" || finishReason == "content_filter"
 }
 
-func mapChatFinishReason(raw string, hasRaw bool) FinishReason {
-	if !hasRaw || raw == "stop" {
-		return FinishReasonEndTurn{}
-	}
+func mapChatFinishReason(raw string) FinishReason {
 	switch raw {
+	case "", "stop":
+		return FinishReasonEndTurn{}
 	case "length":
 		return FinishReasonMaxTokens{}
 	case "tool_calls", "function_call":
@@ -1263,8 +1280,11 @@ func mapChatFinishReason(raw string, hasRaw bool) FinishReason {
 }
 
 func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) (*LlmResponse, error) {
+	if _, ok := jsonSlice(val, "choices"); !ok {
+		return nil, noAnswer("Chat Completions", "choices")
+	}
 	firstChoice := chatFirstChoice(val)
-	frRaw, hasFR := jsonString(firstChoice, "finish_reason")
+	frRaw, _ := jsonString(firstChoice, "finish_reason")
 
 	content := []ContentBlock{}
 	sawRefusal := false
@@ -1281,7 +1301,7 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	if sawRefusal {
 		finishReason = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
 	} else {
-		finishReason = mapChatFinishReason(frRaw, hasFR)
+		finishReason = mapChatFinishReason(frRaw)
 	}
 	// As the stream aggregator does (spec §4.2): only end_turn becomes tool_use.
 	if _, endTurn := finishReason.(FinishReasonEndTurn); endTurn && sawToolCall {
@@ -1321,6 +1341,13 @@ func chatFirstChoice(val map[string]any) map[string]any {
 	return choice
 }
 
+// isNamedChatCall reports whether an entry of tool_calls names a tool: one that does not is no call (spec §7).
+func isNamedChatCall(rawTC any) bool {
+	tc, _ := rawTC.(map[string]any)
+	fn, _ := jsonMap(tc, "function")
+	return nonEmptyString(fn, "name") != nil
+}
+
 // parseChatMessage is the content of an answer's message: its reasoning, then a refusal, or else its
 // text and tool calls, then OpenRouter's reasoning_details. refused and called say whether it held a
 // refusal or a tool call that was not cut off.
@@ -1332,20 +1359,19 @@ func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (cont
 	if refusal, ok := jsonString(msg, "refusal"); ok && refusal != "" {
 		refused = true
 		content = append(content, TextBlock{Text: refusal})
-	} else {
-		if text, ok := jsonString(msg, "content"); ok && text != "" {
-			content = append(content, TextBlock{
-				Text:      text,
-				Citations: citationsIn(msg, "annotations", parseChatAnnotation),
-			})
-		}
-		calls, err := parseChatToolCalls(msg, frRaw)
-		if err != nil {
-			return nil, false, false, err
-		}
-		called = len(calls) > 0
-		content = append(content, calls...)
 	}
+	if text, ok := jsonString(msg, "content"); ok && text != "" {
+		content = append(content, TextBlock{
+			Text:      text,
+			Citations: citationsIn(msg, "annotations", parseChatAnnotation),
+		})
+	}
+	calls, err := parseChatToolCalls(msg, frRaw)
+	if err != nil {
+		return nil, false, false, err
+	}
+	called = len(calls) > 0
+	content = append(content, calls...)
 	if isOpenRouter {
 		details := reasoningDetails{items: reasoningDetailItems(msg)}
 		encrypted, ok, err := details.take()
@@ -1354,10 +1380,15 @@ func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (cont
 		}
 		if ok {
 			toolCalls, _ := jsonSlice(msg, "tool_calls")
-			content = appendEncryptedReasoning(content, encrypted, len(toolCalls) > 0)
+			content = appendEncryptedReasoning(content, encrypted, slices.ContainsFunc(toolCalls, isNamedChatCall))
 		}
 	}
 	return content, refused, called, nil
+}
+
+// mintedChatCallID is the id of a call the server gave none (spec §7).
+func mintedChatCallID() string {
+	return "chat-call:" + mintUUIDv7()
 }
 
 // parseChatToolCalls is the tool calls of an answer's message, without a last call cut off.
@@ -1374,13 +1405,25 @@ func parseChatToolCalls(msg map[string]any, frRaw string) ([]ContentBlock, error
 		id, _ := jsonString(tc, "id")
 		fn, _ := jsonMap(tc, "function")
 		name, _ := jsonString(fn, "name")
-		argsStr, _ := jsonString(fn, "arguments")
+		argsStr, err := toolArguments(fn, "arguments")
+		if err != nil {
+			return nil, err
+		}
+		if name == "" {
+			if argsStr != "" {
+				return nil, noOpenCall()
+			}
+			continue
+		}
 		input, kept, err := chatToolCallInput(argsStr, cutOff)
 		if err != nil {
 			return nil, err
 		}
 		if !kept {
 			continue
+		}
+		if id == "" {
+			id = mintedChatCallID()
 		}
 		calls = append(calls, ToolUseBlock{
 			ID:    id,
@@ -1418,23 +1461,25 @@ func chatToolCallInput(argsStr string, cutOff bool) (map[string]any, bool, error
 func appendEncryptedReasoning(content []ContentBlock, encrypted string, called bool) []ContentBlock {
 	if last := len(content) - 1; !called && last >= 0 {
 		if thinking, ok := content[last].(ThinkingBlock); ok {
-			thinking.Encrypted = &encrypted
+			thinking.Encrypted, thinking.Provider = &encrypted, ProviderKindOpenRouter
 			content[last] = thinking
 			return content
 		}
 	}
-	return append(content, ThinkingBlock{Encrypted: &encrypted})
+	return append(content, ThinkingBlock{Encrypted: &encrypted, Provider: ProviderKindOpenRouter})
 }
 
-func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRouter bool) *LlmProviderError {
-	rawBytes, _ := marshalJSONNoEscape(val)
+// classifyChatStreamError is the error an error object after a 2xx head gives, of a unary answer or a
+// stream (spec §7). A code that is no error status counts as absent.
+func classifyChatStreamError(errObj map[string]any, model string, isOpenRouter bool) *LlmProviderError {
+	rawBytes := errorBody(errObj)
 	status := 400
 	if codeNum, ok := jsonUint64(errObj, "code"); ok && codeNum >= 400 && codeNum <= 599 {
 		status = int(codeNum)
 	}
 	if isOpenRouter {
 		rawBytes = withProviderMessage(rawBytes)
-		if err := classifyOpenRouterError(status, rawBytes, model); err != nil {
+		if err := classifyOpenRouterError(errorResponse{status: status, body: rawBytes}, model); err != nil {
 			return err
 		}
 	}
@@ -1448,32 +1493,36 @@ func classifyChatStreamError(val, errObj map[string]any, model string, isOpenRou
 	if quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
 		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
 	}
-	// The detail names the error's type, then its message; the status is a field of its own.
-	if status >= 500 && status <= 599 {
-		if ty != "" {
-			return NewTransientError(uint16(status), fmt.Sprintf("%s: %s", ty, msg))
-		}
-		return NewTransientError(uint16(status), msg)
+	// The detail names the error's code, or else its type; the status is a field of its own.
+	detail := msg
+	if code == "" && ty != "" {
+		detail = fmt.Sprintf("%s: %s", ty, msg)
 	}
-	switch ty {
-	case "overloaded_error":
-		return NewTransientError(529, fmt.Sprintf("%s: %s", ty, msg))
-	case "server_error", "api_error":
-		return NewTransientError(500, fmt.Sprintf("%s: %s", ty, msg))
+	if status >= 500 {
+		return NewTransientError(uint16(status), detail)
+	}
+	if serverSide := openAITransientStatus(code, ty); serverSide != 0 {
+		return NewTransientError(serverSide, detail)
 	}
 	return NewStatusError(uint16(status), msg)
 }
 
 type chatStreamTranslator struct {
-	isOpenRouter     bool
-	model            string
-	hasOpenTool      bool
-	openToolIndex    uint64
-	openToolID       string
-	openToolArgs     strings.Builder
+	isOpenRouter  bool
+	model         string
+	hasOpenTool   bool
+	openToolIndex uint64
+	openToolID    string
+	openToolArgs  strings.Builder
+	// earlyIDs holds the last id of each call that has no name yet, by index.
+	earlyIDs         map[uint64]string
 	sawRefusal       bool
 	finishEmitted    bool
 	reasoningDetails reasoningDetails
+	// blocks keeps apart the refusal (0) and the content (1) of the message.
+	blocks streamBlocks
+	// usage holds the counts of usage so far.
+	usage map[string]any
 }
 
 // appendReasoningDetails appends the collected reasoning_details, once the answer's last block has
@@ -1484,7 +1533,7 @@ func (t *chatStreamTranslator) appendReasoningDetails(chunks []StreamingChunk) (
 		return nil, err
 	}
 	if ok {
-		chunks = append(chunks, ThinkingEncryptedChunk{Encrypted: encrypted})
+		chunks = append(chunks, ThinkingEncryptedChunk{Provider: ProviderKindOpenRouter, Encrypted: encrypted})
 	}
 	return chunks, nil
 }
@@ -1504,7 +1553,7 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	}
 
 	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, classifyChatStreamError(val, errObj, t.model, t.isOpenRouter)
+		return nil, classifyChatStreamError(errObj, t.model, t.isOpenRouter)
 	}
 
 	var chunks []StreamingChunk
@@ -1528,7 +1577,8 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	}
 
 	if uMap, ok := jsonMap(val, "usage"); ok {
-		u := parseChatUsage(uMap)
+		t.usage = mergeCounts(t.usage, uMap)
+		u := parseChatUsage(t.usage)
 		chunks = append(chunks, MessageDeltaChunk{Usage: &u})
 	}
 
@@ -1560,7 +1610,10 @@ func (t *chatStreamTranslator) translateDone() ([]StreamingChunk, error) {
 // translateChoice translates a chunk's first choice: its delta, then its finish reason.
 func (t *chatStreamTranslator) translateChoice(chunks []StreamingChunk, choice map[string]any) ([]StreamingChunk, error) {
 	if delta, ok := jsonMap(choice, "delta"); ok {
-		chunks = t.translateDelta(chunks, delta)
+		var err error
+		if chunks, err = t.translateDelta(chunks, delta); err != nil {
+			return nil, err
+		}
 	}
 	frStr, ok := jsonString(choice, "finish_reason")
 	if !ok || frStr == "" {
@@ -1570,7 +1623,7 @@ func (t *chatStreamTranslator) translateChoice(chunks []StreamingChunk, choice m
 }
 
 // translateDelta translates a choice's delta: reasoning, a refusal, text, citations and tool calls.
-func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map[string]any) []StreamingChunk {
+func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map[string]any) ([]StreamingChunk, error) {
 	if text := chatReasoningText(delta); text != "" {
 		chunks = append(chunks, ThinkingDeltaChunk{Text: text})
 	}
@@ -1579,10 +1632,10 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	}
 	if refusal, ok := jsonString(delta, "refusal"); ok && refusal != "" {
 		t.sawRefusal = true
-		chunks = append(chunks, TextDeltaChunk{Text: refusal})
+		chunks = t.blocks.push(chunks, textBlockKey{0}, refusal)
 	}
 	if text, ok := jsonString(delta, "content"); ok && text != "" {
-		chunks = append(chunks, TextDeltaChunk{Text: text})
+		chunks = t.blocks.push(chunks, textBlockKey{1}, text)
 	}
 	for _, citation := range citationsIn(delta, "annotations", parseChatAnnotation) {
 		chunks = append(chunks, CitationChunk{Citation: citation})
@@ -1590,43 +1643,65 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	tcs, _ := jsonSlice(delta, "tool_calls")
 	for _, rawTC := range tcs {
 		if tc, ok := rawTC.(map[string]any); ok {
-			chunks = t.translateToolCallDelta(chunks, tc)
+			var err error
+			if chunks, err = t.translateToolCallDelta(chunks, tc); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return chunks
+	return t.blocks.after(chunks, 0), nil
 }
 
-// translateToolCallDelta translates one tool call of a delta: a new index or id with a name or an id
-// starts a call, ending the one still open, and the open call's arguments go on.
-func (t *chatStreamTranslator) translateToolCallDelta(chunks []StreamingChunk, tc map[string]any) []StreamingChunk {
+// translateToolCallDelta translates one tool call of a delta: a name with a new index or id starts a
+// call, ending the one still open, with the last id its index had; the open call's arguments go on.
+func (t *chatStreamTranslator) translateToolCallDelta(
+	chunks []StreamingChunk, tc map[string]any,
+) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(tc, "index")
 	id, _ := jsonString(tc, "id")
 	fn, _ := jsonMap(tc, "function")
 	name, _ := jsonString(fn, "name")
 
 	sameOpenTool := t.hasOpenTool && t.openToolIndex == idx && (id == "" || id == t.openToolID)
-	if !sameOpenTool && (name != "" || id != "") {
+	if !sameOpenTool && name != "" {
 		if t.hasOpenTool {
 			chunks = append(chunks, ToolUseStopChunk{})
 		}
 		toolID := id
 		if toolID == "" {
-			toolID = "chat-call:" + mintUUIDv7()
+			toolID = t.earlyIDs[idx]
 		}
+		if toolID == "" {
+			toolID = mintedChatCallID()
+		}
+		delete(t.earlyIDs, idx)
 		t.hasOpenTool = true
 		t.openToolIndex = idx
 		t.openToolID = toolID
 		t.openToolArgs.Reset()
 		chunks = append(chunks, ToolUseStartChunk{ID: toolID, Name: name})
 	}
-	if !t.hasOpenTool || t.openToolIndex != idx {
-		return chunks
+	args, err := toolArguments(fn, "arguments")
+	if err != nil {
+		return nil, err
 	}
-	if args, ok := jsonString(fn, "arguments"); ok && args != "" {
+	if !t.hasOpenTool || t.openToolIndex != idx {
+		if args != "" {
+			return nil, noOpenCall()
+		}
+		if id != "" {
+			if t.earlyIDs == nil {
+				t.earlyIDs = map[uint64]string{}
+			}
+			t.earlyIDs[idx] = id
+		}
+		return chunks, nil
+	}
+	if args != "" {
 		t.openToolArgs.WriteString(args)
 		chunks = append(chunks, ToolUseDeltaChunk{PartialArgs: args})
 	}
-	return chunks
+	return chunks, nil
 }
 
 // translateFinish translates a choice's finish reason: it ends the tool call still open, adds the
@@ -1640,7 +1715,7 @@ func (t *chatStreamTranslator) translateFinish(chunks []StreamingChunk, frStr st
 		return nil, err
 	}
 	t.finishEmitted = true
-	fr := mapChatFinishReason(frStr, true)
+	fr := mapChatFinishReason(frStr)
 	if t.sawRefusal {
 		fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
 	}

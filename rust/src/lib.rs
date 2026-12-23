@@ -1,3 +1,6 @@
+#[macro_use]
+mod names;
+
 pub mod adapters;
 pub mod aggregator;
 pub mod cassette;
@@ -9,6 +12,8 @@ pub mod limiter;
 pub mod observer;
 pub mod profile;
 pub mod provider;
+pub(crate) mod punycode;
+mod redact;
 pub mod retry;
 pub mod routing;
 pub mod schema;
@@ -70,7 +75,7 @@ pub use types::{
     ImageUsage, LlmRequest, LlmResponse, Mcp, McpServer, MediaSource, Message, ModelInfo,
     ModelSpec, ProviderTool, ReasoningEffort, ResponseFormat, Role, SafetyCategory, Sampling,
     SpeechChunk, SpeechFormat, SpeechRequest, SpeechResponse, SpeechUsage, StreamingChunk,
-    TokenUsage, ToolChoice, ToolDefinition, ToolSearch, ToolUseRef, TranscriptSegment,
+    TimeRange, TokenUsage, ToolChoice, ToolDefinition, ToolSearch, ToolUseRef, TranscriptSegment,
     TranscriptWord, TranscriptionRequest, TranscriptionResponse, TranscriptionUsage, UpstreamRoute,
     UserLocation, WebFetch, WebSearch,
 };

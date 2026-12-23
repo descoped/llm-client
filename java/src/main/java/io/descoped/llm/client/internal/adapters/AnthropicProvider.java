@@ -52,12 +52,12 @@ import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
-/** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.1.md} §7). */
+/** Anthropic Messages API adapter ({@code /v1/messages}, {@code spec/v0.3.md} §7). */
 public final class AnthropicProvider implements Provider {
     /** Default Anthropic API base URL. */
     public static final String DEFAULT_BASE_URL = "https://api.anthropic.com";
     /** Normative {@code anthropic-version} header value. */
-    public static final String ANTHROPIC_VERSION = "2023-06-01";
+    public static final String ANTHROPIC_VERSION = "2026-10-21";
     /** Normative {@code anthropic-beta} header value for {@code oauth_bearer}. */
     public static final String ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
     /** The {@code anthropic-beta} of the MCP connector, sent when a request has MCP servers. */
@@ -69,7 +69,6 @@ public final class AnthropicProvider implements Provider {
                             ChatCapability.STREAMING,
                             ChatCapability.TOOL_USE,
                             ChatCapability.STRUCTURED_OUTPUTS,
-                            ChatCapability.MULTI_TURN_REASONING,
                             ChatCapability.PROMPT_CACHING,
                             ChatCapability.WEB_SEARCH,
                             ChatCapability.WEB_FETCH,
@@ -123,7 +122,11 @@ public final class AnthropicProvider implements Provider {
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.sendOauthBeta = sendOauthBeta;
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.egress =
+                new HttpEgress(
+                        Objects.requireNonNull(options, "options"),
+                        profile,
+                        authApplier::copySecret);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
                 options.chatCapabilitiesOverride() != null
@@ -217,12 +220,12 @@ public final class AnthropicProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model),
+                    HttpEgress.CallSpec.dispatch(model).with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
                     resp -> classifyError(resp, model),
-                    body -> parseBody(AdapterSupport.parseJson(body, "Anthropic"), model),
+                    body -> parseBody(AdapterSupport.readAnswer(body, "Anthropic"), model),
                     LlmResponse::usage);
         }
 
@@ -236,7 +239,8 @@ public final class AnthropicProvider implements Provider {
             HttpEgress.StreamHead head =
                     egress.stream(
                             cancel,
-                            HttpEgress.CallSpec.dispatchStream(request.model()),
+                            HttpEgress.CallSpec.dispatchStream(request.model())
+                                    .with(tokens::copies),
                             // Built at each attempt, once it is admitted: an MCP server's token is
                             // read then (spec §6.2.1).
                             () -> buildHttpRequest(endpointUri(), tokens.encode(wire), true, mcp),
@@ -333,11 +337,6 @@ public final class AnthropicProvider implements Provider {
                                             new LlmProviderError.Parse(
                                                             "Anthropic models response set has_more=true without non-empty last_id")
                                                     .toException());
-            if (!AdapterSupport.isWellFormed(nextCursor)) {
-                throw new LlmProviderError.Parse(
-                                "Anthropic models list last_id cursor is not well-formed Unicode")
-                        .toException();
-            }
             if (!seenCursors.add(nextCursor)) {
                 throw new LlmProviderError.Parse("Anthropic models list repeated last_id cursor")
                         .toException();
@@ -554,7 +553,7 @@ public final class AnthropicProvider implements Provider {
                 switch (computerUse.environment()) {
                     case BROWSER -> "browser_toolset_20260801";
                     case DESKTOP -> "computer_toolset_20260801";
-                    // Refused pre-flight (spec §2.5 step 12).
+                    // Refused pre-flight (spec §2.5 step 11).
                     case MOBILE ->
                             throw new LlmProviderError.Configuration(
                                             "Anthropic's computer use has a desktop and a browser, no mobile")
@@ -611,18 +610,6 @@ public final class AnthropicProvider implements Provider {
             body.put("tool_choice", wireToolChoice(request.toolChoice()));
         }
         putReasoningAndFormat(body, request);
-        Double temperature = request.sampling().temperature();
-        if (temperature != null) {
-            body.put("temperature", temperature);
-        }
-        Double topP = request.sampling().topP();
-        if (topP != null) {
-            body.put("top_p", topP);
-        }
-        Integer topK = request.sampling().topK();
-        if (topK != null) {
-            body.put("top_k", topK.longValue());
-        }
         return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
@@ -639,7 +626,7 @@ public final class AnthropicProvider implements Provider {
                     };
             List<JsonValue> blocks = new ArrayList<>();
             for (ContentBlock block : msg.content()) {
-                wireBlock(block, toolsets).ifPresent(blocks::add);
+                wireBlock(msg.role(), block, toolsets).ifPresent(blocks::add);
             }
             wire.add(
                     JsonValue.objectBuilder()
@@ -650,18 +637,27 @@ public final class AnthropicProvider implements Provider {
         return wire;
     }
 
+    /** The id of a call as Anthropic takes it: it refuses every other character (spec §7). */
+    private static String wireId(String id) {
+        return id.replaceAll("[^a-zA-Z0-9_-]", "_");
+    }
+
     /**
-     * One content block as Anthropic's block; empty for another provider's tool block and for the
-     * container of an answer, which are not sent back (spec §7).
+     * One content block as Anthropic's block; empty for one that only another provider reads and
+     * for the container of an answer, which are not sent back (spec §7).
      */
     private static Optional<JsonValue> wireBlock(
-            ContentBlock block, Map<String, String> toolsets) {
+            Role role, ContentBlock block, Map<String, String> toolsets) {
         return switch (block) {
-            case ContentBlock.Text(var text, var citations) -> {
+            case ContentBlock.Text(var text, _, _, var signature)
+                    when text.isEmpty() && signature != null ->
+                    Optional.empty();
+            case ContentBlock.Text(var text, var citations, _, _) -> {
                 JsonValue.JsonObject.Builder wire =
                         JsonValue.objectBuilder().put("type", "text").put("text", text);
                 List<JsonValue> wireCitations = wireCitations(citations);
-                if (!wireCitations.isEmpty()) {
+                // Anthropic refuses citations in a user message (spec §7).
+                if (role == Role.ASSISTANT && !wireCitations.isEmpty()) {
                     wire.put("citations", JsonValue.array(wireCitations));
                 }
                 yield Optional.of(wire.build());
@@ -676,7 +672,7 @@ public final class AnthropicProvider implements Provider {
                             withToolset(
                                     JsonValue.objectBuilder()
                                             .put("type", TOOL_USE)
-                                            .put("id", id)
+                                            .put("id", wireId(id))
                                             .put("name", name)
                                             .put(INPUT, input),
                                     toolset));
@@ -693,7 +689,7 @@ public final class AnthropicProvider implements Provider {
                         withToolset(
                                 JsonValue.objectBuilder()
                                         .put("type", "tool_result")
-                                        .put("tool_use_id", toolUseId)
+                                        .put("tool_use_id", wireId(toolUseId))
                                         .put(
                                                 CONTENT,
                                                 AdapterSupport.textAndMedia(
@@ -701,19 +697,18 @@ public final class AnthropicProvider implements Provider {
                                         .put("is_error", isError),
                                 toolsets.get(toolUseId)));
             }
-            case ContentBlock.Thinking(var text, var signature, _) -> {
-                if (signature == null || signature.isEmpty()) {
-                    throw new LlmProviderError.Configuration(
-                                    "replayed Anthropic thinking block requires a non-empty signature")
-                            .toException();
-                }
-                yield Optional.of(
-                        JsonValue.objectBuilder()
-                                .put("type", THINKING)
-                                .put(THINKING, text)
-                                .put(SIGNATURE, signature)
-                                .build());
-            }
+            // Anthropic signs all its thinking and refuses a block without a signature.
+            case ContentBlock.Thinking(var text, var signature, _, var provider)
+                    when provider == ProviderKind.ANTHROPIC
+                            && signature != null
+                            && !signature.isEmpty() ->
+                    Optional.of(
+                            JsonValue.objectBuilder()
+                                    .put("type", THINKING)
+                                    .put(THINKING, text)
+                                    .put(SIGNATURE, signature)
+                                    .build());
+            case ContentBlock.Thinking _ -> Optional.empty();
             case ContentBlock.RedactedThinking(var data) ->
                     Optional.of(
                             JsonValue.objectBuilder()
@@ -877,10 +872,8 @@ public final class AnthropicProvider implements Provider {
 
     private static FinishReason mapStopReason(
             String stopReason, Optional<JsonValue.JsonObject> stopDetails) {
-        if (stopReason == null || "end_turn".equals(stopReason)) {
-            return FinishReason.END_TURN;
-        }
         return switch (stopReason) {
+            case "end_turn" -> FinishReason.END_TURN;
             case "max_tokens", "model_context_window_exceeded" -> FinishReason.MAX_TOKENS;
             case "stop_sequence" -> FinishReason.STOP_SEQUENCE;
             case TOOL_USE -> FinishReason.TOOL_USE;
@@ -902,31 +895,37 @@ public final class AnthropicProvider implements Provider {
         };
     }
 
-    private static LlmResponse parseBody(JsonValue val, String fallbackModel) {
-        JsonValue.JsonObject obj =
-                val.asObject()
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Parse(
-                                                        "Anthropic response body must be a JSON object")
-                                                .toException());
+    private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
+        if (obj.getObject("error").isPresent()) {
+            throw streamError(obj, fallbackModel);
+        }
         List<ContentBlock> content = new ArrayList<>();
         List<JsonValue> blocks =
-                obj.getArray(CONTENT).map(JsonValue.JsonArray::elements).orElse(List.of());
+                obj.getArray(CONTENT)
+                        .orElseThrow(() -> AdapterSupport.noAnswer("Anthropic", CONTENT))
+                        .elements();
         for (JsonValue bVal : blocks) {
             bVal.asObject().flatMap(AnthropicProvider::parseBlock).ifPresent(content::add);
         }
 
         FinishReason finishReason =
                 mapStopReason(
-                        obj.getString("stop_reason").orElse(null), obj.getObject("stop_details"));
+                        AdapterSupport.nonEmpty(obj, "stop_reason")
+                                .orElseThrow(
+                                        () -> AdapterSupport.noAnswer("Anthropic", "stop_reason")),
+                        obj.getObject("stop_details"));
+        // As the stream aggregator does (spec §4.2).
+        if (finishReason instanceof FinishReason.EndTurn
+                && content.stream().anyMatch(ContentBlock.ToolUse.class::isInstance)) {
+            finishReason = FinishReason.TOOL_USE;
+        }
         // A call cut off by the token limit: a stream never closes its block (spec §7).
-        if (finishReason instanceof FinishReason.MaxTokens
-                && !content.isEmpty()
-                && (content.getLast() instanceof ContentBlock.ToolUse
-                        || content.getLast() instanceof ContentBlock.ProviderTool(_, var data)
-                                && isServerToolCall(data.getString("type").orElse("")))) {
-            content.removeLast();
+        if (finishReason instanceof FinishReason.MaxTokens && !blocks.isEmpty()) {
+            String lastKind =
+                    blocks.getLast().asObject().flatMap(b -> b.getString("type")).orElse("");
+            if (TOOL_USE.equals(lastKind) || isServerToolCall(lastKind)) {
+                content.removeLast();
+            }
         }
         containerData(obj)
                 .ifPresent(
@@ -951,12 +950,21 @@ public final class AnthropicProvider implements Provider {
                                 new ContentBlock.Text(
                                         t,
                                         AdapterSupport.citations(
-                                                b, "citations", AnthropicProvider::parseCitation)));
+                                                b, "citations", AnthropicProvider::parseCitation),
+                                        null,
+                                        null));
             }
             case THINKING -> {
                 String text = b.getString(THINKING).orElse("");
                 String sig = b.getString(SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
-                yield Optional.of(new ContentBlock.Thinking(text, sig, null));
+                yield text.isEmpty() && sig == null
+                        ? Optional.empty()
+                        : Optional.of(
+                                new ContentBlock.Thinking(
+                                        text,
+                                        sig,
+                                        null,
+                                        sig == null ? null : ProviderKind.ANTHROPIC));
             }
             case REDACTED_THINKING ->
                     b.getString("data").map(ContentBlock.RedactedThinking::new);
@@ -993,41 +1001,47 @@ public final class AnthropicProvider implements Provider {
         /** The usage so far: counts of {@code message_delta} replace those before them. */
         private final Map<String, JsonValue> usage = new HashMap<>();
 
-        private final Map<Long, String> blockKinds = new HashMap<>();
-        private final TextBlocks<Long> text = new TextBlocks<>();
-        /** The citations of the open text block, which arrive before its text. */
-        private final List<Citation> citations = new ArrayList<>();
-        /** The open provider tool block, and the fragments of its input. */
-        private JsonValue.@Nullable JsonObject providerTool;
+        /** The open {@code tool_use} and provider tool blocks by index. */
+        private final Map<Long, OpenCall> calls = new HashMap<>();
 
-        private final StringBuilder providerToolInput = new StringBuilder();
+        private final StreamBlocks<Long> blocks = new StreamBlocks<>();
+        /** The citations not sent yet: they arrive before the text they follow. */
+        private final List<HeldCitation> citations = new ArrayList<>();
+
+        /** A citation of the text block at {@code idx}. */
+        private record HeldCitation(long idx, Citation citation) {}
+
+        /** An open call: its block as it started, and the joined pieces of its input. */
+        private record OpenCall(JsonValue.JsonObject block, StringBuilder input) {
+            OpenCall(JsonValue.JsonObject block) {
+                this(block, new StringBuilder());
+            }
+
+            boolean isToolUse() {
+                return TOOL_USE.equals(block.getString("type").orElse(""));
+            }
+        }
 
         AnthropicStreamTranslator(String requestedModel) {
             this.requestedModel = requestedModel;
         }
 
-        /** Takes over the counts {@code next} reports; one that is no token count is unreported. */
-        private void addUsage(JsonValue.JsonObject next) {
-            for (String name : next.fields().keySet()) {
-                Optional<Long> reported =
-                        name.equals("server_tool_use")
-                                ? webSearches(next)
-                                : AdapterSupport.tokenCount(next, name);
-                if (reported.isPresent()) {
-                    usage.put(name, next.get(name));
+        /** The end of a call: a caller's tool's stop, or a provider tool's block whole. */
+        private static void closeCall(OpenCall call, List<StreamingChunk> chunks) {
+            JsonValue.JsonObject data = call.block();
+            if (call.isToolUse()) {
+                // Without a piece the input is the one the block started with.
+                JsonValue.JsonObject started = toolUseInput(data.get(INPUT));
+                if (call.input().isEmpty() && !started.fields().isEmpty()) {
+                    chunks.add(
+                            new StreamingChunk.ToolUseDelta(AdapterSupport.jsonInString(started)));
                 }
-            }
-        }
-
-        private void closeProviderTool(List<StreamingChunk> chunks) {
-            JsonValue.JsonObject data = providerTool;
-            if (data == null) {
+                chunks.add(StreamingChunk.TOOL_USE_STOP);
                 return;
             }
-            providerTool = null;
-            if (!providerToolInput.isEmpty()) {
+            if (!call.input().isEmpty()) {
                 Map<String, JsonValue> fields = new LinkedHashMap<>(data.fields());
-                fields.put(INPUT, parseInput(providerToolInput.toString()));
+                fields.put(INPUT, parseInput(call.input().toString()));
                 data = new JsonValue.JsonObject(fields);
             }
             chunks.add(new StreamingChunk.ProviderTool(ProviderKind.ANTHROPIC, data));
@@ -1048,24 +1062,11 @@ public final class AnthropicProvider implements Provider {
         }
 
         List<StreamingChunk> translate(SseEvent ev) {
-            List<StreamingChunk> chunks = translateEvent(ev);
-            text.after(chunks);
-            return chunks;
-        }
-
-        private List<StreamingChunk> translateEvent(SseEvent ev) {
             String data = ev.data().trim();
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val =
-                    AdapterSupport.parseJson(data, "Anthropic SSE")
-                            .asObject()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Parse(
-                                                            "Anthropic SSE frame must be a JSON object")
-                                                    .toException());
+            JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Anthropic");
 
             String ty =
                     val.getString("type").orElse(ev.event() == null ? "" : ev.event());
@@ -1081,11 +1082,12 @@ public final class AnthropicProvider implements Provider {
                                 .ifPresent(delta -> blockDelta(blockIndex(val), delta, chunks));
                 case "content_block_stop" -> blockStop(blockIndex(val), chunks);
                 case "message_delta" -> messageDelta(val, chunks);
-                case "error" -> throw streamError(val, data);
+                case "error" -> throw streamError(val, requestedModel);
                 default -> {
                     // Other events (ping) carry nothing the stream reports.
                 }
             }
+            blocks.after(chunks, blockIndex(val));
             return chunks;
         }
 
@@ -1098,14 +1100,27 @@ public final class AnthropicProvider implements Provider {
             msg.getString(MODEL)
                     .filter(m -> !m.isEmpty())
                     .ifPresent(m -> chunks.add(new StreamingChunk.ModelId(m)));
-            msg.getObject(USAGE).ifPresent(this::addUsage);
+            msg.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usage, counts));
         }
 
         /** {@code content_block_start}: a tool call or a redacted thinking starts or is whole. */
         private void blockStart(long idx, JsonValue.JsonObject cb, List<StreamingChunk> chunks) {
             String kind = cb.getString("type").orElse("");
-            blockKinds.put(idx, kind);
-            if (TOOL_USE.equals(kind)) {
+            sendCitations(chunks);
+            // What the start already has comes before the deltas (spec §7).
+            if ("text".equals(kind)) {
+                AdapterSupport.citations(cb, "citations", AnthropicProvider::parseCitation)
+                        .forEach(c -> citations.add(new HeldCitation(idx, c)));
+                AdapterSupport.nonEmpty(cb, "text")
+                        .ifPresent(t -> blocks.push(chunks, idx, t));
+            } else if (THINKING.equals(kind)) {
+                AdapterSupport.nonEmpty(cb, THINKING)
+                        .ifPresent(t -> chunks.add(new StreamingChunk.ThinkingDelta(t)));
+                AdapterSupport.nonEmpty(cb, SIGNATURE)
+                        .ifPresent(s -> chunks.add(new StreamingChunk.ThinkingSignature(ProviderKind.ANTHROPIC, s)));
+            } else if (TOOL_USE.equals(kind)) {
+                toolUseInput(cb.get(INPUT)); // refuses an input that is no object
+                calls.put(idx, new OpenCall(cb));
                 chunks.add(
                         new StreamingChunk.ToolUseStart(
                                 cb.getString("id").orElse(""),
@@ -1116,8 +1131,7 @@ public final class AnthropicProvider implements Provider {
                 cb.getString("data")
                         .ifPresent(d -> chunks.add(new StreamingChunk.RedactedThinking(d)));
             } else if (isProviderToolBlock(kind)) {
-                providerTool = cb;
-                providerToolInput.setLength(0);
+                calls.put(idx, new OpenCall(cb));
             }
         }
 
@@ -1128,11 +1142,11 @@ public final class AnthropicProvider implements Provider {
                 case "text_delta" ->
                         delta.getString("text")
                                 .filter(t -> !t.isEmpty())
-                                .ifPresent(t -> text.push(chunks, idx, t));
+                                .ifPresent(t -> blocks.push(chunks, idx, t));
                 case "citations_delta" ->
                         delta.getObject("citation")
                                 .flatMap(AnthropicProvider::parseCitation)
-                                .ifPresent(citations::add);
+                                .ifPresent(c -> citations.add(new HeldCitation(idx, c)));
                 case "thinking_delta" ->
                         delta.getString(THINKING)
                                 .filter(t -> !t.isEmpty())
@@ -1141,38 +1155,56 @@ public final class AnthropicProvider implements Provider {
                         delta.getString(SIGNATURE)
                                 .filter(s -> !s.isEmpty())
                                 .ifPresent(
-                                        s -> chunks.add(new StreamingChunk.ThinkingSignature(s)));
+                                        s -> chunks.add(new StreamingChunk.ThinkingSignature(ProviderKind.ANTHROPIC, s)));
                 case "input_json_delta" ->
-                        delta.getString("partial_json")
-                                .filter(p -> !p.isEmpty())
-                                .ifPresent(p -> inputFragment(p, chunks));
+                        inputFragment(
+                                idx,
+                                AdapterSupport.toolArguments(delta.get("partial_json")),
+                                chunks);
                 default -> {
                     // Another kind of delta adds nothing the stream reports.
                 }
             }
         }
 
-        /** A fragment of a call's input: a provider tool keeps it, a caller's tool streams it. */
-        private void inputFragment(String fragment, List<StreamingChunk> chunks) {
-            if (providerTool != null) {
-                providerToolInput.append(fragment);
-            } else {
+        /** A piece of the input of the open call at {@code idx}; a caller's tool streams it too. */
+        private void inputFragment(long idx, String fragment, List<StreamingChunk> chunks) {
+            if (fragment.isEmpty()) {
+                return;
+            }
+            OpenCall call = calls.get(idx);
+            if (call == null) {
+                throw AdapterSupport.noOpenCall();
+            }
+            call.input().append(fragment);
+            if (call.isToolUse()) {
                 chunks.add(new StreamingChunk.ToolUseDelta(fragment));
             }
         }
 
-        /** {@code content_block_stop}: a call ends, a text gets its citations, a tool is whole. */
+        /** {@code content_block_stop}: the call with its index ends, or a text gets its citations. */
         private void blockStop(long idx, List<StreamingChunk> chunks) {
-            if (TOOL_USE.equals(blockKinds.remove(idx))) {
-                chunks.add(StreamingChunk.TOOL_USE_STOP);
+            sendCitations(chunks);
+            citations.removeIf(held -> held.idx() == idx);
+            OpenCall call = calls.remove(idx);
+            if (call != null) {
+                closeCall(call, chunks);
             }
-            if (text.isOpen(idx)) {
-                for (Citation citation : citations) {
-                    chunks.add(new StreamingChunk.CitationChunk(citation));
-                }
-            }
-            citations.clear();
-            closeProviderTool(chunks);
+        }
+
+        /**
+         * Sends the citations of the text that is still open, before a block that starts or ends
+         * closes it.
+         */
+        private void sendCitations(List<StreamingChunk> chunks) {
+            citations.removeIf(
+                    held -> {
+                        boolean open = blocks.isOpen(held.idx());
+                        if (open) {
+                            chunks.add(new StreamingChunk.CitationChunk(held.citation()));
+                        }
+                        return open;
+                    });
         }
 
         /** {@code message_delta}: the container, the finish reason and the usage so far. */
@@ -1184,47 +1216,54 @@ public final class AnthropicProvider implements Provider {
                                     chunks.add(
                                             new StreamingChunk.ProviderTool(
                                                     ProviderKind.ANTHROPIC, container)));
-            Optional<String> stopReason = deltaOpt.flatMap(d -> d.getString("stop_reason"));
+            Optional<String> stopReason = deltaOpt.flatMap(d -> AdapterSupport.nonEmpty(d, "stop_reason"));
             Optional<JsonValue.JsonObject> stopDetails =
                     deltaOpt.flatMap(d -> d.getObject("stop_details"));
             FinishReason fr = stopReason.map(sr -> mapStopReason(sr, stopDetails)).orElse(null);
-            TokenUsage total = null;
             Optional<JsonValue.JsonObject> latest = val.getObject(USAGE);
-            if (latest.isPresent()) {
-                addUsage(latest.get());
-                total = parseUsage(Optional.of(new JsonValue.JsonObject(usage)));
-            }
+            latest.ifPresent(counts -> AdapterSupport.mergeCounts(usage, counts));
+            // Without a new count those of message_start stand (spec §7).
+            TokenUsage total =
+                    latest.isPresent() || !usage.isEmpty()
+                            ? parseUsage(Optional.of(new JsonValue.JsonObject(usage)))
+                            : null;
             chunks.add(new StreamingChunk.MessageDelta(fr, total));
         }
+    }
 
-        /** An {@code error} event: the error that ends the stream. */
-        private LlmProviderException streamError(JsonValue.JsonObject val, String data) {
-            JsonValue.JsonObject err = val.getObject("error").orElse(val);
-            String errType = err.getString("type").orElse("");
-            String msg = err.getString("message").orElse(data);
-            String lower = msg.toLowerCase(Locale.ROOT);
-            LlmProviderError error =
-                    switch (errType) {
-                        case "overloaded_error" ->
-                                new LlmProviderError.Transient(529, errType + ": " + msg);
-                        case "api_error" ->
-                                new LlmProviderError.Transient(500, errType + ": " + msg);
-                        case "rate_limit_error" ->
-                                new LlmProviderError.RateLimited(
-                                        RetryPolicy.rateLimitReason(
-                                                ProviderKind.ANTHROPIC,
-                                                data.getBytes(StandardCharsets.UTF_8)),
-                                        null);
-                        case "invalid_request_error" ->
-                                isContextOverflowMessage(lower)
-                                        ? LlmProviderError.ContextExceeded.of(requestedModel)
-                                        : new LlmProviderError.Status(400, errType + ": " + msg);
-                        default ->
-                                new LlmProviderError.Status(
-                                        400, errType.isEmpty() ? msg : errType + ": " + msg);
-                    };
-            return error.toException();
-        }
+    /**
+     * The error of an {@code error} event, or of a unary {@code 2xx} body with an {@code error}
+     * object (spec §7).
+     */
+    private static LlmProviderException streamError(JsonValue.JsonObject val, String model) {
+        JsonValue.JsonObject err = val.getObject("error").orElseGet(JsonValue::emptyObject);
+        String errType = err.getString("type").orElse("");
+        String msg = err.getString("message").orElse(AdapterSupport.NO_ERROR_MESSAGE);
+        String lower = msg.toLowerCase(Locale.ROOT);
+        LlmProviderError error =
+                switch (errType) {
+                    case "overloaded_error" ->
+                            new LlmProviderError.Transient(529, errType + ": " + msg);
+                    case "api_error" ->
+                            new LlmProviderError.Transient(500, errType + ": " + msg);
+                    case "timeout_error" ->
+                            new LlmProviderError.Transient(504, errType + ": " + msg);
+                    case "rate_limit_error" ->
+                            new LlmProviderError.RateLimited(
+                                    RetryPolicy.rateLimitReason(
+                                            ProviderKind.ANTHROPIC,
+                                            JsonCodec.stringify(val)
+                                                    .getBytes(StandardCharsets.UTF_8)),
+                                    null);
+                    case "invalid_request_error" ->
+                            isContextOverflowMessage(lower)
+                                    ? new LlmProviderError.ContextExceeded(model)
+                                    : new LlmProviderError.Status(400, errType + ": " + msg);
+                    default ->
+                            new LlmProviderError.Status(
+                                    400, errType.isEmpty() ? msg : errType + ": " + msg);
+                };
+        return error.toException();
     }
 
     private static boolean isContextOverflowMessage(String lower) {
@@ -1246,7 +1285,7 @@ public final class AnthropicProvider implements Provider {
                 if (resp.status() == 400
                         && "invalid_request_error".equals(ty)
                         && isContextOverflowMessage(lower)) {
-                    return LlmProviderError.ContextExceeded.of(model);
+                    return new LlmProviderError.ContextExceeded(model);
                 }
                 String formatted = ty.isEmpty() ? msg : ty + ": " + msg;
                 return HttpEgress.classifyGenericStatus(resp, formatted);

@@ -4,7 +4,7 @@ import java.util.Optional;
 
 /**
  * Closeable pull-based stream of {@link SpeechChunk} returned by {@link
- * SpeechGenerator#generateSpeechStream(SpeechRequest, CancellationToken)} ({@code spec/v0.1.md}
+ * SpeechGenerator#generateSpeechStream(SpeechRequest, CancellationToken)} ({@code spec/v0.3.md}
  * §7.5).
  *
  * <p>Callers should always close the stream (e.g. via {@code try-with-resources}) so the

@@ -3,9 +3,11 @@ package io.descoped.llm.client.internal.adapters;
 import io.descoped.llm.client.McpServer;
 import io.descoped.llm.client.ProviderCredential;
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.internal.egress.SentSecret;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
@@ -14,26 +16,42 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Writes the token of an MCP server's {@code authorization} into the request body ({@code
- * spec/v0.1.md} §7). The credential keeps its bytes behind its own package, so {@link McpServer}
+ * spec/v0.3.md} §7). The credential keeps its bytes behind its own package, so {@link McpServer}
  * installs the reader when its class is initialized, which is before any server exists.
  */
 public final class McpTokens {
     private static final AtomicReference<@Nullable Function<ProviderCredential, String>> READER =
             new AtomicReference<>();
+    private static final AtomicReference<@Nullable Function<ProviderCredential, SentSecret>>
+            COPIER = new AtomicReference<>();
 
     private McpTokens() {}
 
     /**
-     * Installs the reader; only the first install counts.
+     * Installs the reader and the copier; only the first install counts.
      *
      * @param reader reads the token of an {@code oauth_bearer} credential
+     * @param copier copies the token of an {@code oauth_bearer} credential for a call to keep
      */
-    public static void install(Function<ProviderCredential, String> reader) {
+    public static void install(
+            Function<ProviderCredential, String> reader,
+            Function<ProviderCredential, SentSecret> copier) {
         READER.compareAndSet(null, Objects.requireNonNull(reader, "reader"));
+        COPIER.compareAndSet(null, Objects.requireNonNull(copier, "copier"));
+    }
+
+    private static <T> Function<ProviderCredential, T> installed(
+            AtomicReference<@Nullable Function<ProviderCredential, T>> function) {
+        Function<ProviderCredential, T> found = function.get();
+        if (found == null) {
+            throw new LlmProviderError.Internal("the MCP token reader is not installed")
+                    .toException();
+        }
+        return found;
     }
 
     /**
-     * The MCP tokens of one request body ({@code spec/v0.1.md} §6.2.1, step 2). The body is put
+     * The MCP tokens of one request body ({@code spec/v0.3.md} §6.2.1, step 2). The body is put
      * together once, before the first attempt and with the provider options merged in, holding a
      * slot where each token goes; {@link #encode} writes it at each attempt with every token read
      * from its credential then. A slot is a string of its own, found by identity and never by its
@@ -63,6 +81,17 @@ public final class McpTokens {
         }
 
         /**
+         * A copy of each token the body holds, for the call to keep out of its errors ({@code
+         * spec/v0.3.md} §2.6) and to close, added to {@code copies} as it is made: a credential
+         * closed by then is {@code configuration}.
+         */
+        void copies(List<SentSecret> copies) {
+            for (Slot slot : slots.values()) {
+                copies.add(installed(COPIER).apply(slot.credential()));
+            }
+        }
+
+        /**
          * The body's bytes for one attempt, each token read now: a credential closed by then is
          * {@code configuration}, and text that is not well-formed too.
          */
@@ -70,13 +99,8 @@ public final class McpTokens {
             if (slots.isEmpty()) {
                 return AdapterSupport.jsonBody(body);
             }
-            Function<ProviderCredential, String> reader = READER.get();
-            if (reader == null) {
-                throw new LlmProviderError.Internal("the MCP token reader is not installed")
-                        .toException();
-            }
             int[] filled = {0};
-            JsonValue written = fill(body, reader, filled);
+            JsonValue written = fill(body, installed(READER), filled);
             if (filled[0] != slots.size()) {
                 throw new LlmProviderError.Internal("an MCP token has no place in the body")
                         .toException();

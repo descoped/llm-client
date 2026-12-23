@@ -1,4 +1,4 @@
-// The observer (`spec/v0.1.md` §6.5): one optional hook for what only the client sees, every HTTP
+// The observer (`spec/v0.3.md` §6.5): one optional hook for what only the client sees, every HTTP
 // attempt and how each call ended. Events carry closed, secret-free data and nothing else.
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -216,10 +216,12 @@ function isChatOutput(chunk: StreamingChunk): boolean {
     case "redacted_thinking":
     case "provider_tool":
       return true;
+    case "text_signature":
     case "text_stop":
     case "citation":
     case "thinking_signature":
     case "thinking_encrypted":
+    case "thinking_stop":
     case "tool_use_delta":
     case "tool_use_signature":
     case "tool_use_stop":
@@ -555,6 +557,7 @@ function observedStream<C>(
     [Symbol.asyncIterator](): AsyncIterator<C> {
       const it = inner[Symbol.asyncIterator]();
       let finished = false;
+      let closed = false;
       let firstOutputMs: number | undefined;
       // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
       let usage = reading.noUsage;
@@ -569,7 +572,10 @@ function observedStream<C>(
           try {
             const result = await it.next();
             if (result.done === true) {
-              settle("ok", undefined);
+              // The end a read finds because the stream is being closed is not the answer's.
+              if (!closed) {
+                settle("ok", undefined);
+              }
             } else {
               const chunk = result.value;
               if (firstOutputMs === undefined && reading.isOutput(chunk)) {
@@ -579,11 +585,15 @@ function observedStream<C>(
             }
             return result;
           } catch (err) {
-            settle("error", err);
+            // A read that the close ended is no error of the call.
+            if (!closed) {
+              settle("error", err);
+            }
             throw err;
           }
         },
         async return(value?: unknown): Promise<IteratorResult<C>> {
+          closed = true;
           try {
             if (it.return !== undefined) {
               return await it.return(value);

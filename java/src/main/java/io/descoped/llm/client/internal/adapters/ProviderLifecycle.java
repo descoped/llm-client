@@ -6,7 +6,6 @@ import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.Preflight;
 import io.descoped.llm.client.ProviderAuthMode;
 import io.descoped.llm.client.ProviderKind;
-import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -14,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * The life of a built-in provider: it owns its egress and its copy of the credential, and gives
  * both back once, on {@link #close()}. Every call after that fails with {@code configuration}
- * before any HTTP call ({@code spec/v0.1.md} §2.5, step 2).
+ * before any HTTP call ({@code spec/v0.3.md} §2.5, step 2).
  */
 final class ProviderLifecycle {
     private final HttpEgress egress;
@@ -29,7 +28,7 @@ final class ProviderLifecycle {
     /** Fails with {@code configuration} once the provider has been closed (§2.5, step 2). */
     void checkNotClosed() {
         if (closed.get()) {
-            throw new LlmProviderError.Configuration("provider has been closed").toException();
+            throw HttpEgress.providerClosed();
         }
     }
 

@@ -1,6 +1,7 @@
 package io.descoped.llm.client.streaming;
 
 import io.descoped.llm.client.error.SseParseError;
+import io.descoped.llm.client.internal.json.Utf8;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -9,7 +10,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.Objects;
 
 /**
- * Incremental bounded WHATWG-subset SSE parser ({@code spec/v0.1.md} §3).
+ * Incremental bounded WHATWG-subset SSE parser ({@code spec/v0.3.md} §3).
  *
  * <p>Enforces {@link #MAX_SSE_LINE_BYTES} (32 MiB) excluding the trailing {@code \r\n} or {@code \n}
  * terminator so exact 32 MiB CRLF lines succeed while 32 MiB + 1 byte fails immediately with
@@ -109,7 +110,7 @@ public final class SseParser {
         if (len > MAX_SSE_LINE_BYTES) {
             throw SseParseError.LINE_TOO_LONG.toException();
         }
-        String line = new String(raw, 0, len, StandardCharsets.UTF_8);
+        String line = Utf8.decodeReplacing(raw, len);
         lineBuf.reset();
         lastByte = 0;
         return processLine(line);

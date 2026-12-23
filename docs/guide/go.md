@@ -99,7 +99,8 @@ because pointer variants fail pre-flight with `ErrKindConfiguration`. Any `Messa
 `RoleUser`, or `RoleAssistant` (including the zero value `""`) or any `Reasoning` value outside the `ReasoningEffort`
 constants fails pre-flight validation with `ErrKindConfiguration`. Schemas (`ToolDefinition.InputSchema`,
 `ResponseFormatJSONSchema.Schema`) are validated against their marshaled JSON, so typed maps, structs, and
-`json.RawMessage` are all accepted.
+`json.RawMessage` are all accepted. A model writes its fields in the order of the schema, and a Go map is sent with its
+keys sorted: use a `json.RawMessage` or a struct when the order matters, such as reasoning before the answer.
 
 A provider sends no conversation itself: `prov.Chat()` gives out its `Chat` (`Dispatch`, `DispatchStream`,
 `Capabilities`, and `MinOutputTokens`), with `false` as the second value when it has none; every adapter but
@@ -107,8 +108,9 @@ A provider sends no conversation itself: `prov.Chat()` gives out its `Chat` (`Di
 [Providers](providers.md). The examples below call `chat` from here on.
 
 Read responses with `reply.Text()`, `reply.Thinking()`, `reply.ToolUses()`, `reply.DecodeJSON(&dst)`, and
-`reply.ToAssistantMessage()`. `DecodeJSON` passes `reply.Text()` directly to `encoding/json.Unmarshal` without stripping
-markdown fences and returns `ErrKindParse` on invalid JSON.
+`reply.ToAssistantMessage()`. `DecodeJSON` passes the text of the
+[final answer](structured-output.md#strict-json-parsing) to `encoding/json.Unmarshal` without stripping markdown fences
+and returns `ErrKindParse` on invalid JSON.
 
 ```go
 type Answer struct {
@@ -335,11 +337,11 @@ See [Reasoning](reasoning.md) for provider effort mappings and thinking-block re
 
 `LlmRequest.Reasoning` is a `*ReasoningEffort`: nil omits reasoning fields, while `new(llmclient.ReasoningMedium)`
 selects from `ReasoningNone`, `ReasoningMinimal`, `ReasoningLow`, `ReasoningMedium`, `ReasoningHigh`, `ReasoningXhigh`,
-and `ReasoningMax`. Responses contain `ThinkingBlock` (`Text`, plus `*string` `Signature` and `Encrypted`) and
-`RedactedThinkingBlock` (`Data`); `reply.Thinking()` concatenates the thinking text. For `openai_compatible` servers
-that accept replayed reasoning fields, set `ProviderProfileParams.ReasoningField` to `ReasoningFieldReasoningContent` or
-`ReasoningFieldReasoning` and construct the provider with `CreateProvider` (`OpenAICompatible` does not expose this
-option).
+and `ReasoningMax`. Responses contain `ThinkingBlock` (`Text`, `*string` `Signature` and `Encrypted`, and the `Provider`
+that can read them) and `RedactedThinkingBlock` (`Data`); `reply.Thinking()` concatenates the thinking text. For
+`openai_compatible` servers that accept replayed reasoning fields, set `ProviderProfileParams.ReasoningField` to
+`ReasoningFieldReasoningContent` or `ReasoningFieldReasoning` and construct the provider with `CreateProvider`
+(`OpenAICompatible` does not expose this option).
 
 ```go
 req := llmclient.LlmRequest{
@@ -387,11 +389,11 @@ See [Structured output](structured-output.md) for the cross-provider schema dial
 [Requests and responses](#requests-and-responses) demonstrates `ResponseFormatJSONSchema` and `DecodeJSON`. Call
 `ValidateDialect(schema)` to check a schema directly; it returns a `*DialectViolation` (`Path`, `Reason`), or `nil` when
 valid. Compare the result against `nil` before assigning it to an `error` variable to avoid a typed-nil interface value.
-Pre-flight runs the same check and returns `ErrKindConfiguration`.
+No call runs this check.
 
-For providers without native structured output or schemas outside the cross-provider dialect, use tool coercion.
-`CoerceViaToolUse(name, description, schema)` builds a `ToolDefinition` and forced `ToolChoice` without dialect
-validation, and `ExtractCoercedResponse(reply, name)` extracts the tool call arguments. Extraction failures return
+For providers without native structured output, or for a schema a provider refuses, use tool coercion.
+`CoerceViaToolUse(name, description, schema)` builds a `ToolDefinition` and forced `ToolChoice` without checking
+the schema, and `ExtractCoercedResponse(reply, name)` extracts the tool call arguments. Extraction failures return
 `*CoercionError` with `Kind` set to `CoercionErrNoToolUseBlock` or `CoercionErrToolNameMismatch` (the latter populating
 `Expected` and `Found`).
 
@@ -751,7 +753,8 @@ for {
 ## Custom providers
 
 A custom `Provider` (such as a test double or a wrapper) embeds `llmclient.NoCalls`, which returns `(nil, false)` from
-`Chat`, `Embedder`, `Transcriber`, `ImageGenerator`, and `SpeechGenerator`, and defines the call interfaces it has.
+`Chat`, `Embedder`, `Transcriber`, `ImageGenerator`, `SpeechGenerator`, and `Decider`, and defines the call interfaces
+it has.
 
 A custom `Chat` returns `NewChunkStream(ctx, chunks)` from `DispatchStream`, where `chunks` is an
 `iter.Seq2[StreamingChunk, error]`. The returned stream pulls one chunk at a time, surfaces `ErrKindCancelled` when

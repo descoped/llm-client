@@ -27,6 +27,7 @@ import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.internal.egress.SentSecrets;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.routing.ModelRouter;
@@ -394,7 +395,8 @@ final class SecurityAndRegressionTest {
                 failures.add(c.name() + ": credential close must zero its bytes");
             }
             try {
-                byte[] ownedBytes = heapBytes(field(field(provider, "authApplier"), "ownedSecret"));
+                Object ownedCopy = field(field(provider, "authApplier"), "ownedSecret");
+                byte[] ownedBytes = heapBytes(field(ownedCopy, "secret"));
                 if (allZero(ownedBytes)) {
                     failures.add(c.name() + ": the provider's copy must hold the secret before close");
                 }
@@ -450,11 +452,15 @@ final class SecurityAndRegressionTest {
                         ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
                                 .baseUrl("http://127.0.0.1:1")
                                 .build());
-        try (HttpEgress egress = new HttpEgress(ClientOptions.DEFAULTS, profile)) {
+        try (HttpEgress egress = new HttpEgress(ClientOptions.DEFAULTS, profile, () -> null)) {
             HttpEgress.RawByteStream raw = new HttpEgress.RawByteStream();
             ChunkStream stream =
                     egress.openSseStream(
-                            new HttpEgress.StreamHead(raw, HttpEgress.PermitGuard.none(), null),
+                            new HttpEgress.StreamHead(
+                                    raw,
+                                    HttpEgress.PermitGuard.none(),
+                                    new SentSecrets(List.of()),
+                                    null),
                             List.of(
                                     new StreamingChunk.ModelId("m1"),
                                     new StreamingChunk.TextDelta("buffered-after-close")),
@@ -862,7 +868,6 @@ final class SecurityAndRegressionTest {
                         case STREAMING -> 1;
                         case TOOL_USE -> 2;
                         case STRUCTURED_OUTPUTS -> 3;
-                        case MULTI_TURN_REASONING -> 4;
                         case PROMPT_CACHING -> 5;
                         case WEB_SEARCH -> 6;
                         case WEB_FETCH -> 7;
@@ -972,7 +977,7 @@ final class SecurityAndRegressionTest {
                         ContentBlock.document(MediaSource.base64("application/pdf", "JVBERg==")),
                         new ContentBlock.ToolUse("1", "n", JsonValue.emptyObject(), null),
                         new ContentBlock.ToolResult("1", "ok", false),
-                        new ContentBlock.Thinking("t", null, null),
+                        new ContentBlock.Thinking("t", null, null, null),
                         new ContentBlock.RedactedThinking("d"),
                         new ContentBlock.ProviderTool(
                                 ProviderKind.ANTHROPIC, JsonValue.emptyObject()));
@@ -1047,8 +1052,10 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.ProviderTool(
                                 ProviderKind.OPENAI, JsonValue.emptyObject()),
                         new StreamingChunk.ThinkingDelta("b"),
-                        new StreamingChunk.ThinkingSignature("s"),
-                        new StreamingChunk.ThinkingEncrypted("e"),
+                        new StreamingChunk.TextSignature("s"),
+                        new StreamingChunk.ThinkingSignature(ProviderKind.ANTHROPIC, "s"),
+                        new StreamingChunk.ThinkingEncrypted(ProviderKind.OPENAI, "e"),
+                        StreamingChunk.THINKING_STOP,
                         new StreamingChunk.RedactedThinking("r"),
                         new StreamingChunk.ToolUseStart("1", "n"),
                         new StreamingChunk.ToolUseDelta("{}"),
@@ -1057,7 +1064,7 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.MessageDelta(FinishReason.END_TURN, TokenUsage.ZERO),
                         new StreamingChunk.ModelId("m"),
                         new StreamingChunk.UpstreamRouteChunk(new UpstreamRoute("0.01", "id")));
-        assertEquals(15, chunks.size());
+        assertEquals(17, chunks.size());
     }
 
     @Test

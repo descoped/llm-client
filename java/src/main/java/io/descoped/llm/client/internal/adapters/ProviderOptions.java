@@ -13,7 +13,7 @@ import java.util.TreeMap;
 import java.util.function.BiConsumer;
 
 /**
- * Adds a request's {@code provider_options} to the body the adapter built ({@code spec/v0.1.md} §7,
+ * Adds a request's {@code provider_options} to the body the adapter built ({@code spec/v0.3.md} §7,
  * Provider options): an option adds a field and never replaces one.
  */
 final class ProviderOptions {

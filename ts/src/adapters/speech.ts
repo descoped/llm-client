@@ -1,10 +1,11 @@
-// The speech generator of every adapter that has one (`spec/v0.1.md` §7.5): the pre-flight, the request bodies
+// The speech generator of every adapter that has one (`spec/v0.3.md` §7.5): the pre-flight, the request bodies
 // and the answer, whole and as a stream.
 
 import {
   CallSpec,
   type ErrorResponse,
   type HttpEgress,
+  firstHeader,
   type OutboundRequest,
   type StreamDecoder,
 } from "../egress.js";
@@ -31,8 +32,11 @@ import {
   asRecord,
   entries,
   finishedGeminiCandidate,
+  noAnswer,
+  readGeminiCandidate,
   geminiTokenCounts,
-  jsonAnswer,
+  mergeCounts,
+  parseVendorBody,
   parseVendorJson,
   strictBase64,
 } from "./shared.js";
@@ -86,7 +90,7 @@ export class HttpSpeechGenerator implements SpeechGenerator {
       requestBuilder(connection, request, true),
       (resp) => connection.classifyError(resp, request.model),
     );
-    const contentType = head.response.headers.get("content-type");
+    const contentType = firstHeader(head.response.headers, "content-type");
     const decoder = connection.decoder(contentType, request);
     if (decoder === undefined) {
       throw await egress.refuseStream(signal, call, head, (raw) => {
@@ -291,7 +295,7 @@ export function readAudio(
 /** The body as a JSON object, or `undefined` when it is not one. */
 function jsonObjectOrUndefined(raw: Uint8Array): Record<string, unknown> | undefined {
   try {
-    return asRecord(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)) as unknown);
+    return asRecord(parseVendorBody(raw, "speech"));
   } catch {
     return undefined;
   }
@@ -299,10 +303,9 @@ function jsonObjectOrUndefined(raw: Uint8Array): Record<string, unknown> | undef
 
 /** Reads an answer of Gemini; `finishReason` maps its reasons (spec §7). */
 export function readGeminiSpeech(
-  raw: Uint8Array,
-  finishReason: (reason: string | undefined) => FinishReason,
+  root: Record<string, unknown>,
+  finishReason: (reason: string) => FinishReason,
 ): SpeechResponse {
-  const root = jsonAnswer(raw, "speech");
   const candidate = finishedGeminiCandidate(root, "speech", finishReason);
   const files = inlineData(candidate);
   const [file] = files;
@@ -377,19 +380,21 @@ export class AudioDecoder implements StreamDecoder<SpeechChunk> {
 
 /**
  * Reads Gemini's `streamGenerateContent` events: each `inlineData` part is a piece of the audio. An `error`
- * event is the error `upstreamError` makes of it and its data; `finishReason` maps Gemini's reasons (spec §7).
+ * event is the error `upstreamError` makes of it; `finishReason` maps Gemini's reasons (spec §7).
  */
 export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
   readonly #parser = new SseParser();
-  readonly #finishReason: (reason: string | undefined) => FinishReason;
-  readonly #upstreamError: (error: Record<string, unknown>, data: string) => LlmClientError;
+  readonly #finishReason: (reason: string) => FinishReason;
+  readonly #upstreamError: (error: Record<string, unknown>) => LlmClientError;
   #model: string | undefined;
-  #usage: SpeechUsage | undefined;
+  /** The counts of `usageMetadata` so far. */
+  #usage: Record<string, unknown> = {};
   #heard = false;
+  #finished = false;
 
   constructor(
-    finishReason: (reason: string | undefined) => FinishReason,
-    upstreamError: (error: Record<string, unknown>, data: string) => LlmClientError,
+    finishReason: (reason: string) => FinishReason,
+    upstreamError: (error: Record<string, unknown>) => LlmClientError,
   ) {
     this.#finishReason = finishReason;
     this.#upstreamError = upstreamError;
@@ -404,10 +409,13 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     if (!this.#heard) {
       throw LlmClientError.parse("the answer has no audio");
     }
+    if (!this.#finished) {
+      throw noAnswer("speech", "finishReason");
+    }
     out.push({
       type: "end",
       ...defined("model", this.#model),
-      ...defined("usage", this.#usage),
+      ...defined("usage", speechUsage({ usageMetadata: this.#usage })),
     });
   }
 
@@ -425,23 +433,23 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     const val = parseVendorJson(data, "Gemini SSE");
     const root = asRecord(val);
     if (root === undefined) {
-      return;
+      throw LlmClientError.parse("a Gemini SSE event is not a JSON object");
     }
     const error = asRecord(root["error"]);
     if (error !== undefined) {
-      throw this.#upstreamError(error, data);
+      throw this.#upstreamError(error);
     }
     this.#model = asNonEmptyString(root["modelVersion"]) ?? this.#model;
-    if (root["usageMetadata"] !== undefined) {
-      this.#usage = speechUsage(root);
-    }
+    this.#usage = mergeCounts(this.#usage, asRecord(root["usageMetadata"]) ?? {});
     if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {
       return;
     }
-    const candidate = finishedGeminiCandidate(root, "speech", this.#finishReason);
-    for (const file of inlineData(candidate)) {
-      const { mediaType, audio } = readAudioPart(file);
-      this.#heard = true;
+    const { candidate, finished } = readGeminiCandidate(root, "speech", this.#finishReason);
+    // An event that fails gives none of its audio (spec §7).
+    const files = inlineData(candidate).map(readAudioPart);
+    this.#finished ||= finished;
+    this.#heard ||= files.length > 0;
+    for (const { mediaType, audio } of files) {
       out.push({ type: "audio", data: audio, media_type: mediaType });
     }
   }

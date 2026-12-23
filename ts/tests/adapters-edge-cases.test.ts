@@ -1,7 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { inspect } from "node:util";
-import { brotliCompressSync, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { cloneCredential, exposeCredential } from "../src/credential.js";
 import {
@@ -17,17 +16,16 @@ import {
   RecordingProvider,
   ReplayProvider,
   resolveClientOptions,
-  SchemaDialectError,
   StreamAggregator,
   toolResultMessage,
+  openaiCompatible,
   userMessage,
-  validateDialect,
   type ClientOptions,
-  type JsonValue,
   type Provider,
   type ReasoningField,
   type ImageRequest,
   type TranscriptionRequest,
+  type ChunkStream,
 } from "../src/index.js";
 
 interface CapturedRequest {
@@ -402,7 +400,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         const cred = ProviderCredential.apiKey("sk-ant-edge");
         using provider = createProvider(profile, cred);
 
-        // Missing signature on replayed thinking -> configuration error
+        // A signature without its provider -> configuration error
         await expect(
           provider.chat!.dispatch(
             parseLlmRequest({
@@ -410,7 +408,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               max_tokens: 64,
               messages: [
                 { role: "user", content: [{ kind: "text", text: "q" }] },
-                { role: "assistant", content: [{ kind: "thinking", text: "no sig" }] },
+                { role: "assistant", content: [{ kind: "thinking", text: "t", signature: "s" }] },
                 { role: "user", content: [{ kind: "text", text: "q2" }] },
               ],
             }),
@@ -562,6 +560,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
             kind: "thinking",
             text: "",
             encrypted: '[{"text":"a","type":"reasoning.text"},{"text":"b","type":"reasoning.text"}]',
+            provider: "openrouter",
           },
         ]);
         const aggregator = new StreamAggregator();
@@ -569,7 +568,12 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           aggregator.push(chunk);
         }
         expect(aggregator.finalize().content).toEqual([
-          { kind: "thinking", text: "", encrypted: '[{"text":"ab","type":"reasoning.text"}]' },
+          {
+            kind: "thinking",
+            text: "",
+            encrypted: '[{"text":"ab","type":"reasoning.text"}]',
+            provider: "openrouter",
+          },
         ]);
       },
     );
@@ -610,37 +614,6 @@ describe("adapter, egress, schema, and credential edge cases", () => {
         }
       },
     );
-  });
-
-  it("enforces schema dialect limits (>24 optional props, >16 anyOf branches, external $ref)", () => {
-    const tooManyOptional: Record<string, JsonValue> = {};
-    for (let i = 0; i < 25; i++) {
-      tooManyOptional[`p${i}`] = { type: "string" };
-    }
-    expect(() =>
-      validateDialect({
-        type: "object",
-        additionalProperties: false,
-        properties: tooManyOptional,
-      }),
-    ).toThrow(SchemaDialectError);
-
-    const tooManyAnyOf: JsonValue[] = [];
-    for (let i = 0; i < 17; i++) {
-      tooManyAnyOf.push({ type: "string", const: `v${i}` });
-    }
-    expect(() => validateDialect({ anyOf: tooManyAnyOf })).toThrow(SchemaDialectError);
-
-    expect(() =>
-      validateDialect({
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          ext: { $ref: "https://example.com/schema.json" },
-        },
-        required: ["ext"],
-      }),
-    ).toThrow(SchemaDialectError);
   });
 
   it("supports Symbol.dispose on ProviderCredential", () => {
@@ -720,75 +693,116 @@ describe("adapter, egress, schema, and credential edge cases", () => {
     }
   });
 
-  it("decompresses gzip and brotli unary responses, sends accept-encoding: identity on streams, and refuses an encoded stream", async () => {
-    let encodingMode: "gzip" | "br" | "stream-gzip" = "gzip";
-    let capturedAcceptEncoding: string | string[] | undefined;
-
-    await withMockServer(
-      (req, res) => {
-        capturedAcceptEncoding = req.headers["accept-encoding"];
-        if (encodingMode === "stream-gzip") {
-          const ssePayload =
-            'data: {"model":"m","choices":[{"index":0,"delta":{"content":"compressed stream"}}]}\n\n' +
-            'data: {"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n' +
-            "data: [DONE]\n\n";
-          const compressed = gzipSync(Buffer.from(ssePayload, "utf8"));
-          res.writeHead(200, {
-            "content-type": "text/event-stream",
-            "content-encoding": "gzip",
-          });
-          res.end(compressed);
-          return;
+  it("finds the end when a stream is read again after it ended or was closed", async () => {
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const chunk = { model: "m", choices: [{ index: 0, delta: { content: "a" }, finish_reason: "stop" }] };
+        res.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      const { port } = server.address() as AddressInfo;
+      using provider = openaiCompatible(`http://127.0.0.1:${port}`);
+      const request = createRequest({ model: "m", max_tokens: 16, messages: [userMessage("hi")] });
+      const readAll = async (stream: ChunkStream): Promise<number> => {
+        let chunks = 0;
+        for await (const _ of stream) {
+          chunks += 1;
         }
-        const jsonPayload = JSON.stringify({
-          model: "m",
-          choices: [
-            {
-              index: 0,
-              message: { role: "assistant", content: `decoded-${encodingMode}` },
-              finish_reason: "stop",
-            },
-          ],
-          usage: { prompt_tokens: 4, completion_tokens: 3 },
-        });
-        const buf =
-          encodingMode === "gzip"
-            ? gzipSync(Buffer.from(jsonPayload, "utf8"))
-            : brotliCompressSync(Buffer.from(jsonPayload, "utf8"));
-        res.writeHead(200, {
-          "content-type": "application/json",
-          "content-encoding": encodingMode,
-        });
-        res.end(buf);
+        return chunks;
+      };
+
+      const ended = await provider.chat!.dispatchStream(request);
+      expect(await readAll(ended)).toBeGreaterThan(0);
+      expect(await readAll(ended)).toBe(0);
+
+      const closed = await provider.chat!.dispatchStream(request);
+      for await (const _ of closed) {
+        break;
+      }
+      expect(await readAll(closed)).toBe(0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
+  it("ends a read that waits when the stream is closed as cancelled, and the call as abandoned", async () => {
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}\n\n');
       },
       async (baseUrl) => {
+        const outcomes: string[] = [];
         const profile = ProviderProfile.create({
-          id: "compat-zlib",
+          id: "local",
           kind: "openai_compatible",
           base_url: baseUrl,
         });
-        using provider = createProvider(profile, null);
-        const req = createRequest({
-          model: "m",
-          max_tokens: 32,
-          messages: [userMessage("hi")],
+        using provider = createProvider(profile, null, {
+          observer: { onAttemptEnd: () => {}, onCallEnd: (event) => outcomes.push(event.outcome) },
         });
-
-        encodingMode = "gzip";
-        const gzResp = await provider.chat!.dispatch(req);
-        expect(gzResp.content).toEqual([{ kind: "text", text: "decoded-gzip" }]);
-
-        encodingMode = "br";
-        const brResp = await provider.chat!.dispatch(req);
-        expect(brResp.content).toEqual([{ kind: "text", text: "decoded-br" }]);
-
-        encodingMode = "stream-gzip";
-        await expect(provider.chat!.dispatchStream(req)).rejects.toSatisfy(
-          (e: unknown) => e instanceof LlmClientError && e.kind === "parse",
-        );
-        expect(capturedAcceptEncoding).toBe("identity");
+        const request = createRequest({ model: "m", max_tokens: 16, messages: [userMessage("hi")] });
+        const stream = await provider.chat!.dispatchStream(request);
+        const iterator = stream[Symbol.asyncIterator]();
+        const waiting = (async (): Promise<string> => {
+          try {
+            while ((await iterator.next()).done !== true) {
+              // Reads until the stream ends.
+            }
+            return "the end";
+          } catch (err) {
+            return (err as LlmClientError).error.kind;
+          }
+        })();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await iterator.return!();
+        expect(await waiting).toBe("cancelled");
+        expect(await iterator.next()).toEqual({ done: true, value: undefined });
+        expect(outcomes).toEqual(["abandoned"]);
       },
     );
+  }, 5_000);
+
+  it("reports a stream closed while two reads wait as abandoned, once", async () => {
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}\n\n');
+      },
+      async (baseUrl) => {
+        const outcomes: string[] = [];
+        const profile = ProviderProfile.create({
+          id: "local",
+          kind: "openai_compatible",
+          base_url: baseUrl,
+        });
+        using provider = createProvider(profile, null, {
+          observer: { onAttemptEnd: () => {}, onCallEnd: (event) => outcomes.push(event.outcome) },
+        });
+        const request = createRequest({ model: "m", max_tokens: 16, messages: [userMessage("hi")] });
+        const iterator = (await provider.chat!.dispatchStream(request))[Symbol.asyncIterator]();
+        for (let chunk = await iterator.next(); chunk.value?.kind !== "text_delta"; chunk = await iterator.next()) {
+          // Up to the text, after which the server is silent.
+        }
+        const reads = Promise.allSettled([iterator.next(), iterator.next()]);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await iterator.return!();
+        const [first, second] = await reads;
+        expect(first.status).toBe("rejected");
+        expect(second).toEqual({ status: "fulfilled", value: { done: true, value: undefined } });
+        expect(outcomes).toEqual(["abandoned"]);
+      },
+    );
+  }, 5_000);
+
+  it("reads the first of repeated headers as the delay hint", () => {
+    expect(parseDelayHint({ "retry-after": ["3", "60"] }, 0)).toBe(3_000);
+    expect(parseDelayHint({ "Retry-After-Ms": ["250", "9"], "Retry-After": "1" }, 0)).toBe(250);
   });
 
   it("handles HTTP 205 Reset Content without uncaught Response TypeError", async () => {

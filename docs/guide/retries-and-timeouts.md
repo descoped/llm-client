@@ -28,14 +28,36 @@ before any network call.
 | `chat_capabilities_override` | None | `ChatCapability` set | Replaces the capabilities the provider's chat advertises before preflight; an empty set advertises none; see [Requests](requests.md) |
 | `observer` | None | `LlmObserver` | Receives per-attempt and per-call events through provider factories; see [Observer](observer.md) |
 
-`openrouter_referer` and `openrouter_title` require single-line printable ASCII (`0x20..0x7E`). Built-in retry policies
-and limiters validate their parameters at construction and fail with `configuration`; see
+`openrouter_referer` and `openrouter_title` require single-line printable ASCII (`0x20..0x7E`) without a space at
+either end. Built-in retry policies and limiters validate their parameters at construction and fail with
+`configuration`; see
 [Names across languages](names.md#retry-policy-and-limiter).
 
 Two runtimes cap extreme durations. Java rejects `Duration` values exceeding `Duration.ofNanos(Long.MAX_VALUE)` (~292
 years) with `configuration` because egress tracks elapsed time in signed 64-bit nanoseconds. TypeScript clamps timers
 above `2^31 - 1` ms (~24.8 days) to prevent Node.js 32-bit timer overflow. In Go, a zero duration selects the default;
 negative durations are rejected.
+
+### Timeouts for interactive use
+
+The defaults leave room for a model that reasons for minutes. When a person waits for the answer, set all four and
+shorten the retries, because a call waits up to `max_retry_after` for each one:
+
+```python
+from descoped_llm_client import ClientOptions, RateLimitRetry
+
+interactive = ClientOptions(
+    connect_timeout=5.0,
+    unary_deadline=60.0,
+    awaiting_response=30.0,
+    stream_idle=30.0,
+    retry_policy=RateLimitRetry(max_retries=2, max_retry_after=10.0),
+)
+```
+
+`unary_deadline` covers the whole call, its retries included, and does not apply to a stream. A stream shows text as it
+arrives and may run as long as it keeps sending, so it suits long answers. A provider has one set of options: create a
+second provider for batch work that needs the longer limits.
 
 ## Attempt lifecycle
 
@@ -68,9 +90,10 @@ flowchart TD
   and no stream chunk is duplicated. Note that a `5xx` or connection reset may still have executed and been billed
   upstream.
 - **Post-admission request construction.** Each attempt builds its request URL, credential headers, and encoded body
-  after limiter admission. If a provider or MCP credential closes while queued, or input contains invalid Unicode,
-  construction fails with `configuration`, nothing is transmitted, and the permit releases with that error. Limiter
-  rejections short-circuit before construction.
+  after limiter admission. If an MCP credential closes while queued, or input contains invalid Unicode, construction
+  fails with `configuration`, nothing is transmitted, and the permit releases with that error. Limiter rejections
+  short-circuit before construction. [Closing the provider](providers.md#closing-a-provider) ends the wait for the
+  limiter or a retry at once.
 - **Exactly-once permit release.** Unary attempts release their permit when parsing completes or fails; streams release
   when the stream terminates or fails (early closure releases as `cancelled` with the `2xx` status). Every code path,
   including cancellation, releases the permit exactly once.
@@ -95,6 +118,9 @@ number, elapsed milliseconds since call start, typed attempt error, and uncapped
 | `RateLimitRetry` (default) | `rate_limited` (`rate`) | `max_retries` (`6`), `backoff_base` (`0.5 s`), `backoff_ceiling` (`8 s`), `max_retry_after` (`60 s`), `random` |
 | `ResilientRetry` | `rate_limited` (`rate`), `transient`, `http` | Same as `RateLimitRetry`, plus `max_elapsed` (`120 s`), `budget_capacity` (`500`), `budget_retry_cost` (`5`), `budget_success_credit` (`1`) |
 | `NoRetry` | None | None |
+
+No policy is asked about an answer whose `x-should-retry` header is `false`: OpenAI and Anthropic send it when the same
+request must not be sent again, so the call ends with that attempt's error.
 
 Both retrying policies evaluate decisions in this order:
 
@@ -146,11 +172,12 @@ Adapters extract both values from vendor error responses:
   the delta until the body's reset timestamp, capped at one minute; past timestamps produce no hint.
 - **`429` classification.** Classified as `quota` when the error body reports an exhausted credit, spend, or billing
   limit; otherwise `rate`. Mapped codes: `openai` and `openai_compatible` (`error.code` in `insufficient_quota`,
-  `credit_balance_exhausted`, `project_spend_limit_exceeded`, `organization_spend_limit_exceeded`,
-  `api_key_spend_limit_exceeded`, `organization_usage_limit_exceeded`); `anthropic` (`error.details.error_code` equal
-  to `enforced_spend_limit_reached`); `gemini` (`google.rpc.QuotaFailure` violation with `quotaId` containing `PerDay`
-  or `quotaValue` equal to `"0"`, ignoring body `retryDelay` since Google emits `1s` on exhausted daily quotas).
-  `openrouter` and `system_one` always classify `429` as `rate`. Free-form error messages are never parsed.
+  `billing_not_active`, `credit_balance_exhausted`, `project_spend_limit_exceeded`,
+  `organization_spend_limit_exceeded`, `api_key_spend_limit_exceeded`, `organization_usage_limit_exceeded`);
+  `anthropic` (`error.details.error_code` equal to `enforced_spend_limit_reached`); `gemini` (`google.rpc.QuotaFailure`
+  violation with `quotaId` containing `PerDay` or `quotaValue` equal to `"0"`, ignoring body `retryDelay` since Google
+  emits `1s` on exhausted daily quotas). `openrouter` and `system_one` always classify `429` as `rate`. Free-form error
+  messages are never parsed.
 - **Mid-stream rate limits.** Rate limits delivered after a `2xx` stream head map to `rate_limited` with no delay hint
   and are never retried; `reason` uses the same vendor error codes.
 
@@ -176,10 +203,13 @@ retry policy. To delegate retry timing exclusively to a custom limiter, pair it 
   most `32 MiB` (`33_554_432` bytes). `embed`, `generate_image`, and `generate_speech` buffer at most `256 MiB` to
   accommodate vectors, images, and audio. Oversized bodies fail closed as `parse` without reading the remainder.
 - **Error body cap.** Non-`2xx` unary and streaming error bodies read at most `1 MiB` (`1_048_576` bytes) and truncate
-  silently without raising a size error. Non-`2xx` streaming error reads are also bounded by `awaiting_response`.
-- **Identity-encoded streaming.** Streaming calls send `Accept-Encoding: identity` so `stream_idle` tracks raw wire
-  bytes and resets on SSE keepalives such as `: keepalive`. Any `2xx` streaming response with a non-`identity`
-  `Content-Encoding` fails closed as `parse`; see [Streaming](streaming.md).
+  silently without raising a size error. Non-`2xx` streaming error reads are also bounded by what is left of
+  `awaiting_response`. An error body that breaks off or stalls does not hide the status: the error is classified from
+  what arrived.
+- **No content encoding.** Every request sends `Accept-Encoding: identity`, and no body is decompressed, so the caps
+  count what arrives and `stream_idle` tracks raw wire bytes. A `2xx` response with another `Content-Encoding` fails
+  closed as `parse` without its body being read; an error answer with one is classified by its status and headers.
+- **No cookies.** A cookie a server sets is never stored or sent back.
 
 ## Example
 

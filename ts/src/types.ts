@@ -1,6 +1,6 @@
 import type { ProviderCredential } from "./credential.js";
 import { LlmClientError } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import { isProviderKind, type ProviderKind } from "./profile.js";
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -12,7 +12,7 @@ export type JsonArray = readonly JsonValue[];
 
 export type Role = "system" | "user" | "assistant";
 
-export const ALL_ROLES: readonly Role[] = ["system", "user", "assistant"] as const;
+export const ALL_ROLES = allOf<Role>({ system: true, user: true, assistant: true });
 
 /**
  * Where the bytes of an image or a document come from: the bytes in standard base64 with padding
@@ -22,7 +22,7 @@ export type MediaSource =
   | { readonly kind: "base64"; readonly media_type: string; readonly data: string }
   | { readonly kind: "url"; readonly url: string };
 
-/** One source of a `text` block in a response (`spec/v0.1.md` §2.4). */
+/** One source of a `text` block in a response (`spec/v0.3.md` §2.4). */
 export interface Citation {
   readonly url?: string;
   /** The provider's id of the file that is the source, or of a file the model made. */
@@ -58,6 +58,10 @@ export type ContentBlock =
       readonly text: string;
       /** The sources a provider gives for this text. */
       readonly citations?: readonly Citation[];
+      /** What OpenAI says the text is, as it names it: `commentary`, a remark on the way to the answer, or `final_answer`. */
+      readonly phase?: string;
+      /** Gemini's opaque signature of the text, which Google recommends to send back. */
+      readonly signature?: string;
     }
   | MediaBlock
   | {
@@ -92,6 +96,8 @@ export type ContentBlock =
       readonly text: string;
       readonly signature?: string;
       readonly encrypted?: string;
+      /** Whose `signature` or `encrypted` it is; there whenever one of them is. */
+      readonly provider?: ProviderKind;
     }
   | { readonly kind: "redacted_thinking"; readonly data: string }
   /**
@@ -113,12 +119,20 @@ export function textBlock(text: string): ContentBlock {
   return { kind: "text", text };
 }
 
-/** A text block with its sources; without any, the field is left out. */
+/** A text block with its sources, its phase and its signature; a field without a value is left out. */
 export function citedText(
   text: string,
   citations: readonly Citation[],
+  phase?: string,
+  signature?: string,
 ): Extract<ContentBlock, { kind: "text" }> {
-  return { kind: "text", text, ...(citations.length > 0 ? { citations } : {}) };
+  return {
+    kind: "text",
+    text,
+    ...(citations.length > 0 ? { citations } : {}),
+    ...(phase !== undefined ? { phase } : {}),
+    ...(signature !== undefined ? { signature } : {}),
+  };
 }
 
 export function imageBlock(source: MediaSource): MediaBlock {
@@ -225,7 +239,16 @@ export interface UserLocation {
 }
 
 /**
- * One remote MCP server the provider reaches over HTTPS (`spec/v0.1.md` §2.4).
+ * The time a web search is limited to: from `start` on and before `end`, each an RFC 3339 date and
+ * time with its offset, such as `2026-12-01T00:00:00Z`.
+ */
+export interface TimeRange {
+  readonly start: string;
+  readonly end: string;
+}
+
+/**
+ * One remote MCP server the provider reaches over HTTPS (`spec/v0.3.md` §2.4).
  *
  * `authorization` is a secret: it formats as `<redacted:oauth_bearer>` and is never part of the
  * JSON form of a request (`requestToJson`), so the `request_digest` and a cassette do not hold
@@ -250,7 +273,7 @@ export interface McpServer {
 }
 
 /**
- * A tool the provider runs itself (`spec/v0.1.md` §2.4): a search of the web, reading pages by
+ * A tool the provider runs itself (`spec/v0.3.md` §2.4): a search of the web, reading pages by
  * their address, running code the model writes, a search of files the caller has given the
  * provider, the tools of remote MCP servers, or a search of the caller's deferred tools. A provider
  * refuses an option it has no field for. A tool takes `allowed_domains` or `blocked_domains`, not
@@ -263,6 +286,8 @@ export type ProviderTool =
       readonly allowed_domains?: readonly string[];
       readonly blocked_domains?: readonly string[];
       readonly user_location?: UserLocation;
+      /** Only pages of this time. Only the Gemini API takes it. */
+      readonly time_range?: TimeRange;
     }
   | {
       readonly kind: "web_fetch";
@@ -301,11 +326,7 @@ export type ProviderTool =
 /** The screen the caller has for the model. */
 export type ComputerEnvironment = "browser" | "mobile" | "desktop";
 
-export const ALL_COMPUTER_ENVIRONMENTS: readonly ComputerEnvironment[] = [
-  "browser",
-  "mobile",
-  "desktop",
-] as const;
+export const ALL_COMPUTER_ENVIRONMENTS = allOf<ComputerEnvironment>({ browser: true, mobile: true, desktop: true });
 
 /** Gives the model the provider's own actions on a screen. The caller carries them out. */
 export interface ComputerUse {
@@ -332,15 +353,15 @@ export interface Sampling {
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export const ALL_REASONING_EFFORTS: readonly ReasoningEffort[] = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+export const ALL_REASONING_EFFORTS = allOf<ReasoningEffort>({
+  none: true,
+  minimal: true,
+  low: true,
+  medium: true,
+  high: true,
+  xhigh: true,
+  max: true,
+});
 
 export interface LlmRequest {
   readonly model: string;
@@ -356,7 +377,7 @@ export interface LlmRequest {
   readonly reasoning?: ReasoningEffort;
   /** Ask the provider to cache the prompt; omitted from the JSON form when `false`. */
   readonly prompt_caching?: boolean;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -523,15 +544,16 @@ function blockContainerId(block: ContentBlock): string | undefined {
   if (block.kind !== "provider_tool") {
     return undefined;
   }
+  const { provider, data } = block;
   let id: JsonValue | undefined;
-  switch (block.provider) {
+  switch (provider) {
     case "anthropic": {
-      const container = block.data["container"];
+      const container = data["container"];
       id = isPlainObject(container) ? (container as JsonObject)["id"] : undefined;
       break;
     }
     case "openai":
-      id = block.data["container_id"];
+      id = data["container_id"];
       break;
     case "gemini":
     case "openrouter":
@@ -539,7 +561,7 @@ function blockContainerId(block: ContentBlock): string | undefined {
     case "system_one":
       return undefined;
     default:
-      return assertNever(block.provider, "unhandled ProviderKind");
+      return assertNever(provider, "unhandled ProviderKind");
   }
   return typeof id === "string" ? id : undefined;
 }
@@ -553,11 +575,41 @@ export function toAssistantMessage(resp: LlmResponse): Message {
 }
 
 /**
+ * Each escape of JSON text, read from the left: a backslash and what it escapes, so an escaped backslash is passed
+ * whole and never starts a `\u`, and a surrogate pair is passed whole. Group 1 is the hex digits of a lone surrogate.
+ */
+export const JSON_ESCAPES =
+  /\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|u([dD][89a-fA-F][0-9a-fA-F]{2})|[^])/g;
+
+/** Whether JSON text writes a lone surrogate as an escape in a string or key. */
+export function hasLoneSurrogate(json: string): boolean {
+  // Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+  if (!/\\u[dD][89a-fA-F]/.test(json)) {
+    return false;
+  }
+  for (const [, hex] of json.matchAll(JSON_ESCAPES)) {
+    if (hex !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Refuses JSON text with a lone surrogate, which no UTF-8 text can hold (spec §7, "Text in vendor JSON"). */
+function requireNoLoneSurrogate(json: string): void {
+  if (!json.isWellFormed() || hasLoneSurrogate(json)) {
+    throw new SyntaxError("JSON string with a lone surrogate");
+  }
+}
+
+/**
  * Parses JSON that is the caller's data: tool arguments, or the response text `responseParseJson`
  * reads. A number no finite double can hold (`1e400`, which `JSON.parse` turns into `Infinity`)
- * throws, so callers fail it as malformed JSON (spec §7, common response rules).
+ * and a string or key with a lone surrogate throw, so callers fail them as malformed JSON (spec §7,
+ * common response rules).
  */
 export function parseJson(text: string): unknown {
+  requireNoLoneSurrogate(text);
   return JSON.parse(text, (_key: string, value: unknown): unknown => {
     if (typeof value === "number" && !Number.isFinite(value)) {
       throw new SyntaxError("JSON number out of range for a double");
@@ -567,11 +619,23 @@ export function parseJson(text: string): unknown {
 }
 
 /**
+ * What `parseJson` and `parseWireJson` refused, in words. The message of a `SyntaxError` quotes a piece of the text,
+ * which can be a part of a key the vendor repeats (spec §2.6): it is left out.
+ */
+export function jsonProblem(err: unknown): string {
+  if (err instanceof SyntaxError) {
+    return "the text is not valid JSON";
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
  * Parses a vendor body or an SSE event's data like `parseJson`, and also records each whole number
  * written with a fraction or an exponent (`12.0`, `1e2`), so `writtenAsInteger` can refuse it as a
  * count (spec §7).
  */
 export function parseWireJson(text: string): unknown {
+  requireNoLoneSurrogate(text);
   return JSON.parse(
     text,
     function (this: unknown, key: string, value: unknown, context?: { source?: string }): unknown {
@@ -632,32 +696,61 @@ export function writtenAsInteger(holder: object, key: string): boolean {
 }
 
 /**
- * Strictly parses `responseText(resp)` as JSON (NO markdown-fence stripping).
+ * The text of the final answer: without what a model wrote between the calls of a provider's tools before it
+ * (`spec/v0.3.md` §4.3).
+ */
+function finalText(resp: LlmResponse): string {
+  let out = "";
+  let afterTool = false;
+  for (const block of resp.content) {
+    switch (block.kind) {
+      case "text":
+        if (block.phase !== "commentary") {
+          out = afterTool ? block.text : out + block.text;
+          afterTool = false;
+        }
+        break;
+      case "provider_tool":
+        afterTool = true;
+        break;
+      case "image":
+      case "document":
+      case "tool_use":
+      case "tool_result":
+      case "thinking":
+      case "redacted_thinking":
+        break;
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  return out;
+}
+
+/**
+ * Strictly parses the text of the final answer as JSON (NO markdown-fence stripping).
  * Throws `LlmClientError.parse(...)` on empty, fenced, or invalid JSON.
  */
 export function responseParseJson(resp: LlmResponse): JsonValue {
-  const raw = responseText(resp);
+  const raw = finalText(resp);
   if (raw.trim().length === 0) {
     throw LlmClientError.parse("response contains no JSON text");
   }
   try {
     return parseJson(raw) as JsonValue;
   } catch (err) {
-    throw LlmClientError.parse(
-      `invalid JSON in response text: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw LlmClientError.parse(`invalid JSON in response text: ${jsonProblem(err)}`);
   }
 }
 
 /**
- * What a provider's `Chat` can send, the same for every model (`spec/v0.1.md` §2.5). A plain completion needs no
+ * What a provider's `Chat` can send, the same for every model (`spec/v0.3.md` §2.5). A plain completion needs no
  * capability: a provider that has a `chat` can do one.
  */
 export type ChatCapability =
   | "streaming"
   | "tool_use"
   | "structured_outputs"
-  | "multi_turn_reasoning"
   | "prompt_caching"
   | "web_search"
   | "web_fetch"
@@ -667,20 +760,19 @@ export type ChatCapability =
   | "tool_search"
   | "computer_use";
 
-export const ALL_CHAT_CAPABILITIES: readonly ChatCapability[] = [
-  "streaming",
-  "tool_use",
-  "structured_outputs",
-  "multi_turn_reasoning",
-  "prompt_caching",
-  "web_search",
-  "web_fetch",
-  "code_execution",
-  "file_search",
-  "mcp",
-  "tool_search",
-  "computer_use",
-] as const;
+export const ALL_CHAT_CAPABILITIES = allOf<ChatCapability>({
+  streaming: true,
+  tool_use: true,
+  structured_outputs: true,
+  prompt_caching: true,
+  web_search: true,
+  web_fetch: true,
+  code_execution: true,
+  file_search: true,
+  mcp: true,
+  tool_search: true,
+  computer_use: true,
+});
 
 export interface ModelSpec {
   readonly provider: string;
@@ -694,7 +786,7 @@ export interface ModelSpec {
 }
 
 /**
- * One model as its provider publishes it in the model list (`spec/v0.1.md` §2.5). An absent field
+ * One model as its provider publishes it in the model list (`spec/v0.3.md` §2.5). An absent field
  * means the provider does not publish the fact, never that the model lacks it.
  */
 export interface ModelInfo {
@@ -720,14 +812,27 @@ export interface ModelInfo {
 }
 
 export type StreamingChunk =
-  | { readonly kind: "text_delta"; readonly text: string }
+  /** A piece of answer text, with the `phase` of its block. */
+  | { readonly kind: "text_delta"; readonly text: string; readonly phase?: string }
+  /** The opaque signature of the current text block, which closes it (Gemini). */
+  | { readonly kind: "text_signature"; readonly signature: string }
   /** Closes the current text block; sent only when another one follows directly. */
   | { readonly kind: "text_stop" }
   /** A source of the current text block, or of the last one when none is open. */
   | { readonly kind: "citation"; readonly citation: Citation }
   | { readonly kind: "thinking_delta"; readonly text: string }
-  | { readonly kind: "thinking_signature"; readonly signature: string }
-  | { readonly kind: "thinking_encrypted"; readonly encrypted: string }
+  | {
+      readonly kind: "thinking_signature";
+      readonly provider: ProviderKind;
+      readonly signature: string;
+    }
+  | {
+      readonly kind: "thinking_encrypted";
+      readonly provider: ProviderKind;
+      readonly encrypted: string;
+    }
+  /** Closes the current reasoning block; sent only when another one follows directly. */
+  | { readonly kind: "thinking_stop" }
   | { readonly kind: "redacted_thinking"; readonly data: string }
   /** A whole `provider_tool` block. */
   | {
@@ -822,6 +927,25 @@ function requireNonNegInt(obj: Record<string, unknown>, field: string, label: st
     throw LlmClientError.configuration(`${label}.${field} must be a non-negative integer`);
   }
   return v;
+}
+
+/** The largest value of a count in an `LlmRequest`, the same in every language (spec §2.4). */
+export const MAX_COUNT = 2_147_483_647;
+
+/** A count of a request, `undefined` when it is unset: at most `MAX_COUNT`. */
+function checkedCount<T extends number | undefined>(value: T, field: string, label: string): T {
+  if (value !== undefined && value > MAX_COUNT) {
+    throw LlmClientError.configuration(`${label}.${field} must not be above ${MAX_COUNT}`);
+  }
+  return value;
+}
+
+function optionalCount(
+  obj: Record<string, unknown>,
+  field: string,
+  label: string,
+): number | undefined {
+  return checkedCount(optionalNonNegInt(obj, field, label), field, label);
 }
 
 function optionalFiniteNumber(
@@ -928,6 +1052,15 @@ function requireJsonValue(obj: Record<string, unknown>, field: string, label: st
   return v;
 }
 
+/** A JSON Schema: a JSON object (spec §2.4). */
+function requireSchema(obj: Record<string, unknown>, field: string, label: string): JsonValue {
+  const v = requireJsonValue(obj, field, label);
+  if (!isPlainObject(v)) {
+    throw LlmClientError.configuration(`${label}.${field} must be a JSON object`);
+  }
+  return v;
+}
+
 const ROLE_SET: ReadonlySet<string> = new Set(ALL_ROLES);
 const REASONING_SET: ReadonlySet<string> = new Set(ALL_REASONING_EFFORTS);
 const CAPABILITY_SET: ReadonlySet<string> = new Set(ALL_CHAT_CAPABILITIES);
@@ -961,7 +1094,7 @@ export function parseChatCapability(value: unknown): ChatCapability {
   throw LlmClientError.configuration(`invalid capability '${String(value)}'`);
 }
 
-const CONTENT_TEXT_KEYS = new Set(["kind", "text", "citations"]);
+const CONTENT_TEXT_KEYS = new Set(["kind", "text", "citations", "phase", "signature"]);
 const CONTENT_PROVIDER_TOOL_KEYS = new Set(["kind", "provider", "data"]);
 const CITATION_KEYS = new Set([
   "url",
@@ -995,7 +1128,7 @@ const CONTENT_TOOL_RESULT_KEYS = new Set([
   "media",
   "data",
 ]);
-const CONTENT_THINKING_KEYS = new Set(["kind", "text", "signature", "encrypted"]);
+const CONTENT_THINKING_KEYS = new Set(["kind", "text", "signature", "encrypted", "provider"]);
 const CONTENT_REDACTED_KEYS = new Set(["kind", "data"]);
 
 export function parseMediaSource(value: unknown): MediaSource {
@@ -1068,6 +1201,8 @@ export function parseContentBlock(value: unknown): ContentBlock {
       return citedText(
         requireString(obj, "text", "ContentBlock.text"),
         (optionalArray(obj, "citations", "ContentBlock.text") ?? []).map(parseCitation),
+        optionalString(obj, "phase", "ContentBlock.text"),
+        optionalString(obj, "signature", "ContentBlock.text"),
       );
     case "image":
       rejectUnknownKeys(obj, CONTENT_IMAGE_KEYS, "ContentBlock.image");
@@ -1108,11 +1243,13 @@ export function parseContentBlock(value: unknown): ContentBlock {
       rejectUnknownKeys(obj, CONTENT_THINKING_KEYS, "ContentBlock.thinking");
       const sig = optionalString(obj, "signature", "ContentBlock.thinking");
       const enc = optionalString(obj, "encrypted", "ContentBlock.thinking");
+      const provider = obj["provider"] ?? undefined;
       return {
         kind: "thinking",
         text: requireString(obj, "text", "ContentBlock.thinking"),
         ...(sig !== undefined ? { signature: sig } : {}),
         ...(enc !== undefined ? { encrypted: enc } : {}),
+        ...(provider !== undefined ? { provider: parseProviderKind(provider) } : {}),
       };
     }
     case "redacted_thinking":
@@ -1154,7 +1291,7 @@ export function parseToolDefinition(value: unknown): ToolDefinition {
   return {
     name: requireString(obj, "name", "ToolDefinition"),
     description: requireString(obj, "description", "ToolDefinition"),
-    input_schema: requireJsonValue(obj, "input_schema", "ToolDefinition"),
+    input_schema: requireSchema(obj, "input_schema", "ToolDefinition"),
     ...(obj["strict"] !== undefined && obj["strict"] !== null
       ? { strict: requireBoolean(obj, "strict", "ToolDefinition") }
       : {}),
@@ -1176,6 +1313,7 @@ const WEB_SEARCH_KEYS = new Set([
   "allowed_domains",
   "blocked_domains",
   "user_location",
+  "time_range",
 ]);
 const WEB_FETCH_KEYS = new Set([
   "kind",
@@ -1185,6 +1323,16 @@ const WEB_FETCH_KEYS = new Set([
   "max_content_tokens",
 ]);
 const USER_LOCATION_KEYS = new Set(["city", "region", "country", "timezone"]);
+const TIME_RANGE_KEYS = new Set(["start", "end"]);
+
+function parseTimeRange(value: unknown): TimeRange {
+  const obj = assertObject(value, "TimeRange");
+  rejectUnknownKeys(obj, TIME_RANGE_KEYS, "TimeRange");
+  return {
+    start: requireString(obj, "start", "TimeRange"),
+    end: requireString(obj, "end", "TimeRange"),
+  };
+}
 
 function parseUserLocation(value: unknown): UserLocation {
   const obj = assertObject(value, "UserLocation");
@@ -1241,7 +1389,7 @@ export function parseProviderTool(value: unknown): ProviderTool {
   const kind = requireString(obj, "kind", "ProviderTool");
   const label = `ProviderTool.${kind}`;
   const common = (): Omit<Extract<ProviderTool, { kind: "web_search" }>, "kind"> => {
-    const max_uses = optionalNonNegInt(obj, "max_uses", label);
+    const max_uses = optionalCount(obj, "max_uses", label);
     const allowed_domains = parseStrings(obj, "allowed_domains", label);
     const blocked_domains = parseStrings(obj, "blocked_domains", label);
     return {
@@ -1254,17 +1402,19 @@ export function parseProviderTool(value: unknown): ProviderTool {
     case "web_search": {
       rejectUnknownKeys(obj, WEB_SEARCH_KEYS, label);
       const location = obj["user_location"];
+      const range = obj["time_range"];
       return {
         kind,
         ...common(),
         ...(location !== undefined && location !== null
           ? { user_location: parseUserLocation(location) }
           : {}),
+        ...(range !== undefined && range !== null ? { time_range: parseTimeRange(range) } : {}),
       };
     }
     case "web_fetch": {
       rejectUnknownKeys(obj, WEB_FETCH_KEYS, label);
-      const max_content_tokens = optionalNonNegInt(obj, "max_content_tokens", label);
+      const max_content_tokens = optionalCount(obj, "max_content_tokens", label);
       return { kind, ...common(), ...defined("max_content_tokens", max_content_tokens) };
     }
     case "code_execution": {
@@ -1278,7 +1428,7 @@ export function parseProviderTool(value: unknown): ProviderTool {
       if (stores === undefined) {
         throw LlmClientError.configuration(`${label}.stores is required`);
       }
-      const max_results = optionalNonNegInt(obj, "max_results", label);
+      const max_results = optionalCount(obj, "max_results", label);
       const filter = parseFileFilter(obj["filter"]);
       return {
         kind,
@@ -1352,7 +1502,7 @@ export function parseResponseFormat(value: unknown): ResponseFormat {
       return {
         kind: "json_schema",
         name: requireString(obj, "name", "ResponseFormat.json_schema"),
-        schema: requireJsonValue(obj, "schema", "ResponseFormat.json_schema"),
+        schema: requireSchema(obj, "schema", "ResponseFormat.json_schema"),
       };
     default:
       throw LlmClientError.configuration(`unknown ResponseFormat kind '${kind}'`);
@@ -1366,7 +1516,7 @@ export function parseSampling(value: unknown): Sampling {
   rejectUnknownKeys(obj, SAMPLING_KEYS, "Sampling");
   const temperature = optionalFiniteNumber(obj, "temperature", "Sampling");
   const top_p = optionalFiniteNumber(obj, "top_p", "Sampling");
-  const top_k = optionalNonNegInt(obj, "top_k", "Sampling");
+  const top_k = optionalCount(obj, "top_k", "Sampling");
   return {
     ...(temperature !== undefined ? { temperature } : {}),
     ...(top_p !== undefined ? { top_p } : {}),
@@ -1398,7 +1548,11 @@ export function parseLlmRequest(value: unknown): LlmRequest {
     throw LlmClientError.configuration("LlmRequest.messages must be an array");
   }
   const messages = rawMessages.map(parseMessage);
-  const max_tokens = requireNonNegInt(obj, "max_tokens", "LlmRequest");
+  const max_tokens = checkedCount(
+    requireNonNegInt(obj, "max_tokens", "LlmRequest"),
+    "max_tokens",
+    "LlmRequest",
+  );
 
   const tools: readonly ToolDefinition[] = (optionalArray(obj, "tools", "LlmRequest") ?? []).map(
     parseToolDefinition,
@@ -1433,7 +1587,7 @@ export function parseLlmRequest(value: unknown): LlmRequest {
   };
 }
 
-/** Texts to turn into vectors with `Embedder.embed` (`spec/v0.1.md` §7.2). */
+/** Texts to turn into vectors with `Embedder.embed` (`spec/v0.3.md` §7.2). */
 export interface EmbeddingRequest {
   readonly model: string;
   /** The texts, one vector each. Nothing is split: the provider limits how many one call takes. */
@@ -1445,7 +1599,7 @@ export interface EmbeddingRequest {
    * OpenRouter `search_query`). Refused by providers without a field for it.
    */
   readonly input_type?: string;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -1459,7 +1613,7 @@ export interface EmbeddingResponse {
   readonly upstream_route?: UpstreamRoute;
 }
 
-/** A recording to turn into text with `Transcriber.transcribe` (`spec/v0.1.md` §7.3). */
+/** A recording to turn into text with `Transcriber.transcribe` (`spec/v0.3.md` §7.3). */
 export interface TranscriptionRequest {
   readonly model: string;
   /** The recording: base64 data of an `audio/*` type, or a URL where the provider fetches one. */
@@ -1474,7 +1628,7 @@ export interface TranscriptionRequest {
   readonly word_timestamps?: boolean;
   /** Asks who says what. */
   readonly speakers?: boolean;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -1574,9 +1728,13 @@ export interface ImageSize {
 
 export type ImageBackground = "opaque" | "transparent";
 
+export const ALL_IMAGE_BACKGROUNDS = allOf<ImageBackground>({ opaque: true, transparent: true });
+
 export type ImageFormat = "png" | "jpeg" | "webp";
 
-/** An image to make or to change with `ImageGenerator.generateImage` (`spec/v0.1.md` §7.4). */
+export const ALL_IMAGE_FORMATS = allOf<ImageFormat>({ png: true, jpeg: true, webp: true });
+
+/** An image to make or to change with `ImageGenerator.generateImage` (`spec/v0.3.md` §7.4). */
 export interface ImageRequest {
   readonly model: string;
   /** What the image shows, or what to change. */
@@ -1597,7 +1755,7 @@ export interface ImageRequest {
   readonly count?: number;
   /** Asks for the same image again, where the server honours it. From 0 to `Number.MAX_SAFE_INTEGER`. */
   readonly seed?: number;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -1637,8 +1795,6 @@ const IMAGE_REQUEST_KEYS = new Set([
   "provider_options",
 ]);
 const IMAGE_SIZE_KEYS = new Set(["width", "height"]);
-const IMAGE_BACKGROUNDS = ["opaque", "transparent"] as const satisfies readonly ImageBackground[];
-const IMAGE_FORMATS = ["png", "jpeg", "webp"] as const satisfies readonly ImageFormat[];
 
 function parseImageSize(value: unknown): ImageSize {
   const label = "ImageSize";
@@ -1673,8 +1829,8 @@ export function parseImageRequest(value: unknown): ImageRequest {
     throw LlmClientError.configuration("ImageRequest.images must be an array");
   }
   const size = obj["size"];
-  const background = oneOf("background", IMAGE_BACKGROUNDS);
-  const output_format = oneOf("output_format", IMAGE_FORMATS);
+  const background = oneOf("background", ALL_IMAGE_BACKGROUNDS);
+  const output_format = oneOf("output_format", ALL_IMAGE_FORMATS);
   const count = optionalNonNegInt(obj, "count", label);
   const seed = optionalNonNegInt(obj, "seed", label);
   return {
@@ -1696,7 +1852,9 @@ export function parseImageRequest(value: unknown): ImageRequest {
 /** The audio format of a speech request; `pcm` is 16-bit samples without a header. */
 export type SpeechFormat = "wav" | "pcm" | "mp3";
 
-/** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.1.md` §7.5). */
+export const ALL_SPEECH_FORMATS = allOf<SpeechFormat>({ wav: true, pcm: true, mp3: true });
+
+/** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.3.md` §7.5). */
 export interface SpeechRequest {
   readonly model: string;
   /** The text to read. */
@@ -1709,7 +1867,7 @@ export interface SpeechRequest {
   readonly instructions?: string;
   /** How fast, `1` being the model's own pace. */
   readonly speed?: number;
-  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7). */
+  /** Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7). */
   readonly provider_options?: JsonObject;
 }
 
@@ -1730,7 +1888,7 @@ export interface SpeechResponse {
   readonly usage?: SpeechUsage;
 }
 
-/** A chunk of `SpeechGenerator.generateSpeechStream` (`spec/v0.1.md` §7.5). */
+/** A chunk of `SpeechGenerator.generateSpeechStream` (`spec/v0.3.md` §7.5). */
 export type SpeechChunk =
   /** A piece of the audio, never empty; the pieces joined in order are the audio. */
   | {
@@ -1757,16 +1915,15 @@ const SPEECH_REQUEST_KEYS = new Set([
   "speed",
   "provider_options",
 ]);
-const SPEECH_FORMATS = ["wav", "pcm", "mp3"] as const satisfies readonly SpeechFormat[];
 
 export function parseSpeechRequest(value: unknown): SpeechRequest {
   const label = "SpeechRequest";
   const obj = assertObject(value, label);
   rejectUnknownKeys(obj, SPEECH_REQUEST_KEYS, label);
   const found = requireString(obj, "format", label);
-  const format = SPEECH_FORMATS.find((name) => name === found);
+  const format = ALL_SPEECH_FORMATS.find((name) => name === found);
   if (format === undefined) {
-    throw LlmClientError.configuration(`${label}.format must be one of ${SPEECH_FORMATS.join(", ")}`);
+    throw LlmClientError.configuration(`${label}.format must be one of ${ALL_SPEECH_FORMATS.join(", ")}`);
   }
   const voice = optionalString(obj, "voice", label);
   const instructions = optionalString(obj, "instructions", label);
@@ -1967,9 +2124,16 @@ export function parseModelSpec(value: unknown): ModelSpec {
   };
 }
 
+/** A `text_delta` chunk; without a phase, the field is left out. */
+export function textDelta(text: string, phase?: string): StreamingChunk {
+  return { kind: "text_delta", text, ...(phase !== undefined ? { phase } : {}) };
+}
+
 const CHUNK_TEXT_KEYS = new Set(["kind", "text"]);
+const CHUNK_TEXT_DELTA_KEYS = new Set(["kind", "text", "phase"]);
 const CHUNK_SIG_KEYS = new Set(["kind", "signature"]);
-const CHUNK_ENC_KEYS = new Set(["kind", "encrypted"]);
+const CHUNK_THINKING_SIG_KEYS = new Set(["kind", "provider", "signature"]);
+const CHUNK_ENC_KEYS = new Set(["kind", "provider", "encrypted"]);
 const CHUNK_DATA_KEYS = new Set(["kind", "data"]);
 const CHUNK_TU_START_KEYS = new Set(["kind", "id", "name", "toolset", "namespace"]);
 const CHUNK_TU_DELTA_KEYS = new Set(["kind", "partial_args"]);
@@ -1984,11 +2148,23 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
   const kind = requireString(obj, "kind", "StreamingChunk");
   switch (kind) {
     case "text_delta":
-      rejectUnknownKeys(obj, CHUNK_TEXT_KEYS, "StreamingChunk.text_delta");
-      return { kind: "text_delta", text: requireString(obj, "text", "StreamingChunk.text_delta") };
+      rejectUnknownKeys(obj, CHUNK_TEXT_DELTA_KEYS, "StreamingChunk.text_delta");
+      return textDelta(
+        requireString(obj, "text", "StreamingChunk.text_delta"),
+        optionalString(obj, "phase", "StreamingChunk.text_delta"),
+      );
+    case "text_signature":
+      rejectUnknownKeys(obj, CHUNK_SIG_KEYS, "StreamingChunk.text_signature");
+      return {
+        kind: "text_signature",
+        signature: requireString(obj, "signature", "StreamingChunk.text_signature"),
+      };
     case "text_stop":
       rejectUnknownKeys(obj, CHUNK_STOP_KEYS, "StreamingChunk.text_stop");
       return { kind: "text_stop" };
+    case "thinking_stop":
+      rejectUnknownKeys(obj, CHUNK_STOP_KEYS, "StreamingChunk.thinking_stop");
+      return { kind: "thinking_stop" };
     case "citation":
       rejectUnknownKeys(obj, CHUNK_CITATION_KEYS, "StreamingChunk.citation");
       return { kind: "citation", citation: parseCitation(obj["citation"]) };
@@ -1999,15 +2175,17 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
         text: requireString(obj, "text", "StreamingChunk.thinking_delta"),
       };
     case "thinking_signature":
-      rejectUnknownKeys(obj, CHUNK_SIG_KEYS, "StreamingChunk.thinking_signature");
+      rejectUnknownKeys(obj, CHUNK_THINKING_SIG_KEYS, "StreamingChunk.thinking_signature");
       return {
         kind: "thinking_signature",
+        provider: parseProviderKind(obj["provider"]),
         signature: requireString(obj, "signature", "StreamingChunk.thinking_signature"),
       };
     case "thinking_encrypted":
       rejectUnknownKeys(obj, CHUNK_ENC_KEYS, "StreamingChunk.thinking_encrypted");
       return {
         kind: "thinking_encrypted",
+        provider: parseProviderKind(obj["provider"]),
         encrypted: requireString(obj, "encrypted", "StreamingChunk.thinking_encrypted"),
       };
     case "redacted_thinking":

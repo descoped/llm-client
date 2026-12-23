@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"reflect"
@@ -621,19 +622,35 @@ func requireWellFormed(request any) error {
 	return nil
 }
 
+// wellFormedJSON is a caller's value in a request body that is not part of the request, whose text attemptPost
+// checks: its own text is checked as it is encoded.
+type wellFormedJSON struct{ value any }
+
+func (j wellFormedJSON) MarshalJSON() ([]byte, error) {
+	if err := requireWellFormed(j.value); err != nil {
+		return nil, err
+	}
+	return marshalJSONNoEscape(j.value)
+}
+
 // attemptBody encodes a request body for one attempt and reads each MCP server's token as it does: a
-// credential closed by then fails with the configuration error of its mcpToken, and any other failure
-// to encode is internal, named after what, the kind of request.
+// credential closed by then, or preferences that are not well-formed text, fail with their own configuration
+// error, and any other failure to encode is internal, named after what, the kind of request.
 func attemptBody(body map[string]any, what string) ([]byte, error) {
 	encoded, err := marshalJSONNoEscape(body)
 	if err != nil {
-		var providerErr *LlmProviderError
-		if errors.As(err, &providerErr) {
-			return nil, providerErr
-		}
-		return nil, NewInternalError(fmt.Sprintf("marshal %s: %v", what, err))
+		return nil, encodeError(what, err)
 	}
 	return encoded, nil
+}
+
+// encodeError is the error of a value that failed to encode: its own, or internal, named after what.
+func encodeError(what string, err error) error {
+	var providerErr *LlmProviderError
+	if errors.As(err, &providerErr) {
+		return providerErr
+	}
+	return NewInternalError(fmt.Sprintf("marshal %s: %v", what, err))
 }
 
 // setToolOptions adds the options of a web tool that are set to wire, as Anthropic and OpenRouter name
@@ -676,36 +693,70 @@ func setWireLocation(wire map[string]any, location *UserLocation) {
 // textBlockKey is what a vendor names a text block by: one index, or two.
 type textBlockKey [2]uint64
 
-// textBlocks keeps apart the text blocks of a stream that follow each other directly: it knows which
-// block the last text came from, until a block of another kind ends it (spec §7).
-type textBlocks struct {
-	open *textBlockKey
+// streamBlocks keeps apart the text blocks of a stream that follow each other directly, and its thinking
+// blocks: it knows which block the last text or thinking came from, until another kind ends it (spec §7).
+type streamBlocks struct {
+	text     *textBlockKey
+	thinking *uint64
 }
 
 // push appends text of the block key, after a text_stop when another one is open.
-func (b *textBlocks) push(chunks []StreamingChunk, key textBlockKey, text string) []StreamingChunk {
-	if b.open != nil && *b.open != key {
+func (b *streamBlocks) push(chunks []StreamingChunk, key textBlockKey, text string) []StreamingChunk {
+	return b.pushInPhase(chunks, key, text, nil)
+}
+
+// pushInPhase appends text as push does, with the phase of its block.
+func (b *streamBlocks) pushInPhase(chunks []StreamingChunk, key textBlockKey, text string, phase *string) []StreamingChunk {
+	b.closeText(chunks)
+	if b.text != nil && *b.text != key {
 		chunks = append(chunks, TextStopChunk{})
 	}
-	b.open = &key
-	return append(chunks, TextDeltaChunk{Text: text})
+	b.text = &key
+	return append(chunks, TextDeltaChunk{Text: text, Phase: phase})
 }
 
-func (b *textBlocks) isOpen(key textBlockKey) bool {
-	return b.open != nil && *b.open == key
+func (b *streamBlocks) isOpen(key textBlockKey) bool {
+	return b.text != nil && *b.text == key
 }
 
-// after looks at the chunks of one event: one that closes the text leaves no block open.
-func (b *textBlocks) after(chunks []StreamingChunk) {
-	for _, chunk := range chunks {
+// closeText leaves no text open when a chunk of another kind follows the last text among the event's chunks.
+func (b *streamBlocks) closeText(chunks []StreamingChunk) {
+	for _, chunk := range slices.Backward(chunks) {
 		switch chunk.(type) {
+		case TextDeltaChunk:
+			return
 		case ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk, RedactedThinkingChunk,
 			ProviderToolChunk, ToolUseStartChunk:
-			b.open = nil
-		case TextDeltaChunk, TextStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+			b.text = nil
+			return
+		case TextSignatureChunk, TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
 			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		}
 	}
+}
+
+// after looks at the chunks of one event, whose thinking is of the block thinking: a thinking_stop goes
+// before it when another thinking block is still open, and a chunk of another kind leaves no block open.
+func (b *streamBlocks) after(chunks []StreamingChunk, thinking uint64) []StreamingChunk {
+	b.closeText(chunks)
+	stopAt := -1
+	for at, chunk := range chunks {
+		switch chunk.(type) {
+		case ThinkingDeltaChunk, ThinkingSignatureChunk, ThinkingEncryptedChunk:
+			if b.thinking != nil && *b.thinking != thinking {
+				stopAt = at
+			}
+			b.thinking = &thinking
+		case RedactedThinkingChunk, ProviderToolChunk, ToolUseStartChunk, TextDeltaChunk:
+			b.thinking = nil
+		case TextSignatureChunk, TextStopChunk, ThinkingStopChunk, CitationChunk, ToolUseDeltaChunk, ToolUseSignatureChunk,
+			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		}
+	}
+	if stopAt >= 0 {
+		chunks = slices.Insert(chunks, stopAt, StreamingChunk(ThinkingStopChunk{}))
+	}
+	return chunks
 }
 
 func formatProviderSummary(profile *ProviderProfile, kind ProviderKind, authMode ProviderAuthMode) string {
@@ -716,12 +767,17 @@ func formatProviderSummary(profile *ProviderProfile, kind ProviderKind, authMode
 	return fmt.Sprintf("<provider id=%s kind=%s auth_mode=%s>", id, kind, authMode)
 }
 
+var errIllFormedJSON = errors.New("the text is not well-formed Unicode")
+
 // rawJSONWellFormed reports whether JSON text holds only well-formed Unicode: valid UTF-8 and no
-// \u escape of a lone surrogate. encoding/json decodes either into U+FFFD without a word, so a
-// vendor's pagination cursor is checked against the raw body it came in.
+// \u escape of a lone surrogate. encoding/json decodes either into U+FFFD without a word.
 func rawJSONWellFormed(b []byte) bool {
 	if !utf8.Valid(b) {
 		return false
+	}
+	// Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+	if !bytes.Contains(b, []byte(`\ud`)) && !bytes.Contains(b, []byte(`\uD`)) {
+		return true
 	}
 	for i := 0; i < len(b); i++ {
 		if b[i] != '\\' || i+1 >= len(b) {
@@ -786,18 +842,20 @@ func encodePathSegment(segment string) string {
 }
 
 // isOpenAIContextOverflow is the spec §7 OpenAI context-overflow rule, shared by error bodies and
-// mid-stream Responses error events. BadRequestError is vLLM's type for every 400, so there the message decides.
+// mid-stream Responses error events. BadRequestError is vLLM's type for every 400 and invalid_request_error older
+// llama.cpp's, so there the message decides.
 func isOpenAIContextOverflow(code, ty, msg string) bool {
 	if code == "context_length_exceeded" || ty == "exceed_context_size_error" {
 		return true
 	}
-	if code != "" || (ty != "" && ty != "BadRequestError") {
+	if code != "" || (ty != "" && ty != "BadRequestError" && ty != "invalid_request_error") {
 		return false
 	}
 	lower := strings.ToLower(msg)
 	return strings.Contains(lower, "exceeds the available context size") ||
 		strings.Contains(lower, "maximum context length") ||
 		strings.Contains(lower, "maximum model length") ||
+		strings.Contains(lower, "longer than the model's context length") ||
 		strings.Contains(lower, "context window") ||
 		strings.Contains(lower, "n_ctx")
 }
@@ -820,7 +878,7 @@ func parseOpenAIError(status int, body []byte, model string) (*LlmProviderError,
 	}
 
 	if status == 400 && isOpenAIContextOverflow(code, ty, msg) {
-		return NewContextExceededError(model, nil, nil), "", true
+		return NewContextExceededError(model), "", true
 	}
 
 	if code != "" {
@@ -881,23 +939,14 @@ func marshalJSONNoEscape(v any) ([]byte, error) {
 	return b, nil
 }
 
-// modelsPage is one decoded list_models page with the raw body it came from.
-type modelsPage struct {
-	raw []byte
-	val map[string]any
-}
-
-// parseModelsPage decodes a list_models page of vendor: the body must be UTF-8 and one JSON object.
-func parseModelsPage(vendor string) func([]byte) (modelsPage, error) {
-	return func(raw []byte) (modelsPage, error) {
-		if !utf8.Valid(raw) {
-			return modelsPage{}, NewParseError("invalid " + vendor + " models JSON: the body is not UTF-8")
-		}
+// parseModelsPage decodes a list_models page of vendor: one JSON object.
+func parseModelsPage(vendor string) func([]byte) (map[string]any, error) {
+	return func(raw []byte) (map[string]any, error) {
 		val, err := decodeJSONMap(raw)
 		if err != nil {
-			return modelsPage{}, NewParseError(fmt.Sprintf("invalid %s models JSON: %v", vendor, err))
+			return nil, NewParseError(fmt.Sprintf("invalid %s models JSON: %v", vendor, err))
 		}
-		return modelsPage{raw: raw, val: val}, nil
+		return val, nil
 	}
 }
 
@@ -907,7 +956,12 @@ func responseUsage(resp *LlmResponse) *TokenUsage {
 	return &u
 }
 
+// decodeJSONMap decodes a vendor's JSON object. The text must be well-formed Unicode, which encoding/json does not
+// check: it would put U+FFFD in place of what is not (spec §7, "Encoding of vendor JSON", "Text in vendor JSON").
 func decodeJSONMap(data []byte) (map[string]any, error) {
+	if !rawJSONWellFormed(data) {
+		return nil, errIllFormedJSON
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var m map[string]any
@@ -951,6 +1005,25 @@ func checkFiniteNumbers(v any) error {
 		}
 	}
 	return nil
+}
+
+// toolArguments is m[key], tool arguments as a vendor sends them, JSON inside a string: null or nothing is
+// empty, and anything else is a parse error (spec §7).
+func toolArguments(m map[string]any, key string) (string, error) {
+	value := m[key]
+	if value == nil {
+		return "", nil
+	}
+	args, ok := value.(string)
+	if !ok {
+		return "", NewParseError("tool arguments must be a string")
+	}
+	return args, nil
+}
+
+// noOpenCall is the error of a piece of tool arguments for a call that has ended or never started (spec §7).
+func noOpenCall() *LlmProviderError {
+	return NewParseError("a piece of tool arguments for a call that is not open")
 }
 
 func jsonString(m map[string]any, key string) (string, bool) {
@@ -1023,6 +1096,23 @@ func jsonUint64(m map[string]any, key string) (uint64, bool) {
 // maxTokenCount is the largest token count a vendor body can carry exactly in every language:
 // 2^53 - 1, the I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
 const maxTokenCount = 1<<53 - 1
+
+// mergeCounts takes the token counts of next, the later of two usage objects of one stream, into counts and
+// returns them: a count it leaves out, or that is no token count, keeps its earlier value (spec §7).
+func mergeCounts(counts, next map[string]any) map[string]any {
+	if counts == nil {
+		counts = map[string]any{}
+	}
+	for name, value := range next {
+		if nested, ok := value.(map[string]any); ok {
+			held, _ := counts[name].(map[string]any)
+			counts[name] = mergeCounts(held, nested)
+		} else if _, ok := jsonTokenCount(next, name); ok {
+			counts[name] = value
+		}
+	}
+	return counts
+}
 
 // jsonTokenCount reads a vendor usage count: a non-negative integer up to maxTokenCount, else
 // unreported.
@@ -1145,6 +1235,24 @@ func decodeBase64(text string) ([]byte, bool) {
 	return data, true
 }
 
+// noErrorMessage is the text of an error object after a 2xx head that has no message (spec §7).
+const noErrorMessage = "upstream stream error"
+
+// errorBody is an error object after a 2xx head as the body of an error response, with a message.
+func errorBody(errObj map[string]any) []byte {
+	if _, ok := jsonString(errObj, "message"); !ok {
+		errObj = maps.Clone(errObj)
+		errObj["message"] = noErrorMessage
+	}
+	body, _ := marshalJSONNoEscape(map[string]any{"error": errObj})
+	return body
+}
+
+// noAnswer is the error of a 2xx answer that lacks the field its content is in (spec §7).
+func noAnswer(what, field string) error {
+	return NewParseError(fmt.Sprintf("the %s answer has no %s", what, field))
+}
+
 // readAnswer is the JSON object of an answer; what names the answer.
 func readAnswer(raw []byte, what string) (map[string]any, error) {
 	answer, err := decodeJSONMap(raw)
@@ -1161,9 +1269,19 @@ func geminiTokenCounts(answer map[string]any) (inputTokens, outputTokens *uint64
 		tokenCountSum(usage, "candidatesTokenCount", "thoughtsTokenCount")
 }
 
-// finishedGeminiCandidate is the first candidate of a complete Gemini answer, or the error that says why there
-// is none. what names the answer.
+// finishedGeminiCandidate is the first candidate of a complete Gemini answer; one without a finishReason is not
+// finished (spec §7).
 func finishedGeminiCandidate(answer map[string]any, what string) (map[string]any, error) {
+	candidate, finished, err := readGeminiCandidate(answer, what)
+	if err == nil && !finished {
+		err = noAnswer(what, "finishReason")
+	}
+	return candidate, err
+}
+
+// readGeminiCandidate is the first candidate of a Gemini answer or of a stream's event and whether it says that it
+// is finished, or the error that says why there is none. what names the answer.
+func readGeminiCandidate(answer map[string]any, what string) (candidate map[string]any, finished bool, err error) {
 	candidates := jsonObjects(answer, "candidates")
 	var reason *string
 	if len(candidates) > 0 {
@@ -1172,19 +1290,17 @@ func finishedGeminiCandidate(answer map[string]any, what string) (map[string]any
 		feedback, _ := jsonMap(answer, "promptFeedback")
 		reason = nonEmptyString(feedback, "blockReason")
 	}
-	finish := mapGeminiFinishReason("", false)
 	if reason != nil {
-		finish = mapGeminiFinishReason(*reason, true)
-	}
-	switch f := finish.(type) {
-	case FinishReasonFiltered:
-		return nil, NewFilteredError(f.Reason)
-	case FinishReasonMaxTokens:
-		return nil, NewParseError("the " + what + " answer is cut off at the model's output limit")
-	case FinishReasonEndTurn, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused:
+		switch f := mapGeminiFinishReason(*reason).(type) {
+		case FinishReasonFiltered:
+			return nil, false, NewFilteredError(f.Reason)
+		case FinishReasonMaxTokens:
+			return nil, false, NewParseError("the " + what + " answer is cut off at the model's output limit")
+		case FinishReasonEndTurn, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused:
+		}
 	}
 	if len(candidates) == 0 {
-		return nil, NewParseError("the " + what + " answer has no candidate")
+		return nil, false, noAnswer(what, "candidate")
 	}
-	return candidates[0], nil
+	return candidates[0], reason != nil, nil
 }

@@ -5,7 +5,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * What the provider counted for one {@code decide} call ({@code spec/v0.1.md} §7.6). A count it
+ * What the provider counted for one {@code decide} call ({@code spec/v0.3.md} §7.6). A count it
  * does not report is {@code null}, never zero in its place.
  *
  * @param inputTokens tokens of the state and the questions
@@ -28,7 +28,7 @@ public record DecisionUsage(
     }
 
     /**
-     * Returns the usage as an observer and a limiter get it ({@code spec/v0.1.md} §6.5): a count
+     * Returns the usage as an observer and a limiter get it ({@code spec/v0.3.md} §6.5): a count
      * that is not reported is {@code 0} there.
      *
      * @return the token usage

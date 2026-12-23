@@ -135,6 +135,16 @@ fn write_jcs_f64(val: f64, out: &mut String) -> Result<(), LlmProviderError> {
 
 /// Computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest.
 pub fn request_digest(request: &LlmRequest) -> Result<String, LlmProviderError> {
+    // serde_json would write such a number as null.
+    if [request.sampling.temperature, request.sampling.top_p]
+        .into_iter()
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
+        return Err(LlmProviderError::internal(
+            "a number that is not finite has no JCS form",
+        ));
+    }
     let val = serde_json::to_value(request)
         .map_err(|e| LlmProviderError::internal(format!("serialize request failed: {e}")))?;
     let canonical = jcs_canonicalize(&val)?;
@@ -158,7 +168,7 @@ pub struct LlmCassette {
 }
 
 /// Wraps a provider and records the successful unary `dispatch` responses of its chat as cassette entries
-/// (`spec/v0.1.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
+/// (`spec/v0.3.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
 pub struct RecordingProvider {
     inner: Arc<dyn Provider>,
     chat: Option<Arc<RecordingChat>>,
@@ -263,10 +273,11 @@ impl Chat for RecordingChat {
         request: LlmRequest,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, LlmProviderError> {
-        let digest = request_digest(&request)?;
+        // Judged after the provider, so that a request it refuses fails with its error.
+        let digest = request_digest(&request);
         let resp = self.inner.dispatch(request, cancel).await?;
         self.entries.lock().unwrap().push(CassetteEntry {
-            request_digest: digest,
+            request_digest: digest?,
             response: resp.clone(),
         });
         Ok(resp)
@@ -281,7 +292,7 @@ impl Chat for RecordingChat {
     }
 }
 
-/// Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays them; it
+/// Serves a cassette's entries with no network access (`spec/v0.3.md` §6.4). Its chat replays them; it
 /// gives out no other call interface.
 pub struct ReplayProvider {
     kind: ProviderKind,

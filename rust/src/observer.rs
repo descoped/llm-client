@@ -1,4 +1,4 @@
-//! The observer (`spec/v0.1.md` §6.5): one optional hook for what only the client sees, every HTTP
+//! The observer (`spec/v0.3.md` §6.5): one optional hook for what only the client sees, every HTTP
 //! attempt and how each call ended. Events carry closed, secret-free data and nothing else.
 
 use crate::credential::ProviderAuthMode;
@@ -51,6 +51,18 @@ pub enum Operation {
     Decide,
 }
 
+closed_names!(Operation, "operation", {
+    Dispatch => "dispatch",
+    DispatchStream => "dispatch_stream",
+    ListModels => "list_models",
+    Embed => "embed",
+    Transcribe => "transcribe",
+    GenerateImage => "generate_image",
+    GenerateSpeech => "generate_speech",
+    GenerateSpeechStream => "generate_speech_stream",
+    Decide => "decide",
+});
+
 /// The wait the retry policy decided on after an attempt (§6.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RetryWait {
@@ -89,6 +101,12 @@ pub enum CallOutcome {
     /// A stream closed or dropped before it ended.
     Abandoned,
 }
+
+closed_names!(CallOutcome, "call outcome", {
+    Ok => "ok",
+    Error => "error",
+    Abandoned => "abandoned",
+});
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CallEndEvent {
@@ -266,7 +284,20 @@ impl Call {
             error_kind: error.map(LlmProviderError::kind_str),
             timeout_phase: match error {
                 Some(LlmProviderError::UpstreamTimeout { phase }) => Some(phase.as_str()),
-                _ => None,
+                None
+                | Some(
+                    LlmProviderError::Cancelled
+                    | LlmProviderError::Configuration { .. }
+                    | LlmProviderError::CapabilityUnsupported { .. }
+                    | LlmProviderError::ContextExceeded { .. }
+                    | LlmProviderError::Filtered { .. }
+                    | LlmProviderError::RateLimited { .. }
+                    | LlmProviderError::Transient { .. }
+                    | LlmProviderError::Status { .. }
+                    | LlmProviderError::Parse { .. }
+                    | LlmProviderError::Http { .. }
+                    | LlmProviderError::Internal { .. },
+                ) => None,
             },
         };
         contain(|| self.state.observer.on_call_end(&event));

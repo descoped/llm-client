@@ -7,9 +7,9 @@ section: Core
 
 # Decisions
 
-A decision model reads a state, a text or a JSON value, and returns calibrated probabilities for questions about it. It
-writes no text. A provider that offers decisions gives out a `Decider`, and one `decide` call asks every question of a
-request about one state.
+A decision model reads a state and returns calibrated probabilities for questions about it. The state is a text or a
+JSON value, and on `openai` also images. The model writes no text. A provider that offers decisions gives out a
+`Decider`, and one `decide` call asks every question of a request about one state.
 
 | Kind | Route | Other calls |
 |---|---|---|
@@ -189,11 +189,13 @@ OpenAI has no field for what a yes and a no mean, so `decide` refuses a question
   a state, or base64 data whose media type is not an image type;
 - a `parts` state, on a decider without `state_parts`;
 - on `openai`, a `json` state or part that is an array holding anything but objects;
+- `provider_options` that cannot be merged into the request (see [Provider options](requests.md#provider-options));
 - an unknown key in the request, its state, a question, or an option.
 
 The limits of a model, such as its context or the options it takes, are not checked: the provider refuses what it does
-not take. The pure function `check_decision_request` applies every rule but the last, which applies when a request is
-read from its JSON form.
+not take. The pure function `check_decision_request` applies every rule but the last three. The provider applies the
+`openai` rule and the one of `provider_options`, and an unknown key is refused when a request is read from its JSON
+form.
 
 ## Errors
 
@@ -203,17 +205,17 @@ read from its JSON form.
 | An error text that says the state does not fit the model (TypeSafe, llama.cpp, Ollama, OpenAI, or a provider behind OpenRouter) | `context_exceeded` |
 | A question without an answer, an answer to a question not asked, or an answer of the wrong kind | `parse` |
 | A probability or `confidence` outside `0` to `1`, a `choice` that is no option, or a `score` outside the levels | `parse` |
-| `probabilities` without exactly one entry per option or level, or not adding up to `1` within `1e-6` | `parse` |
+| `probabilities` without exactly one entry per option or level, or not adding up to `1` within `0.02` | `parse` |
 | An answer body nested more than 64 levels deep | `parse` |
 | An image OpenAI cannot read or fetch (`400`) | `status` |
 | HTTP `429` | `rate_limited` (`rate`) |
-| HTTP `402` from OpenRouter | `configuration` |
+| HTTP `402` from OpenRouter | `configuration`; `rate_limited` when the account's running calls fill its budget |
 | HTTP `403` from OpenRouter for moderation | `filtered` |
 | Any other `5xx`, `529` included, and `408` from OpenRouter | `transient` |
 | Any other status | `status` |
 
 A server may also shorten a long state to fit the model without saying so. That answer looks like any other, and the
-client cannot detect it. The full rules are in [the specification](../../spec/v0.1.md#76-decider-contract).
+client cannot detect it. The full rules are in [the specification](../../spec/v0.3.md#76-decider-contract).
 
 ## Servers and credentials
 

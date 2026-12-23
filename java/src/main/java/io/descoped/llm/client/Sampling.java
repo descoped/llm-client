@@ -7,11 +7,11 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Optional sampling controls ({@code spec/v0.1.md} §2.4). Absent fields are omitted on wire.
+ * Optional sampling controls ({@code spec/v0.3.md} §2.4). Absent fields are omitted on wire.
  *
  * @param temperature optional sampling temperature
  * @param topP optional nucleus sampling top_p
- * @param topK optional top_k (Gemini / Anthropic only; rejected pre-flight on OpenAI-family)
+ * @param topK optional top_k (refused pre-flight on {@code openai}, whose API has none)
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record Sampling(

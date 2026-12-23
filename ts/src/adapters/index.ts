@@ -65,7 +65,7 @@ function buildProvider(
 }
 
 /**
- * The answer a provider of `kind` reads for `request` from the body of a `2xx` answer (`spec/v0.1.md` §7.6). A body
+ * The answer a provider of `kind` reads for `request` from the body of a `2xx` answer (`spec/v0.3.md` §7.6). A body
  * that breaks the rules is `parse`; a kind without a decider is `configuration`. Pure: it makes no call.
  */
 export function parseDecision(
@@ -191,7 +191,7 @@ export function anthropic(apiKey: string, options?: DirectFactoryOptions): Provi
 
 /**
  * Direct factory for OpenRouter. The provider gives out a `chat` and, over OpenRouter's `/decisions` route, a
- * `decider` (`spec/v0.1.md` §7.6).
+ * `decider` (`spec/v0.3.md` §7.6).
  */
 export function openrouter(apiKey: string, options?: DirectFactoryOptions): Provider {
   const { baseUrl, clientOptions } = splitDirectFactoryOptions(options);
@@ -254,7 +254,7 @@ export function azureOpenai(
 }
 
 /**
- * Direct factory for TypeSafe's System One decisions (`spec/v0.1.md` §7.6) at `https://api.typesafe.ai`, or a
+ * Direct factory for TypeSafe's System One decisions (`spec/v0.3.md` §7.6) at `https://api.typesafe.ai`, or a
  * server that speaks its protocol at `options.base_url`, such as a local one. Without an `apiKey` the `base_url`
  * must be an exact loopback address. The provider gives out a `decider` and no `chat`; an `oauth_bearer` token
  * goes through `createProvider`.

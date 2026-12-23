@@ -1,4 +1,4 @@
-// The embedder of every adapter that has one (`spec/v0.1.md` §7.2): the pre-flight, the request bodies, the
+// The embedder of every adapter that has one (`spec/v0.3.md` §7.2): the pre-flight, the request bodies, the
 // refusal of a text that is too long, and the vectors of the answer.
 
 import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
@@ -19,9 +19,9 @@ import {
   asRecord,
   asString,
   decodeUtf8Lossy,
-  jsonAnswer,
   jsonBody,
   nonNegIntField,
+  strictBase64,
 } from "./shared.js";
 import { withOptions } from "./provider_options.js";
 
@@ -118,10 +118,16 @@ function hasInputType(kind: ProviderKind): boolean {
 
 /**
  * A text too long for the model, refused in OpenAI's dialect. `type` is absent (OpenRouter) or names only a bad
- * request, and `code` is absent or the number of the status (OpenRouter), so the message decides.
+ * request, and `code` is absent or the number of the status (OpenRouter), so the message decides. `complete` adds to
+ * the error what the vendor keeps beside its message.
  */
-export function openAiTextTooLong(resp: ErrorResponse, model: string): LlmClientError | undefined {
-  const error = errorObject(resp);
+export function openAiTextTooLong(
+  resp: ErrorResponse,
+  model: string,
+  complete: (error: Record<string, unknown>) => Record<string, unknown> = (error) => error,
+): LlmClientError | undefined {
+  const stated = errorObject(resp);
+  const error = stated && complete(stated);
   const type = asNonEmptyString(error?.["type"]);
   const message = asString(error?.["message"])?.toLowerCase() ?? "";
   return resp.status === 400 &&
@@ -190,10 +196,9 @@ export function geminiEmbeddingBody(request: EmbeddingRequest): Record<string, u
 }
 
 export function parseGeminiEmbeddings(
-  raw: Uint8Array,
+  root: Record<string, unknown>,
   request: EmbeddingRequest,
 ): EmbeddingResponse {
-  const root = jsonAnswer(raw, "embeddings");
   return {
     embeddings: vectorsInOrder(root["embeddings"], "values", request),
     ...embeddingUsage(asRecord(root["usageMetadata"]), "promptTokenCount"),
@@ -267,13 +272,9 @@ function fromNumbers(value: unknown): Float32Array {
 }
 
 function fromBase64(text: string): Float32Array {
-  // `Buffer.from` skips what is not base64, so the text is checked first.
-  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) {
-    throw LlmClientError.parse("a vector is not valid base64");
-  }
-  const bytes = Buffer.from(text, "base64");
-  if (bytes.length % 4 !== 0) {
-    throw LlmClientError.parse("a base64 vector does not hold whole 32-bit floats");
+  const bytes = strictBase64(text);
+  if (bytes === undefined || bytes.length % 4 !== 0) {
+    throw LlmClientError.parse("a vector is not base64 that holds whole 32-bit floats");
   }
   const vector = new Float32Array(bytes.length / 4);
   for (let i = 0; i < vector.length; i++) {

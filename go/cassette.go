@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -282,6 +283,10 @@ func compareUTF16(a, b string) int {
 
 // RequestDigest computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest.
 func RequestDigest(req LlmRequest) (string, error) {
+	// RFC 8785 takes I-JSON, whose text is well-formed.
+	if !wellFormedText(reflect.ValueOf(req), map[visit]bool{}) {
+		return "", NewInternalError("request text is not well-formed Unicode")
+	}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return "", NewInternalError(fmt.Sprintf("serialize request failed: %v", err))
@@ -341,7 +346,9 @@ type LlmCassette struct {
 	Entries      []CassetteEntry   `json:"entries"`
 }
 
-func (c *LlmCassette) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (c *LlmCassette) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("LlmCassette", &err)
 	raw, err := decodeStrictObject(data, allowedKeys("scenario", "capabilities", "entries"))
 	if err != nil {
 		return err
@@ -470,13 +477,14 @@ func (c *recordingChat) Capabilities() ChatCapabilitySet { return c.inner.Capabi
 func (c *recordingChat) MinOutputTokens() uint32         { return c.inner.MinOutputTokens() }
 
 func (c *recordingChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
-	digest, err := RequestDigest(req)
-	if err != nil {
-		return nil, err
-	}
+	// Of the request as it is now. Its error waits, so that a request the provider refuses fails with the provider's.
+	digest, digestErr := RequestDigest(req)
 	resp, err := c.inner.Dispatch(ctx, req)
 	if err != nil {
 		return nil, err
+	}
+	if digestErr != nil {
+		return nil, digestErr
 	}
 	c.mu.Lock()
 	c.entries = append(c.entries, CassetteEntry{
@@ -624,6 +632,7 @@ func cloneBlock(block ContentBlock) ContentBlock {
 		return b
 	case TextBlock:
 		b.Citations = cloneCitations(b.Citations)
+		b.Phase = cloneString(b.Phase)
 		return b
 	case ProviderToolBlock:
 		b.Data = cloneJSONObject(b.Data)

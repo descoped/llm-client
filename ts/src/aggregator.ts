@@ -1,8 +1,10 @@
 import { StreamAggregatorError } from "./error.js";
 import { assertNever } from "./exhaustive.js";
+import type { ProviderKind } from "./profile.js";
 import {
   citedText,
   isPlainObject,
+  jsonProblem,
   parseJson,
   defined,
   type Citation,
@@ -29,7 +31,7 @@ export function citeLastText(content: ContentBlock[], citation: Citation): void 
   const at = content.findLastIndex((block) => block.kind === "text");
   const block = content[at];
   if (block?.kind === "text") {
-    content[at] = citedText(block.text, [...(block.citations ?? []), citation]);
+    content[at] = { ...block, citations: [...(block.citations ?? []), citation] };
   }
 }
 
@@ -45,10 +47,7 @@ function toolInput(args: string): JsonObject {
   try {
     parsed = parseJson(args);
   } catch (err) {
-    throw new StreamAggregatorError({
-      kind: "invalid_tool_args",
-      detail: err instanceof Error ? err.message : String(err),
-    });
+    throw new StreamAggregatorError({ kind: "invalid_tool_args", detail: jsonProblem(err) });
   }
   parsed ??= {};
   if (!isPlainObject(parsed)) {
@@ -60,14 +59,17 @@ function toolInput(args: string): JsonObject {
   return parsed as JsonObject;
 }
 
-/** Normative `StreamAggregator` state machine (`spec/v0.1.md` §4.2). */
+/** Normative `StreamAggregator` state machine (`spec/v0.3.md` §4.2). */
 export class StreamAggregator {
   readonly #content: ContentBlock[] = [];
   #textBuf: string | undefined;
+  #textPhaseBuf: string | undefined;
+  #textSignatureBuf: string | undefined;
   #citationsBuf: Citation[] = [];
   #thinkingBuf: string | undefined;
   #thinkingSignatureBuf: string | undefined;
   #thinkingEncryptedBuf: string | undefined;
+  #thinkingProviderBuf: ProviderKind | undefined;
   #toolUseBuf: ToolUseInFlight | undefined;
   #finishReason: FinishReason | undefined;
   #usage: TokenUsage | undefined;
@@ -79,7 +81,16 @@ export class StreamAggregator {
     switch (chunk.kind) {
       case "text_delta":
         this.#flushThinking();
+        // A signature closes the text before it.
+        if (this.#textSignatureBuf !== undefined || chunk.phase !== this.#textPhaseBuf) {
+          this.#flushText();
+          this.#textPhaseBuf = chunk.phase;
+        }
         this.#textBuf = (this.#textBuf ?? "") + chunk.text;
+        break;
+      case "text_signature":
+        this.#flushThinking();
+        this.#textSignatureBuf = (this.#textSignatureBuf ?? "") + chunk.signature;
         break;
       case "text_stop":
         this.#flushText();
@@ -105,10 +116,15 @@ export class StreamAggregator {
       case "thinking_signature":
         this.#flushText();
         this.#thinkingSignatureBuf = (this.#thinkingSignatureBuf ?? "") + chunk.signature;
+        this.#thinkingProviderBuf = chunk.provider;
         break;
       case "thinking_encrypted":
         this.#flushText();
         this.#thinkingEncryptedBuf = (this.#thinkingEncryptedBuf ?? "") + chunk.encrypted;
+        this.#thinkingProviderBuf = chunk.provider;
+        break;
+      case "thinking_stop":
+        this.#flushThinking();
         break;
       case "redacted_thinking":
         this.#flushText();
@@ -236,12 +252,16 @@ export class StreamAggregator {
   }
 
   #flushText(): void {
-    const text = this.#textBuf;
+    const text = this.#textBuf ?? "";
     const citations = this.#citationsBuf;
+    const phase = this.#textPhaseBuf;
+    const signature = this.#textSignatureBuf;
     this.#textBuf = undefined;
     this.#citationsBuf = [];
-    if (text !== undefined && text.length > 0) {
-      this.#content.push(citedText(text, citations));
+    this.#textPhaseBuf = undefined;
+    this.#textSignatureBuf = undefined;
+    if (text.length > 0 || signature !== undefined) {
+      this.#content.push(citedText(text, citations, phase, signature));
     }
   }
 
@@ -249,15 +269,18 @@ export class StreamAggregator {
     const text = this.#thinkingBuf ?? "";
     const signature = this.#thinkingSignatureBuf;
     const encrypted = this.#thinkingEncryptedBuf;
+    const provider = this.#thinkingProviderBuf;
     this.#thinkingBuf = undefined;
     this.#thinkingSignatureBuf = undefined;
     this.#thinkingEncryptedBuf = undefined;
+    this.#thinkingProviderBuf = undefined;
     if (text.length > 0 || signature !== undefined || encrypted !== undefined) {
       this.#content.push({
         kind: "thinking",
         text,
         ...(signature !== undefined ? { signature } : {}),
         ...(encrypted !== undefined ? { encrypted } : {}),
+        ...(provider !== undefined ? { provider } : {}),
       });
     }
   }

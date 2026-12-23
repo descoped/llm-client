@@ -1,7 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    TextBlocks, encode_query_value, extract_single_system_text, non_empty, put, rate_limit_reason,
-    text_and_media, token_count, wire_location,
+    NO_ERROR_MESSAGE, StreamBlocks, canonical_json, encode_query_value, event_object,
+    extract_single_system_text, json_object, merge_counts, no_answer, no_open_call, non_empty, put,
+    rate_limit_reason, text_and_media, token_count, tool_arguments, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -26,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
-pub const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 pub const ANTHROPIC_OAUTH_BETA: &str = "oauth-2025-04-20";
 /// The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).
 pub const ANTHROPIC_MCP_BETA: &str = "mcp-client-2026-11-21";
@@ -68,7 +69,6 @@ impl AnthropicProvider {
                     ChatCapability::Streaming,
                     ChatCapability::ToolUse,
                     ChatCapability::StructuredOutputs,
-                    ChatCapability::MultiTurnReasoning,
                     ChatCapability::PromptCaching,
                     ChatCapability::WebSearch,
                     ChatCapability::WebFetch,
@@ -78,7 +78,7 @@ impl AnthropicProvider {
                     ChatCapability::ComputerUse,
                 ])
             });
-        let egress = HttpEgress::new(options, &profile)?;
+        let egress = HttpEgress::new(options, &profile, Some(&cred))?;
         Ok(Self {
             connection: Arc::new(Connection {
                 profile,
@@ -232,7 +232,7 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model),
+                &CallSpec::dispatch(model).with_mcp_tokens(&request),
                 |client| {
                     Ok(self
                         .apply_headers(client.post(&url), false, mcp)?
@@ -240,9 +240,7 @@ impl Chat for Connection {
                 },
                 |resp| classify_anthropic_error(resp, model),
                 |raw_body| {
-                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
-                        LlmProviderError::parse(format!("invalid Anthropic JSON: {e}"))
-                    })?;
+                    let val = json_object(raw_body, "Anthropic")?;
                     parse_anthropic_body(&val, model)
                 },
                 |response| Some(response.usage),
@@ -271,7 +269,7 @@ impl Chat for Connection {
             .egress
             .stream(
                 cancel,
-                &CallSpec::dispatch_stream(&request.model),
+                &CallSpec::dispatch_stream(&request.model).with_mcp_tokens(&request),
                 |client| {
                     Ok(self
                         .apply_headers(client.post(&url), true, mcp)?
@@ -602,7 +600,7 @@ fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderErr
     let kind = match computer_use.environment {
         ComputerEnvironment::Browser => "browser_toolset_20260801",
         ComputerEnvironment::Desktop => "computer_toolset_20260801",
-        // Refused pre-flight (spec §2.5 step 12).
+        // Refused pre-flight (spec §2.5 step 11).
         ComputerEnvironment::Mobile => {
             return Err(LlmProviderError::configuration(
                 "Anthropic's computer use has a desktop and a browser, no mobile",
@@ -616,17 +614,33 @@ fn computer_use_tool(computer_use: &ComputerUse) -> Result<Value, LlmProviderErr
     Ok(wire)
 }
 
-/// The Anthropic form of one content block, `None` for a block that has none (another vendor's
-/// provider tool block).
+/// The id of a call as Anthropic takes it: it refuses every character but these (spec §7).
+fn wire_id(id: &str) -> String {
+    id.chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c,
+            _ => '_',
+        })
+        .collect()
+}
+
+/// The Anthropic form of one content block, `None` for a block that only another provider reads.
 fn wire_block(
+    role: Role,
     block: &ContentBlock,
     toolsets: &HashMap<&str, &str>,
 ) -> Result<Option<Value>, LlmProviderError> {
     Ok(match block {
-        ContentBlock::Text { text, citations } => {
+        ContentBlock::Text {
+            text, signature, ..
+        } if text.is_empty() && signature.is_some() => None,
+        ContentBlock::Text {
+            text, citations, ..
+        } => {
             let mut wire = json!({ "type": "text", "text": text });
             let citations = wire_citations(citations);
-            if !citations.is_empty() {
+            // Anthropic refuses citations in a user message (spec §7).
+            if role == Role::Assistant && !citations.is_empty() {
                 wire["citations"] = Value::Array(citations);
             }
             Some(wire)
@@ -645,7 +659,7 @@ fn wire_block(
         } => {
             let mut wire = json!({
                 "type": "tool_use",
-                "id": id,
+                "id": wire_id(id),
                 "name": name,
                 "input": input,
             });
@@ -664,7 +678,7 @@ fn wire_block(
             let own = data.iter().cloned().map(Value::Object);
             let mut wire = json!({
                 "type": "tool_result",
-                "tool_use_id": tool_use_id,
+                "tool_use_id": wire_id(tool_use_id),
                 "content": text_and_media(
                     output.clone(),
                     "text",
@@ -677,23 +691,18 @@ fn wire_block(
             }
             Some(wire)
         }
+        // Anthropic signs all its thinking and refuses a block without a signature.
         ContentBlock::Thinking {
-            text, signature, ..
-        } => {
-            let sig = signature
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    LlmProviderError::configuration(
-                        "replayed Anthropic thinking block requires a non-empty signature",
-                    )
-                })?;
-            Some(json!({
-                "type": "thinking",
-                "thinking": text,
-                "signature": sig,
-            }))
-        }
+            text,
+            signature: Some(signature),
+            provider: Some(ProviderKind::Anthropic),
+            ..
+        } if !signature.is_empty() => Some(json!({
+            "type": "thinking",
+            "thinking": text,
+            "signature": signature,
+        })),
+        ContentBlock::Thinking { .. } => None,
         ContentBlock::RedactedThinking { data } => Some(json!({
             "type": "redacted_thinking",
             "data": data,
@@ -727,7 +736,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         };
         let mut blocks = Vec::new();
         for block in &msg.content {
-            blocks.extend(wire_block(block, &toolsets)?);
+            blocks.extend(wire_block(msg.role, block, &toolsets)?);
         }
         messages.push(json!({ "role": role, "content": blocks }));
     }
@@ -795,13 +804,6 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     if !output_config.is_empty() {
         body.insert("output_config".into(), Value::Object(output_config));
     }
-    put(
-        &mut body,
-        "temperature",
-        request.sampling.temperature.as_ref(),
-    );
-    put(&mut body, "top_p", request.sampling.top_p.as_ref());
-    put(&mut body, "top_k", request.sampling.top_k.as_ref());
 
     with_options(Value::Object(body), &request.provider_options)
 }
@@ -873,17 +875,14 @@ fn container_data(obj: Option<&Value>) -> Option<Map<String, Value>> {
     Some(Map::from_iter([("container".into(), container.clone())]))
 }
 
-fn map_anthropic_stop_reason(
-    stop_reason: Option<&str>,
-    stop_details: Option<&Value>,
-) -> FinishReason {
+fn map_anthropic_stop_reason(stop_reason: &str, stop_details: Option<&Value>) -> FinishReason {
     match stop_reason {
-        None | Some("end_turn") => FinishReason::EndTurn,
-        Some("max_tokens" | "model_context_window_exceeded") => FinishReason::MaxTokens,
-        Some("stop_sequence") => FinishReason::StopSequence,
-        Some("tool_use") => FinishReason::ToolUse,
-        Some("pause_turn") => FinishReason::Paused,
-        Some("refusal") => {
+        "end_turn" => FinishReason::EndTurn,
+        "max_tokens" | "model_context_window_exceeded" => FinishReason::MaxTokens,
+        "stop_sequence" => FinishReason::StopSequence,
+        "tool_use" => FinishReason::ToolUse,
+        "pause_turn" => FinishReason::Paused,
+        "refusal" => {
             let category = match stop_details
                 .and_then(|d| d.get("category"))
                 .and_then(Value::as_str)
@@ -899,7 +898,7 @@ fn map_anthropic_stop_reason(
             };
             FinishReason::Filtered { reason: category }
         }
-        Some(other) => FinishReason::Filtered {
+        other => FinishReason::Filtered {
             reason: SafetyCategory::Other {
                 reason: other.to_string(),
             },
@@ -907,111 +906,124 @@ fn map_anthropic_stop_reason(
     }
 }
 
+/// The `input` of a `tool_use` block: an object, or nothing for an empty one.
+fn tool_use_input(block: &Value) -> Result<Map<String, Value>, LlmProviderError> {
+    match block.get("input") {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(Value::Object(input)) => Ok(input.clone()),
+        Some(_) => Err(LlmProviderError::parse(
+            "Anthropic tool_use.input must be a JSON object",
+        )),
+    }
+}
+
 fn parse_anthropic_body(
     val: &Value,
     fallback_model: &str,
 ) -> Result<LlmResponse, LlmProviderError> {
+    if val.get("error").is_some_and(Value::is_object) {
+        return Err(stream_error(val, fallback_model));
+    }
+    let blocks = val
+        .get("content")
+        .and_then(Value::as_array)
+        .ok_or_else(|| no_answer("Anthropic", "content"))?;
     let mut content = Vec::new();
-    if let Some(blocks) = val.get("content").and_then(Value::as_array) {
-        for b in blocks {
-            match b.get("type").and_then(Value::as_str) {
-                Some("text") => {
-                    if let Some(t) = b.get("text").and_then(Value::as_str)
-                        && !t.is_empty()
-                    {
-                        let citations = b
-                            .get("citations")
-                            .and_then(Value::as_array)
-                            .map(|c| c.iter().filter_map(parse_citation).collect())
-                            .unwrap_or_default();
-                        content.push(ContentBlock::Text {
-                            text: t.to_string(),
-                            citations,
-                        });
-                    }
+    for b in blocks {
+        match b.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(t) = b.get("text").and_then(Value::as_str)
+                    && !t.is_empty()
+                {
+                    let citations = b
+                        .get("citations")
+                        .and_then(Value::as_array)
+                        .map(|c| c.iter().filter_map(parse_citation).collect())
+                        .unwrap_or_default();
+                    content.push(ContentBlock::Text {
+                        text: t.to_string(),
+                        citations,
+                        phase: None,
+                        signature: None,
+                    });
                 }
-                Some("thinking") => {
-                    let text = b
-                        .get("thinking")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let signature = b
-                        .get("signature")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(ToOwned::to_owned);
+            }
+            Some("thinking") => {
+                let text = b
+                    .get("thinking")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let signature = b
+                    .get("signature")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                if !text.is_empty() || signature.is_some() {
                     content.push(ContentBlock::Thinking {
+                        provider: signature.is_some().then_some(ProviderKind::Anthropic),
                         text,
                         signature,
                         encrypted: None,
                     });
                 }
-                Some("redacted_thinking") => {
-                    if let Some(data) = b.get("data").and_then(Value::as_str) {
-                        content.push(ContentBlock::RedactedThinking {
-                            data: data.to_string(),
-                        });
-                    }
-                }
-                Some("tool_use") => {
-                    let id = b
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let name = b
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let input = match b.get("input") {
-                        None | Some(Value::Null) => Map::new(),
-                        Some(Value::Object(m)) => m.clone(),
-                        _ => {
-                            return Err(LlmProviderError::parse(
-                                "Anthropic tool_use.input must be a JSON object",
-                            ));
-                        }
-                    };
-                    content.push(ContentBlock::ToolUse {
-                        id,
-                        name,
-                        input,
-                        toolset: non_empty(b, "toolset_name"),
-                        signature: None,
-                        namespace: None,
+            }
+            Some("redacted_thinking") => {
+                if let Some(data) = b.get("data").and_then(Value::as_str) {
+                    content.push(ContentBlock::RedactedThinking {
+                        data: data.to_string(),
                     });
                 }
-                Some(kind) if is_provider_tool_block(kind) => {
-                    if let Some(data) = b.as_object() {
-                        content.push(ContentBlock::ProviderTool {
-                            provider: ProviderKind::Anthropic,
-                            data: data.clone(),
-                        });
-                    }
-                }
-                _ => {}
             }
+            Some("tool_use") => {
+                let id = b
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let name = b
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let input = tool_use_input(b)?;
+                content.push(ContentBlock::ToolUse {
+                    id,
+                    name,
+                    input,
+                    toolset: non_empty(b, "toolset_name"),
+                    signature: None,
+                    namespace: None,
+                });
+            }
+            Some(kind) if is_provider_tool_block(kind) => {
+                if let Some(data) = b.as_object() {
+                    content.push(ContentBlock::ProviderTool {
+                        provider: ProviderKind::Anthropic,
+                        data: data.clone(),
+                    });
+                }
+            }
+            _ => {}
         }
     }
 
-    let finish_reason = map_anthropic_stop_reason(
-        val.get("stop_reason").and_then(Value::as_str),
-        val.get("stop_details"),
-    );
+    let stop_reason =
+        non_empty(val, "stop_reason").ok_or_else(|| no_answer("Anthropic", "stop_reason"))?;
+    let mut finish_reason = map_anthropic_stop_reason(&stop_reason, val.get("stop_details"));
+    let is_called = content
+        .iter()
+        .any(|block| matches!(block, ContentBlock::ToolUse { .. }));
+    if is_called && finish_reason == FinishReason::EndTurn {
+        finish_reason = FinishReason::ToolUse;
+    }
     // A call cut off by the token limit: a stream never closes its block (spec §7).
+    let last_kind = blocks.last().and_then(|b| b.get("type")?.as_str());
     if finish_reason == FinishReason::MaxTokens
-        && match content.last() {
-            Some(ContentBlock::ToolUse { .. }) => true,
-            Some(ContentBlock::ProviderTool { data, .. }) => {
-                matches!(
-                    data.get("type").and_then(Value::as_str),
-                    Some("server_tool_use" | "mcp_tool_use")
-                )
-            }
-            _ => false,
-        }
+        && matches!(
+            last_kind,
+            Some("tool_use" | "server_tool_use" | "mcp_tool_use")
+        )
     {
         content.pop();
     }
@@ -1037,42 +1049,94 @@ fn parse_anthropic_body(
     })
 }
 
+/// An open `tool_use` or provider tool block: as it started, and the joined pieces of its input.
+struct OpenCall {
+    block: Map<String, Value>,
+    input: String,
+}
+
+impl OpenCall {
+    fn is_tool_use(&self) -> bool {
+        self.block.get("type").and_then(Value::as_str) == Some("tool_use")
+    }
+
+    /// The chunks that end the call.
+    fn close(mut self, chunks: &mut Vec<StreamingChunk>) -> Result<(), LlmProviderError> {
+        if self.is_tool_use() {
+            // Without a piece the input is the one the block started with.
+            if self.input.is_empty()
+                && let Some(Value::Object(input)) = self.block.remove("input")
+                && !input.is_empty()
+            {
+                chunks.push(StreamingChunk::ToolUseDelta {
+                    partial_args: canonical_json(input),
+                });
+            }
+            chunks.push(StreamingChunk::ToolUseStop);
+            return Ok(());
+        }
+        if !self.input.is_empty() {
+            let input: Map<String, Value> = serde_json::from_str(&self.input).map_err(|_| {
+                LlmProviderError::parse(
+                    "the input of an Anthropic server tool call must be a JSON object",
+                )
+            })?;
+            self.block.insert("input".into(), Value::Object(input));
+        }
+        chunks.push(StreamingChunk::ProviderTool {
+            provider: ProviderKind::Anthropic,
+            data: self.block,
+        });
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct AnthropicStreamTranslator {
     model: String,
     /// The `usage` object so far: counts of `message_delta` replace those of `message_start`.
     usage: Map<String, Value>,
-    block_kinds: BTreeMap<u64, String>,
-    text: TextBlocks<u64>,
-    /// The citations of the open text block, which arrive before its text.
-    citations: Vec<Citation>,
-    /// The open provider tool block and the joined fragments of its input.
-    provider_tool: Option<(Map<String, Value>, String)>,
+    /// The open calls by the index of their block.
+    calls: BTreeMap<u64, OpenCall>,
+    blocks: StreamBlocks<u64>,
+    /// The citations not sent yet, by the index of their text block: they arrive before the text they follow.
+    citations: Vec<(u64, Citation)>,
 }
 
 impl AnthropicStreamTranslator {
-    /// Takes over the counts `usage` reports; one that is no token count counts as unreported.
-    fn add_usage(&mut self, usage: Option<&Value>) {
-        for (name, value) in usage.and_then(Value::as_object).into_iter().flatten() {
-            let reported = if name == "server_tool_use" {
-                value.get("web_search_requests")
-            } else {
-                Some(value)
-            };
-            if reported.and_then(super::token_count).is_some() {
-                self.usage.insert(name.clone(), value.clone());
-            }
-        }
-    }
-
     /// `content_block_start`: a tool call, redacted thinking or a server tool's block opens.
-    fn block_start(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
+    fn block_start(
+        &mut self,
+        val: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
         let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
         if let Some(cb) = val.get("content_block") {
+            self.send_citations(chunks);
             let kind = cb.get("type").and_then(Value::as_str).unwrap_or("");
-            self.block_kinds.insert(idx, kind.to_string());
             match kind {
+                "text" => {
+                    let citations = cb.get("citations").and_then(Value::as_array);
+                    let citations = citations.into_iter().flatten().filter_map(parse_citation);
+                    self.citations.extend(citations.map(|c| (idx, c)));
+                    if let Some(text) = non_empty(cb, "text") {
+                        self.blocks.push(chunks, idx, &text);
+                    }
+                }
+                "thinking" => {
+                    if let Some(text) = non_empty(cb, "thinking") {
+                        chunks.push(StreamingChunk::ThinkingDelta { text });
+                    }
+                    if let Some(signature) = non_empty(cb, "signature") {
+                        chunks.push(StreamingChunk::ThinkingSignature {
+                            provider: ProviderKind::Anthropic,
+                            signature,
+                        });
+                    }
+                }
                 "tool_use" => {
+                    tool_use_input(cb)?;
+                    self.open_call(idx, cb);
                     let id = cb
                         .get("id")
                         .and_then(Value::as_str)
@@ -1098,15 +1162,42 @@ impl AnthropicStreamTranslator {
                     }
                 }
                 kind if is_provider_tool_block(kind) => {
-                    self.provider_tool = cb.as_object().map(|data| (data.clone(), String::new()));
+                    self.open_call(idx, cb);
                 }
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    /// Sends the citations of the text that is still open, before a block that starts or ends closes it.
+    fn send_citations(&mut self, chunks: &mut Vec<StreamingChunk>) {
+        let (open, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.citations)
+            .into_iter()
+            .partition(|(idx, _)| self.blocks.is_open(idx));
+        self.citations = held;
+        chunks.extend(
+            open.into_iter()
+                .map(|(_, citation)| StreamingChunk::Citation { citation }),
+        );
+    }
+
+    fn open_call(&mut self, idx: u64, block: &Value) {
+        if let Some(block) = block.as_object() {
+            let call = OpenCall {
+                block: block.clone(),
+                input: String::new(),
+            };
+            self.calls.insert(idx, call);
+        }
     }
 
     /// `content_block_delta`: a piece of the open block, by its delta type.
-    fn block_delta(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
+    fn block_delta(
+        &mut self,
+        val: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
         let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
         if let Some(delta) = val.get("delta") {
             match delta.get("type").and_then(Value::as_str) {
@@ -1114,12 +1205,12 @@ impl AnthropicStreamTranslator {
                     if let Some(t) = delta.get("text").and_then(Value::as_str)
                         && !t.is_empty()
                     {
-                        self.text.push(chunks, idx, t);
+                        self.blocks.push(chunks, idx, t);
                     }
                 }
                 Some("citations_delta") => {
-                    self.citations
-                        .extend(delta.get("citation").and_then(parse_citation));
+                    let citation = delta.get("citation").and_then(parse_citation);
+                    self.citations.extend(citation.map(|c| (idx, c)));
                 }
                 Some("thinking_delta") => {
                     if let Some(t) = delta.get("thinking").and_then(Value::as_str)
@@ -1135,17 +1226,17 @@ impl AnthropicStreamTranslator {
                         && !s.is_empty()
                     {
                         chunks.push(StreamingChunk::ThinkingSignature {
+                            provider: ProviderKind::Anthropic,
                             signature: s.to_string(),
                         });
                     }
                 }
                 Some("input_json_delta") => {
-                    if let Some(p) = delta.get("partial_json").and_then(Value::as_str)
-                        && !p.is_empty()
-                    {
-                        if let Some((_, input)) = &mut self.provider_tool {
-                            input.push_str(p);
-                        } else {
+                    let p = tool_arguments(delta.get("partial_json"))?;
+                    if !p.is_empty() {
+                        let call = self.calls.get_mut(&idx).ok_or_else(no_open_call)?;
+                        call.input.push_str(p);
+                        if call.is_tool_use() {
                             chunks.push(StreamingChunk::ToolUseDelta {
                                 partial_args: p.to_string(),
                             });
@@ -1155,51 +1246,7 @@ impl AnthropicStreamTranslator {
                 _ => {}
             }
         }
-    }
-
-    /// The error an `error` event ends the stream with; `data` is the event's data.
-    fn stream_error(&self, val: &Value, data: &str) -> LlmProviderError {
-        let err_obj = val.get("error").and_then(Value::as_object);
-        let err_ty = err_obj
-            .and_then(|o| o.get("type"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let msg = err_obj
-            .and_then(|o| o.get("message"))
-            .and_then(Value::as_str)
-            .unwrap_or("upstream stream error");
-        match err_ty {
-            "overloaded_error" => LlmProviderError::Transient {
-                status: 529,
-                detail: format!("{err_ty}: {msg}"),
-            },
-            "api_error" => LlmProviderError::Transient {
-                status: 500,
-                detail: format!("{err_ty}: {msg}"),
-            },
-            "rate_limit_error" => LlmProviderError::RateLimited {
-                reason: rate_limit_reason(ProviderKind::Anthropic, data.as_bytes()),
-                retry_after_seconds: None,
-            },
-            "invalid_request_error" if is_anthropic_context_overflow(msg) => {
-                LlmProviderError::ContextExceeded {
-                    model: self.model.clone(),
-                    limit_tokens: None,
-                    requested_tokens: None,
-                }
-            }
-            _ => {
-                let formatted = if err_ty.is_empty() {
-                    msg.to_string()
-                } else {
-                    format!("{err_ty}: {msg}")
-                };
-                LlmProviderError::Status {
-                    status: 400,
-                    message: formatted,
-                }
-            }
-        }
+        Ok(())
     }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
@@ -1207,8 +1254,7 @@ impl AnthropicStreamTranslator {
         if data.is_empty() {
             return Ok(Vec::new());
         }
-        let val: Value = serde_json::from_str(data)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Anthropic SSE JSON: {e}")))?;
+        let val = event_object(data, "Anthropic")?;
         let ty = val
             .get("type")
             .and_then(Value::as_str)
@@ -1226,38 +1272,19 @@ impl AnthropicStreamTranslator {
                             model: m.to_string(),
                         });
                     }
-                    self.add_usage(msg.get("usage"));
+                    if let Some(usage) = msg.get("usage").and_then(Value::as_object) {
+                        merge_counts(&mut self.usage, usage);
+                    }
                 }
             }
-            "content_block_start" => self.block_start(&val, &mut chunks),
-            "content_block_delta" => self.block_delta(&val, &mut chunks),
+            "content_block_start" => self.block_start(&val, &mut chunks)?,
+            "content_block_delta" => self.block_delta(&val, &mut chunks)?,
             "content_block_stop" => {
                 let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
-                if self.block_kinds.remove(&idx).as_deref() == Some("tool_use") {
-                    chunks.push(StreamingChunk::ToolUseStop);
-                }
-                let citations = std::mem::take(&mut self.citations);
-                if self.text.is_open(&idx) {
-                    chunks.extend(
-                        citations
-                            .into_iter()
-                            .map(|citation| StreamingChunk::Citation { citation }),
-                    );
-                }
-                if let Some((mut data, input)) = self.provider_tool.take() {
-                    if !input.is_empty() {
-                        let input: Map<String, Value> =
-                            serde_json::from_str(&input).map_err(|_| {
-                                LlmProviderError::parse(
-                                    "the input of an Anthropic server tool call must be a JSON object",
-                                )
-                            })?;
-                        data.insert("input".into(), Value::Object(input));
-                    }
-                    chunks.push(StreamingChunk::ProviderTool {
-                        provider: ProviderKind::Anthropic,
-                        data,
-                    });
+                self.send_citations(&mut chunks);
+                self.citations.retain(|(of, _)| *of != idx);
+                if let Some(call) = self.calls.remove(&idx) {
+                    call.close(&mut chunks)?;
                 }
             }
             "message_delta" => {
@@ -1268,26 +1295,75 @@ impl AnthropicStreamTranslator {
                         data,
                     });
                 }
-                let stop_reason = delta
-                    .and_then(|d| d.get("stop_reason"))
-                    .and_then(Value::as_str);
+                let stop_reason = delta.and_then(|d| non_empty(d, "stop_reason"));
                 let stop_details = delta.and_then(|d| d.get("stop_details"));
                 let finish_reason =
-                    stop_reason.map(|sr| map_anthropic_stop_reason(Some(sr), stop_details));
-                let usage = val.get("usage").map(|u| {
-                    self.add_usage(Some(u));
-                    parse_anthropic_usage(Some(&Value::Object(self.usage.clone())))
-                });
+                    stop_reason.map(|sr| map_anthropic_stop_reason(&sr, stop_details));
+                let stated = val.get("usage").and_then(Value::as_object);
+                if let Some(usage) = stated {
+                    merge_counts(&mut self.usage, usage);
+                }
+                // Without a new count those of `message_start` stand (spec §7).
+                let usage = (stated.is_some() || !self.usage.is_empty())
+                    .then(|| parse_anthropic_usage(Some(&Value::Object(self.usage.clone()))));
                 chunks.push(StreamingChunk::MessageDelta {
                     finish_reason,
                     usage,
                 });
             }
-            "error" => return Err(self.stream_error(&val, data)),
+            "error" => return Err(stream_error(&val, &self.model)),
             _ => {}
         }
-        self.text.after(&chunks);
+        let block = val.get("index").and_then(Value::as_u64).unwrap_or(0);
+        self.blocks.after(&mut chunks, block);
         Ok(chunks)
+    }
+}
+
+/// The error of an `error` event, or of a unary `2xx` body with an `error` object (spec §7).
+fn stream_error(val: &Value, model: &str) -> LlmProviderError {
+    let err_obj = val.get("error").and_then(Value::as_object);
+    let err_ty = err_obj
+        .and_then(|o| o.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let msg = err_obj
+        .and_then(|o| o.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or(NO_ERROR_MESSAGE);
+    match err_ty {
+        "overloaded_error" => LlmProviderError::Transient {
+            status: 529,
+            detail: format!("{err_ty}: {msg}"),
+        },
+        "api_error" => LlmProviderError::Transient {
+            status: 500,
+            detail: format!("{err_ty}: {msg}"),
+        },
+        "timeout_error" => LlmProviderError::Transient {
+            status: 504,
+            detail: format!("{err_ty}: {msg}"),
+        },
+        "rate_limit_error" => LlmProviderError::RateLimited {
+            reason: rate_limit_reason(ProviderKind::Anthropic, val.to_string().as_bytes()),
+            retry_after_seconds: None,
+        },
+        "invalid_request_error" if is_anthropic_context_overflow(msg) => {
+            LlmProviderError::ContextExceeded {
+                model: model.to_string(),
+            }
+        }
+        _ => {
+            let formatted = if err_ty.is_empty() {
+                msg.to_string()
+            } else {
+                format!("{err_ty}: {msg}")
+            };
+            LlmProviderError::Status {
+                status: 400,
+                message: formatted,
+            }
+        }
     }
 }
 
@@ -1309,8 +1385,6 @@ fn classify_anthropic_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProvide
         {
             return LlmProviderError::ContextExceeded {
                 model: model.to_string(),
-                limit_tokens: None,
-                requested_tokens: None,
             };
         }
         let formatted = if ty.is_empty() {

@@ -63,6 +63,348 @@
       }
     },
     {
+      "id": "wire/openai-chat/retry-429-resends-the-request",
+      "description": "The retry sends the same body as the first attempt, and still no credential",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello local"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.2
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached",
+                "type": "requests",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi from local!"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi from local!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/retry-does-not-send-cookies",
+      "description": "Cookies a 429 sets are not sent with the retry",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello local"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.2
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after": "0",
+              "set-cookie": [
+                "route=a1; Path=/",
+                "__cf_bm=b2; Path=/; HttpOnly"
+              ]
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached",
+                "type": "requests",
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi from local!"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi from local!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 429,
+              "retry": {
+                "delay_ms": 0,
+                "source": "retry_after"
+              }
+            },
+            {
+              "operation": "dispatch",
+              "attempt": 2,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 2
+          }
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/azure-deployment-url-and-headers",
       "description": "Azure deployment profile routes to /openai/deployments/{deployment}/chat/completions with api-key header and max_completion_tokens",
       "mode": "unary",
@@ -146,6 +488,7 @@
             "method": "POST",
             "path": "/v1/chat/completions",
             "required_headers": {
+              "content-type": "application/json",
               "authorization": "Bearer sk-compat",
               "accept": "text/event-stream",
               "accept-encoding": "identity"
@@ -259,6 +602,602 @@
       }
     },
     {
+      "id": "wire/openai-chat/streaming-empty-finish-reason",
+      "description": "An empty finish_reason counts as absent: the arguments that follow a chunk with one still belong to the open tool call",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Weather",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "city"
+              ],
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": {
+          "kind": "auto"
+        },
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_e1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\"}}]},\"finish_reason\":\"\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}}]},\"finish_reason\":\"\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":8}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "tool_use_start",
+            "id": "call_e1",
+            "name": "get_weather"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"city\":\"Oslo\"}"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "tool_use_stop"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "tool_use"
+            }
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 11,
+              "output_tokens": 8,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_e1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 11,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-done-closes-open-tool-call",
+      "description": "A server whose finish_reason stays empty ends the stream with [DONE] alone: the open tool call is closed there, and the finish is synthesized",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "city"
+              ],
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"city\\\":\"}, \"id\": \"call_1\"}]}, \"finish_reason\": \"\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"type\": \"function\", \"function\": {\"arguments\": \"\\\"Oslo\\\"}\"}}]}, \"finish_reason\": \"\"}]}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "local-model"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "id": "call_1",
+            "kind": "tool_use_start",
+            "name": "get_weather"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "{\"city\":"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "tool_use_delta",
+            "partial_args": "\"Oslo\"}"
+          },
+          {
+            "kind": "tool_use_stop"
+          },
+          {
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "kind": "message_delta"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/empty-finish-reason",
+      "description": "An empty finish_reason in a whole answer counts as absent, so it is end_turn",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello local"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.2
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi from local!"
+                  },
+                  "finish_reason": ""
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi from local!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/finish-reason-other-stream",
+      "description": "The same finish reason on a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Half an ans\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"insufficient_system_resource\"}], \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 3}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Half an ans"
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "other",
+              "reason": "insufficient_system_resource"
+            }
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "local-model"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Half an ans"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "finish_reason": {
+              "kind": "filtered",
+              "reason": {
+                "kind": "other",
+                "reason": "insufficient_system_resource"
+              }
+            },
+            "kind": "message_delta"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 0,
+              "input_tokens": 5,
+              "output_tokens": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/finish-reason-other-unary",
+      "description": "DeepSeek ends an answer with insufficient_system_resource when its system runs short; a value without a mapping is filtered: other with the value",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c1",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Half an ans"
+                  },
+                  "finish_reason": "insufficient_system_resource"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Half an ans"
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "other",
+              "reason": "insufficient_system_resource"
+            }
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/unary-url-citation",
       "description": "A Chat Completions answer with a url_citation annotation, as OpenAI's search models send it, gives a text block with that source",
       "mode": "unary",
@@ -327,6 +1266,215 @@
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 16608, "output_tokens": 46, "cached_tokens": 0 },
           "model_id": "gpt-5-search-api-2025-10-14"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-cached-tokens",
+      "description": "The same usage in the last chunk of a stream",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hi.\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [], \"usage\": {\"prompt_tokens\": 2006, \"completion_tokens\": 300, \"total_tokens\": 2306, \"prompt_tokens_details\": {\"cached_tokens\": 1920}, \"completion_tokens_details\": {\"reasoning_tokens\": 250}}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 2006,
+            "output_tokens": 300,
+            "cached_tokens": 1920
+          },
+          "model_id": "local-model"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hi."
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "kind": "message_delta"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "cached_tokens": 1920,
+              "input_tokens": 2006,
+              "output_tokens": 300
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-cached-tokens",
+      "description": "prompt_tokens holds the cached share, and completion_tokens the reasoning: cached_tokens is reported, and nothing is added",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c1",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 2006,
+                "completion_tokens": 300,
+                "total_tokens": 2306,
+                "prompt_tokens_details": {
+                  "cached_tokens": 1920
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 250
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 2006,
+            "output_tokens": 300,
+            "cached_tokens": 1920
+          },
+          "model_id": "local-model"
         }
       }
     },
@@ -458,6 +1606,254 @@
           "usage": { "input_tokens": 11, "output_tokens": 8, "cached_tokens": 0 },
           "model_id": "gpt-6-luna"
         }
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-tool-calls-without-ids",
+      "description": "llama.cpp sends an empty id for a call whose chat template has none: each call gets a minted id of its own",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo and Bergen?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "choices": [
+                {
+                  "finish_reason": "tool_calls",
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "type": "function",
+                        "function": { "name": "get_weather", "arguments": "{\"city\":\"Oslo\"}" },
+                        "id": ""
+                      },
+                      {
+                        "type": "function",
+                        "function": { "name": "get_weather", "arguments": "{\"city\":\"Bergen\"}" },
+                        "id": ""
+                      }
+                    ]
+                  }
+                }
+              ],
+              "model": "local-model",
+              "object": "chat.completion",
+              "usage": { "completion_tokens": 20, "prompt_tokens": 9, "total_tokens": 29 },
+              "id": "chatcmpl-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": { "minted": "chat-call:" },
+              "name": "get_weather",
+              "input": { "city": "Oslo" }
+            },
+            {
+              "kind": "tool_use",
+              "id": { "minted": "chat-call:" },
+              "name": "get_weather",
+              "input": { "city": "Bergen" }
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 9, "output_tokens": 20, "cached_tokens": 0 },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-tool-call-without-id",
+      "description": "SGLang 0.4.7 starts the second call of an answer without an id: it gets a minted one, the same in the chunks and the response",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo and Bergen?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": null, \"type\": \"function\", \"function\": {\"name\": null, \"arguments\": \"{\\\"city\\\":\\\"Oslo\\\"}\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 1, \"id\": null, \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 1, \"id\": null, \"type\": \"function\", \"function\": {\"name\": null, \"arguments\": \"{\\\"city\\\":\\\"Bergen\\\"}\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [], \"usage\": {\"prompt_tokens\": 9, \"completion_tokens\": 20}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } },
+            {
+              "kind": "tool_use",
+              "id": { "minted": "chat-call:" },
+              "name": "get_weather",
+              "input": { "city": "Bergen" }
+            }
+          ],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 9, "output_tokens": 20, "cached_tokens": 0 },
+          "model_id": "local-model"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_start", "id": "call_1", "name": "get_weather" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_stop" },
+          { "kind": "tool_use_start", "id": { "minted": "chat-call:" }, "name": "get_weather" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Bergen\"}" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_stop" },
+          { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } },
+          { "kind": "model_id", "model": "local-model" },
+          {
+            "kind": "message_delta",
+            "usage": { "input_tokens": 9, "output_tokens": 20, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-tool-call-id-before-name",
+      "description": "OpenAI's chunk schema requires only the index of a tool call: an id that comes in a chunk before the name is the call's id",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Weather in Oslo?"}]}],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["city"],
+              "properties": { "city": { "type": "string" } }
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_1\", \"type\": \"function\"}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"name\": \"get_weather\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"{\\\"city\\\":\\\"Oslo\\\"}\"}}]}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}]}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{"kind": "tool_use", "id": "call_1", "name": "get_weather", "input": {"city": "Oslo"}}],
+          "finish_reason": { "kind": "tool_use" },
+          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
+          "model_id": "local-model"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_start", "id": "call_1", "name": "get_weather" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_delta", "partial_args": "{\"city\":\"Oslo\"}" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "tool_use_stop" },
+          { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } }
+        ]
       }
     },
     {
@@ -646,6 +2042,95 @@
       }
     },
     {
+      "id": "wire/openai-chat/unary-refusal",
+      "description": "message.refusal of a unary reply is the text, and the finish reason is filtered: safety",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c1",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "refusal": "I'm sorry, I can't help with that."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "I'm sorry, I can't help with that."
+            }
+          ],
+          "finish_reason": {
+            "kind": "filtered",
+            "reason": {
+              "kind": "safety"
+            }
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/err-streaming-content-encoded",
       "description": "A 200 streaming response with Content-Encoding: gzip, although identity was requested, fails closed with parse instead of feeding compressed bytes to the SSE parser",
       "mode": "stream",
@@ -696,6 +2181,347 @@
         "outcome": "error",
         "error": {
           "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-content-encoded",
+      "description": "A 200 unary answer with Content-Encoding: gzip, although identity was requested, fails closed with parse; its body is not read",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello local"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.2
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "content-encoding": "gzip"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi from local!"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-content-encoding-identity",
+      "description": "Content-Encoding: identity on a 200 names no coding, and the answer is read",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello local"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.2
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json",
+              "content-encoding": "identity"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi from local!"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi from local!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-error-body-content-encoded",
+      "description": "A 400 with a content coding is classified by its status as if it had no body: neither its code nor its message is read",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello local"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.2
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "api-key",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Hello local"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "temperature": 0.2
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json",
+              "content-encoding": "gzip"
+            },
+            "body_json": {
+              "error": {
+                "message": "a compressed body is not read",
+                "type": "invalid_request_error",
+                "code": "context_length_exceeded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": ""
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-body-content-encoded",
+      "description": "The same on a stream: a 503 with a content coding is transient without a detail",
+      "mode": "stream",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "accept-encoding": "identity"
+            }
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json",
+              "content-encoding": "br"
+            },
+            "body_json": {
+              "error": {
+                "message": "a compressed body is not read"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 503,
+          "detail": ""
         }
       }
     },
@@ -1814,6 +3640,66 @@
       }
     },
     {
+      "id": "wire/openai-chat/err-200-error-body-server-is-overloaded-transient",
+      "description": "A 200 whose body is an error with type service_unavailable_error and code server_is_overloaded is transient 503",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The model is temporarily overloaded",
+                "type": "service_unavailable_error",
+                "param": null,
+                "code": "server_is_overloaded"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 503,
+          "detail": "server_is_overloaded: The model is temporarily overloaded"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/err-200-error-body-status-field-ignored",
       "description": "A 200 whose body is an error with a status field but no code or type is a status 400: the status field is not read",
       "mode": "unary",
@@ -1869,6 +3755,165 @@
           "status": 400,
           "message": "Service unavailable"
         }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-200-body-without-choices",
+      "description": "LM Studio answers a path it does not serve with 200 and an error that is a string: an answer without choices is parse, not an empty one",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible", "base_url_suffix": "/api" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": "Unexpected endpoint or method. (POST /api/v1/chat/completions)" }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/unary-refusal-beside-content",
+      "description": "OpenAI's message has a content and a refusal, each a string or null: with both, neither is lost",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Here is what I can say.",
+                    "refusal": "I can't help with that.",
+                    "annotations": []
+                  },
+                  "logprobs": null,
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 9, "completion_tokens": 14, "total_tokens": 23 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "text", "text": "I can't help with that." },
+            { "kind": "text", "text": "Here is what I can say." }
+          ],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 9, "output_tokens": 14, "cached_tokens": 0 },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-refusal-beside-content",
+      "description": "The same message on a stream: text_stop keeps the refusal and the content apart",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"\", \"refusal\": null}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"refusal\": \"I can't help\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"refusal\": \" with that.\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Here is what I can say.\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\": \"chatcmpl-1\", \"object\": \"chat.completion.chunk\", \"model\": \"local-model\", \"choices\": [], \"usage\": {\"prompt_tokens\": 9, \"completion_tokens\": 14, \"total_tokens\": 23}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "text", "text": "I can't help with that." },
+            { "kind": "text", "text": "Here is what I can say." }
+          ],
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+          "usage": { "input_tokens": 9, "output_tokens": 14, "cached_tokens": 0 },
+          "model_id": "local-model"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "I can't help" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": " with that." },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_stop" },
+          { "kind": "text_delta", "text": "Here is what I can say." },
+          { "kind": "model_id", "model": "local-model" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } }
+          },
+          { "kind": "model_id", "model": "local-model" },
+          {
+            "kind": "message_delta",
+            "usage": { "input_tokens": 9, "output_tokens": 14, "cached_tokens": 0 }
+          }
+        ]
       }
     },
     {
@@ -1953,6 +3998,280 @@
             "error_kind": "rate_limited"
           }
         }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-rate-limit-exceeded",
+      "description": "OpenAI names its token limit in type and rate_limit_exceeded in code: rate_limited with reason rate",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"error\": {\"message\": \"Rate limit reached for gpt-6-luna on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000.\", \"type\": \"tokens\", \"param\": null, \"code\": \"rate_limit_exceeded\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-vllm-internal-server-error",
+      "description": "vLLM reports a failure of its engine in the middle of a stream with code 500: transient with that status, after the text before it",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"error\": {\"object\": \"error\", \"message\": \"Internal server error\", \"type\": \"InternalServerError\", \"param\": null, \"code\": 500}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "InternalServerError: Internal server error"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-code-and-type",
+      "description": "OpenAI's error object has a code and a type: the text of a transient error names the code, not both",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"error\": {\"message\": \"The server had an error while processing your request\", \"type\": \"server_error\", \"param\": null, \"code\": \"internal_error\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "internal_error: The server had an error while processing your request"
+        },
+        "chunks": [{"kind": "model_id", "model": "local-model"}]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-vllm-bad-request",
+      "description": "vLLM reports an exception in the middle of a stream as BadRequestError with the integer code 400: status with that code, after the text before it",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"error\": {\"object\": \"error\", \"message\": \"list index out of range\", \"type\": \"BadRequestError\", \"param\": null, \"code\": 400}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "list index out of range"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ]
       }
     },
     {
@@ -2242,6 +4561,303 @@
             "cached_tokens": 0
           },
           "model_id": "deepseek-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/conversation-of-another-provider",
+      "description": "An answer of Gemini sent on to a Chat Completions server: its signed thinking, its signatures and its text block without text are left out; thinking that is plain text goes back as its reasoning field",
+      "mode": "unary",
+      "profile": {
+        "id": "deepseek-tck",
+        "kind": "openai_compatible",
+        "reasoning_field": "reasoning_content"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ds-tck"
+      },
+      "request": {
+        "model": "deepseek-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Look it up."
+              },
+              {
+                "kind": "thinking",
+                "text": "Two calls.",
+                "signature": "sig-1",
+                "provider": "gemini"
+              },
+              {
+                "kind": "text",
+                "text": "",
+                "signature": "sig-2"
+              },
+              {
+                "kind": "text",
+                "text": "I will check.",
+                "signature": "sig-3"
+              },
+              {
+                "kind": "tool_use",
+                "id": "fc-1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                },
+                "signature": "sig-4"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "fc-1",
+                "output": "4 C",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 4096,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "deepseek-flash",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Weather in Oslo and Bergen?"
+                },
+                {
+                  "role": "assistant",
+                  "content": "I will check.",
+                  "tool_calls": [
+                    {
+                      "id": "fc-1",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Oslo\"}"
+                      }
+                    }
+                  ],
+                  "reasoning_content": "Look it up."
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "fc-1",
+                  "content": "4 C"
+                }
+              ],
+              "max_tokens": 4096,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "ds-2",
+              "model": "deepseek-flash",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "2 C in Oslo.",
+                    "reasoning_content": "Read the result."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 90,
+                "completion_tokens": 8
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Read the result."
+            },
+            {
+              "kind": "text",
+              "text": "2 C in Oslo."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 90,
+            "output_tokens": 8,
+            "cached_tokens": 0
+          },
+          "model_id": "deepseek-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/message-phase-left-out",
+      "description": "An answer of OpenAI goes to another provider without its phase",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-oss-120b",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is 2 + 2?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will add them.",
+                "phase": "commentary"
+              },
+              {
+                "kind": "text",
+                "text": "The sum is 4.",
+                "phase": "final_answer"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "gpt-oss-120b",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "What is 2 + 2?"
+                },
+                {
+                  "role": "assistant",
+                  "content": "I will add them.The sum is 4."
+                },
+                {
+                  "role": "user",
+                  "content": "Thanks"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c-1",
+              "object": "chat.completion",
+              "model": "gpt-oss-120b",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Any time."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 20,
+                "completion_tokens": 4,
+                "total_tokens": 24
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Any time."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-oss-120b"
         }
       }
     },
@@ -3434,6 +6050,158 @@
       }
     },
     {
+      "id": "wire/openai-chat/system-messages-forwarded-inline",
+      "description": "Chat Completions takes system messages anywhere: each stays in its place, and the text blocks of a message are one string",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi. "
+              },
+              {
+                "kind": "text",
+                "text": "Who are you?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "A bot."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Really?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "local-model",
+              "messages": [
+                {
+                  "role": "system",
+                  "content": "Be brief."
+                },
+                {
+                  "role": "user",
+                  "content": "Hi. Who are you?"
+                },
+                {
+                  "role": "assistant",
+                  "content": "A bot."
+                },
+                {
+                  "role": "system",
+                  "content": "Answer in Norwegian."
+                },
+                {
+                  "role": "user",
+                  "content": "Really?"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c1",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Ja."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Ja."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/err-400-vllm-prompt-longer-than-the-context",
       "description": "vLLM's refusal of a prompt longer than the model's context is context_exceeded, though its type names only a bad request",
       "mode": "unary",
@@ -3610,6 +6378,198 @@
         "outcome": "error",
         "error": { "kind": "context_exceeded", "model": "local-model" }
       }
+    },
+    {
+      "id": "wire/openai-chat/err-400-sglang-prompt-longer-than-the-context",
+      "description": "SGLang up to 0.5.3 refuses a prompt longer than the model's context with words of its own, in a body without an error object",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "object": "error",
+              "message": "The input (9000 tokens) is longer than the model's context length (8192 tokens).",
+              "type": "BadRequestError",
+              "param": null,
+              "code": 400
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "context_exceeded", "model": "local-model" } }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-llama-cpp-exceed-context-size",
+      "description": "The same refusal as an event of a stream whose headers are out",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: error\ndata: {\"error\": {\"code\": 400, \"message\": \"request (9120 tokens) exceeds the available context size (8192 tokens), try increasing it\", \"type\": \"exceed_context_size_error\", \"n_prompt_tokens\": 9120, \"n_ctx\": 8192}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "local-model"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "local-model"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-llama-cpp-exceed-context-size",
+      "description": "llama.cpp refuses a prompt larger than its context with its own error type and an integer code",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "message": "request (9120 tokens) exceeds the available context size (8192 tokens), try increasing it",
+                "type": "exceed_context_size_error",
+                "n_prompt_tokens": 9120,
+                "n_ctx": 8192
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "context_exceeded",
+          "model": "local-model"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-llama-cpp-context-invalid-request",
+      "description": "Older llama.cpp gives an overflow the type of every other bad request, so the message decides",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "message": "the request exceeds the available context size. try increasing the context size or enable context shift",
+                "type": "invalid_request_error"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "context_exceeded", "model": "local-model" } }
     },
     {
       "id": "wire/openai-chat/err-400-vllm-other-bad-request",
@@ -3869,6 +6829,222 @@
       }
     },
     {
+      "id": "wire/openai-chat/tool-results-before-the-text-of-the-message",
+      "description": "Chat Completions takes the tool messages right after the calls, so text that stands before or between the results comes after them",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_2",
+                "name": "get_weather",
+                "input": {
+                  "city": "Bergen"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "In Celsius. "
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "4",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_2",
+                "output": "7",
+                "is_error": false
+              },
+              {
+                "kind": "text",
+                "text": "Which is warmer?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "city"
+              ],
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "local-model",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Weather in Oslo and Bergen?"
+                },
+                {
+                  "role": "assistant",
+                  "tool_calls": [
+                    {
+                      "id": "call_1",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Oslo\"}"
+                      }
+                    },
+                    {
+                      "id": "call_2",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Bergen\"}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_1",
+                  "content": "4"
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_2",
+                  "content": "7"
+                },
+                {
+                  "role": "user",
+                  "content": "In Celsius. Which is warmer?"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get the weather in a city",
+                    "parameters": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "city"
+                      ],
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "strict": true
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c1",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Sun."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Sun."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/request-no-tool-json-schema",
       "description": "Tools that may not be called, with a JSON schema for the answer",
       "mode": "unary",
@@ -3991,6 +7167,403 @@
           "content": [{ "kind": "text", "text": "{\"answer\":\"Sunny\"}" }],
           "finish_reason": { "kind": "end_turn" },
           "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/schema-keys-in-the-given-order",
+      "description": "The keys of a json_schema and of a tool's input_schema go out in the order given, at every level: a model writes its answer in that order",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "near": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "near"
+              ]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "answer",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "reasoning": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "object",
+                "properties": {
+                  "unit": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "unit",
+                  "amount"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "reasoning",
+              "answer"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {},
+        "tool_choice": {
+          "kind": "none"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "local-model",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Weather in Oslo and Bergen?"
+                }
+              ],
+              "max_tokens": 1024,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get the weather in a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "city"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "find_places",
+                    "description": "Find places near a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "near": {
+                          "type": "string"
+                        },
+                        "limit": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "near"
+                      ]
+                    },
+                    "strict": false
+                  }
+                }
+              ],
+              "tool_choice": "none",
+              "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                  "name": "answer",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "reasoning": {
+                        "type": "string"
+                      },
+                      "answer": {
+                        "type": "object",
+                        "properties": {
+                          "unit": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "unit",
+                          "amount"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "reasoning",
+                      "answer"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                }
+              }
+            },
+            "key_order": {
+              "response_format.json_schema.schema": [
+                "type",
+                "properties",
+                "required",
+                "additionalProperties"
+              ],
+              "response_format.json_schema.schema.properties": [
+                "reasoning",
+                "answer"
+              ],
+              "response_format.json_schema.schema.properties.answer.properties": [
+                "unit",
+                "amount"
+              ],
+              "tools.1.function.parameters.properties": [
+                "near",
+                "limit"
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-req",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "{\"answer\":\"Sunny\"}"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 50,
+                "completion_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"answer\":\"Sunny\"}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/json-schema-outside-the-dialect",
+      "description": "A json_schema outside the common dialect (minimum, maximum) goes out as the caller wrote it",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Rate the film Alien from 1 to 5."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "rating",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rating": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              }
+            },
+            "required": [
+              "rating"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "local-model",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Rate the film Alien from 1 to 5."
+                }
+              ],
+              "max_tokens": 1024,
+              "stream": false,
+              "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                  "name": "rating",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "rating": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5
+                      }
+                    },
+                    "required": [
+                      "rating"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "strict": true
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-req",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "{\"rating\":5}"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 50,
+                "completion_tokens": 9
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "{\"rating\":5}"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 50,
+            "output_tokens": 9,
+            "cached_tokens": 0
+          },
           "model_id": "local-model"
         }
       }
@@ -4489,6 +8062,112 @@
       }
     },
     {
+      "id": "wire/openai-chat/request-top-k",
+      "description": "top_k goes to an OpenAI-compatible server as it is: vLLM, SGLang, llama.cpp and LM Studio have it",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Say hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "top_k": 40
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization"
+            ],
+            "body": {
+              "model": "qwen3-coder",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Say hi"
+                }
+              ],
+              "max_tokens": 32,
+              "stream": false,
+              "temperature": 0.7,
+              "top_p": 0.9,
+              "top_k": 40
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hi!"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 9,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hi!"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 9,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/provider-options-stream",
       "description": "An option inside stream_options, which the stream already holds",
       "mode": "stream",
@@ -4648,6 +8327,2718 @@
             "cached_tokens": 0
           },
           "model_id": "deepseek-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-tool-args-lone-surrogate",
+      "description": "Unary tool-call arguments that hold a lone surrogate written as an escape fail with parse, never replaced",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-nan",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "tool_calls": [
+                      {
+                        "id": "call_nan",
+                        "type": "function",
+                        "function": {
+                          "name": "get_weather",
+                          "arguments": "{\"text\": \"a\\ud800b\"}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/streaming-invalid-utf8-replaced-per-maximal-subpart",
+      "description": "Bytes of a stream that are not UTF-8 are replaced as the WHATWG decoder does: one U+FFFD for each byte that starts nothing, one for a character cut short, and three for an encoded surrogate",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "authorization": "Bearer sk-compat",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Stream"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data_base64": "ZGF0YTogeyJtb2RlbCI6ImdwdC02LWx1bmEiLCJjaG9pY2VzIjpbeyJpbmRleCI6MCwiZGVsdGEiOnsiY29udGVudCI6ImH//mLi"
+              },
+              {
+                "data_base64": "gmPwn5hk7aCAZSJ9LCJmaW5pc2hfcmVhc29uIjpudWxsfV19Cgo="
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "a��b�c�d���e"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "lo"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "a��b�c�d���elo"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-tool-args-lone-surrogate-in-body",
+      "description": "Unary tool-call arguments whose string holds a lone surrogate that the body itself writes as an escape are refused as parse, never replaced",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"chatcmpl-nan\", \"model\": \"qwen3-coder\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"tool_calls\": [{\"id\": \"call_nan\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"text\\\": \\\"a\\ud800b\\\"}\"}}]}, \"finish_reason\": \"tool_calls\"}], \"usage\": {\"prompt_tokens\": 8, \"completion_tokens\": 4}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-body-not-utf8",
+      "description": "A unary answer whose bytes are not UTF-8 is refused as parse, never read with U+FFFD in their place",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJpZCI6ICJjaGF0Y21wbC0xIiwgIm1vZGVsIjogInF3ZW4zLWNvZGVyIiwgImNob2ljZXMiOiBbeyJpbmRleCI6IDAsICJtZXNzYWdlIjogeyJyb2xlIjogImFzc2lzdGFudCIsICJjb250ZW50IjogImNhZukifSwgImZpbmlzaF9yZWFzb24iOiAic3RvcCJ9XSwgInVzYWdlIjogeyJwcm9tcHRfdG9rZW5zIjogLTUsICJjb21wbGV0aW9uX3Rva2VucyI6IDIuNSwgInByb21wdF90b2tlbnNfZGV0YWlscyI6IHsiY2FjaGVkX3Rva2VucyI6IC0xfX19"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-body-byte-order-mark",
+      "description": "A unary JSON body that starts with a byte order mark, which RFC 8259 does not allow a sender to add, is refused as parse",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "77u/eyJpZCI6ICJjaGF0Y21wbC0xIiwgIm1vZGVsIjogInF3ZW4zLWNvZGVyIiwgImNob2ljZXMiOiBbeyJpbmRleCI6IDAsICJtZXNzYWdlIjogeyJyb2xlIjogImFzc2lzdGFudCIsICJjb250ZW50IjogIkBAIn0sICJmaW5pc2hfcmVhc29uIjogInN0b3AifV0sICJ1c2FnZSI6IHsicHJvbXB0X3Rva2VucyI6IC01LCAiY29tcGxldGlvbl90b2tlbnMiOiAyLjUsICJwcm9tcHRfdG9rZW5zX2RldGFpbHMiOiB7ImNhY2hlZF90b2tlbnMiOiAtMX19fQ=="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-text-lone-surrogate",
+      "description": "An answer text that writes a lone surrogate as an escape is refused as parse, never read with U+FFFD in its place",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"chatcmpl-1\", \"model\": \"qwen3-coder\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"a\\uDC00b\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": -5, \"completion_tokens\": 2.5, \"prompt_tokens_details\": {\"cached_tokens\": -1}}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-unary-unread-key-lone-surrogate",
+      "description": "A lone surrogate written as an escape in a key that no field is read from makes the whole body parse",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"chatcmpl-1\", \"model\": \"qwen3-coder\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"ok\", \"annotations\": [{\"a\\udfff\": 1}]}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": -5, \"completion_tokens\": 2.5, \"prompt_tokens_details\": {\"cached_tokens\": -1}}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-text-escaped-pair-and-backslash",
+      "description": "A pair of escapes is one character, an escaped backslash before u starts no escape, and U+FFFD that the vendor sent is text",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\": \"chatcmpl-1\", \"model\": \"qwen3-coder\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\\ud83d\\uDE00 \\\\ud800 \\ufffd\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": -5, \"completion_tokens\": 2.5, \"prompt_tokens_details\": {\"cached_tokens\": -1}}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "😀 \\ud800 �"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-text-pair-split-over-events",
+      "description": "The two halves of a surrogate pair written as escapes in two events are never joined: the first event is refused as parse",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"error\":null,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\\ud83d\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"error\":null,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\ude00\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-body-not-utf8",
+      "description": "An error body that is not UTF-8 is read with the bytes replaced: the status decides, and the code and the message stay readable",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJlcnJvciI6eyJjb2RlIjoiaW52YWxpZF92YWx1ZSIsIm1lc3NhZ2UiOiJjYWbpIO2ggCBpcyBubyB2YWx1ZSJ9fQ=="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "invalid_value: caf� ��� is no value"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-text-not-utf8",
+      "description": "An error body that is neither JSON nor UTF-8 is its text, with one U+FFFD for each maximal subpart",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "UGFyYW3odHJlIGluY29ubnUg4oI="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Param�tre inconnu �"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-429-insufficient-quota-body-not-utf8",
+      "description": "The quota code of an error body is read also when its message is not UTF-8",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_base64": "eyJlcnJvciI6eyJjb2RlIjoiaW5zdWZmaWNpZW50X3F1b3RhIiwibWVzc2FnZSI6ImNy6WRpdCJ9fQ=="
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-lone-surrogate-body-is-text",
+      "description": "An error body that writes a lone surrogate as an escape is not read as JSON: its message is its raw text",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"error\":{\"code\":\"invalid_value\",\"message\":\"a\\ud800b\"}}"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "{\"error\":{\"code\":\"invalid_value\",\"message\":\"a\\ud800b\"}}"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-event-lone-surrogate",
+      "description": "An error event that writes a lone surrogate as an escape is parse, as any event is",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"error\":{\"message\":\"a\\ud800b\",\"code\":400},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"error\":null,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-401-repeats-the-key",
+      "description": "A gateway repeats the key it was sent in its 401: the message holds its redacted form in each place",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Authentication Error, received key sk-compat, sent as Bearer sk-compat",
+                "type": "auth_error",
+                "param": null,
+                "code": "401"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "401: Authentication Error, received key <redacted:api_key>, sent as Bearer <redacted:api_key>"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-500-repeats-the-key",
+      "description": "A gateway puts the headers of its failed upstream call in its 500: the detail holds the redacted form",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 500,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "upstream call failed: headers {'Authorization': 'Bearer sk-compat'}",
+                "type": "auth_error",
+                "param": null,
+                "code": "500"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 500,
+          "detail": "500: upstream call failed: headers {'Authorization': 'Bearer <redacted:api_key>'}"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-401-repeats-the-key",
+      "description": "A 401 to a stream request that repeats the key is redacted as a unary one is",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Authentication Error, received key sk-compat",
+                "type": "auth_error",
+                "param": null,
+                "code": "401"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "401: Authentication Error, received key <redacted:api_key>"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-event-repeats-the-key",
+      "description": "An error event after the 2xx head that repeats the key is redacted too",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"error\": {\"message\": \"upstream refused key sk-compat\", \"code\": 401}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "upstream refused key <redacted:api_key>"
+        },
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-closed-while-reading-error-that-repeats-the-key",
+      "description": "A provider closed in the middle of an error that repeats the key: its own copy is wiped, and the call still keeps the key out of its error",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 401,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "stream_chunks": [
+              {
+                "data": "{\"error\":{\"message\":\"Authentic"
+              },
+              {
+                "delay_ms": 900,
+                "data": "ation Error, received key sk-compat\",\"type\":\"auth_error\",\"param\":null,\"code\":\"401\"}}"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "401: Authentication Error, received key <redacted:api_key>"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "compat-stream",
+              "provider_kind": "openai_compatible",
+              "model": "gpt-6-luna"
+            }
+          },
+          {
+            "release": {
+              "http_status": 401,
+              "error": {
+                "kind": "status",
+                "status": 401
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 401
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "provider": "compat-stream",
+            "provider_kind": "openai_compatible",
+            "model": "gpt-6-luna",
+            "outcome": "error",
+            "error_kind": "status",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key",
+      "description": "An error event that repeats the key after the provider was closed is redacted too",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        },
+        "close_after_ms": 300
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": ": connected\n\n"
+              },
+              {
+                "delay_ms": 900,
+                "data": "data: {\"error\": {\"message\": \"upstream refused key sk-compat\", \"code\": 401}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          }
+        ],
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "upstream refused key <redacted:api_key>"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "compat-stream",
+              "provider_kind": "openai_compatible",
+              "model": "gpt-6-luna"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "status",
+                "status": 401
+              },
+              "usage": false
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "provider": "compat-stream",
+            "provider_kind": "openai_compatible",
+            "model": "gpt-6-luna",
+            "outcome": "error",
+            "error_kind": "status",
+            "attempts": 1,
+            "has_ttft": false,
+            "has_usage": false
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/stream-awaiting-response-starts-at-send",
+      "description": "awaiting_response counts from the send, not from the wait for admission before it",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "client_options": {
+        "awaiting_response_ms": 600,
+        "limiter": {
+          "kind": "recording",
+          "wait_ms": 1000
+        }
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "required_headers": {
+              "authorization": "Bearer sk-compat",
+              "accept": "text/event-stream",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Stream"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "lo"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hello"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/stream-scripted-policy-asked-about-a-timeout",
+      "description": "A stream whose head is late is a failure the policy is asked about, and may be sent again",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-stream",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-compat"
+      },
+      "client_options": {
+        "awaiting_response_ms": 500,
+        "retry_policy": {
+          "kind": "scripted",
+          "decisions": [
+            {
+              "retry": {
+                "delay_ms": 0,
+                "source": "backoff"
+              }
+            }
+          ]
+        }
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Stream"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ],
+            "delay_headers_ms": 1500
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "lo"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hello"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        },
+        "policy_contexts": [
+          {
+            "operation": "dispatch_stream",
+            "provider": "compat-stream",
+            "provider_kind": "openai_compatible",
+            "model": "gpt-6-luna",
+            "attempt": 1,
+            "error": {
+              "kind": "upstream_timeout",
+              "phase": "awaiting_response"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-body-truncated",
+      "description": "The error body of a stream is read only up to 1 MiB as well",
+      "mode": "stream",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 503,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "overloaded"
+              }
+            },
+            "body_padding_bytes": 33554432
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 503,
+          "detail": "overloaded"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/azure-streaming",
+      "description": "A stream on Azure goes to the deployment with the api-key header and max_completion_tokens",
+      "mode": "stream",
+      "profile": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "api_version": "2025-04-01-preview",
+        "deployment": "gpt-prod"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "az-tck-secret"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Azure ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 100,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/gpt-prod/chat/completions",
+            "query": {
+              "api-version": "2025-04-01-preview"
+            },
+            "required_headers": {
+              "api-key": "az-tck-secret",
+              "content-type": "application/json"
+            },
+            "forbidden_headers": [
+              "authorization",
+              "x-api-key",
+              "x-goog-api-key"
+            ],
+            "body": {
+              "model": "gpt-6-luna",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Azure ping"
+                }
+              ],
+              "max_completion_tokens": 100,
+              "stream": true,
+              "stream_options": {
+                "include_usage": true
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"model\":\"gpt-6-luna\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "lo"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 2,
+              "cached_tokens": 0
+            }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hello"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/azure-deployment-reserved-characters",
+      "description": "A deployment name is one path segment, whatever characters it has",
+      "mode": "unary",
+      "profile": {
+        "id": "azure-eu",
+        "kind": "openai_compatible",
+        "api_version": "2025-04-01-preview",
+        "deployment": "my dep/1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "az-tck-secret"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Azure ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 100,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/openai/deployments/my%20dep%2F1/chat/completions",
+            "query": {
+              "api-version": "2025-04-01-preview"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "model": "gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Azure pong"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 6,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Azure pong"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/finish-reason-function-call",
+      "description": "The older finish_reason function_call means a tool call",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c1",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                          "name": "get_weather",
+                          "arguments": "{\"city\":\"Oslo\"}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "function_call"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "local-model"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-200-html",
+      "description": "A page with status 200 is parse",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/html"
+            },
+            "body_text": "<html><body>Sign in to continue</body></html>"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-200-empty-body",
+      "description": "Status 200 without a body is parse",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": ""
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-body-at-cap",
+      "description": "An answer of exactly 32 MiB is read",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_text": "{\"id\":\"chatcmpl-big\",\"model\":\"qwen3-coder\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Valid, but followed by padding up to the cap.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":4}}",
+            "body_padding_bytes": 33554203
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Valid, but followed by padding up to the cap."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 8,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-tool-args-repeated-key",
+      "description": "A name that appears twice in the arguments of a call keeps its last value (RFC 8259 section 4 leaves the choice open)",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                          "name": "weather",
+                          "arguments": "{\"city\":\"Bergen\",\"city\":\"Oslo\"}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/unary-tool-args-number-underflows",
+      "description": "A number too small for a double is zero, and no failure",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                          "name": "weather",
+                          "arguments": "{\"x\": 1e-400}"
+                        }
+                      }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "tool_use",
+              "id": "call_1",
+              "name": "weather",
+              "input": {
+                "x": 0.0
+              }
+            }
+          ],
+          "finish_reason": {
+            "kind": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3,
+            "cached_tokens": 0
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-named-tool-not-among-the-tools",
+      "description": "A tool_choice that names no tool of the request is sent: the vendor answers for it",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "local-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will check both."
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_a",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_b",
+                "name": "get_weather",
+                "input": {
+                  "city": "Bergen"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_a",
+                "output": "Sunny",
+                "is_error": false
+              },
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_b",
+                "output": "timed out",
+                "is_error": true
+              }
+            ]
+          }
+        ],
+        "max_tokens": 1024,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "find_places",
+            "description": "Find places near a city",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "near": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "near"
+              ]
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "top_p": 0.9
+        },
+        "tool_choice": {
+          "kind": "tool",
+          "name": "find_route"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "local-model",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "Weather in Oslo and Bergen?"
+                },
+                {
+                  "role": "assistant",
+                  "content": "I will check both.",
+                  "tool_calls": [
+                    {
+                      "id": "call_a",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Oslo\"}"
+                      }
+                    },
+                    {
+                      "id": "call_b",
+                      "type": "function",
+                      "function": {
+                        "name": "get_weather",
+                        "arguments": "{\"city\":\"Bergen\"}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_a",
+                  "content": "Sunny"
+                },
+                {
+                  "role": "tool",
+                  "tool_call_id": "call_b",
+                  "content": "{\"error\":\"timed out\"}"
+                }
+              ],
+              "max_tokens": 1024,
+              "stream": false,
+              "tools": [
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "get_weather",
+                    "description": "Get the weather in a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "city"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "strict": true
+                  }
+                },
+                {
+                  "type": "function",
+                  "function": {
+                    "name": "find_places",
+                    "description": "Find places near a city",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "near": {
+                          "type": "string"
+                        },
+                        "limit": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "near"
+                      ]
+                    },
+                    "strict": false
+                  }
+                }
+              ],
+              "tool_choice": {
+                "type": "function",
+                "function": {
+                  "name": "find_route"
+                }
+              },
+              "top_p": 0.9
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Invalid value for 'tool_choice': tool 'find_route' not found.",
+                "type": "invalid_request_error",
+                "param": "tool_choice",
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "Invalid value for 'tool_choice': tool 'find_route' not found."
         }
       }
     }

@@ -1,7 +1,7 @@
 package io.descoped.llm.client.error;
 
 /**
- * Closed error enum for the bounded SSE parser ({@code spec/v0.1.md} §3).
+ * Closed error enum for the bounded SSE parser ({@code spec/v0.3.md} §3).
  */
 public enum SseParseError {
     /** A single SSE line exceeded {@code MAX_SSE_LINE_BYTES} (33,554,432 bytes). */

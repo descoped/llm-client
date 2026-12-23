@@ -15,6 +15,8 @@ on:
       - 'otel/**'
       - '.github/workflows/ci.yml'
       - '!**/*.md'
+      - 'spec/v0.3.md'
+      - 'rust/README.md'
       - 'ts/README.md'
       - 'python/README.md'
   # Keep in sync with `push.paths` above and the `changes` job `case` list below.
@@ -31,6 +33,8 @@ on:
       - 'otel/**'
       - '.github/workflows/ci.yml'
       - '!**/*.md'
+      - 'spec/v0.3.md'
+      - 'rust/README.md'
       - 'ts/README.md'
       - 'python/README.md'
   workflow_dispatch:
@@ -105,7 +109,7 @@ jobs:
             if [ "$EVENT_NAME" = "pull_request" ]; then
               if git rev-parse --verify "${PR_BASE}^{commit}" >/dev/null 2>&1 \
                  && git rev-parse --verify "${PR_HEAD}^{commit}" >/dev/null 2>&1; then
-                files=$(git diff --name-only "${PR_BASE}...${PR_HEAD}")
+                files=$(git diff --no-renames --name-only "${PR_BASE}...${PR_HEAD}")
               else
                 run_all
                 files=""
@@ -121,19 +125,22 @@ jobs:
               if [ -n "$base" ] && [ "$base" != "$PUSH_SHA" ] \
                  && git rev-parse --verify "${base}^{commit}" >/dev/null 2>&1 \
                  && git merge-base --is-ancestor "$base" "$PUSH_SHA"; then
-                files=$(git diff --name-only "$base" "$PUSH_SHA")
+                files=$(git diff --no-renames --name-only "$base" "$PUSH_SHA")
               else
                 run_all
                 files=""
               fi
             fi
 
+            # --no-renames above: a file that moves out of a language's folder counts for that language too.
             # Keep in sync with `on.push.paths` and `on.pull_request.paths` above.
             while IFS= read -r file; do
               [ -z "$file" ] && continue
               case "$file" in
+                rust/README.md) rust=true ;;
                 ts/README.md) ts=true ;;
                 python/README.md) python=true ;;
+                spec/v0.3.md) tck=true ;;
                 *.md) ;;
                 spec/schemas/*|tck/*|.github/workflows/ci.yml) run_all ;;
                 # An OpenTelemetry package is tested against the client in this repository.
@@ -219,6 +226,8 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test --locked
+          # another crate of a caller's build can turn this feature on
+          cargo test --locked --lib --features serde_json/arbitrary_precision
 
       - name: Verify 100% TCK parity report (Draft 2020-12)
         run: |

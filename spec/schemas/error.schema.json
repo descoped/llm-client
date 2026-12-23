@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://descoped.io/schemas/llm-client/v0.1/error.schema.json",
+  "$id": "https://descoped.io/schemas/llm-client/v0.3/error.schema.json",
   "title": "LlmClientErrors",
-  "description": "Closed error vocabularies for descoped/llm-client v0.1.",
+  "description": "Closed error vocabularies for descoped/llm-client v0.3.",
   "$ref": "#/$defs/LlmProviderError",
   "$defs": {
     "ChatCapability": {
@@ -11,7 +11,6 @@
         "streaming",
         "tool_use",
         "structured_outputs",
-        "multi_turn_reasoning",
         "prompt_caching",
         "web_search",
         "web_fetch",
@@ -61,9 +60,7 @@
           "required": ["kind", "model"],
           "properties": {
             "kind": { "const": "context_exceeded" },
-            "model": { "type": "string" },
-            "limit_tokens": { "type": ["integer", "null"], "minimum": 0 },
-            "requested_tokens": { "type": ["integer", "null"], "minimum": 0 }
+            "model": { "type": "string" }
           }
         },
         {

@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The body of a call that may upload files ({@code spec/v0.1.md} §7.3, §7.4): JSON, or {@code
+ * The body of a call that may upload files ({@code spec/v0.3.md} §7.3, §7.4): JSON, or {@code
  * multipart/form-data}. It is put together before the call, the provider options in it, and
  * encoded at each attempt, once the attempt is admitted (§6.2.1): text that is not well-formed
  * fails then, with {@code configuration}, and nothing is sent.

@@ -3,21 +3,19 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.json.JsonValue;
-import io.descoped.llm.client.schema.DialectViolation;
-import io.descoped.llm.client.schema.SchemaValidator;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Normative pre-flight guards executed before any outbound HTTP call ({@code spec/v0.1.md} §2.5).
+ * Normative pre-flight guards executed before any outbound HTTP call ({@code spec/v0.3.md} §2.5).
  */
 public final class Preflight {
     /** Unicode {@code White_Space} or a control character, which no MCP server URL holds. */
@@ -29,7 +27,7 @@ public final class Preflight {
     /**
      * Runs all normative pre-flight guards in exact §2.5 order:
      * cancel -> model -> min_output_tokens -> duplicate tools -> tool_use capability ->
-     * structured_outputs capability -> streaming capability -> dialect validation -> top_k check ->
+     * structured_outputs capability -> streaming capability -> sampling and reasoning checks ->
      * image and document blocks -> provider tool options -> strict tools -> computer use.
      *
      * @param chat the chat the request goes to
@@ -74,6 +72,7 @@ public final class Preflight {
                                     + ")")
                     .toException();
         }
+        request.providerTools().forEach(Preflight::checkCounts);
 
         Set<String> seenTools = new HashSet<>(request.tools().size());
         for (ToolDefinition tool : request.tools()) {
@@ -127,23 +126,11 @@ public final class Preflight {
             throw new LlmProviderError.CapabilityUnsupported(ChatCapability.COMPUTER_USE)
                     .toException();
         }
-        if (request.responseFormat() instanceof ResponseFormat.JsonSchema(_, var schema)) {
-            Optional<DialectViolation> violation = SchemaValidator.validateDialect(schema);
-            if (violation.isPresent()) {
-                DialectViolation v = violation.get();
-                throw new LlmProviderError.Configuration(
-                                "response_format schema violation at '"
-                                        + v.path()
-                                        + "': "
-                                        + v.reason())
-                        .toException();
-            }
-        }
         switch (kind) {
-            case OPENAI, OPENAI_COMPATIBLE, OPENROUTER -> {
+            case OPENAI -> {
                 if (request.sampling().topK() != null) {
                     throw new LlmProviderError.Configuration(
-                                    "sampling.top_k is not supported by OpenAI-family providers")
+                                    "sampling.top_k is not supported by OpenAI")
                             .toException();
                 }
             }
@@ -154,8 +141,16 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case ANTHROPIC, SYSTEM_ONE -> {}
+            case ANTHROPIC -> {
+                if (!request.sampling().equals(new Sampling(null, null, null))) {
+                    throw new LlmProviderError.Configuration(
+                                    "Anthropic's API has no temperature, top_p or top_k")
+                            .toException();
+                }
+            }
+            case OPENAI_COMPATIBLE, OPENROUTER, SYSTEM_ONE -> {}
         }
+        checkReasoningBlocks(request);
         for (Message message : request.messages()) {
             for (ContentBlock block : message.content()) {
                 checkMedia(kind, authMode, message.role(), block);
@@ -176,6 +171,31 @@ public final class Preflight {
     }
 
     /**
+     * Refuses a signed or encrypted {@code thinking} block that does not say who can read it (spec
+     * §2.5, step 7).
+     */
+    private static void checkReasoningBlocks(LlmRequest request) {
+        for (Message message : request.messages()) {
+            for (ContentBlock block : message.content()) {
+                if (block
+                                instanceof
+                                ContentBlock.Thinking(
+                                        _, var signature, var encrypted, var provider)
+                        && provider == null
+                        && (isPresent(signature) || isPresent(encrypted))) {
+                    throw new LlmProviderError.Configuration(
+                                    "a thinking block with a signature or encrypted value needs its provider")
+                            .toException();
+                }
+            }
+        }
+    }
+
+    private static boolean isPresent(@Nullable String value) {
+        return value != null && !value.isEmpty();
+    }
+
+    /**
      * Whether the provider's wire has a form for computer use, whatever the caller's capabilities
      * say.
      */
@@ -186,7 +206,7 @@ public final class Preflight {
         };
     }
 
-    /** Refuses computer use this provider cannot be sent (spec §2.5, step 12). */
+    /** Refuses computer use this provider cannot be sent (spec §2.5, step 11). */
     private static void checkComputerUse(ProviderKind kind, LlmRequest request) {
         ComputerUse computerUse = request.computerUse();
         if (computerUse == null) {
@@ -218,7 +238,7 @@ public final class Preflight {
         }
     }
 
-    /** Refuses a tool result whose own form this provider cannot be sent (spec §2.5, step 12). */
+    /** Refuses a tool result whose own form this provider cannot be sent (spec §2.5, step 11). */
     private static void checkResultData(ProviderKind kind, LlmRequest request) {
         Map<String, String> toolsets = AdapterSupport.toolsetsById(request.messages());
         for (Message message : request.messages()) {
@@ -303,7 +323,7 @@ public final class Preflight {
     }
 
     /**
-     * Refuses a deferred tool or MCP server without a tool search to load it (spec §2.5, step 10).
+     * Refuses a deferred tool or MCP server without a tool search to load it (spec §2.5, step 9).
      */
     private static void checkDeferred(LlmRequest request) {
         boolean deferredTool =
@@ -330,7 +350,26 @@ public final class Preflight {
         }
     }
 
-    /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 10). */
+    /** Refuses a negative count; an int holds none above the bound (spec §2.5, step 3). */
+    private static void checkCounts(ProviderTool tool) {
+        Stream<Integer> counts =
+                switch (tool) {
+                    case ProviderTool.WebSearch search -> Stream.of(search.maxUses());
+                    case ProviderTool.WebFetch fetch ->
+                            Stream.of(fetch.maxUses(), fetch.maxContentTokens());
+                    case ProviderTool.FileSearch search -> Stream.of(search.maxResults());
+                    case ProviderTool.CodeExecution _,
+                            ProviderTool.Mcp _,
+                            ProviderTool.ToolSearch _ -> Stream.empty();
+                };
+        if (counts.anyMatch(count -> count != null && count < 0)) {
+            throw new LlmProviderError.Configuration(
+                            "a count of a provider tool must not be negative")
+                    .toException();
+        }
+    }
+
+    /** Refuses a provider tool whose options this provider cannot be sent (spec §2.5, step 9). */
     private static void checkProviderTool(
             ProviderKind kind, ProviderAuthMode authMode, LlmRequest request, ProviderTool tool) {
         if (kind == ProviderKind.GEMINI && request.toolChoice() instanceof ToolChoice.None) {
@@ -339,7 +378,7 @@ public final class Preflight {
                     .toException();
         }
         switch (tool) {
-            case ProviderTool.WebTool web -> checkWebTool(kind, request, web);
+            case ProviderTool.WebTool web -> checkWebTool(kind, authMode, request, web);
             case ProviderTool.CodeExecution(var container) -> {
                 if (container != null && container.isEmpty()) {
                     throw new LlmProviderError.Configuration(
@@ -436,7 +475,7 @@ public final class Preflight {
     /**
      * {@code https://} (the scheme in any case) and a non-empty authority, which ends at the first
      * {@code /}, {@code ?} or {@code #}, with no whitespace or control character anywhere (spec
-     * §2.5, step 10).
+     * §2.5, step 9).
      */
     private static boolean isHttpsUrl(String url) {
         if (SPACE_OR_CONTROL.matcher(url).find()) {
@@ -464,7 +503,10 @@ public final class Preflight {
     }
 
     private static void checkWebTool(
-            ProviderKind kind, LlmRequest request, ProviderTool.WebTool tool) {
+            ProviderKind kind,
+            ProviderAuthMode authMode,
+            LlmRequest request,
+            ProviderTool.WebTool tool) {
         List<String> allowed = tool.allowedDomains();
         List<String> blocked = tool.blockedDomains();
         if (allowed != null && blocked != null) {
@@ -477,17 +519,26 @@ public final class Preflight {
                             "a provider tool's domain list must not be empty")
                     .toException();
         }
-        if (tool instanceof ProviderTool.WebSearch(_, _, _, var location)
-                && new UserLocation(null, null, null, null).equals(location)) {
-            throw new LlmProviderError.Configuration("user_location needs at least one field")
+        TimeRange timeRange = null;
+        if (tool instanceof ProviderTool.WebSearch(_, _, _, var location, var range)) {
+            if (new UserLocation(null, null, null, null).equals(location)) {
+                throw new LlmProviderError.Configuration("user_location needs at least one field")
+                        .toException();
+            }
+            timeRange = range;
+        }
+        if (timeRange != null
+                && (kind != ProviderKind.GEMINI || authMode == ProviderAuthMode.GCP_ADC)) {
+            throw new LlmProviderError.Configuration(
+                            "only the Gemini API's web search takes a time_range")
                     .toException();
         }
         switch (kind) {
             case GEMINI -> {
-                if (!tool.equals(ProviderTool.webSearch())
+                if (!tool.equals(new ProviderTool.WebSearch(null, null, null, null, timeRange))
                         && !tool.equals(ProviderTool.webFetch())) {
                     throw new LlmProviderError.Configuration(
-                                    "Gemini's web search and fetch take no options")
+                                    "Gemini's web search takes only a time_range, and its web fetch no option")
                             .toException();
                 }
             }
@@ -502,7 +553,7 @@ public final class Preflight {
         }
     }
 
-    /** Refuses an image or a document no provider of this kind can be sent (spec §2.5, step 9). */
+    /** Refuses an image or a document no provider of this kind can be sent (spec §2.5, step 8). */
     private static void checkMedia(
             ProviderKind kind, ProviderAuthMode authMode, Role role, ContentBlock block) {
         switch (block) {
@@ -552,7 +603,7 @@ public final class Preflight {
         }
     }
 
-    /** Refuses media a tool result cannot carry to a provider of this kind (§2.5, step 9). */
+    /** Refuses media a tool result cannot carry to a provider of this kind (§2.5, step 8). */
     private static void checkResultMedia(
             ProviderKind kind, ContentBlock.Media media, boolean isError) {
         String refused =

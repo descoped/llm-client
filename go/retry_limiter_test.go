@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -409,6 +411,56 @@ func TestClosedStreamReleasesItsPermitAsCancelled(t *testing.T) {
 	}
 }
 
+// A stream the caller ends by its context alone, with more chunks waiting than the channel holds, still gives its
+// place back (spec 6.2.1 step 4).
+func TestCancelledStreamWithABacklogReleasesItsPermit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		for range 100 {
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n"))
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	limiter := &outcomeLimiter{}
+	opts := DefaultClientOptions()
+	opts.Limiter = limiter
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream, err := chatOf(t, loopbackProvider(t, server.URL, opts)).DispatchStream(ctx, pingRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, more, err := stream.Next(); err != nil || !more {
+		t.Fatalf("stream ended early: %v", err)
+	}
+	// The producer fills the channel, and has more to hand over.
+	full := time.Now().Add(5 * time.Second)
+	for len(stream.r.ch) < cap(stream.r.ch) {
+		if time.Now().After(full) {
+			t.Fatalf("the channel holds %d of %d chunks", len(stream.r.ch), cap(stream.r.ch))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		limiter.mu.Lock()
+		n := len(limiter.outcomes)
+		limiter.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("want one release after the cancel, got %d", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = stream.Close()
+}
+
 func onePlace(t *testing.T, maxQueueWait time.Duration) *AimdLimiter {
 	t.Helper()
 	params := DefaultAimdParams()
@@ -566,5 +618,118 @@ func TestAimdLimiterAdmitsAWaiterWhenALaterPauseEnds(t *testing.T) {
 	}
 	if waited := time.Since(started); waited < 190*time.Millisecond || waited > 1500*time.Millisecond {
 		t.Fatalf("want admission when the 200 ms pause ends, waited %v", waited)
+	}
+}
+
+// What the shared cases leave out of the HTTP-date rule (spec §6.2.4), the same rows in every language.
+func TestAnHTTPDateIsReadByItsDateAndStrictly(t *testing.T) {
+	hint := func(date string) (time.Duration, bool) {
+		return ParseDelayHint(http.Header{"Retry-After": {date}}, time.Unix(784111770, 0))
+	}
+	for _, date := range []string{
+		"Mon, 06 Nov 1994 08:49:37 GMT",
+		"Sunday, 06-Nov-94 08:49:37 GMT",
+		"Sun Nov  6 08:49:37 1994",
+	} {
+		if got, ok := hint(date); !ok || got != 7*time.Second {
+			t.Errorf("%s: got %v, %v", date, got, ok)
+		}
+	}
+	for _, date := range []string{
+		"Thu, 31 Nov 1994 08:49:37 GMT",
+		"Mon, 29 Feb 2100 08:49:37 GMT",
+		"Sun, 00 Nov 1994 08:49:37 GMT",
+		"Sun, 06 Nov 1994 24:00:00 GMT",
+		"Sun, 06 Nov 1994 08:60:37 GMT",
+		"Sun, 06 Nov 1994 08:49:61 GMT",
+		"Mon, 06 Nov 1899 08:49:37 GMT",
+		"sun, 06 Nov 1994 08:49:37 GMT",
+		"Sun, 06 nov 1994 08:49:37 GMT",
+		"Sun, 06 Nov 1994 08:49:37 gmt",
+		"Sun, 06 Nov 1994 08:49:37.5 GMT",
+		"Sunday, 06 Nov 1994 08:49:37 GMT",
+		"Sun, 06-Nov-94 08:49:37 GMT",
+		"Sun Nov 6 08:49:37 1994",
+	} {
+		if got, ok := hint(date); ok {
+			t.Errorf("%s: got %v, want no hint", date, got)
+		}
+	}
+}
+
+// A server that takes the connection and never answers the TLS handshake: ConnectTimeout ends the call, long before
+// the deadline, as the phase of a unary call and of a stream (spec §6.1).
+func TestConnectTimeoutEndsAStalledHandshake(t *testing.T) {
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	opts := DefaultClientOptions()
+	opts.ConnectTimeout = 100 * time.Millisecond
+	baseURL := "https://" + server.Addr().String()
+	provider, err := OpenAICompatible(baseURL, "k", WithClientOptions(opts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	_, unary := chatOf(t, provider).Dispatch(t.Context(), pingRequest())
+	_, stream := chatOf(t, provider).DispatchStream(t.Context(), pingRequest())
+	for phase, got := range map[UpstreamTimeoutPhase]error{
+		TimeoutPhaseRequestDeadline:  unary,
+		TimeoutPhaseAwaitingResponse: stream,
+	} {
+		var pe *LlmProviderError
+		if !errors.As(got, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != phase {
+			t.Errorf("got %v, want upstream_timeout %s", got, phase)
+		}
+	}
+}
+
+// CallID counts the calls of one provider from 1; a second provider on the same observer starts at 1 again
+// (spec §6.5).
+func TestCallIDsCountFromOneForEachProvider(t *testing.T) {
+	observer := &recordingObserver{}
+	opts := DefaultClientOptions()
+	opts.Observer = observer
+	for range 2 {
+		chat := chatOf(t, unreachableProvider(t, opts))
+		for range 2 {
+			if _, err := chat.Dispatch(t.Context(), pingRequest()); err == nil {
+				t.Fatal("nothing listens on port 1")
+			}
+		}
+	}
+	var ids []uint64
+	for _, event := range observer.attempts {
+		ids = append(ids, uint64(event.CallID))
+	}
+	if want := []uint64{1, 2, 1, 2}; !slices.Equal(ids, want) {
+		t.Fatalf("call ids %v, want %v", ids, want)
+	}
+}
+
+// The tokens of a retry that never runs, here because the call was cancelled in its wait, stay taken (spec §6.2.3).
+func TestCancelledRetryKeepsTheTokensItTook(t *testing.T) {
+	params := DefaultRetryParams()
+	params.BackoffBase, params.BackoffCeiling = time.Hour, time.Hour
+	policy, err := NewResilientRetry(params, 10*time.Hour, RetryBudgetParams{Capacity: 10, RetryCost: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DefaultClientOptions()
+	opts.RetryPolicy, opts.UnaryDeadline = policy, 10*time.Hour
+	chat := chatOf(t, unreachableProvider(t, opts))
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for policy.BudgetTokens() == 10 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
+	_, err = chat.Dispatch(ctx, pingRequest())
+	var pe *LlmProviderError
+	if !errors.As(err, &pe) || pe.Kind != ErrKindCancelled || policy.BudgetTokens() != 6 {
+		t.Fatalf("got %v with %d tokens left, want cancelled with 6", err, policy.BudgetTokens())
 	}
 }

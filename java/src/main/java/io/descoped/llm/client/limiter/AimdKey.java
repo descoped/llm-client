@@ -1,6 +1,6 @@
 package io.descoped.llm.client.limiter;
 
-/** What {@link AimdCore} keys its limits on ({@code spec/v0.1.md} §6.2.6). */
+/** What {@link AimdCore} keys its limits on ({@code spec/v0.3.md} §6.2.6). */
 public enum AimdKey {
     /** The profile id and the model; {@code listModels} uses the profile id alone. */
     PROVIDER_MODEL("provider_model"),

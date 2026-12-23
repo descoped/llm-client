@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import {
   anthropic,
@@ -6,8 +8,11 @@ import {
   type LlmRequest,
   type MediaBlock,
   openaiCompatible,
+  openrouter,
   preflightCheck,
   type Provider,
+  RecordingProvider,
+  requestDigest,
   type Sampling,
   toolResultBlock,
   userMessage,
@@ -18,12 +23,12 @@ function preflightFor(provider: Provider, request: LlmRequest, streaming: boolea
   preflightCheck(provider.chat!, provider.kind(), provider.authMode(), request, streaming);
 }
 
-// A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it, and
+// A non-finite sampling value is refused pre-flight (spec §2.5 step 6): JSON cannot carry it, and
 // JSON.stringify would otherwise send it as null.
 describe("pre-flight sampling values", () => {
   const providers = [
     ["openai_compatible", openaiCompatible("http://127.0.0.1:1")],
-    ["anthropic", anthropic("sk-ant-preflight-test")],
+    ["openrouter", openrouter("sk-or-preflight-test")],
   ] as const;
   const invalid: Sampling[] = [
     { temperature: Number.NaN },
@@ -70,7 +75,7 @@ it("refuses a text block in the media of a tool result as configuration", () => 
   expect((caught as LlmClientError).kind).toBe("configuration");
 });
 
-// An MCP server's URL is checked as spec §2.5 step 10 says: `https://` in any ASCII case, a
+// An MCP server's URL is checked as spec §2.5 step 9 says: `https://` in any ASCII case, a
 // non-empty authority up to the first `/`, `?` or `#`, and no whitespace or control character.
 describe("pre-flight MCP server URL", () => {
   const provider = anthropic("sk-ant-preflight-test");
@@ -113,4 +118,90 @@ describe("pre-flight MCP server URL", () => {
     }
     expect((caught as LlmClientError).kind).toBe("configuration");
   });
+});
+
+// The integers of a request are bounded alike in every language (spec §2.4), also when code sets them;
+// the shared cases read them from JSON.
+describe("pre-flight counts", () => {
+  const BOUND = 2_147_483_647;
+  // Anthropic has every counted option of the provider tools, and no top_k.
+  const counts: ReadonlyArray<readonly [string, (n: number) => Partial<LlmRequest>]> = [
+    ["max_tokens", (max_tokens) => ({ max_tokens })],
+    ["top_k", (top_k) => ({ sampling: { top_k } })],
+    ["web_search.max_uses", (max_uses) => ({ provider_tools: [{ kind: "web_search", max_uses }] })],
+    ["web_fetch.max_uses", (max_uses) => ({ provider_tools: [{ kind: "web_fetch", max_uses }] })],
+    [
+      "web_fetch.max_content_tokens",
+      (max_content_tokens) => ({ provider_tools: [{ kind: "web_fetch", max_content_tokens }] }),
+    ],
+  ];
+
+  it.each(counts)("%s is an integer from 0 to the bound", (name, fields) => {
+    const provider = name === "top_k" ? openrouter("sk-or-preflight-test") : anthropic("sk-ant-preflight-test");
+    const check = (n: number) => () =>
+      preflightFor(
+        provider,
+        createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16, ...fields(n) }),
+        false,
+      );
+    expect(check(BOUND)).not.toThrow();
+    for (const n of [BOUND + 1, -1, 1.5, Number.NaN]) {
+      expect(check(n), String(n)).toThrow(LlmClientError);
+    }
+  });
+});
+
+// The digest of such a request cannot be written: the recorder leaves the refusal to the provider it wraps.
+it("refuses through a recorder what the provider refuses, with the same error", async () => {
+  using recorder = new RecordingProvider(openaiCompatible("http://127.0.0.1:1"));
+  const request = { model: "m", messages: [userMessage("hi")], max_tokens: 16 };
+  const lone = [userMessage("a\ud800b")];
+  for (const refused of [{ sampling: { temperature: Number.NaN } }, { messages: lone }]) {
+    expect(() => requestDigest(createRequest({ ...request, ...refused }))).toThrow("internal");
+    const call = recorder.chat!.dispatch(createRequest({ ...request, ...refused }));
+    await expect(call).rejects.toMatchObject({ kind: "configuration" });
+    const cancelled = recorder.chat!.dispatch(
+      createRequest({ ...request, ...refused }),
+      AbortSignal.abort(),
+    );
+    await expect(cancelled).rejects.toMatchObject({ kind: "cancelled" });
+  }
+});
+
+it("records the digest of the request as it was when the call began", async () => {
+  const messages = [userMessage("hi")];
+  const request = createRequest({ model: "m", messages, max_tokens: 16, provider_options: { seed: 1 } });
+  const digest = requestDigest(request);
+  const server = createServer((_, res) => {
+    messages.push(userMessage("the next question"));
+    (request as { messages: unknown }).messages = messages;
+    res.setHeader("content-type", "application/json");
+    res.end(
+      JSON.stringify({
+        model: "m",
+        choices: [{ message: { role: "assistant", content: "pong" }, finish_reason: "stop" }],
+      }),
+    );
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  try {
+    using recorder = new RecordingProvider(
+      openaiCompatible(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+    );
+    await recorder.chat!.dispatch(request);
+    expect(requestDigest(request)).not.toBe(digest);
+    expect(recorder.toCassette("s").entries.map((entry) => entry.request_digest)).toEqual([digest]);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+it("names the refused key of provider_options, never its value (spec §7)", async () => {
+  using provider = openaiCompatible("http://127.0.0.1:1");
+  const provider_options = { messages: [{ content: "s3cret" }] };
+  const request = createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16, provider_options });
+  const error: unknown = await provider.chat!.dispatch(request).catch((err: unknown) => err);
+  expect(error).toMatchObject({ error: { kind: "configuration", message: expect.stringContaining("messages") } });
+  expect(String(error)).not.toContain("s3cret");
 });

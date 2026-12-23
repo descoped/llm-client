@@ -4,10 +4,10 @@
 
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client</artifactId>
-    <version>0.2.1-SNAPSHOT</version>
+    <version>0.3.3-SNAPSHOT</version>
 
     <name>Descoped LLM Client</name>
-    <description>Direct, zero-framework Java 25 LLM client library implementing the descoped/llm-client v0.1 specification.</description>
+    <description>Direct, zero-framework Java 25 LLM client library implementing the descoped/llm-client v0.3 specification.</description>
     <url>https://github.com/descoped/llm-client</url>
 
     <organization>
@@ -54,7 +54,7 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <project.build.outputTimestamp>2026-12-21T03:43:07Z</project.build.outputTimestamp>
+        <project.build.outputTimestamp>2026-12-22T23:50:02Z</project.build.outputTimestamp>
         <maven.compiler.release>25</maven.compiler.release>
         <jspecify.version>1.0.1</jspecify.version>
         <safe-buffers.version>0.3.0</safe-buffers.version>

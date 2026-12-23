@@ -61,11 +61,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Google Gemini Developer API and Vertex AI ({@code gcp_adc}) adapter ({@code spec/v0.1.md} §7).
+ * Google Gemini Developer API and Vertex AI ({@code gcp_adc}) adapter ({@code spec/v0.3.md} §7).
  */
 public final class GeminiProvider implements Provider {
     /** Default Gemini Developer API base URL. */
@@ -80,7 +81,6 @@ public final class GeminiProvider implements Provider {
                             ChatCapability.STREAMING,
                             ChatCapability.TOOL_USE,
                             ChatCapability.STRUCTURED_OUTPUTS,
-                            ChatCapability.MULTI_TURN_REASONING,
                             ChatCapability.PROMPT_CACHING,
                             ChatCapability.WEB_SEARCH,
                             ChatCapability.WEB_FETCH,
@@ -132,7 +132,11 @@ public final class GeminiProvider implements Provider {
         this.authMode = Objects.requireNonNull(authMode, "authMode");
         this.authApplier = Objects.requireNonNull(authApplier, "authApplier");
         this.vertexTarget = vertexTarget;
-        this.egress = new HttpEgress(Objects.requireNonNull(options, "options"), profile);
+        this.egress =
+                new HttpEgress(
+                        Objects.requireNonNull(options, "options"),
+                        profile,
+                        authApplier::copySecret);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
         this.capabilities =
                 options.chatCapabilitiesOverride() != null
@@ -233,12 +237,12 @@ public final class GeminiProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model),
+                    HttpEgress.CallSpec.dispatch(model).with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(model, false), tokens.encode(wire), false),
                     resp -> classifyError(resp, model),
-                    body -> parseBody(AdapterSupport.parseJson(body, "Gemini"), model),
+                    body -> parseBody(readAnswer(body, "Gemini", model), model),
                     LlmResponse::usage);
         }
 
@@ -251,7 +255,8 @@ public final class GeminiProvider implements Provider {
             HttpEgress.StreamHead head =
                     egress.stream(
                             cancel,
-                            HttpEgress.CallSpec.dispatchStream(request.model()),
+                            HttpEgress.CallSpec.dispatchStream(request.model())
+                                    .with(tokens::copies),
                             // Built at each attempt, once it is admitted: an MCP server's token is
                             // read then (spec §6.2.1).
                             () ->
@@ -314,11 +319,6 @@ public final class GeminiProvider implements Provider {
             String next = root.getString("nextPageToken").filter(s -> !s.isEmpty()).orElse(null);
             if (next == null) {
                 return List.copyOf(models);
-            }
-            if (!AdapterSupport.isWellFormed(next)) {
-                throw new LlmProviderError.Parse(
-                                "Gemini models list nextPageToken is not well-formed Unicode")
-                        .toException();
             }
             if (!seenTokens.add(next)) {
                 throw new LlmProviderError.Parse("Gemini models list repeated nextPageToken")
@@ -461,7 +461,8 @@ public final class GeminiProvider implements Provider {
 
         @Override
         public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
-            return Embeddings.parseGemini(body, request);
+            return Embeddings.parseGemini(
+                    body, request, error -> streamError(error, request.model()));
         }
 
         @Override
@@ -482,7 +483,8 @@ public final class GeminiProvider implements Provider {
 
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
-            return Transcriptions.readGemini(body, GeminiProvider::mapFinishReason);
+            return Transcriptions.readGemini(
+                    readAnswer(body, "transcription", model), GeminiProvider::mapFinishReason);
         }
 
         @Override
@@ -503,7 +505,8 @@ public final class GeminiProvider implements Provider {
 
         @Override
         public ImageResponse readImages(byte[] body, String model) {
-            return Images.readGemini(body, GeminiProvider::mapFinishReason);
+            return Images.readGemini(
+                    readAnswer(body, "image", model), GeminiProvider::mapFinishReason);
         }
 
         @Override
@@ -525,7 +528,8 @@ public final class GeminiProvider implements Provider {
         @Override
         public SpeechResponse readSpeech(
                 @Nullable String contentType, byte[] body, SpeechRequest request) {
-            return HttpSpeechGenerator.readGemini(body, GeminiProvider::mapFinishReason);
+            return HttpSpeechGenerator.readGemini(
+                    readAnswer(body, "speech", request.model()), GeminiProvider::mapFinishReason);
         }
 
         @Override
@@ -549,9 +553,14 @@ public final class GeminiProvider implements Provider {
                     cancel,
                     HttpSpeechGenerator.geminiEvents(
                             GeminiProvider::mapFinishReason,
-                            (error, data) -> streamError(error, data, request.model())));
+                            error -> streamError(error, request.model())));
         }
     }
+
+    /** A UUID in the text form of RFC 9562 section 4. */
+    private static final Pattern UUID_TEXT =
+            Pattern.compile(
+                    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 
     /**
      * A minted id is {@code gemini:<name>:<uuid>}. The name may itself contain colons and a UUID
@@ -562,16 +571,7 @@ public final class GeminiProvider implements Provider {
             return false;
         }
         int lastColon = id.lastIndexOf(':');
-        if (lastColon <= 7) {
-            return false;
-        }
-        String rest = id.substring(lastColon + 1);
-        try {
-            UUID.fromString(rest);
-            return true;
-        } catch (IllegalArgumentException _) {
-            return false;
-        }
+        return lastColon > 7 && UUID_TEXT.matcher(id.substring(lastColon + 1)).matches();
     }
 
     private static String outboundCallId(String id) {
@@ -644,6 +644,12 @@ public final class GeminiProvider implements Provider {
         return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
+    /**
+     * The {@code thoughtSignature} that Google documents for a call Gemini did not make (spec §7).
+     * Gemini refuses a conversation whose first call of an answer has none.
+     */
+    private static final String FOREIGN_CALL_SIGNATURE = "skip_thought_signature_validator";
+
     /** The conversation without its system text, one {@code contents} entry per message. */
     private static List<JsonValue> wireContents(List<Message> messages) {
         // A function response repeats the name of the call it answers.
@@ -667,8 +673,11 @@ public final class GeminiProvider implements Provider {
                         case SYSTEM -> throw new AssertionError("unreachable");
                     };
             List<JsonValue> parts = new ArrayList<>();
+            boolean called = false;
             for (ContentBlock block : msg.content()) {
-                wirePart(block, callNames).ifPresent(parts::add);
+                boolean isCall = block instanceof ContentBlock.ToolUse;
+                wirePart(block, callNames, isCall && !called).ifPresent(parts::add);
+                called |= isCall;
             }
             contents.add(
                     JsonValue.objectBuilder()
@@ -681,15 +690,18 @@ public final class GeminiProvider implements Provider {
 
     /**
      * One content block as a part; empty for what Gemini is not sent back: a redacted thinking,
-     * another provider's tool block, an answer's metadata and an MCP call (spec §7).
+     * what only another provider reads, an answer's metadata and an MCP call (spec §7).
      */
     private static Optional<JsonValue> wirePart(
-            ContentBlock block, Map<String, String> callNames) {
+            ContentBlock block, Map<String, String> callNames, boolean isFirstCall) {
         return switch (block) {
-            case ContentBlock.Text(var text, _) ->
-                    Optional.of(JsonValue.objectBuilder().put("text", text).build());
+            case ContentBlock.Text(var text, _, _, var signature) ->
+                    Optional.of(
+                            withSignature(JsonValue.objectBuilder().put("text", text), signature)
+                                    .build());
             case ContentBlock.Media media -> Optional.of(blockMedia(media));
-            case ContentBlock.Thinking(var text, var signature, _) ->
+            case ContentBlock.Thinking(var text, var signature, _, var provider)
+                    when provider == null || provider == ProviderKind.GEMINI ->
                     Optional.of(
                             withSignature(
                                             JsonValue.objectBuilder()
@@ -697,7 +709,9 @@ public final class GeminiProvider implements Provider {
                                                     .put("text", text),
                                             signature)
                                     .build());
+            case ContentBlock.Thinking _ -> Optional.empty();
             case ContentBlock.ToolUse(var id, var name, var input, var signature, _, _) -> {
+                boolean isSigned = signature != null && !signature.isEmpty();
                 JsonValue.JsonObject.Builder fc = JsonValue.objectBuilder();
                 String realId = outboundCallId(id);
                 if (realId != null) {
@@ -707,7 +721,9 @@ public final class GeminiProvider implements Provider {
                 yield Optional.of(
                         withSignature(
                                         JsonValue.objectBuilder().put(FUNCTION_CALL, fc.build()),
-                                        signature)
+                                        isFirstCall && !isSigned
+                                                ? FOREIGN_CALL_SIGNATURE
+                                                : signature)
                                 .build());
             }
             case ContentBlock.ToolResult(
@@ -786,7 +802,7 @@ public final class GeminiProvider implements Provider {
         if (request.reasoning() != null) {
             String level =
                     switch (request.reasoning()) {
-                        // Refused pre-flight (spec §2.5 step 8): no Gemini level turns thinking off.
+                        // Refused pre-flight (spec §2.5 step 7): no Gemini level turns thinking off.
                         case NONE ->
                                 throw new LlmProviderError.Configuration(
                                                 "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
@@ -879,10 +895,8 @@ public final class GeminiProvider implements Provider {
     }
 
     private static FinishReason mapFinishReason(String raw) {
-        if (raw == null || "STOP".equals(raw)) {
-            return FinishReason.END_TURN;
-        }
         return switch (raw) {
+            case "STOP" -> FinishReason.END_TURN;
             case "MAX_TOKENS", "CONTINUATION" -> FinishReason.MAX_TOKENS;
             case "SAFETY" -> FinishReason.filtered(SafetyCategory.SAFETY);
             case "RECITATION" -> FinishReason.filtered(SafetyCategory.RECITATION);
@@ -934,7 +948,18 @@ public final class GeminiProvider implements Provider {
     private static JsonValue.JsonObject wireProviderTool(
             ProviderTool tool, McpTokens.Slots tokens) {
         return switch (tool) {
-            case ProviderTool.WebSearch _ -> toolEntry("googleSearch", JsonValue.objectBuilder());
+            case ProviderTool.WebSearch(_, _, _, _, var timeRange) -> {
+                JsonValue.JsonObject.Builder options = JsonValue.objectBuilder();
+                if (timeRange != null) {
+                    options.put(
+                            "timeRangeFilter",
+                            JsonValue.objectBuilder()
+                                    .put("startTime", timeRange.start())
+                                    .put("endTime", timeRange.end())
+                                    .build());
+                }
+                yield toolEntry("googleSearch", options);
+            }
             case ProviderTool.WebFetch _ -> toolEntry("urlContext", JsonValue.objectBuilder());
             case ProviderTool.CodeExecution _ ->
                     toolEntry("codeExecution", JsonValue.objectBuilder());
@@ -1009,14 +1034,10 @@ public final class GeminiProvider implements Provider {
         return PROVIDER_TOOL_PARTS.stream().anyMatch(part::containsKey);
     }
 
-    private static LlmResponse parseBody(JsonValue val, String fallbackModel) {
-        JsonValue.JsonObject obj =
-                val.asObject()
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Parse(
-                                                        "Gemini response body must be a JSON object")
-                                                .toException());
+    private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
+        if (obj.getArray("candidates").isEmpty() && obj.getObject("promptFeedback").isEmpty()) {
+            throw AdapterSupport.noAnswer("Gemini", "candidates");
+        }
         String modelId =
                 obj.getString("modelVersion").filter(s -> !s.isEmpty()).orElse(fallbackModel);
         TokenUsage usage = parseUsage(obj.optional("usageMetadata"));
@@ -1028,9 +1049,12 @@ public final class GeminiProvider implements Provider {
         if (candOpt.isEmpty()) {
             FinishReason fr =
                     obj.getObject("promptFeedback")
-                            .flatMap(p -> p.getString("blockReason"))
+                            .flatMap(p -> AdapterSupport.nonEmpty(p, "blockReason"))
                             .map(GeminiProvider::mapFinishReason)
-                            .orElse(FinishReason.END_TURN);
+                            .orElseThrow(
+                                    () ->
+                                            AdapterSupport.noAnswer(
+                                                    "Gemini", "candidate or blockReason"));
             return new LlmResponse(List.of(), fr, usage, modelId, null);
         }
 
@@ -1038,7 +1062,7 @@ public final class GeminiProvider implements Provider {
         List<ContentBlock> content = new ArrayList<>();
         GeminiGrounding grounding = new GeminiGrounding();
         for (JsonValue.JsonObject p : candidateParts(cand)) {
-            parsePart(p, grounding).ifPresent(content::add);
+            parsePart(p, grounding).ifPresent(block -> addPiece(content, block, grounding));
         }
         grounding.add(cand);
         for (Citation citation : grounding.citations()) {
@@ -1052,12 +1076,41 @@ public final class GeminiProvider implements Provider {
                                         new ContentBlock.ProviderTool(ProviderKind.GEMINI, data)));
 
         FinishReason finishReason =
-                mapFinishReason(cand.getString("finishReason").orElse(null));
+                AdapterSupport.nonEmpty(cand, "finishReason")
+                        .map(GeminiProvider::mapFinishReason)
+                        .orElseThrow(() -> AdapterSupport.noAnswer("Gemini", "finishReason"));
         boolean sawToolCall = content.stream().anyMatch(ContentBlock.ToolUse.class::isInstance);
         if (sawToolCall && finishReason instanceof FinishReason.EndTurn) {
             finishReason = FinishReason.TOOL_USE;
         }
         return new LlmResponse(content, finishReason, usage, modelId, null);
+    }
+
+    /**
+     * Adds the block of one part: parts are pieces, so a text joins a text, and a thought a
+     * thought, without a signature.
+     */
+    private static void addPiece(
+            List<ContentBlock> content, ContentBlock block, GeminiGrounding grounding) {
+        ContentBlock last = content.isEmpty() ? null : content.getLast();
+        if (block instanceof ContentBlock.Text(var text, _, _, var signature)) {
+            if (last instanceof ContentBlock.Text(var open, _, _, var signed) && signed == null) {
+                content.set(
+                        content.size() - 1,
+                        new ContentBlock.Text(open + text, List.of(), null, signature));
+                return;
+            }
+        } else if (block instanceof ContentBlock.Thinking(var text, var signature, _, var provider)
+                && last instanceof ContentBlock.Thinking(var open, var signed, _, _)
+                && signed == null) {
+            content.set(
+                    content.size() - 1,
+                    new ContentBlock.Thinking(open + text, signature, null, provider));
+            return;
+        } else {
+            grounding.closeText();
+        }
+        content.add(block);
     }
 
     /** The parts of a candidate's content that are objects, in order. */
@@ -1080,7 +1133,9 @@ public final class GeminiProvider implements Provider {
             String text = p.getString("text").orElse("");
             return text.isEmpty() && sig == null
                     ? Optional.empty()
-                    : Optional.of(new ContentBlock.Thinking(text, sig, null));
+                    : Optional.of(
+                            new ContentBlock.Thinking(
+                                    text, sig, null, sig == null ? null : ProviderKind.GEMINI));
         }
         Optional<JsonValue.JsonObject> call = p.getObject(FUNCTION_CALL);
         if (call.isPresent()) {
@@ -1090,11 +1145,14 @@ public final class GeminiProvider implements Provider {
                     new ContentBlock.ToolUse(
                             callId(fc, name), name, callArgs(fc.get("args")), sig));
         }
-        String text = p.getString("text").orElse("");
-        if (!text.isEmpty()) {
-            grounding.closeText();
-            grounding.addText(text);
-            return Optional.of(ContentBlock.text(text));
+        Optional<String> text = p.getString("text").filter(t -> !t.isEmpty() || sig != null);
+        if (text.isPresent()) {
+            grounding.addText(text.get());
+            // A signature ends the block, as in a thought.
+            if (sig != null) {
+                grounding.closeText();
+            }
+            return Optional.of(new ContentBlock.Text(text.get(), List.of(), null, sig));
         }
         return isProviderToolPart(p)
                 ? Optional.of(new ContentBlock.ProviderTool(ProviderKind.GEMINI, p))
@@ -1120,13 +1178,22 @@ public final class GeminiProvider implements Provider {
                 .toException();
     }
 
+    /** The JSON object of a unary {@code 2xx} body, or the error its {@code error} object is. */
+    private static JsonValue.JsonObject readAnswer(byte[] body, String what, String model) {
+        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, what);
+        Optional<JsonValue.JsonObject> error = answer.getObject("error");
+        if (error.isPresent()) {
+            throw streamError(error.get(), model).toException();
+        }
+        return answer;
+    }
+
     /**
-     * An {@code error} event after the {@code 2xx} head: it ends the stream as that body would end
+     * An {@code error} object after the {@code 2xx} head: it ends the call as that body would end
      * a non-{@code 2xx} response whose status is its code (spec §7), without a delay hint; nothing
      * is retried.
      */
-    private static LlmProviderError streamError(
-            JsonValue.JsonObject error, String data, String model) {
+    private static LlmProviderError streamError(JsonValue.JsonObject error, String model) {
         int status =
                 error.getLong("code")
                         .filter(code -> code >= 400 && code <= 599)
@@ -1136,7 +1203,7 @@ public final class GeminiProvider implements Provider {
                 new HttpEgress.ErrorResponse(
                         status,
                         NO_HEADERS,
-                        data.getBytes(StandardCharsets.UTF_8),
+                        AdapterSupport.errorBody(error),
                         null,
                         ProviderKind.GEMINI),
                 model);
@@ -1145,6 +1212,13 @@ public final class GeminiProvider implements Provider {
     private static final class GeminiStreamTranslator {
         private final String model;
         private final GeminiGrounding grounding = new GeminiGrounding();
+        private final StreamBlocks<Long> blocks = new StreamBlocks<>();
+        /** How many signatures the thoughts had: each ends a thinking block. */
+        private long signatures;
+        /** Whether the last block is a text that its signature ended. */
+        private boolean isTextSigned;
+        /** The counts of {@code usageMetadata} so far. */
+        private final Map<String, JsonValue> usageCounts = new HashMap<>();
 
         GeminiStreamTranslator(String model) {
             this.model = model;
@@ -1155,18 +1229,11 @@ public final class GeminiProvider implements Provider {
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val =
-                    AdapterSupport.parseJson(data, "Gemini SSE")
-                            .asObject()
-                            .orElseThrow(
-                                    () ->
-                                            new LlmProviderError.Parse(
-                                                            "Gemini SSE frame must be a JSON object")
-                                                    .toException());
+            JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Gemini");
 
             Optional<JsonValue.JsonObject> error = val.getObject("error");
             if (error.isPresent()) {
-                throw streamError(error.get(), data, model).toException();
+                throw streamError(error.get(), model).toException();
             }
 
             List<StreamingChunk> chunks = new ArrayList<>();
@@ -1182,12 +1249,16 @@ public final class GeminiProvider implements Provider {
                     candOpt.isPresent()
                             ? translateCandidate(candOpt.get(), chunks)
                             : val.getObject("promptFeedback")
-                                    .flatMap(p -> p.getString("blockReason"))
+                                    .flatMap(p -> AdapterSupport.nonEmpty(p, "blockReason"))
                                     .map(GeminiProvider::mapFinishReason)
                                     .orElse(null);
 
-            Optional<JsonValue> metadata = val.optional("usageMetadata");
-            TokenUsage usage = metadata.isPresent() ? parseUsage(metadata) : null;
+            Optional<JsonValue.JsonObject> metadata = val.getObject("usageMetadata");
+            metadata.ifPresent(counts -> AdapterSupport.mergeCounts(usageCounts, counts));
+            TokenUsage usage =
+                    metadata.isPresent()
+                            ? parseUsage(Optional.of(new JsonValue.JsonObject(usageCounts)))
+                            : null;
             if (finishReason != null || usage != null) {
                 chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
             }
@@ -1202,10 +1273,23 @@ public final class GeminiProvider implements Provider {
         private @Nullable FinishReason translateCandidate(
                 JsonValue.JsonObject cand, List<StreamingChunk> chunks) {
             for (JsonValue.JsonObject p : candidateParts(cand)) {
-                translatePart(p, chunks);
+                List<StreamingChunk> part = new ArrayList<>();
+                translatePart(p, part);
+                if (!part.isEmpty()) {
+                    if (isTextSigned && isTextPiece(part.getFirst())) {
+                        part.addFirst(StreamingChunk.TEXT_STOP);
+                    }
+                    isTextSigned = part.getLast() instanceof StreamingChunk.TextSignature;
+                }
+                blocks.after(part, signatures);
+                if (!part.isEmpty()
+                        && part.getLast() instanceof StreamingChunk.ThinkingSignature) {
+                    signatures++;
+                }
+                chunks.addAll(part);
             }
             grounding.add(cand);
-            Optional<String> frOpt = cand.getString("finishReason");
+            Optional<String> frOpt = AdapterSupport.nonEmpty(cand, "finishReason");
             if (frOpt.isEmpty()) {
                 return null;
             }
@@ -1222,6 +1306,12 @@ public final class GeminiProvider implements Provider {
             return mapFinishReason(frOpt.get());
         }
 
+        /** Whether a chunk adds to a text block. */
+        private static boolean isTextPiece(StreamingChunk chunk) {
+            return chunk instanceof StreamingChunk.TextDelta
+                    || chunk instanceof StreamingChunk.TextSignature;
+        }
+
         /** The chunks of one part: a thought, a whole function call, a text or a tool part. */
         private void translatePart(JsonValue.JsonObject p, List<StreamingChunk> chunks) {
             String sig = p.getString(THOUGHT_SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
@@ -1233,7 +1323,7 @@ public final class GeminiProvider implements Provider {
                 }
                 if (sig != null) {
                     grounding.closeText();
-                    chunks.add(new StreamingChunk.ThinkingSignature(sig));
+                    chunks.add(new StreamingChunk.ThinkingSignature(ProviderKind.GEMINI, sig));
                 }
                 return;
             }
@@ -1241,11 +1331,7 @@ public final class GeminiProvider implements Provider {
             if (call.isPresent()) {
                 JsonValue.JsonObject fc = call.get();
                 String name = fc.getString("name").orElse("");
-                JsonValue argsVal = fc.get("args");
-                String argsStr =
-                        (argsVal == null || argsVal.isNull())
-                                ? "{}"
-                                : AdapterSupport.jsonInString(argsVal);
+                String argsStr = AdapterSupport.jsonInString(callArgs(fc.get("args")));
                 grounding.closeText();
                 chunks.add(new StreamingChunk.ToolUseStart(callId(fc, name), name));
                 chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
@@ -1255,10 +1341,16 @@ public final class GeminiProvider implements Provider {
                 chunks.add(StreamingChunk.TOOL_USE_STOP);
                 return;
             }
-            String text = p.getString("text").orElse("");
-            if (!text.isEmpty()) {
-                grounding.addText(text);
-                chunks.add(new StreamingChunk.TextDelta(text));
+            Optional<String> text = p.getString("text").filter(t -> !t.isEmpty() || sig != null);
+            if (text.isPresent()) {
+                grounding.addText(text.get());
+                if (!text.get().isEmpty()) {
+                    chunks.add(new StreamingChunk.TextDelta(text.get()));
+                }
+                if (sig != null) {
+                    grounding.closeText();
+                    chunks.add(new StreamingChunk.TextSignature(sig));
+                }
             } else if (isProviderToolPart(p)) {
                 grounding.closeText();
                 chunks.add(new StreamingChunk.ProviderTool(ProviderKind.GEMINI, p));
@@ -1280,7 +1372,7 @@ public final class GeminiProvider implements Provider {
                         && "INVALID_ARGUMENT".equals(errStatus)
                         && lower.contains("input token count")
                         && lower.contains("exceeds the maximum number of tokens")) {
-                    return LlmProviderError.ContextExceeded.of(model);
+                    return new LlmProviderError.ContextExceeded(model);
                 }
                 String formatted = errStatus.isEmpty() ? msg : errStatus + ": " + msg;
                 return HttpEgress.classifyGenericStatus(resp, formatted);

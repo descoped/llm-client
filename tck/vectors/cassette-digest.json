@@ -211,6 +211,104 @@
       "expected_sha256_hex": "2692d75733d674eb245b2afb16277a17a4fc779d4c7d598882f4376629f8ba16"
     },
     {
+      "id": "vectors/cassette/jcs-string-escapes",
+      "description": "RFC 8785 section 3.2.2.2: a quote, a backslash and the controls below U+0020 are escaped, in their short form where they have one and as lowercase \\u00xx otherwise; every other character is written as it is",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "line 1\nline 2\r\n\t\"quoted\" C:\\temp \b\f\u0000\u0001\u001b[0m\u001f </a> &    é"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "set_path",
+            "description": "Sets \"path\"\n",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "a\"b\\c\n"
+              ],
+              "properties": {
+                "a\"b\\c\n": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"line 1\\nline 2\\r\\n\\t\\\"quoted\\\" C:\\\\temp \\b\\f\\u0000\\u0001\\u001b[0m\\u001f </a> &    é\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[{\"description\":\"Sets \\\"path\\\"\\n\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"a\\\"b\\\\c\\n\":{\"type\":\"string\"}},\"required\":[\"a\\\"b\\\\c\\n\"],\"type\":\"object\"},\"name\":\"set_path\"}]}",
+      "expected_sha256_hex": "df7e7d7494e80c48d3b6efb0fe727d1d0aa3add98af5caf73d55cdab788d1fbf"
+    },
+    {
+      "id": "vectors/cassette/jcs-small-numbers",
+      "description": "RFC 8785 section 3.2.2.3: a number below 1e-6 takes an exponent without padding, and digits are the shortest that round-trip",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "set_rate",
+            "description": "Sets a rate",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rate"
+              ],
+              "properties": {
+                "rate": {
+                  "type": "number",
+                  "enum": [
+                    1e-07,
+                    1.5e-09,
+                    1e-06,
+                    2.5e-06,
+                    0.30000000000000004,
+                    333333333.3333333,
+                    4.5,
+                    0.002
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {
+          "temperature": 0.7
+        }
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Hello\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{\"temperature\":0.7},\"tools\":[{\"description\":\"Sets a rate\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"rate\":{\"enum\":[1e-7,1.5e-9,0.000001,0.0000025,0.30000000000000004,333333333.3333333,4.5,0.002],\"type\":\"number\"}},\"required\":[\"rate\"],\"type\":\"object\"},\"name\":\"set_rate\"}]}",
+      "expected_sha256_hex": "18d05231c162295bd61ee3ca0053b9788383c1fef4c4a581cb4265209c8f2bb6"
+    },
+    {
       "id": "vectors/cassette/tool-strict-in-digest",
       "description": "A tool's strict is part of the request digest when it is set",
       "request": {
@@ -254,7 +352,8 @@
                   "kind": "thinking",
                   "text": "Plan the lookup.",
                   "signature": "sig-th-1",
-                  "encrypted": "enc-blob-1"
+                  "encrypted": "enc-blob-1",
+                  "provider": "anthropic"
                 },
                 {
                   "kind": "redacted_thinking",
@@ -371,7 +470,8 @@
                 "kind": "thinking",
                 "text": "Plan the lookup.",
                 "signature": "sig-th-1",
-                "encrypted": "enc-blob-1"
+                "encrypted": "enc-blob-1",
+                "provider": "anthropic"
               },
               {
                 "kind": "redacted_thinking",
@@ -1241,6 +1341,56 @@
       },
       "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"What is the newest stable Rust?\"}],\"role\":\"user\"},{\"content\":[{\"data\":{\"caller\":{\"type\":\"direct\"},\"id\":\"srvtoolu_01\",\"input\":{\"query\":\"latest stable Rust release\"},\"name\":\"web_search\",\"type\":\"server_tool_use\"},\"kind\":\"provider_tool\",\"provider\":\"anthropic\"},{\"citations\":[{\"cited_text\":\"The Rust team has published a new point release\",\"encrypted\":\"Eo8BCioIFxgC==\",\"title\":\"Announcing Rust 1.100.1\",\"url\":\"https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/\"}],\"kind\":\"text\",\"text\":\"1.100.1\"}],\"role\":\"assistant\"},{\"content\":[{\"kind\":\"text\",\"text\":\"Thanks\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"provider_tools\":[{\"kind\":\"web_search\",\"max_uses\":2}],\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
       "expected_sha256_hex": "20ef784d03ee13e070ae3ddddfc16191a467f476fd714191424e1926d628a071"
+    },
+    {
+      "id": "vectors/cassette/jcs-text-phase-request",
+      "description": "The phase of a text is part of the digest",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "What is 2 + 2?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will add them.",
+                "phase": "commentary"
+              },
+              {
+                "kind": "text",
+                "text": "The sum is 4.",
+                "phase": "final_answer"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"What is 2 + 2?\"}],\"role\":\"user\"},{\"content\":[{\"kind\":\"text\",\"phase\":\"commentary\",\"text\":\"I will add them.\"},{\"kind\":\"text\",\"phase\":\"final_answer\",\"text\":\"The sum is 4.\"}],\"role\":\"assistant\"},{\"content\":[{\"kind\":\"text\",\"text\":\"Thanks\"}],\"role\":\"user\"}],\"model\":\"gpt-6.2-sol\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "a26e8841fac55b73d3958ca195748c081da6ff5b25d555b2a6ac3b36311b0ce7"
     },
     {
       "id": "vectors/cassette/jcs-tool-result-media-request",

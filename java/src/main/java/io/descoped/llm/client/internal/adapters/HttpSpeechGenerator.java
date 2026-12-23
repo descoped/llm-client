@@ -21,9 +21,11 @@ import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.SseParser;
 import java.net.URI;
 import java.net.http.HttpRequest;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
@@ -32,7 +34,7 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The speech generator of every adapter that has one ({@code spec/v0.1.md} §7.5), unary and
+ * The speech generator of every adapter that has one ({@code spec/v0.3.md} §7.5), unary and
  * streaming.
  */
 public final class HttpSpeechGenerator implements SpeechGenerator {
@@ -372,29 +374,31 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     /**
      * Reads Gemini's {@code streamGenerateContent} events: each {@code inlineData} part is a piece
      * of the audio, read as {@link #readGemini} reads the part, and the last {@code modelVersion}
-     * and {@code usageMetadata} are those of the end chunk.
+     * and the counts of all {@code usageMetadata} are those of the end chunk.
      *
-     * @param finishReason maps Gemini's reasons, {@code null} included
-     * @param streamError the error of an {@code error} event: its object and the event's data
+     * @param finishReason maps Gemini's reasons
+     * @param streamError the error of an {@code error} event, from its object
      */
     static HttpEgress.StreamDecoder<SpeechChunk> geminiEvents(
-            Function<@Nullable String, FinishReason> finishReason,
-            BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError) {
+            Function<String, FinishReason> finishReason,
+            Function<JsonValue.JsonObject, LlmProviderError> streamError) {
         return new GeminiSpeechDecoder(finishReason, streamError);
     }
 
     private static final class GeminiSpeechDecoder
             implements HttpEgress.StreamDecoder<SpeechChunk> {
         private final SseParser parser = new SseParser();
-        private final Function<@Nullable String, FinishReason> finishReason;
-        private final BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError;
+        private final Function<String, FinishReason> finishReason;
+        private final Function<JsonValue.JsonObject, LlmProviderError> streamError;
         private @Nullable String model;
         private @Nullable SpeechUsage usage;
+        private final Map<String, JsonValue> counts = new HashMap<>();
         private boolean heard;
+        private boolean finished;
 
         GeminiSpeechDecoder(
-                Function<@Nullable String, FinishReason> finishReason,
-                BiFunction<JsonValue.JsonObject, String, LlmProviderError> streamError) {
+                Function<String, FinishReason> finishReason,
+                Function<JsonValue.JsonObject, LlmProviderError> streamError) {
             this.finishReason = finishReason;
             this.streamError = streamError;
         }
@@ -422,6 +426,9 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             if (!heard) {
                 throw malformed(NO_AUDIO);
             }
+            if (!finished) {
+                throw AdapterSupport.noAnswer(OPERATION, "finishReason");
+            }
             out.add(new SpeechChunk.End(model, usage));
         }
 
@@ -447,32 +454,42 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                             .orElseThrow(() -> malformed("Gemini SSE frame must be a JSON object"));
             Optional<JsonValue.JsonObject> error = answer.getObject("error");
             if (error.isPresent()) {
-                throw streamError.apply(error.get(), data).toException();
+                throw streamError.apply(error.get()).toException();
             }
             AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
-            if (answer.containsKey("usageMetadata")) {
-                usage = speechUsage(answer);
-            }
+            answer.getObject("usageMetadata")
+                    .ifPresent(
+                            next -> {
+                                AdapterSupport.mergeCounts(counts, next);
+                                usage =
+                                        speechUsage(
+                                                object(
+                                                        "usageMetadata",
+                                                        new JsonValue.JsonObject(counts)));
+                            });
             if (!answer.containsKey("candidates") && !answer.containsKey("promptFeedback")) {
                 return;
             }
-            JsonValue.JsonObject candidate =
-                    AdapterSupport.finishedGeminiCandidate(answer, OPERATION, finishReason);
-            inlineData(candidate)
+            AdapterSupport.GeminiCandidate candidate =
+                    AdapterSupport.geminiCandidate(answer, OPERATION, finishReason);
+            // An event that fails gives none of its audio (spec §7).
+            List<SpeechChunk> audio = new ArrayList<>();
+            inlineData(candidate.fields())
                     .forEach(
                             file -> {
                                 String mediaType = mediaTypeOf(file);
-                                byte[] audio = audioOf(file);
-                                heard = true;
-                                out.add(new SpeechChunk.Audio(audio, mediaType));
+                                audio.add(new SpeechChunk.Audio(audioOf(file), mediaType));
                             });
+            finished |= candidate.finished();
+            heard |= !audio.isEmpty();
+            out.addAll(audio);
         }
     }
 
     /** The body as a JSON object, or empty when it is not one. */
     private static Optional<JsonValue.JsonObject> jsonObject(byte[] body) {
         try {
-            return JsonCodec.parse(new String(body, StandardCharsets.UTF_8)).asObject();
+            return JsonCodec.parse(body).asObject();
         } catch (IllegalArgumentException _) {
             // Not JSON.
             return Optional.empty();
@@ -482,11 +499,10 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     /**
      * Reads an answer of Gemini.
      *
-     * @param finishReason maps Gemini's reasons, {@code null} included
+     * @param finishReason maps Gemini's reasons
      */
     static SpeechResponse readGemini(
-            byte[] body, Function<@Nullable String, FinishReason> finishReason) {
-        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, OPERATION);
+            JsonValue.JsonObject answer, Function<String, FinishReason> finishReason) {
         List<JsonValue.JsonObject> files =
                 inlineData(AdapterSupport.finishedGeminiCandidate(answer, OPERATION, finishReason))
                         .toList();

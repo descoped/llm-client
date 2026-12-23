@@ -19,7 +19,7 @@ class ProviderKind(StrEnum):
     GEMINI = "gemini"
     ANTHROPIC = "anthropic"
     OPENROUTER = "openrouter"
-    #: TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6): decisions and no chat.
+    #: TypeSafe's System One decision protocol (`spec/v0.3.md` §7.6): decisions and no chat.
     SYSTEM_ONE = "system_one"
 
     def catalog_provider(self) -> str:
@@ -73,7 +73,6 @@ class ChatCapability(StrEnum):
     STREAMING = "streaming"
     TOOL_USE = "tool_use"
     STRUCTURED_OUTPUTS = "structured_outputs"
-    MULTI_TURN_REASONING = "multi_turn_reasoning"
     PROMPT_CACHING = "prompt_caching"
     WEB_SEARCH = "web_search"
     WEB_FETCH = "web_fetch"
@@ -103,6 +102,14 @@ def _reject_non_finite_json_constant(token: str) -> NoReturn:
     raise ValueError(f"non-standard JSON constant {token!r}")
 
 
+def is_finite(value: float) -> bool:
+    """Whether a number fits a finite double. ``math.isfinite`` raises for a larger ``int``."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _finite_json_float(token: str) -> float:
     val = float(token)
     if not math.isfinite(val):
@@ -120,20 +127,40 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     found: dict[str, Any] = {}
     for key, value in pairs:
         if key in found:
-            raise ValueError(f"the key {key!r} is given twice")
+            raise ValueError("an object holds a key twice")
         found[key] = value
     return found
 
 
-def _loads_strict_json(raw: str | bytes, *, unique_keys: bool = False) -> Any:
-    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity`` and numbers that overflow a double, and
-    with ``unique_keys`` an object anywhere that holds a key twice.
+#: An escape in JSON text, read from the left: a surrogate pair, a lone surrogate (group 1), or a
+#: backslash and the character it escapes, so that an escaped backslash never starts a ``\\u``.
+_JSON_ESCAPE = re.compile(
+    r"\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(u[dD][89a-fA-F])|.)",
+    re.DOTALL,
+)
 
-    The stdlib accepts those tokens, turns ``1e400`` into ``inf`` and keeps the last of a repeated
-    key; here they raise ValueError.
+
+def _refuse_lone_surrogates(text: str) -> None:
+    """Raise ValueError when JSON text holds a lone surrogate, itself or as an escape: no UTF-8
+    text can carry it (spec §7, "Text in vendor JSON")."""
+    text.encode()
+    # Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+    if ("\\ud" in text or "\\uD" in text) and any(m[1] for m in _JSON_ESCAPE.finditer(text)):
+        raise ValueError("a JSON string holds a lone surrogate")
+
+
+def _loads_strict_json(raw: str | bytes, *, unique_keys: bool = False) -> Any:
+    """Parse RFC 8259 JSON, refusing ``NaN``, ``Infinity``, numbers that overflow a double, lone
+    surrogates and bytes that are not UTF-8 or start with a byte order mark, and with
+    ``unique_keys`` an object anywhere that holds a key twice.
+
+    The stdlib accepts them, UTF-16 and UTF-32 bytes included, turns ``1e400`` into ``inf`` and
+    keeps the last of a repeated key; here they raise ValueError.
     """
+    text = raw if isinstance(raw, str) else raw.decode()
+    _refuse_lone_surrogates(text)
     return json.loads(
-        raw,
+        text,
         parse_constant=_reject_non_finite_json_constant,
         parse_float=_finite_json_float,
         parse_int=_finite_json_int,
@@ -190,6 +217,22 @@ def _optional_nonneg_int(data: Mapping[str, Any], key: str, context: str) -> int
     if val is not None and val < 0:
         raise _config_error(f"{context}.{key} must be non-negative")
     return val
+
+
+#: The largest value of a count in an ``LlmRequest``, the same in every language (spec §2.4).
+MAX_COUNT = 2**31 - 1
+
+
+def _count(val: int, name: str) -> int:
+    """A count of a request: an integer from 0 to ``MAX_COUNT``."""
+    if not 0 <= val <= MAX_COUNT:
+        raise _config_error(f"{name} must be from 0 to {MAX_COUNT}")
+    return val
+
+
+def _optional_count(data: Mapping[str, Any], key: str, context: str) -> int | None:
+    val = _optional_int(data, key, context)
+    return None if val is None else _count(val, f"{context}.{key}")
 
 
 def _optional_list(data: Mapping[str, Any], key: str, context: str) -> Sequence[Any] | None:
@@ -499,7 +542,7 @@ _IMAGE_MEDIA_TYPE = re.compile(r"image/[A-Za-z0-9!#$&^_.+-]+")
 
 
 def _check_image_source(source: MediaSource) -> None:
-    """Refuses an image's data whose media type is not an image type (`spec/v0.1.md` §2.5, step 9):
+    """Refuses an image's data whose media type is not an image type (`spec/v0.3.md` §2.5, step 8):
     the rule every image keeps, in a chat, in the state of a decision and in an image to change."""
     match source:
         case Base64Source(media_type=media_type, data=data):
@@ -519,7 +562,7 @@ def _check_image_source(source: MediaSource) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Citation:
-    """One source of a ``TextBlock`` in a response (spec/v0.1.md §2.4).
+    """One source of a ``TextBlock`` in a response (spec/v0.3.md §2.4).
 
     ``file_id`` is the provider's id of the file that is the source, or of a file the model made;
     ``container_id`` names the container that holds it, when it is there. ``cited_text`` is text of
@@ -592,6 +635,11 @@ class TextBlock:
     text: str
     #: The sources a provider gives for this text.
     citations: tuple[Citation, ...] = ()
+    #: What OpenAI says the text is, as it names it: ``commentary``, a remark on the way to the
+    #: answer, or ``final_answer``.
+    phase: str | None = None
+    #: Gemini's opaque signature of the text, which Google recommends to send back.
+    signature: str | None = None
     kind: Literal["text"] = "text"
 
 
@@ -651,6 +699,8 @@ class ThinkingBlock:
     text: str
     signature: str | None = None
     encrypted: str | None = None
+    #: Whose ``signature`` or ``encrypted`` it is; there whenever one of them is.
+    provider: ProviderKind | None = None
     kind: Literal["thinking"] = "thinking"
 
 
@@ -686,8 +736,12 @@ ContentBlock: TypeAlias = (
 
 def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
     match block:
-        case TextBlock(text=text, citations=citations):
-            text_block: dict[str, Any] = {"kind": "text", "text": text}
+        case TextBlock(text=text, citations=citations, phase=phase, signature=text_sig):
+            text_block: dict[str, Any] = {
+                "kind": "text",
+                "text": text,
+                **_present(phase=phase, signature=text_sig),
+            }
             if citations:
                 text_block["citations"] = [c.to_dict() for c in citations]
             return text_block
@@ -721,8 +775,14 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             if media:
                 result["media"] = [content_block_to_dict(item) for item in media]
             return result | _present(data=own)
-        case ThinkingBlock(text=text, signature=sig, encrypted=enc):
-            return {"kind": "thinking", "text": text, **_present(signature=sig, encrypted=enc)}
+        case ThinkingBlock(text=text, signature=sig, encrypted=enc, provider=owner):
+            return {
+                "kind": "thinking",
+                "text": text,
+                **_present(
+                    signature=sig, encrypted=enc, provider=None if owner is None else owner.value
+                ),
+            }
         case RedactedThinkingBlock(data=data):
             return {"kind": "redacted_thinking", "data": data}
         case ProviderToolBlock(provider=provider, data=tool_data):
@@ -731,15 +791,19 @@ def content_block_to_dict(block: ContentBlock) -> dict[str, Any]:
             assert_never(block)
 
 
+def _provider_kind(data: Mapping[str, Any], context: str) -> ProviderKind:
+    raw_provider = _require_str(data, "provider", context)
+    try:
+        return ProviderKind(raw_provider)
+    except ValueError as exc:
+        raise _config_error(f"invalid {context}.provider '{raw_provider}'") from exc
+
+
 def _provider_tool_fields(
     data: Mapping[str, Any], context: str
 ) -> tuple[ProviderKind, dict[str, Any]]:
     _check_unknown_keys(data, frozenset({"kind", "provider", "data"}), context)
-    raw_provider = _require_str(data, "provider", context)
-    try:
-        provider = ProviderKind(raw_provider)
-    except ValueError as exc:
-        raise _config_error(f"invalid {context}.provider '{raw_provider}'") from exc
+    provider = _provider_kind(data, context)
     tool_data = data.get("data")
     if not isinstance(tool_data, dict):
         raise _config_error(f"{context}.data must be a JSON object")
@@ -758,13 +822,19 @@ def content_block_from_dict(value: Any) -> ContentBlock:
     kind = _require_str(data, "kind", "ContentBlock")
     match kind:
         case "text":
-            _check_unknown_keys(data, frozenset({"kind", "text", "citations"}), "ContentBlock")
+            _check_unknown_keys(
+                data,
+                frozenset({"kind", "text", "citations", "phase", "signature"}),
+                "ContentBlock",
+            )
             return TextBlock(
                 text=_require_str(data, "text", "ContentBlock"),
                 citations=tuple(
                     Citation.from_dict(c)
                     for c in _optional_list(data, "citations", "ContentBlock") or ()
                 ),
+                phase=_optional_str(data, "phase", "ContentBlock"),
+                signature=_optional_str(data, "signature", "ContentBlock"),
             )
         case "image":
             _check_unknown_keys(data, frozenset({"kind", "source"}), "ContentBlock")
@@ -814,12 +884,17 @@ def content_block_from_dict(value: Any) -> ContentBlock:
             )
         case "thinking":
             _check_unknown_keys(
-                data, frozenset({"kind", "text", "signature", "encrypted"}), "ContentBlock"
+                data,
+                frozenset({"kind", "text", "signature", "encrypted", "provider"}),
+                "ContentBlock",
             )
             return ThinkingBlock(
                 text=_require_str(data, "text", "ContentBlock"),
                 signature=_optional_str(data, "signature", "ContentBlock"),
                 encrypted=_optional_str(data, "encrypted", "ContentBlock"),
+                provider=(
+                    None if data.get("provider") is None else _provider_kind(data, "ContentBlock")
+                ),
             )
         case "redacted_thinking":
             _check_unknown_keys(data, frozenset({"kind", "data"}), "ContentBlock")
@@ -987,6 +1062,27 @@ class UserLocation:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class TimeRange:
+    """The time a web search is limited to: from ``start`` on and before ``end``, each an RFC 3339
+    date and time with its offset, such as ``2026-12-01T00:00:00Z``."""
+
+    start: str
+    end: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"start": self.start, "end": self.end}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> TimeRange:
+        data = _require_mapping(value, "TimeRange")
+        _check_unknown_keys(data, frozenset({"start", "end"}), "TimeRange")
+        return cls(
+            start=_require_str(data, "start", "TimeRange"),
+            end=_require_str(data, "end", "TimeRange"),
+        )
+
+
 def _refuse_bare_string(value: Sequence[str] | None, name: str) -> None:
     """A ``str`` is a sequence of its letters, so a type checker lets one pass for a list."""
     if isinstance(value, str):
@@ -995,16 +1091,17 @@ def _refuse_bare_string(value: Sequence[str] | None, name: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class WebSearch:
-    """The provider searches the web (spec/v0.1.md §2.4).
+    """The provider searches the web (spec/v0.3.md §2.4).
 
     A provider refuses an option it has no field for. Give ``allowed_domains`` or
-    ``blocked_domains``, not both.
+    ``blocked_domains``, not both. Only the Gemini API takes a ``time_range``.
     """
 
     max_uses: int | None = None
     allowed_domains: Sequence[str] | None = None
     blocked_domains: Sequence[str] | None = None
     user_location: UserLocation | None = None
+    time_range: TimeRange | None = None
     kind: Literal["web_search"] = "web_search"
 
     def __post_init__(self) -> None:
@@ -1014,7 +1111,7 @@ class WebSearch:
 
 @dataclass(frozen=True, slots=True)
 class WebFetch:
-    """The provider reads pages by their address (spec/v0.1.md §2.4).
+    """The provider reads pages by their address (spec/v0.3.md §2.4).
 
     A provider refuses an option it has no field for. Give ``allowed_domains`` or
     ``blocked_domains``, not both. ``max_content_tokens`` is the most tokens of a page the model
@@ -1034,7 +1131,7 @@ class WebFetch:
 
 @dataclass(frozen=True, slots=True)
 class CodeExecution:
-    """The provider runs code the model writes (spec/v0.1.md §2.4).
+    """The provider runs code the model writes (spec/v0.3.md §2.4).
 
     ``container`` is the id of an earlier container, whose files are still there:
     ``LlmResponse.container_id``.
@@ -1046,7 +1143,7 @@ class CodeExecution:
 
 @dataclass(frozen=True, slots=True)
 class FileSearch:
-    """The provider searches files the caller has given it (spec/v0.1.md §2.4).
+    """The provider searches files the caller has given it (spec/v0.3.md §2.4).
 
     ``stores`` holds the provider's ids or names of the places that hold the files. ``filter``
     limits the files, in the provider's own form: a JSON object on ``openai``, a string on
@@ -1064,7 +1161,7 @@ class FileSearch:
 
 @dataclass(frozen=True, slots=True)
 class McpServer:
-    """One remote MCP server the provider reaches over HTTPS (spec/v0.1.md §2.4).
+    """One remote MCP server the provider reaches over HTTPS (spec/v0.3.md §2.4).
 
     ``name`` is the caller's name for the server, unique in the request; ``url`` its absolute
     ``https://`` URL. ``authorization`` is the OAuth access token the server takes, an
@@ -1128,7 +1225,7 @@ class McpServer:
 @dataclass(frozen=True, slots=True)
 class Mcp:
     """The provider connects to remote MCP servers, lists their tools and calls them itself
-    (spec/v0.1.md §2.4)."""
+    (spec/v0.3.md §2.4)."""
 
     servers: Sequence[McpServer]
     kind: Literal["mcp"] = "mcp"
@@ -1141,7 +1238,7 @@ class Mcp:
 @dataclass(frozen=True, slots=True)
 class ToolSearch:
     """The model searches the deferred tools and MCP servers (``defer_loading``) by what they do
-    and loads the ones it needs (spec/v0.1.md §2.4)."""
+    and loads the ones it needs (spec/v0.3.md §2.4)."""
 
     kind: Literal["tool_search"] = "tool_search"
 
@@ -1156,7 +1253,7 @@ class ComputerEnvironment(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ComputerUse:
-    """Gives the model the provider's own actions on a screen (spec/v0.1.md §2.4).
+    """Gives the model the provider's own actions on a screen (spec/v0.3.md §2.4).
 
     The caller carries the actions out. ``excluded_actions`` are the ones the model may not take, by
     the provider's own names.
@@ -1221,9 +1318,11 @@ def _web_tool_to_dict(tool: WebSearch | WebFetch) -> dict[str, Any]:
         blocked_domains=None if tool.blocked_domains is None else list(tool.blocked_domains),
     )
     match tool:
-        case WebSearch(user_location=location):
+        case WebSearch(user_location=location, time_range=time_range):
             if location is not None:
                 out["user_location"] = location.to_dict()
+            if time_range is not None:
+                out["time_range"] = time_range.to_dict()
         case WebFetch(max_content_tokens=limit):
             if limit is not None:
                 out["max_content_tokens"] = limit
@@ -1255,23 +1354,25 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
     common = frozenset({"kind", "max_uses", "allowed_domains", "blocked_domains"})
     match kind:
         case "web_search":
-            _check_unknown_keys(data, common | {"user_location"}, "ProviderTool")
+            _check_unknown_keys(data, common | {"user_location", "time_range"}, "ProviderTool")
             raw_location = data.get("user_location")
+            raw_range = data.get("time_range")
             return WebSearch(
-                max_uses=_optional_nonneg_int(data, "max_uses", "ProviderTool"),
+                max_uses=_optional_count(data, "max_uses", "ProviderTool"),
                 allowed_domains=_strings(data, "allowed_domains"),
                 blocked_domains=_strings(data, "blocked_domains"),
                 user_location=(
                     None if raw_location is None else UserLocation.from_dict(raw_location)
                 ),
+                time_range=None if raw_range is None else TimeRange.from_dict(raw_range),
             )
         case "web_fetch":
             _check_unknown_keys(data, common | {"max_content_tokens"}, "ProviderTool")
             return WebFetch(
-                max_uses=_optional_nonneg_int(data, "max_uses", "ProviderTool"),
+                max_uses=_optional_count(data, "max_uses", "ProviderTool"),
                 allowed_domains=_strings(data, "allowed_domains"),
                 blocked_domains=_strings(data, "blocked_domains"),
-                max_content_tokens=_optional_nonneg_int(data, "max_content_tokens", "ProviderTool"),
+                max_content_tokens=_optional_count(data, "max_content_tokens", "ProviderTool"),
             )
         case "code_execution":
             _check_unknown_keys(data, frozenset({"kind", "container"}), "ProviderTool")
@@ -1285,7 +1386,7 @@ def provider_tool_from_dict(value: Any) -> ProviderTool:
                 raise _config_error("ProviderTool.stores is required")
             return FileSearch(
                 stores=stores,
-                max_results=_optional_nonneg_int(data, "max_results", "ProviderTool"),
+                max_results=_optional_count(data, "max_results", "ProviderTool"),
                 filter=_file_filter(data.get("filter")),
             )
         case "mcp":
@@ -1424,9 +1525,7 @@ class Sampling:
     def from_dict(cls, value: Any) -> Sampling:
         data = _require_mapping(value, "Sampling")
         _check_unknown_keys(data, frozenset({"temperature", "top_p", "top_k"}), "Sampling")
-        top_k = _optional_int(data, "top_k", "Sampling")
-        if top_k is not None and top_k < 0:
-            raise _config_error("Sampling.top_k must be non-negative")
+        top_k = _optional_count(data, "top_k", "Sampling")
         return cls(
             temperature=_optional_number(data, "temperature", "Sampling"),
             top_p=_optional_number(data, "top_p", "Sampling"),
@@ -1451,7 +1550,7 @@ class LlmRequest:
     #: Gives the model actions on a screen that the caller carries out.
     computer_use: ComputerUse | None = None
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
@@ -1513,9 +1612,7 @@ class LlmRequest:
         if not isinstance(raw_msgs, Sequence) or isinstance(raw_msgs, (str, bytes)):
             raise _config_error("LlmRequest.messages must be a list of Message")
         messages = tuple(Message.from_dict(m) for m in raw_msgs)
-        max_tokens = _require_int(data, "max_tokens", "LlmRequest")
-        if max_tokens < 0:
-            raise _config_error("LlmRequest.max_tokens must be non-negative")
+        max_tokens = _count(_require_int(data, "max_tokens", "LlmRequest"), "LlmRequest.max_tokens")
 
         raw_tools = data.get("tools")
         if raw_tools is None:
@@ -1644,7 +1741,7 @@ class UpstreamRoute:
 
 @dataclass(frozen=True, slots=True)
 class EmbeddingRequest:
-    """Texts to turn into vectors with `Embedder.embed` (`spec/v0.1.md` §7.2)."""
+    """Texts to turn into vectors with `Embedder.embed` (`spec/v0.3.md` §7.2)."""
 
     model: str
     #: The texts, one vector each. Nothing is split: the provider limits how many one call takes.
@@ -1655,7 +1752,7 @@ class EmbeddingRequest:
     #: OpenRouter `search_query`). Refused by providers without a field for it.
     input_type: str | None = None
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -1695,7 +1792,7 @@ class EmbeddingResponse:
 
 @dataclass(frozen=True, slots=True)
 class TranscriptionRequest:
-    """A recording to turn into text with `Transcriber.transcribe` (`spec/v0.1.md` §7.3)."""
+    """A recording to turn into text with `Transcriber.transcribe` (`spec/v0.3.md` §7.3)."""
 
     model: str
     #: The recording: base64 data of an `audio/*` type, or a URL where the provider fetches one.
@@ -1711,7 +1808,7 @@ class TranscriptionRequest:
     #: Asks who says what.
     speakers: bool = False
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -1817,7 +1914,7 @@ class ImageFormat(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ImageRequest:
-    """An image to make or to change with `ImageGenerator.generate_image` (`spec/v0.1.md` §7.4)."""
+    """An image to make or to change with `ImageGenerator.generate_image` (`spec/v0.3.md` §7.4)."""
 
     model: str
     #: What the image shows, or what to change.
@@ -1839,7 +1936,7 @@ class ImageRequest:
     #: Asks for the same image again, where the server honours it. From 0 to 2**53 - 1.
     seed: int | None = None
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -1881,7 +1978,7 @@ class SpeechFormat(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class SpeechRequest:
-    """A text to read aloud with `SpeechGenerator.generate_speech` (`spec/v0.1.md` §7.5)."""
+    """A text to read aloud with `SpeechGenerator.generate_speech` (`spec/v0.3.md` §7.5)."""
 
     model: str
     #: The text to read.
@@ -1895,7 +1992,7 @@ class SpeechRequest:
     #: How fast, 1.0 being the model's own pace.
     speed: float | None = None
     #: Settings of the provider that the request has no field for, by its own names
-    #: (`spec/v0.1.md` §7).
+    #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
     @classmethod
@@ -1940,7 +2037,7 @@ class SpeechResponse:
 @dataclass(frozen=True, slots=True)
 class SpeechAudioChunk:
     """A piece of the audio of `SpeechGenerator.generate_speech_stream`, never empty; the pieces
-    joined in order are the audio (`spec/v0.1.md` §7.5)."""
+    joined in order are the audio (`spec/v0.3.md` §7.5)."""
 
     data: bytes = field(repr=False)
     #: As in `SpeechResponse`, as the provider states it for this piece.
@@ -2098,9 +2195,38 @@ class LlmResponse:
         """Wrap response content verbatim as an assistant Message for multi-turn replay."""
         return Message(role=Role.ASSISTANT, content=self.content)
 
+    def _final_text(self) -> str:
+        """The text of the final answer: without what a model wrote between the calls of a
+        provider's tools before it (spec/v0.3.md §4.3)."""
+        parts: list[str] = []
+        after_tool = False
+        for block in self.content:
+            match block:
+                case TextBlock(phase="commentary"):
+                    pass
+                case TextBlock(text=text):
+                    if after_tool:
+                        parts.clear()
+                        after_tool = False
+                    parts.append(text)
+                case ProviderToolBlock():
+                    after_tool = True
+                case (
+                    ImageBlock()
+                    | DocumentBlock()
+                    | ToolUseBlock()
+                    | ToolResultBlock()
+                    | ThinkingBlock()
+                    | RedactedThinkingBlock()
+                ):
+                    pass
+                case _:
+                    assert_never(block)
+        return "".join(parts)
+
     def parse_json(self) -> Any:
-        """Parse response text strictly as JSON (no markdown-fence stripping)."""
-        raw = self.text
+        """Parse the text of the final answer strictly as JSON (no markdown-fence stripping)."""
+        raw = self._final_text()
         try:
             return _loads_strict_json(raw)
         except (ValueError, RecursionError) as exc:
@@ -2228,7 +2354,7 @@ def _enum_names(raw: Sequence[Any], enum: type[_E], key: str) -> list[_E]:
 
 @dataclass(frozen=True, slots=True)
 class ModelInfo:
-    """One model as its provider publishes it in the model list (spec/v0.1.md §2.5).
+    """One model as its provider publishes it in the model list (spec/v0.3.md §2.5).
 
     ``None`` means the provider does not publish the fact, never that the model lacks it.
     ``input_modalities`` and ``output_modalities`` name the kinds of data the model takes and gives:
@@ -2249,13 +2375,23 @@ class ModelInfo:
     code_execution: bool | None = None
 
 
-# --- StreamingChunk (closed 15-variant union) ---
+# --- StreamingChunk (closed 17-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)
 class TextDeltaChunk:
     text: str
+    #: The ``phase`` of the text block.
+    phase: str | None = None
     kind: Literal["text_delta"] = "text_delta"
+
+
+@dataclass(frozen=True, slots=True)
+class TextSignatureChunk:
+    """The opaque signature of the current text block, which closes it (Gemini)."""
+
+    signature: str
+    kind: Literal["text_signature"] = "text_signature"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2281,14 +2417,23 @@ class ThinkingDeltaChunk:
 
 @dataclass(frozen=True, slots=True)
 class ThinkingSignatureChunk:
+    provider: ProviderKind
     signature: str
     kind: Literal["thinking_signature"] = "thinking_signature"
 
 
 @dataclass(frozen=True, slots=True)
 class ThinkingEncryptedChunk:
+    provider: ProviderKind
     encrypted: str
     kind: Literal["thinking_encrypted"] = "thinking_encrypted"
+
+
+@dataclass(frozen=True, slots=True)
+class ThinkingStopChunk:
+    """Closes the current reasoning block; sent only when another one follows directly."""
+
+    kind: Literal["thinking_stop"] = "thinking_stop"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2353,11 +2498,13 @@ class UpstreamRouteChunk:
 
 StreamingChunk: TypeAlias = (
     TextDeltaChunk
+    | TextSignatureChunk
     | TextStopChunk
     | CitationChunk
     | ThinkingDeltaChunk
     | ThinkingSignatureChunk
     | ThinkingEncryptedChunk
+    | ThinkingStopChunk
     | RedactedThinkingChunk
     | ProviderToolChunk
     | ToolUseStartChunk
@@ -2375,11 +2522,20 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
     kind = _require_str(data, "kind", "StreamingChunk")
     match kind:
         case "text_delta":
-            _check_unknown_keys(data, frozenset({"kind", "text"}), "StreamingChunk")
-            return TextDeltaChunk(text=_require_str(data, "text", "StreamingChunk"))
+            _check_unknown_keys(data, frozenset({"kind", "text", "phase"}), "StreamingChunk")
+            return TextDeltaChunk(
+                text=_require_str(data, "text", "StreamingChunk"),
+                phase=_optional_str(data, "phase", "StreamingChunk"),
+            )
+        case "text_signature":
+            _check_unknown_keys(data, frozenset({"kind", "signature"}), "StreamingChunk")
+            return TextSignatureChunk(signature=_require_str(data, "signature", "StreamingChunk"))
         case "text_stop":
             _check_unknown_keys(data, frozenset({"kind"}), "StreamingChunk")
             return TextStopChunk()
+        case "thinking_stop":
+            _check_unknown_keys(data, frozenset({"kind"}), "StreamingChunk")
+            return ThinkingStopChunk()
         case "citation":
             _check_unknown_keys(data, frozenset({"kind", "citation"}), "StreamingChunk")
             return CitationChunk(citation=Citation.from_dict(data.get("citation")))
@@ -2387,14 +2543,20 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
             _check_unknown_keys(data, frozenset({"kind", "text"}), "StreamingChunk")
             return ThinkingDeltaChunk(text=_require_str(data, "text", "StreamingChunk"))
         case "thinking_signature":
-            _check_unknown_keys(data, frozenset({"kind", "signature"}), "StreamingChunk")
+            _check_unknown_keys(
+                data, frozenset({"kind", "provider", "signature"}), "StreamingChunk"
+            )
             return ThinkingSignatureChunk(
-                signature=_require_str(data, "signature", "StreamingChunk")
+                provider=_provider_kind(data, "StreamingChunk"),
+                signature=_require_str(data, "signature", "StreamingChunk"),
             )
         case "thinking_encrypted":
-            _check_unknown_keys(data, frozenset({"kind", "encrypted"}), "StreamingChunk")
+            _check_unknown_keys(
+                data, frozenset({"kind", "provider", "encrypted"}), "StreamingChunk"
+            )
             return ThinkingEncryptedChunk(
-                encrypted=_require_str(data, "encrypted", "StreamingChunk")
+                provider=_provider_kind(data, "StreamingChunk"),
+                encrypted=_require_str(data, "encrypted", "StreamingChunk"),
             )
         case "redacted_thinking":
             _check_unknown_keys(data, frozenset({"kind", "data"}), "StreamingChunk")

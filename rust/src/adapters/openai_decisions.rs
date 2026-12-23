@@ -1,4 +1,4 @@
-//! OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI): `POST {base}/v1/decisions`. The `openai` provider gives
+//! OpenAI's decision route (`spec/v0.3.md` §7.6, OpenAI): `POST {base}/v1/decisions`. The `openai` provider gives
 //! out the decider; this module writes its body and reads its answer, with System One's readers for the body, the
 //! usage and the numbers.
 
@@ -121,19 +121,19 @@ fn wire_question(question: &Question) -> Value {
     }
 }
 
-/// The answer to `request` in the body of a `2xx` answer (`spec/v0.1.md` §7.6, OpenAI, "Reading the answer").
+/// The answer to `request` in the body of a `2xx` answer (`spec/v0.3.md` §7.6, OpenAI, "Reading the answer").
 pub(crate) fn parse_answer(
     request: &DecisionRequest,
     raw: &[u8],
 ) -> Result<DecisionResponse, LlmProviderError> {
     let parse = |detail: String| LlmProviderError::parse(detail);
     let mut body = read_body(raw)?;
-    let model = match body.remove("model") {
+    let model = match body.shift_remove("model") {
         Some(Value::String(model)) if !model.is_empty() => Some(model),
         _ => None,
     };
-    let usage = body.remove("usage").and_then(read_usage);
-    let Some(Value::Array(list)) = body.remove("answers") else {
+    let usage = body.shift_remove("usage").and_then(read_usage);
+    let Some(Value::Array(list)) = body.shift_remove("answers") else {
         return Err(parse("the decision answer has no list of answers".into()));
     };
     let mut by_id: HashMap<&str, Map<String, Value>> = HashMap::with_capacity(list.len());
@@ -141,7 +141,7 @@ pub(crate) fn parse_answer(
         let Value::Object(mut answer) = item else {
             return Err(parse("an answer is not an object".into()));
         };
-        let name = answer.remove("name");
+        let name = answer.shift_remove("name");
         let Some(question) = name
             .as_ref()
             .and_then(Value::as_str)
@@ -185,7 +185,7 @@ fn read_answer(
         Question::Score { .. } => "score",
     };
     let parse = |detail: String| LlmProviderError::parse(format!("the answer to {id:?}: {detail}"));
-    let found = answer.remove("type");
+    let found = answer.shift_remove("type");
     match found.as_ref().and_then(Value::as_str) {
         Some("refusal") => return Ok(Answer::Refused { id, vendor: answer }),
         Some(t) if t == wire_type => {}
@@ -248,7 +248,7 @@ fn read_answer(
             })
         }
         Question::Score { levels, .. } => {
-            let top = (levels.len() - 1) as f64;
+            let top = levels.len().saturating_sub(1) as f64;
             let score = take(&mut answer, "score")
                 .map(|v| {
                     v.as_f64()
@@ -316,7 +316,7 @@ fn listed(
 }
 
 /// `context_exceeded` for OpenAI's `400` for a state longer than the model reads: no code, the type absent or
-/// `invalid_request_error`, and its message (`spec/v0.1.md` §7.6, OpenAI, "Errors").
+/// `invalid_request_error`, and its message (`spec/v0.3.md` §7.6, OpenAI, "Errors").
 pub(crate) fn over_context(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmProviderError> {
     if resp.status != 400 {
         return None;
@@ -336,8 +336,6 @@ pub(crate) fn over_context(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmP
             .contains(OVER_CONTEXT_PHRASE);
     over.then(|| LlmProviderError::ContextExceeded {
         model: model.to_owned(),
-        limit_tokens: None,
-        requested_tokens: None,
     })
 }
 

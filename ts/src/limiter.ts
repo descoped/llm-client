@@ -1,14 +1,15 @@
-// The limiter (`spec/v0.1.md` §6.2.5, §6.2.6): an optional, caller-replaceable part of the attempt loop
+// The limiter (`spec/v0.3.md` §6.2.5, §6.2.6): an optional, caller-replaceable part of the attempt loop
 // that admits each attempt and is told its outcome. `AimdCore` is the shipped limiter's pure state
 // machine on a caller-given clock; `AimdLimiter` drives it with the runtime's timers.
 
 import { performance } from "node:perf_hooks";
 import { MAX_TIMER_MS } from "./egress.js";
 import { LlmClientError, type LlmProviderError, type RateLimitReason } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import type { Operation } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 import { durationMsParam, requireParamsObject } from "./retry.js";
+import { compareCodePoints } from "./routing.js";
 import type { TokenUsage } from "./types.js";
 
 export const DEFAULT_MIN_LIMIT = 2;
@@ -67,6 +68,8 @@ export type AimdKey =
   | "provider_model"
   /** The profile id. */
   | "provider";
+
+export const ALL_AIMD_KEYS = allOf<AimdKey>({ provider_model: true, provider: true });
 
 /** The parameters of `AimdCore` and `AimdLimiter` (§6.2.6); every field is optional. */
 export interface AimdParams {
@@ -227,23 +230,6 @@ function hasRoom(state: KeyState, nowMs: number): boolean {
 
 function ceilSeconds(ms: number): number {
   return Math.ceil(ms / 1000);
-}
-
-/** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
-function compareCodePoints(a: string, b: string): number {
-  const ia = a[Symbol.iterator]();
-  const ib = b[Symbol.iterator]();
-  for (;;) {
-    const ca = ia.next();
-    const cb = ib.next();
-    if (ca.done === true || cb.done === true) {
-      return (ca.done === true ? 0 : 1) - (cb.done === true ? 0 : 1);
-    }
-    const d = (ca.value.codePointAt(0) ?? 0) - (cb.value.codePointAt(0) ?? 0);
-    if (d !== 0) {
-      return d;
-    }
-  }
 }
 
 /** Keys in ascending (profile id, model) order by code point; no model sorts first. */

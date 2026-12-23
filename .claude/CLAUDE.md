@@ -17,7 +17,7 @@ Java SNAPSHOT builds go to `maven.descoped.io` from CI.
 ## Repository layout
 
 ```text
-spec/v0.1.md, spec/schemas/*.schema.json   # normative v0.1 contract + Draft 2020-12 JSON schemas
+spec/v0.3.md, spec/schemas/*.schema.json   # normative v0.3 contract + Draft 2020-12 JSON schemas
 tck/manifest.json, tck/verify_parity.py    # 100% parity manifest and CI gate
 tck/vectors/*.json                         # Layer 1 pure conformance vectors
 tck/wire/*.json, tck/server/               # Layer 2 declarative HTTP+SSE scenarios + loopback Rust server
@@ -36,14 +36,14 @@ The registry names are where each package is published. Every language's tests b
 and run `tck/verify_parity.py` with `python3`, so a Rust toolchain and Python 3 are needed next to the language's own.
 
 Every language builds on its own and MUST pass **100% of `tck/manifest.json`** (`tck/verify_parity.py`). When a language
-disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.md` changes too.
+disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.3.md` changes too.
 
 ## Invariants (never violate)
 
 - **Public-repo neutrality:** this repository is open source (public or about to be): treat every tracked file and every
   commit as public. Never include private repository names, private paths,
   internal URLs, personal data, or secrets in code, fixtures, docs, commits, or PRs. Write every implementation cleanly
-  from scratch against `spec/v0.1.md`.
+  from scratch against `spec/v0.3.md`.
 - **Zero framework layer & standalone config-lib independence:** no chains, prompt templates, memory
   stores, RAG pipelines, proxy/gateway servers, or config-file/framework dependencies (no YAML/TOML/dotenv/Spring/Viper/
   Pydantic/figment in core libraries). Callers pass plain typed parameters or plain maps validated with strict
@@ -108,10 +108,11 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.1.
 
 ## Working in this repository
 
-- **One change, five languages, one order.** A change in behaviour goes `spec/v0.1.md` → TCK (`tck/vectors/` or
-  `tck/wire/`, plus `tck/manifest.json`) → Rust North Star → TypeScript, Python, Java, Go. It is done when `just check`
-  passes (100% of the manifest in every language), `CHANGELOG.md` has it under `Unreleased`, and the READMEs it touches
-  say the same as the code. Do not write case counts into prose: they go stale; `tck/manifest.json` is the count.
+- **One change, five languages, one order.** A change in behaviour goes `spec/v0.3.md` → TCK (`tck/vectors/` or
+  `tck/wire/`, plus `tck/manifest.json` and the rule's entry in `tck/rules.json`) → Rust North Star → TypeScript,
+  Python, Java, Go. It is done when `just check` passes (100% of the manifest in every language), `CHANGELOG.md` has it
+  under `Unreleased`, and the READMEs it touches say the same as the code. Do not write case counts into prose: they go
+  stale; `tck/manifest.json` is the count.
 - **Documentation and site.** `docs/` is written for developers and AI assistants who use or change the library; the
   `llm-client-docs` skill (`.claude/skills/`) is the standard for the pages and `llm-client-site` for `site/` and the
   landing page. Every statement is found in the code or run; no case counts, no llm-client version in a page, nothing

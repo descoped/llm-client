@@ -16,7 +16,8 @@ public final class JsonCodec {
      *
      * @param json UTF-8 JSON string
      * @return parsed JSON value
-     * @throws IllegalArgumentException if the input is not valid JSON
+     * @throws IllegalArgumentException if the input is not valid JSON or writes a lone surrogate as an
+     *     escape
      */
     public static JsonValue parse(String json) {
         Objects.requireNonNull(json, "json");
@@ -28,7 +29,8 @@ public final class JsonCodec {
      *
      * @param bytes UTF-8 JSON bytes
      * @return parsed JSON value
-     * @throws IllegalArgumentException if the input is not valid JSON
+     * @throws IllegalArgumentException if the input is not valid JSON, is not UTF-8, starts with a byte
+     *     order mark or writes a lone surrogate as an escape
      */
     public static JsonValue parse(byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");

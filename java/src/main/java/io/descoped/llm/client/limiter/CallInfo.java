@@ -6,7 +6,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The call an attempt belongs to, as a {@link Limiter} sees it ({@code spec/v0.1.md} §6.2.5).
+ * The call an attempt belongs to, as a {@link Limiter} sees it ({@code spec/v0.3.md} §6.2.5).
  *
  * @param operation the provider method invoked
  * @param provider the profile id

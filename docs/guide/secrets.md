@@ -51,14 +51,16 @@ wipes its owned buffer.
 
 | Language | At-rest secret buffer | Wiping trigger | Post-close call behaviour |
 | --- | --- | --- | --- |
-| Rust | `zeroize::Zeroizing<String>` (outbound headers marked sensitive) | Automatic on `Drop` | Prevented at compile time by ownership |
+| Rust | `zeroize::Zeroizing<String>` (outbound headers marked sensitive) | Automatic on `Drop` of the last handle | There is no close to follow |
 | TypeScript | Private `Uint8Array` | `close()` or `[Symbol.dispose]()` | Fails closed with `configuration` |
 | Python | Private `bytearray` | `aclose()` / `async with` (credential: `close()` / `with`) | Fails closed with `configuration` |
 | Java | Private mutable `byte[]` (`SecretStorage.HEAP` default) | `close()` (`AutoCloseable`); `char[]` inputs wiped in place | Fails closed with `configuration` |
 | Go | Private `[]byte` slices | `Close()` (`io.Closer`) zeroes slices via `clear` | Fails closed with `configuration` |
 
 In TypeScript, Python, Java, and Go, calling a closed provider fails with `LlmProviderError.configuration` after
-cancellation checks and before preflight. Passing a closed credential to `create_provider` also fails with
+cancellation checks and before preflight; [Closing a provider](providers.md#closing-a-provider) says what happens to
+calls that are running. Each of those has its own copy of the secret, to keep it out of its errors, and wipes it when
+it ends. Passing a closed credential to `create_provider` also fails with
 `configuration`. An immutable string held by the caller stays the caller's own copy, and HTTP stacks materialize a
 temporary header string per request.
 

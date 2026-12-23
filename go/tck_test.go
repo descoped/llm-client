@@ -8,15 +8,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -947,7 +950,7 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 		err := json.Unmarshal(reqBytes, req)
 		exp, _ := jsonMap(c, "expected")
 		wantOK, _ := jsonBool(exp, "ok")
-		if (err == nil) == wantOK {
+		if (err == nil) == wantOK && (err == nil || isConfiguration(err)) {
 			*passed = append(*passed, id)
 		} else {
 			t.Logf("FAIL %s: unmarshal error %v", id, err)
@@ -956,8 +959,6 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 	}
 }
 
-// runCassetteReplayVectors runs the cassette replay cases (spec §6.4): the cassette is loaded through
-// its strict JSON form, then each step runs against a ReplayProvider.
 // runDecisionVectors runs decisions.json (spec §7.6, §8.1): the rules of a decision request and the reading of
 // an answer.
 func runDecisionVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -1027,6 +1028,14 @@ func decodeTCKValue(value any, out any) error {
 	return json.Unmarshal(encoded, out)
 }
 
+// isConfiguration reports whether err is a configuration error.
+func isConfiguration(err error) bool {
+	var refused *LlmProviderError
+	return errors.As(err, &refused) && refused.Kind == ErrKindConfiguration
+}
+
+// runCassetteReplayVectors runs the cassette replay cases (spec §6.4): the cassette is loaded through
+// its strict JSON form, then each step runs against a ReplayProvider.
 func runCassetteReplayVectors(t *testing.T, root string, passed, failed *[]string) {
 	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "cassette-digest.json"))
 	cases, _ := jsonSlice(doc, "cases")
@@ -1050,6 +1059,9 @@ func runCassetteReplayCase(c map[string]any) error {
 	if refused, _ := c["expected_refused"].(bool); refused {
 		if loadErr == nil {
 			return fmt.Errorf("cassette loaded, expected a refusal")
+		}
+		if !isConfiguration(loadErr) {
+			return fmt.Errorf("refused as %v, expected configuration", loadErr)
 		}
 		return nil
 	}
@@ -1406,6 +1418,35 @@ func messageHelperErrorMatches(err error, exp map[string]any) bool {
 	return errors.As(err, &pe) && string(pe.Kind) == expKind
 }
 
+// wireRequestTexts gives the request of each scenario as its JSON text: a map would lose the order of the
+// keys of its schemas, which key_order compares.
+func wireRequestTexts(t *testing.T, path string) []json.RawMessage {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var doc struct {
+		Scenarios []struct {
+			Request json.RawMessage `json:"request"`
+		} `json:"scenarios"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	texts := make([]json.RawMessage, len(doc.Scenarios))
+	for i, sc := range doc.Scenarios {
+		texts[i] = sc.Request
+	}
+	return texts
+}
+
+// waitingScenariosAtOnce is how many of the scenarios that state a wait run side by side.
+const waitingScenariosAtOnce = 8
+
+// statedWait is a wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes.
+var statedWait = regexp.MustCompile(`_ms":[1-9]`)
+
 func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]string) {
 	entries, err := os.ReadDir(filepath.Join(root, "tck", "wire"))
 	if err != nil {
@@ -1420,14 +1461,46 @@ func runWireSuites(t *testing.T, root, serverURL string, passed, failed *[]strin
 	slices.Sort(files)
 
 	httpClient := &http.Client{Timeout: 30 * time.Second}
+	var all []map[string]any
 	for _, wf := range files {
 		doc := loadJSONFile(t, wf)
 		scenarios, _ := jsonSlice(doc, "scenarios")
-		for _, rawSC := range scenarios {
+		requests := wireRequestTexts(t, wf)
+		for i, rawSC := range scenarios {
 			sc := rawSC.(map[string]any)
-			id, _ := jsonString(sc, "id")
-			recordTCKCase(t, id, executeWireScenario(httpClient, serverURL, sc), passed, failed)
+			if requests[i] != nil {
+				sc["request"] = requests[i]
+			}
+			all = append(all, sc)
 		}
+	}
+	errs := make([]error, len(all))
+	var waiting []int
+	for i, sc := range all {
+		text, err := json.Marshal(sc)
+		if err != nil {
+			t.Fatalf("scenario %v: %v", sc["id"], err)
+		}
+		if statedWait.Match(text) {
+			waiting = append(waiting, i)
+			continue
+		}
+		errs[i] = executeWireScenario(httpClient, serverURL, sc)
+	}
+	// The ones that wait run last, beside each other alone: a large body next to them would hold up their timers.
+	places := make(chan struct{}, waitingScenariosAtOnce)
+	var running sync.WaitGroup
+	for _, i := range waiting {
+		places <- struct{}{}
+		running.Go(func() {
+			defer func() { <-places }()
+			errs[i] = executeWireScenario(httpClient, serverURL, all[i])
+		})
+	}
+	running.Wait()
+	for i, sc := range all {
+		id, _ := jsonString(sc, "id")
+		recordTCKCase(t, id, errs[i], passed, failed)
 	}
 }
 
@@ -1465,6 +1538,11 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 
 	credMap, _ := jsonMap(sc, "credential")
 	secret, _ := jsonString(credMap, "key")
+	for _, field := range []string{"token", "access_token"} {
+		if v, ok := jsonString(credMap, field); ok {
+			secret = v
+		}
+	}
 	run := &wireScenarioRun{
 		sc:              sc,
 		exp:             exp0(sc),
@@ -1500,7 +1578,15 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 	decider, hasDecider := provider.Decider()
 	// close_after_ms: the provider is closed that long after the call starts; 0 closes it now.
 	if closeAfterMs, ok := jsonUint64(co, "close_after_ms"); ok {
-		afterTCKMillis(closeAfterMs, func() { _ = provider.(interface{ Close() error }).Close() })
+		times, stated := jsonUint64(co, "close_times")
+		if !stated {
+			times = 1
+		}
+		afterTCKMillis(closeAfterMs, func() {
+			for range times {
+				_ = provider.(interface{ Close() error }).Close()
+			}
+		})
 	}
 	// drop_after_ms: Go's native task cancellation is its context.
 	if dropAfterMs, ok := jsonUint64(sc, "drop_after_ms"); ok {
@@ -1627,6 +1713,7 @@ func (r *wireScenarioRun) clientOptions(profV map[string]any) (ClientOptions, er
 // limiter (spec §8.2), and the OpenRouter options.
 func applyWireClientOptions(co map[string]any, opts *ClientOptions) (retryParts, error) {
 	for key, timeout := range map[string]*time.Duration{
+		"connect_timeout_ms":   &opts.ConnectTimeout,
 		"unary_deadline_ms":    &opts.UnaryDeadline,
 		"awaiting_response_ms": &opts.AwaitingResponse,
 		"stream_idle_ms":       &opts.StreamIdle,
@@ -1719,7 +1806,7 @@ func runWireOptionalOperation[Req any](ctx context.Context, r *wireScenarioRun, 
 		return fmt.Errorf("%s there: %v, expected outcome %q", name, present, r.outcome)
 	}
 	if !present {
-		return nil
+		return r.checkAfterCall()
 	}
 	req, err := decodeWireRequest[Req](r.sc, "unmarshal "+reflect.TypeFor[Req]().Name())
 	if err != nil {
@@ -1907,7 +1994,7 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider Provider, mode 
 		return fmt.Errorf("chat there: %v, expected outcome %q", ok, r.outcome)
 	}
 	if !ok {
-		return nil
+		return r.checkAfterCall()
 	}
 	result := wireLlmCallResult{received: []StreamingChunk{}}
 	switch mode {
@@ -1921,11 +2008,15 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider Provider, mode 
 		return fmt.Errorf("unknown mode %q", mode)
 	}
 
-	if err := sameWireChunks(result.received, r.exp); err != nil {
+	exp, err := withMintedIDs(r.exp, result.received, result.resp)
+	if err != nil {
+		return err
+	}
+	if err := sameWireChunks(result.received, exp); err != nil {
 		return err
 	}
 	err = r.checkOutcome(result.abandoned, result.err, func() string { return fmt.Sprintf("ok response: %+v", result.resp) },
-		func() error { return sameWireResponse(result.resp, r.exp) })
+		func() error { return sameWireResponse(result.resp, exp) })
 	if err != nil {
 		return err
 	}
@@ -1934,12 +2025,16 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider Provider, mode 
 
 // streamWireLlm makes a dispatch_stream call. With abandon_after_chunks it reads that many chunks and
 // closes the stream (a stream that ends sooner fails the scenario); otherwise it collects the stream, the
-// consumer pausing pause_after_first_chunk_ms after the first chunk.
+// consumer pausing pause_after_first_chunk_ms after the first chunk. pause_before_first_chunk_ms is a pause before
+// the first read of either.
 func streamWireLlm(ctx context.Context, chat Chat, req LlmRequest, sc map[string]any, result *wireLlmCallResult) error {
 	stream, err := chat.DispatchStream(ctx, req)
 	if err != nil {
 		result.err = err
 		return nil
+	}
+	if ms, ok := jsonUint64(sc, "pause_before_first_chunk_ms"); ok {
+		time.Sleep(time.Duration(ms) * time.Millisecond)
 	}
 	if n, ok := jsonUint64(sc, "abandon_after_chunks"); ok {
 		for i := uint64(0); i < n; i++ {
@@ -1963,6 +2058,82 @@ func streamWireLlm(ctx context.Context, chat Chat, req LlmRequest, sc map[string
 	return nil
 }
 
+// fillMinted is exp with each received id in the place of the {"minted": prefix} that stands for it, when it is
+// the prefix and a UUID; it adds those ids to minted (spec §8.2).
+func fillMinted(exp, got any, minted *[]string) any {
+	switch e := exp.(type) {
+	case []any:
+		items, _ := got.([]any)
+		filled := make([]any, len(e))
+		for i, item := range e {
+			var gotItem any
+			if i < len(items) {
+				gotItem = items[i]
+			}
+			filled[i] = fillMinted(item, gotItem, minted)
+		}
+		return filled
+	case map[string]any:
+		object, _ := got.(map[string]any)
+		filled := make(map[string]any, len(e))
+		for key, field := range e {
+			filled[key] = fillMinted(field, object[key], minted)
+		}
+		stated, _ := jsonMap(e, "id")
+		prefix, isMinted := jsonString(stated, "minted")
+		if id, ok := jsonString(object, "id"); ok && isMinted {
+			if rest, found := strings.CutPrefix(id, prefix); found && isValidUUID(rest) {
+				*minted = append(*minted, id)
+				filled["id"] = id
+			}
+		}
+		return filled
+	default:
+		return exp
+	}
+}
+
+// withMintedIDs is a chat case's expectation with its minted ids filled in: all different, and the same in the
+// chunks and the response of a stream.
+func withMintedIDs(exp map[string]any, received []StreamingChunk, resp *LlmResponse) (map[string]any, error) {
+	filled := maps.Clone(exp)
+	var streamed, answered []string
+	if want, ok := jsonSlice(exp, "chunks"); ok {
+		got, err := asJSONValue(received)
+		if err != nil {
+			return nil, err
+		}
+		filled["chunks"] = fillMinted(want, got, &streamed)
+	}
+	if want, ok := jsonMap(exp, "response"); ok && resp != nil {
+		got, err := asJSONValue(resp)
+		if err != nil {
+			return nil, err
+		}
+		filled["response"] = fillMinted(want, got, &answered)
+		if len(received) > 0 && !slices.Equal(streamed, answered) {
+			return nil, fmt.Errorf("minted ids of the chunks %v, of the response %v", streamed, answered)
+		}
+	}
+	for _, ids := range [][]string{streamed, answered} {
+		if len(slices.Compact(slices.Sorted(slices.Values(ids)))) != len(ids) {
+			return nil, fmt.Errorf("a minted id twice: %v", ids)
+		}
+	}
+	return filled, nil
+}
+
+// asJSONValue is v as the JSON it is written as.
+func asJSONValue(v any) (any, error) {
+	raw, err := marshalJSONNoEscape(v)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	err = json.Unmarshal(raw, &out)
+	return out, err
+}
+
 // sameWireChunks compares exactly the chunks the caller received, before an error too, with
 // expected.chunks; a case without any says so by leaving `expected.chunks` out.
 func sameWireChunks(received []StreamingChunk, exp map[string]any) error {
@@ -1984,8 +2155,12 @@ func sameWireChunks(received []StreamingChunk, exp map[string]any) error {
 	return nil
 }
 
-// sameWireResponse compares a call's response with expected.response.
+// sameWireResponse compares a call's response with expected.response, which a case about something else (the
+// limiter's events) may leave unstated.
 func sameWireResponse(resp *LlmResponse, exp map[string]any) error {
+	if _, stated := exp["response"]; !stated {
+		return nil
+	}
 	expRespBytes, _ := marshalJSONNoEscape(exp["response"])
 	var expResp LlmResponse
 	if err := json.Unmarshal(expRespBytes, &expResp); err != nil {
@@ -2040,6 +2215,16 @@ func eventAsJSON(event any) (map[string]any, error) {
 	return out, nil
 }
 
+// hasUnstated reports whether an event has one of fields that its case does not state: an unexpected one
+// fails the case.
+func hasUnstated(exp any, got map[string]any, fields ...string) bool {
+	want, _ := exp.(map[string]any)
+	return slices.ContainsFunc(fields, func(f string) bool {
+		_, stated := want[f]
+		return !stated && got[f] != nil
+	})
+}
+
 // checkObserver compares the events a recording observer saw with expected.observer (spec §6.5):
 // the attempt events exactly in count and each as a subset, exactly one call event as a subset with
 // has_ttft standing in for ttft_ms, and no event carrying the credential.
@@ -2071,7 +2256,7 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 	}
 	call["has_ttft"] = calls[0].TTFTMs != nil
 	call["has_usage"] = calls[0].Usage != nil
-	if expCall, ok := obs["call_end"]; ok && !isSubset(expCall, call) {
+	if expCall, ok := obs["call_end"]; ok && (hasUnstated(expCall, call, "error_kind", "timeout_phase") || !isSubset(expCall, call)) {
 		return fmt.Errorf("observer: call_end mismatch\ngot: %v\nexp: %v", call, expCall)
 	}
 	if secret != "" {
@@ -2099,7 +2284,7 @@ func checkObserverAttempts(attempts []AttemptEndEvent, expAttempts []any) error 
 		expObj, _ := expAttempt.(map[string]any)
 		expHeaders, statesHeaders := expObj["safe_headers"]
 		headersDiffer := statesHeaders && !reflect.DeepEqual(expHeaders, got["safe_headers"])
-		if headersDiffer || !isSubset(expAttempt, got) {
+		if headersDiffer || hasUnstated(expAttempt, got, "http_status", "retry") || !isSubset(expAttempt, got) {
 			return fmt.Errorf("observer: attempt[%d] mismatch\ngot: %v\nexp: %v", i, got, expAttempt)
 		}
 	}
@@ -2162,10 +2347,13 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 		if err := sameExpectedErrorString(expErr, "reason", string(pe.RateLimitReason)); err != nil {
 			return err
 		}
-		if wantSec, ok := jsonUint64(expErr, "retry_after_seconds"); ok && (pe.RetryAfterSeconds == nil || *pe.RetryAfterSeconds != wantSec) {
-			return fmt.Errorf("retry_after_seconds mismatch: got %v, exp %d", pe.RetryAfterSeconds, wantSec)
+		wantSec, stated := jsonUint64(expErr, "retry_after_seconds")
+		if stated != (pe.RetryAfterSeconds != nil) || stated && *pe.RetryAfterSeconds != wantSec {
+			return fmt.Errorf("retry_after_seconds mismatch: got %v, stated %v: %d", pe.RetryAfterSeconds, stated, wantSec)
 		}
-	case ErrKindCancelled, ErrKindConfiguration, ErrKindParse, ErrKindHTTP, ErrKindInternal:
+	case ErrKindConfiguration:
+		return sameExpectedErrorString(expErr, "message", pe.Message)
+	case ErrKindCancelled, ErrKindParse, ErrKindHTTP, ErrKindInternal:
 		// The kind is all a case states of these.
 	}
 	return nil
@@ -2213,7 +2401,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runWireSuites(t, root, serverURL, &passed, &failed)
 
 	report := map[string]any{
-		"spec_version":   "0.1",
+		"spec_version":   "0.3",
 		"language":       "go",
 		"passed":         passed,
 		"failed":         failed,
@@ -2364,9 +2552,12 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXhigh, ReasoningMax)
 	requireCanaryHandles(t, "ComputerEnvironment", AllComputerEnvironments(),
 		ComputerEnvironmentBrowser, ComputerEnvironmentMobile, ComputerEnvironmentDesktop)
+	requireCanaryHandles(t, "ImageBackground", AllImageBackgrounds(), ImageBackgroundOpaque, ImageBackgroundTransparent)
+	requireCanaryHandles(t, "ImageFormat", AllImageFormats(), ImageFormatPNG, ImageFormatJPEG, ImageFormatWebP)
+	requireCanaryHandles(t, "SpeechFormat", AllSpeechFormats(), SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3)
 	requireCanaryHandles(t, "ReasoningField", AllReasoningFields(), ReasoningFieldReasoningContent, ReasoningFieldReasoning)
 	requireCanaryHandles(t, "ChatCapability", AllChatCapabilities(),
-		CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityMultiTurnReasoning, CapabilityPromptCaching,
+		CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityPromptCaching,
 		CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityMCP, CapabilityToolSearch, CapabilityComputerUse)
 	requireCanaryHandles(t, "RateLimitReason", AllRateLimitReasons(),
 		RateLimitReasonRate, RateLimitReasonQuota, RateLimitReasonLimiter)
@@ -2466,6 +2657,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		ThinkingDeltaChunk{Text: "t"},
 		ThinkingSignatureChunk{Signature: "s"},
 		ThinkingEncryptedChunk{Encrypted: "e"},
+		ThinkingStopChunk{},
 		RedactedThinkingChunk{Data: "d"},
 		ToolUseStartChunk{ID: "1", Name: "f"},
 		ToolUseDeltaChunk{PartialArgs: "{}"},
@@ -2478,7 +2670,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	requireCanaryHandlesVariants[StreamingChunk](t, "StreamingChunk", chunks,
 		TextDeltaChunk{}, TextStopChunk{}, CitationChunk{}, ProviderToolChunk{},
 		ThinkingDeltaChunk{}, ThinkingSignatureChunk{}, ThinkingEncryptedChunk{},
-		RedactedThinkingChunk{}, ToolUseStartChunk{}, ToolUseDeltaChunk{}, ToolUseSignatureChunk{},
+		ThinkingStopChunk{}, RedactedThinkingChunk{}, ToolUseStartChunk{}, ToolUseDeltaChunk{}, ToolUseSignatureChunk{},
 		ToolUseStopChunk{}, MessageDeltaChunk{}, ModelIDChunk{}, UpstreamRouteChunk{})
 
 	requireCanaryHandlesVariants[SpeechChunk](t, "SpeechChunk",

@@ -10,7 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * The URL of an MCP server ({@code spec/v0.1.md} §2.5, step 10): {@code https://} in any ASCII
+ * The URL of an MCP server ({@code spec/v0.3.md} §2.5, step 9): {@code https://} in any ASCII
  * case and a host, with no whitespace or control character. A Java string compares cases in
  * Unicode, so a scheme that only folds to {@code https} outside ASCII is checked here.
  */

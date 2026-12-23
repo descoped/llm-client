@@ -82,8 +82,6 @@ def test_profile_constructor_and_replace_validate() -> None:
             api_version=None,
             deployment=None,
             serves=(),
-            default_model=None,
-            default_reasoning=None,
         )
     assert err.value.kind == "insecure_base_url"
     # The computed field cannot be set: ValueError before Python 3.13, TypeError since.

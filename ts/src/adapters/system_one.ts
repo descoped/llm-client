@@ -1,4 +1,4 @@
-// TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6), as TypeSafe, the hosts that serve its protocol
+// TypeSafe's System One decision protocol (`spec/v0.3.md` §7.6), as TypeSafe, the hosts that serve its protocol
 // and local decision servers speak it: `POST {base}/v1/systemone` for decisions and `GET {base}/v1/models` for the
 // model list. A `system_one` provider gives out a `Decider` and no other call interface. OpenRouter's decision route
 // speaks the same protocol, so the `openrouter` decider writes its body and reads its answer here, and the `openai`
@@ -49,17 +49,18 @@ import {
   asRecord,
   decodeUtf8Lossy,
   jsonInString,
-  modelsPageJson,
+  parseVendorBody,
   nonNegIntField,
   parseVendorJson,
   requireWellFormedJson,
+  vendorText,
 } from "./shared.js";
 import { withOptions } from "./provider_options.js";
 
 export const SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai";
 
-/** How far the probabilities of one answer may add up away from 1. */
-const SUM_TOLERANCE = 1e-6;
+/** How far the probabilities of one answer may add up away from 1: servers round each of them. */
+const SUM_TOLERANCE = 0.02;
 
 /**
  * The phrases of an error that says the state does not fit the model: TypeSafe's code, llama.cpp's `500`,
@@ -72,9 +73,6 @@ const CONTEXT_EXCEEDED_PHRASES = [
   "the prompt is longer than the context length",
   "prompt tokens exceed max_num_batched_tokens",
 ] as const;
-
-/** A JSON body is read as UTF-8 as it is: a byte order mark is not JSON (RFC 8259 §8.1). */
-const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export class SystemOneProvider implements Provider {
   readonly #profile: ProviderProfile;
@@ -119,7 +117,7 @@ export class SystemOneProvider implements Provider {
     }
     const resolved = resolveClientOptions(options);
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(resolved, profile);
+    this.#egress = new HttpEgress(resolved, profile, () => this.#credential);
     this.#profile = profile;
     this.#credential =
       credential === null || credential === undefined ? undefined : cloneCredential(credential);
@@ -179,6 +177,7 @@ export class SystemOneProvider implements Provider {
 
   close(): void {
     this.#closed = true;
+    this.#egress.close();
     this.#credential?.close();
   }
 
@@ -325,7 +324,7 @@ function writeObject(
   return `{${keys.map((key) => `${JSON.stringify(key)}:${member(key, map[key])}`).join(",")}}`;
 }
 
-/** The answer to `request` in the body of a `2xx` answer (`spec/v0.1.md` §7.6, "Reading the answer"). */
+/** The answer to `request` in the body of a `2xx` answer (`spec/v0.3.md` §7.6, "Reading the answer"). */
 export function parseSystemOneAnswer(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
   return readDecision(request, readDecisionBody(raw));
 }
@@ -390,17 +389,10 @@ function readAnswers(request: DecisionRequest, answers: unknown): Answer[] {
 
 /**
  * The JSON of a body whose objects each hold a key once, so that a wrong answer is not read as a right one, and that
- * is nested no more than `MAX_STATE_DEPTH` levels deep (`spec/v0.1.md` §7.6).
+ * is nested no more than `MAX_STATE_DEPTH` levels deep (`spec/v0.3.md` §7.6).
  */
 function readUniqueKeys(raw: Uint8Array): unknown {
-  let text: string;
-  try {
-    text = strictDecoder.decode(raw);
-  } catch (err) {
-    throw LlmClientError.parse(
-      `invalid decision JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
+  const text = vendorText(raw, "decision");
   // The scan comes first, so that JSON.parse never descends into a body nested deeper than the bound.
   const fault = structureFault(text);
   if (fault !== undefined) {
@@ -457,7 +449,7 @@ function structureFault(text: string): string | undefined {
             return undefined;
           }
           if (keys.has(key)) {
-            return `the key ${JSON.stringify(key)} is given twice`;
+            return "an object holds a key twice";
           }
           keys.add(key);
           expectKey = false;
@@ -712,7 +704,7 @@ export function requireSumOfOne(
 
 /** `GET /v1/models` in TypeSafe's shape: `models[].name`, read for the id alone (spec §7.1). */
 export function parseSystemOneModels(raw: Uint8Array): ModelInfo[] {
-  const models = asRecord(modelsPageJson(raw, "models list"))?.["models"];
+  const models = asRecord(parseVendorBody(raw, "models list"))?.["models"];
   if (!Array.isArray(models)) {
     throw LlmClientError.parse("models list response missing 'models' array");
   }
@@ -725,7 +717,7 @@ export function parseSystemOneModels(raw: Uint8Array): ModelInfo[] {
   });
 }
 
-/** A non-`2xx` answer (`spec/v0.1.md` §7.6, "Errors"), keyed on the protocol and never on a model name. */
+/** A non-`2xx` answer (`spec/v0.3.md` §7.6, "Errors"), keyed on the protocol and never on a model name. */
 export function classifySystemOneError(resp: ErrorResponse, model: string): LlmClientError {
   const text = errorText(resp.body);
   return systemOneContextExceeded(resp.status, text, model) ?? classifyGenericStatus(resp, text);
@@ -733,7 +725,7 @@ export function classifySystemOneError(resp: ErrorResponse, model: string): LlmC
 
 /**
  * `context_exceeded` when an error of `status`, `400` or above but not `429`, says in `text` that the state does
- * not fit the model (`spec/v0.1.md` §7.6, System One rule 2), whatever the status says; `undefined` otherwise.
+ * not fit the model (`spec/v0.3.md` §7.6, System One rule 2), whatever the status says; `undefined` otherwise.
  */
 export function systemOneContextExceeded(
   status: number,
@@ -752,7 +744,7 @@ export function systemOneContextExceeded(
 export function errorText(body: Uint8Array): string {
   let fields: Record<string, unknown> | undefined;
   try {
-    fields = asRecord(parseWireJson(strictDecoder.decode(body)));
+    fields = asRecord(parseWireJson(decodeUtf8Lossy(body)));
   } catch {
     fields = undefined;
   }

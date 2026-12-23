@@ -9,14 +9,14 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Questions about one state, asked with {@link Decider#decide(DecisionRequest, CancellationToken)}
- * in one call ({@code spec/v0.1.md} §7.6).
+ * in one call ({@code spec/v0.3.md} §7.6).
  *
  * @param model model ID, always the caller's
  * @param state what the questions are about
  * @param questions the questions, in the order asked; each is answered on its own, about the same
  *     state
  * @param providerOptions settings of the provider that the request has no field for, by its own
- *     names ({@code spec/v0.1.md} §7); default empty
+ *     names ({@code spec/v0.3.md} §7); default empty
  */
 public record DecisionRequest(
         String model,

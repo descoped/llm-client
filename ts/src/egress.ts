@@ -1,15 +1,15 @@
 import http from "node:http";
 import https from "node:https";
 import { performance } from "node:perf_hooks";
-import { Readable, type Transform } from "node:stream";
+import { Readable } from "node:stream";
 import { urlToHttpOptions } from "node:url";
-import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-import { bodyDelayHint, rateLimitReason } from "./adapters/shared.js";
+import { bodyDelayHint, rateLimitReason, readableBody } from "./adapters/shared.js";
 import {
   LlmClientError,
   type LlmProviderError,
   type UpstreamTimeoutPhase,
 } from "./error.js";
+import type { ProviderCredential } from "./credential.js";
 import { assertNever } from "./exhaustive.js";
 import type { AttemptOutcome, CallInfo, Limiter, Permit } from "./limiter.js";
 import {
@@ -21,11 +21,17 @@ import {
   type RetryWait,
 } from "./observer.js";
 import type { ProviderKind, ProviderProfile } from "./profile.js";
-import type { ChunkStream, ResolvedClientOptions } from "./provider.js";
+import { providerClosed, type ChunkStream, type ResolvedClientOptions } from "./provider.js";
+import { Secrets } from "./redact.js";
 import type { RetryContext } from "./retry.js";
 import { compareCodeUnits } from "./routing.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
-import { requireSourceTextAccess, type StreamingChunk, type TokenUsage } from "./types.js";
+import {
+  requireSourceTextAccess,
+  type LlmRequest,
+  type StreamingChunk,
+  type TokenUsage,
+} from "./types.js";
 
 export const MAX_ERROR_BODY_BYTES = 1_048_576;
 
@@ -53,102 +59,40 @@ const DIRECT_HTTP_AGENT = new http.Agent({ keepAlive: true });
 const CANCEL_SENTINEL = Symbol("cancel");
 const TIMEOUT_SENTINEL = Symbol("timeout");
 
-const MONTHS: Readonly<Record<string, number>> = {
-  Jan: 0,
-  Feb: 1,
-  Mar: 2,
-  Apr: 3,
-  May: 4,
-  Jun: 5,
-  Jul: 6,
-  Aug: 7,
-  Sep: 8,
-  Oct: 9,
-  Nov: 10,
-  Dec: 11,
-};
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-// RFC 9110 §5.6.7 HTTP-date formats: IMF-fixdate, obsolete RFC 850, and ANSI C asctime(). The month is
-// matched as three letters and checked against MONTHS, the one list of month names.
-const IMF_FIXDATE_RE =
-  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
-const RFC850_DATE_RE =
-  /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
-const ASCTIME_DATE_RE =
-  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+// The three forms of an RFC 9110 HTTP-date (section 5.6.7): IMF-fixdate, RFC 850 and asctime. The month is matched as
+// three letters and looked up in MONTHS.
+const DAY_NAME = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
+const LONG_DAY_NAME = "(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day";
+const MONTH = "(?<month>[A-Z][a-z]{2})";
+const TIME = String.raw`(?<time>\d{2}:\d{2}:\d{2})`;
+const HTTP_DATE_FORMS = [
+  new RegExp(String.raw`^${DAY_NAME}, (?<day>\d{2}) ${MONTH} (?<year>\d{4}) ${TIME} GMT$`),
+  new RegExp(String.raw`^${LONG_DAY_NAME}, (?<day>\d{2})-${MONTH}-(?<year>\d{2}) ${TIME} GMT$`),
+  new RegExp(String.raw`^${DAY_NAME} ${MONTH} (?<day>[ \d]\d) ${TIME} (?<year>\d{4})$`),
+];
 
-function buildValidatedUtcMs(
-  year: number,
-  monthIdx: number,
-  day: number,
-  hour: number,
-  minute: number,
-  second: number,
-): number | null {
-  if (hour > 23 || minute > 59 || second > 60 || day < 1 || day > 31) {
-    return null;
+/** An HTTP-date in milliseconds since the epoch. The day name is not compared with the date (spec §6.2.4). */
+function parseHttpDateMs(value: string, nowEpochMs: number): number | undefined {
+  const date = HTTP_DATE_FORMS.map((form) => form.exec(value)?.groups).find((groups) => groups !== undefined);
+  if (date === undefined) {
+    return undefined;
   }
-  const clampedSecond = second === 60 ? 59 : second;
-  const ms = Date.UTC(year, monthIdx, day, hour, minute, clampedSecond);
-  if (!Number.isFinite(ms)) {
-    return null;
+  const month = MONTHS.indexOf(date["month"]!);
+  const day = Number(date["day"]);
+  const [hour, minute, second] = date["time"]!.split(":").map(Number) as [number, number, number];
+  let year = Number(date["year"]);
+  if (date["year"]!.length === 2) {
+    const latest = new Date(nowEpochMs).getUTCFullYear() + 50;
+    year = latest - ((latest - year) % 100);
   }
-  const check = new Date(ms);
-  if (
-    check.getUTCFullYear() !== year ||
-    check.getUTCMonth() !== monthIdx ||
-    check.getUTCDate() !== day
-  ) {
-    return null;
+  // Day 0 of the next month is the last day of this one.
+  const monthDays = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  if (month < 0 || year < 1900 || day < 1 || day > monthDays || hour > 23 || minute > 59 || second > 60) {
+    return undefined;
   }
-  return ms;
-}
-
-function parseHttpDateMs(trimmed: string): number | null {
-  let m = IMF_FIXDATE_RE.exec(trimmed);
-  if (m !== null) {
-    const day = Number(m[2]);
-    const monthIdx = MONTHS[m[3]!];
-    const year = Number(m[4]);
-    const hour = Number(m[5]);
-    const minute = Number(m[6]);
-    const second = Number(m[7]);
-    if (monthIdx === undefined) {
-      return null;
-    }
-    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
-  }
-
-  m = RFC850_DATE_RE.exec(trimmed);
-  if (m !== null) {
-    const day = Number(m[2]);
-    const monthIdx = MONTHS[m[3]!];
-    const yy = Number(m[4]);
-    const year = yy >= 70 ? 1900 + yy : 2000 + yy;
-    const hour = Number(m[5]);
-    const minute = Number(m[6]);
-    const second = Number(m[7]);
-    if (monthIdx === undefined) {
-      return null;
-    }
-    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
-  }
-
-  m = ASCTIME_DATE_RE.exec(trimmed);
-  if (m !== null) {
-    const monthIdx = MONTHS[m[2]!];
-    const day = Number(m[3]!.trim());
-    const hour = Number(m[4]);
-    const minute = Number(m[5]);
-    const second = Number(m[6]);
-    const year = Number(m[7]);
-    if (monthIdx === undefined) {
-      return null;
-    }
-    return buildValidatedUtcMs(year, monthIdx, day, hour, minute, second);
-  }
-
-  return null;
+  return Date.UTC(year, month, day, hour, minute, second);
 }
 
 /** Trims ASCII space and horizontal tab only, never Unicode whitespace (RFC 9110 OWS). */
@@ -177,6 +121,24 @@ export function parseUnsignedMs(value: string, scale: bigint): number | undefine
   return Number(ms < MAX_HINT_MS ? ms : MAX_HINT_MS);
 }
 
+/** The headers of a response: `Headers`, or each name with its value or, sent more than once, its values in order. */
+export type ResponseHeaders = Headers | Readonly<Record<string, string | readonly string[] | undefined>>;
+
+/** Every header line as its lowercase name and its value, in order. */
+function headerLines(headers: ResponseHeaders): Array<[string, string]> {
+  if (headers instanceof Headers) {
+    return [...headers];
+  }
+  return Object.entries(headers).flatMap(([name, value = []]) =>
+    (typeof value === "string" ? [value] : value).map((v): [string, string] => [name.toLowerCase(), v]),
+  );
+}
+
+/** The first value of a header, by its lowercase name; `null` when there is none. */
+export function firstHeader(headers: ResponseHeaders, name: string): string | null {
+  return headerLines(headers).find(([n]) => n === name)?.[1] ?? null;
+}
+
 function isAscii(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     if (value.codePointAt(i)! > 0x7f) {
@@ -187,20 +149,21 @@ function isAscii(value: string): boolean {
 }
 
 /**
- * The delay hint of a non-`2xx` response (`spec/v0.1.md` §6.2.4), uncapped, in whole milliseconds: a
+ * The delay hint of a non-`2xx` response (`spec/v0.3.md` §6.2.4), uncapped, in whole milliseconds: a
  * valid `retry-after-ms` wins over `Retry-After` (delta-seconds or HTTP-date; a past date is a `0 ms`
- * hint). A value that is absent, negative, decimal, non-ASCII or unparseable is no hint. Values beyond
+ * hint). Of a header sent more than once, the first value counts. A value that is absent, negative, decimal,
+ * non-ASCII or unparseable is no hint. Values beyond
  * `Number.MAX_SAFE_INTEGER` milliseconds saturate.
  */
-export function parseDelayHint(headers: Headers, nowEpochMs: number): number | undefined {
-  const ms = headers.get("retry-after-ms");
+export function parseDelayHint(headers: ResponseHeaders, nowEpochMs: number): number | undefined {
+  const ms = firstHeader(headers, "retry-after-ms");
   if (ms !== null && isAscii(ms)) {
     const hint = parseUnsignedMs(ms, 1n);
     if (hint !== undefined) {
       return hint;
     }
   }
-  const value = headers.get("retry-after");
+  const value = firstHeader(headers, "retry-after");
   if (value === null || !isAscii(value)) {
     return undefined;
   }
@@ -208,8 +171,8 @@ export function parseDelayHint(headers: Headers, nowEpochMs: number): number | u
   if (seconds !== undefined) {
     return seconds;
   }
-  const targetMs = parseHttpDateMs(trimOws(value));
-  return targetMs === null ? undefined : Math.max(0, targetMs - nowEpochMs);
+  const targetMs = parseHttpDateMs(trimOws(value), nowEpochMs);
+  return targetMs === undefined ? undefined : Math.max(0, targetMs - nowEpochMs);
 }
 
 /** A delay hint rounded up to whole seconds, as `rate_limited.retry_after_seconds` carries it. */
@@ -227,25 +190,20 @@ function isAsciiHeaderValue(value: string): boolean {
   return true;
 }
 
-/** Extracts only the safe diagnostic header allowlist (`spec/v0.1.md` §6.3). */
-export function captureSafeHeaders(
-  headers: Headers | Readonly<Record<string, string>>,
-): Record<string, string> {
-  const pairs: Array<[string, string]> = [];
-  if (headers instanceof Headers) {
-    headers.forEach((value, name) => {
-      pairs.push([name, value]);
-    });
-  } else {
-    for (const [name, value] of Object.entries(headers)) {
-      pairs.push([name, value]);
-    }
+/**
+ * Extracts only the safe diagnostic header allowlist (`spec/v0.3.md` §6.3). A header sent more than once is
+ * reported once, its values joined with `", "` in the order received.
+ */
+export function captureSafeHeaders(headers: ResponseHeaders): Record<string, string> {
+  const joined = new Map<string, string>();
+  for (const [name, value] of headerLines(headers)) {
+    const earlier = joined.get(name);
+    joined.set(name, earlier === undefined ? value : `${earlier}, ${value}`);
   }
 
   const safe: Record<string, string> = {};
   const entries: Array<[string, string]> = [];
-  for (const [name, value] of pairs) {
-    const lower = name.toLowerCase();
+  for (const [lower, value] of joined) {
     const allowed =
       lower === "retry-after" ||
       lower === "retry-after-ms" ||
@@ -266,24 +224,40 @@ export function captureSafeHeaders(
   return safe;
 }
 
-function sleepCancellable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(LlmClientError.cancelled());
-  }
-  if (ms <= 0) {
-    return Promise.resolve();
-  }
+/** Waits `ms`; ends at once as `cancelled` when `signal` aborts and as `configuration` when `closed` does. */
+function sleepCancellable(ms: number, signal: AbortSignal | undefined, closed: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const onAbort = (): void => {
+    const settle = (done: () => void): void => {
       clearTimeout(timer);
-      reject(LlmClientError.cancelled());
+      unwatch();
+      done();
     };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, Math.min(ms, MAX_TIMER_MS));
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => settle(resolve), Math.min(Math.max(ms, 0), MAX_TIMER_MS));
+    const unwatch = onEnded(signal, closed, (error) => settle(() => reject(error)));
   });
+}
+
+/** The error of a wait the caller or the provider has ended: a cancellation wins over the close. */
+function endedError(signal: AbortSignal | undefined, closed: AbortSignal): LlmClientError | undefined {
+  if (signal?.aborted === true) {
+    return LlmClientError.cancelled();
+  }
+  return closed.aborted ? providerClosed() : undefined;
+}
+
+/** Calls `ended` when the caller cancels or the provider closes; the returned function stops watching. */
+function onEnded(
+  signal: AbortSignal | undefined,
+  closed: AbortSignal,
+  ended: (error: LlmClientError) => void,
+): () => void {
+  const onAbort = (): void => ended(endedError(signal, closed)!);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  closed.addEventListener("abort", onAbort, { once: true });
+  return () => {
+    signal?.removeEventListener("abort", onAbort);
+    closed.removeEventListener("abort", onAbort);
+  };
 }
 
 function concatUint8Arrays(chunks: readonly Uint8Array[], totalLength: number): Uint8Array {
@@ -311,7 +285,7 @@ export interface OutboundRequest {
 
 export interface RawHttpResponse {
   readonly status: number;
-  readonly headers: Headers;
+  readonly headers: ResponseHeaders;
   readonly body: ReadableStream<Uint8Array> | null;
 }
 
@@ -320,63 +294,16 @@ export interface StreamResponseHandle {
   readonly controller: AbortController;
 }
 
-/** Whether a response names a content coding other than `identity`. */
-function isContentEncoded(headers: Headers): boolean {
-  return (headers.get("content-encoding") ?? "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .some((s) => s.length > 0 && s !== "identity");
-}
-
-function createDecompressionPipeline(res: http.IncomingMessage): {
-  stream: Readable;
-  decompressors: Transform[];
-} {
-  const rawEnc = res.headers["content-encoding"];
-  const encStr = Array.isArray(rawEnc) ? rawEnc.join(",") : (rawEnc ?? "");
-  const tokens = encStr
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter((s) => s.length > 0 && s !== "identity");
-
-  if (tokens.length === 0) {
-    return { stream: res, decompressors: [] };
-  }
-
-  const decompressors: Transform[] = [];
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const enc = tokens[i];
-    if (enc === "gzip" || enc === "x-gzip") {
-      decompressors.push(createGunzip());
-    } else if (enc === "deflate") {
-      decompressors.push(createInflate());
-    } else if (enc === "br") {
-      decompressors.push(createBrotliDecompress());
-    } else {
-      for (const d of decompressors) {
-        d.destroy();
-      }
-      return { stream: res, decompressors: [] };
-    }
-  }
-
-  let current: Readable = res;
-  for (const d of decompressors) {
-    const upstream = current;
-    upstream.on("error", (err) => {
-      if (!d.destroyed) {
-        d.destroy(err);
-      }
-    });
-    d.once("close", () => {
-      if (!upstream.destroyed && !upstream.readableEnded) {
-        upstream.destroy();
-      }
-    });
-    current = upstream.pipe(d);
-  }
-
-  return { stream: current, decompressors };
+/**
+ * Whether a response names a content coding other than `identity`. The body of such a response is never read:
+ * `identity` was requested, and a small compressed body can hold any amount of data (spec §6.1).
+ */
+function isContentEncoded(headers: ResponseHeaders): boolean {
+  return headerLines(headers)
+    .filter(([name]) => name === "content-encoding")
+    .flatMap(([, value]) => value.split(","))
+    .map((coding) => coding.trim().toLowerCase())
+    .some((coding) => coding.length > 0 && coding !== "identity");
 }
 
 function extractRawRequestTarget(rawUrl: string, parsedUrl: URL): string {
@@ -396,7 +323,15 @@ function extractRawRequestTarget(rawUrl: string, parsedUrl: URL): string {
 
 /** A transport failure as `http`, with the thrown value's message. */
 function transportFailure(err: unknown): LlmClientError {
-  return LlmClientError.http(err instanceof Error ? err.message : String(err));
+  // When every address of a host fails, Node reports them as one AggregateError without a message.
+  if (err instanceof AggregateError && err.message === "") {
+    return LlmClientError.http(err.errors.map(errorMessage).join("; "));
+  }
+  return LlmClientError.http(errorMessage(err));
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /** Why a transport step failed: the caller cancelled, the step's clock fired, or the transport broke. */
@@ -415,50 +350,12 @@ function transportStepFailure(
   return transportFailure(err);
 }
 
-/** A Node response head as Web `Headers`; a header Node gives as a list keeps every value. */
-function toWebHeaders(raw: http.IncomingHttpHeaders): Headers {
-  const webHeaders = new Headers();
-  for (const [k, v] of Object.entries(raw)) {
-    if (Array.isArray(v)) {
-      for (const item of v) {
-        webHeaders.append(k, item);
-      }
-    } else if (v !== undefined) {
-      webHeaders.set(k, v);
-    }
-  }
-  return webHeaders;
-}
-
-/**
- * A response's body: none for `204`, `205` and `304` (RFC 9110), the raw wire bytes for a `2xx`
- * stream, and the decoded bytes otherwise, with the decompressors that decode them.
- */
-function responseBody(
-  res: http.IncomingMessage,
-  status: number,
-  isStream: boolean,
-): { stream: Readable | null; decompressors: Transform[] } {
-  if (status === 204 || status === 205 || status === 304) {
-    res.on("error", () => {});
-    res.resume();
-    return { stream: null, decompressors: [] };
-  }
-  if (isStream && status >= 200 && status < 300) {
-    // Stream idle is measured on raw wire bytes: a stream is never decoded. One that is
-    // content-encoded all the same is refused after its head (`HttpEgress.stream`).
-    return { stream: res, decompressors: [] };
-  }
-  return createDecompressionPipeline(res);
-}
-
 function sendNodeHttpRequest(
   req: OutboundRequest,
   connectTimeoutMs: number,
   stepTimeoutMs: number,
   timeoutPhase: UpstreamTimeoutPhase,
   signal: AbortSignal | undefined,
-  isStream: boolean,
 ): Promise<StreamResponseHandle> {
   return new Promise<StreamResponseHandle>((resolve, reject) => {
     if (signal?.aborted) {
@@ -477,14 +374,10 @@ function sendNodeHttpRequest(
     const isHttps = parsedUrl.protocol === "https:";
     const transport = isHttps ? https : http;
     const bodyBuf = typeof req.body === "string" ? Buffer.from(req.body, "utf8") : req.body;
-    const headers: Record<string, string> = {
-      ...req.headers,
-    };
+    // Every request asks for a body as it is (spec §6.1).
+    const headers: Record<string, string> = { ...req.headers, "accept-encoding": "identity" };
     if (bodyBuf !== undefined) {
       headers["content-length"] = String(bodyBuf.byteLength);
-    }
-    if (isStream && !Object.keys(headers).some((k) => k.toLowerCase() === "accept-encoding")) {
-      headers["accept-encoding"] = "identity";
     }
 
     const controller = new AbortController();
@@ -493,7 +386,6 @@ function sendNodeHttpRequest(
     let connectTimer: ReturnType<typeof setTimeout> | undefined;
     let stepTimer: ReturnType<typeof setTimeout> | undefined;
     let activeRes: http.IncomingMessage | undefined;
-    let activeDecompressors: Transform[] = [];
 
     const clearTimers = (): void => {
       if (connectTimer !== undefined) {
@@ -503,13 +395,6 @@ function sendNodeHttpRequest(
       if (stepTimer !== undefined) {
         clearTimeout(stepTimer);
         stepTimer = undefined;
-      }
-    };
-
-    const destroyActiveStreams = (): void => {
-      activeRes?.destroy();
-      for (const d of activeDecompressors) {
-        d.destroy();
       }
     };
 
@@ -536,7 +421,7 @@ function sendNodeHttpRequest(
     const onExternalAbort = (): void => {
       controller.abort(CANCEL_SENTINEL);
       clientReq.destroy(new Error("cancelled"));
-      destroyActiveStreams();
+      activeRes?.destroy();
     };
     signal?.addEventListener("abort", onExternalAbort, { once: true });
 
@@ -544,7 +429,7 @@ function sendNodeHttpRequest(
       "abort",
       () => {
         clientReq.destroy();
-        destroyActiveStreams();
+        activeRes?.destroy();
       },
       { once: true },
     );
@@ -610,22 +495,20 @@ function sendNodeHttpRequest(
       }
 
       try {
-        const webHeaders = toWebHeaders(res.headers);
         const status = res.statusCode ?? 500;
-        const { stream, decompressors } = responseBody(res, status, isStream);
-        activeDecompressors = decompressors;
-        const webBody = stream === null ? null : (Readable.toWeb(stream) as ReadableStream<Uint8Array>);
-        resolve({
-          response: { status, headers: webHeaders, body: webBody },
-          controller,
-        });
+        let body: ReadableStream<Uint8Array> | null = null;
+        if (status === 204 || status === 205 || status === 304) {
+          // No body (RFC 9110).
+          res.on("error", () => {});
+          res.resume();
+        } else {
+          body = Readable.toWeb(res) as ReadableStream<Uint8Array>;
+        }
+        // `headers` would drop the second line of some headers, `Retry-After` among them.
+        resolve({ response: { status, headers: res.headersDistinct, body }, controller });
       } catch (err) {
         res.on("error", () => {});
         res.destroy();
-        for (const d of activeDecompressors) {
-          d.on("error", () => {});
-          d.destroy();
-        }
         reject(transportFailure(err));
       }
     });
@@ -653,19 +536,26 @@ export class CallSpec {
   readonly model: string | undefined;
   /** When the call started, on `performance.now()`. */
   readonly startedMs: number;
+  /** The credentials the call sends beside the provider's own: those of the request's MCP servers. */
+  readonly mcpCredentials: readonly ProviderCredential[];
 
-  private constructor(operation: Operation, model: string | undefined) {
+  private constructor(
+    operation: Operation,
+    model: string | undefined,
+    mcpCredentials: readonly ProviderCredential[] = [],
+  ) {
     this.operation = operation;
     this.model = model;
     this.startedMs = performance.now();
+    this.mcpCredentials = mcpCredentials;
   }
 
-  static dispatch(model: string): CallSpec {
-    return new CallSpec("dispatch", model);
+  static dispatch(request: LlmRequest): CallSpec {
+    return new CallSpec("dispatch", request.model, mcpCredentials(request));
   }
 
-  static dispatchStream(model: string): CallSpec {
-    return new CallSpec("dispatch_stream", model);
+  static dispatchStream(request: LlmRequest): CallSpec {
+    return new CallSpec("dispatch_stream", request.model, mcpCredentials(request));
   }
 
   /** One `list_models` call; every page request of it shares the call's clock. */
@@ -717,6 +607,24 @@ export class CallSpec {
   }
 }
 
+/** The `authorization` of each MCP server in a request that has one. */
+function mcpCredentials(request: LlmRequest): ProviderCredential[] {
+  return (request.provider_tools ?? []).flatMap((tool) => {
+    switch (tool.kind) {
+      case "mcp":
+        return tool.servers.flatMap(({ authorization }) => (authorization !== undefined ? [authorization] : []));
+      case "web_search":
+      case "web_fetch":
+      case "code_execution":
+      case "file_search":
+      case "tool_search":
+        return [];
+      default:
+        return assertNever(tool, "unhandled ProviderTool");
+    }
+  });
+}
+
 /**
  * A non-`2xx` response as an adapter's classifier sees it: the adapter owns the vendor's error format
  * and the `429` reason; the egress has already read the delay hint (the headers', else a `429`'s
@@ -732,13 +640,18 @@ export interface ErrorResponse {
 /** Turns a non-`2xx` response into the call's error. */
 export type ClassifyError = (resp: ErrorResponse) => LlmClientError;
 
+/** The delay hint of a response in whole seconds, as a `rate_limited` error carries it. */
+export function retryAfterSeconds(resp: ErrorResponse): number | undefined {
+  return resp.retryAfterMs !== undefined ? ceilSeconds(resp.retryAfterMs) : undefined;
+}
+
 /** Generic non-2xx HTTP status classification after provider-specific checks. */
 export function classifyGenericStatus(resp: ErrorResponse, message: string): LlmClientError {
   const status = resp.status;
   if (status === 429) {
     return LlmClientError.rateLimited(
       rateLimitReason(resp.kind, resp.body),
-      resp.retryAfterMs !== undefined ? ceilSeconds(resp.retryAfterMs) : undefined,
+      retryAfterSeconds(resp),
     );
   }
   if (status >= 500 && status <= 599) {
@@ -750,6 +663,11 @@ export function classifyGenericStatus(resp: ErrorResponse, message: string): Llm
 /** An error that is not an `LlmClientError` (a bug in a caller's callback) becomes `internal`. */
 function asClientError(err: unknown, what: string): LlmClientError {
   return err instanceof LlmClientError ? err : LlmClientError.internal(what);
+}
+
+/** What a call threw, cleaned of the secrets it sent when it is an `LlmClientError` (spec §2.6). */
+function cleaned(secrets: Secrets, err: unknown): unknown {
+  return err instanceof LlmClientError ? secrets.clean(err) : err;
 }
 
 const CANCELLED_OUTCOME: AttemptOutcome = { error: { kind: "cancelled" }, safe_headers: {} };
@@ -768,7 +686,7 @@ export class PermitGuard {
   }
 
   /** The attempt's response head arrived. */
-  head(status: number, headers: Headers): void {
+  head(status: number, headers: ResponseHeaders): void {
     if (this.#permit !== undefined) {
       this.#httpStatus = status;
       this.#safeHeaders = captureSafeHeaders(headers);
@@ -831,9 +749,14 @@ export class SseDecoder<C> implements StreamDecoder<C> {
   }
 }
 
-/** A streaming response whose `2xx` head arrived, with the permit its stream releases. */
-export interface StreamHead extends StreamResponseHandle {
+/** A response whose `2xx` head arrived, with its still-held permit. */
+interface AcceptedHead extends StreamResponseHandle {
   readonly permit: PermitGuard;
+}
+
+/** A streaming response whose `2xx` head arrived, with the permit its stream releases and the secrets it wipes. */
+export interface StreamHead extends AcceptedHead {
+  readonly secrets: Secrets;
 }
 
 /**
@@ -850,7 +773,7 @@ interface Bounds {
 interface Failure {
   readonly error: LlmClientError;
   readonly status: number | undefined;
-  readonly headers: Headers | undefined;
+  readonly headers: ResponseHeaders | undefined;
   readonly retryAfterMs: number | undefined;
   readonly durationMs: number;
 }
@@ -903,19 +826,17 @@ function isPermit(value: unknown): value is Permit {
 }
 
 /**
- * Asks `limiter` to admit an attempt. The limiter's signal aborts when the call is cancelled or a
- * unary call's deadline passes; a cancellation wins at once even if the limiter ignores it, and a
+ * Asks `limiter` to admit an attempt. The limiter's signal aborts when the call is cancelled, the provider
+ * is `closed` or a unary call's deadline passes; the wait ends at once even if the limiter ignores it, and a
  * place granted after the call gave up is released as cancelled.
  */
 function acquirePermit(
   limiter: Limiter,
   info: CallInfo,
   signal: AbortSignal | undefined,
+  closed: AbortSignal,
   bounds: Bounds,
 ): Promise<Permit> {
-  if (signal?.aborted === true) {
-    return Promise.reject(LlmClientError.cancelled());
-  }
   const controller = new AbortController();
   return new Promise<Permit>((resolve, reject) => {
     let settled = false;
@@ -928,7 +849,7 @@ function acquirePermit(
       if (timer !== undefined) {
         clearTimeout(timer);
       }
-      signal?.removeEventListener("abort", onAbort);
+      unwatch();
       return true;
     };
     const giveUp = (error: LlmClientError): void => {
@@ -937,8 +858,7 @@ function acquirePermit(
         reject(error);
       }
     };
-    const onAbort = (): void => giveUp(LlmClientError.cancelled());
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const unwatch = onEnded(signal, closed, giveUp);
     if (bounds.deadlineMs !== undefined) {
       const remaining = Math.max(0, bounds.deadlineMs - performance.now());
       timer = setTimeout(
@@ -968,18 +888,30 @@ function acquirePermit(
   });
 }
 
-/** Releases a stream's permit as cancelled when the stream is garbage-collected before it ended. */
-const ABANDONED_STREAMS = new FinalizationRegistry<PermitGuard>((permit) => {
-  permit.release({ kind: "cancelled" }, undefined, undefined);
-});
+/** Releases a stream's permit as cancelled, and wipes its secrets, when it is garbage-collected before it ended. */
+const ABANDONED_STREAMS = new FinalizationRegistry<Pick<StreamHead, "permit" | "secrets">>(
+  ({ permit, secrets }) => {
+    secrets.wipe();
+    permit.release({ kind: "cancelled" }, undefined, undefined);
+  },
+);
 
 export class HttpEgress {
   readonly #options: ResolvedClientOptions;
   readonly #provider: string;
   readonly #kind: ProviderKind;
+  readonly #credential: () => ProviderCredential | undefined;
+  readonly #closing = new AbortController();
 
-  /** An egress for a provider's profile: the retry policy and the limiter are told its id and kind. */
-  constructor(options: ResolvedClientOptions, profile: ProviderProfile) {
+  /**
+   * An egress for a provider's profile: the retry policy and the limiter are told its id and kind. `credential`
+   * gives the provider's own credential, of which each call keeps a copy to clean its errors with (spec §2.6).
+   */
+  constructor(
+    options: ResolvedClientOptions,
+    profile: ProviderProfile,
+    credential: () => ProviderCredential | undefined,
+  ) {
     requireSourceTextAccess();
     if (options.observer !== undefined) {
       throw LlmClientError.configuration(
@@ -989,6 +921,18 @@ export class HttpEgress {
     this.#options = options;
     this.#provider = profile.id;
     this.#kind = profile.kind;
+    this.#credential = credential;
+  }
+
+  /** Sends nothing from now on: a call that waits to send ends as `configuration`, one already sent runs on (spec §1.7). */
+  close(): void {
+    this.#closing.abort();
+  }
+
+  /** The call's own copies of every secret it sends. */
+  #secrets(call: CallSpec): Secrets {
+    const own = this.#credential();
+    return new Secrets(own !== undefined ? [own, ...call.mcpCredentials] : call.mcpCredentials);
   }
 
   get options(): ResolvedClientOptions {
@@ -1008,6 +952,23 @@ export class HttpEgress {
     parse: (body: Uint8Array, contentType: string | null) => T,
     usage: (value: T) => TokenUsage | undefined,
   ): Promise<T> {
+    const secrets = this.#secrets(call);
+    try {
+      return await this.#unary(signal, call, secrets, buildRequest, classify, parse, usage);
+    } finally {
+      secrets.wipe();
+    }
+  }
+
+  async #unary<T>(
+    signal: AbortSignal | undefined,
+    call: CallSpec,
+    secrets: Secrets,
+    buildRequest: () => OutboundRequest,
+    classify: ClassifyError,
+    parse: (body: Uint8Array, contentType: string | null) => T,
+    usage: (value: T) => TokenUsage | undefined,
+  ): Promise<T> {
     const bounds: Bounds = {
       deadlineMs: performance.now() + this.#options.unaryDeadlineMs,
       phase: "request_deadline",
@@ -1015,10 +976,10 @@ export class HttpEgress {
     const { response, controller, permit } = await this.#attempts(
       signal,
       call,
+      secrets,
       bounds,
       buildRequest,
       classify,
-      false,
     );
     try {
       if (signal?.aborted) {
@@ -1043,12 +1004,13 @@ export class HttpEgress {
       if (body.length > call.bodyLimit) {
         throw LlmClientError.parse(`response body exceeds ${call.bodyLimit} bytes`);
       }
-      const value = parse(body, response.headers.get("content-type"));
+      const value = parse(body, firstHeader(response.headers, "content-type"));
       permit.release(undefined, undefined, usage(value));
       return value;
     } catch (err) {
-      permit.release(asClientError(err, "response handling failed").error, undefined, undefined);
-      throw err;
+      const error = cleaned(secrets, err);
+      permit.release(asClientError(error, "response handling failed").error, undefined, undefined);
+      throw error;
     }
   }
 
@@ -1063,18 +1025,13 @@ export class HttpEgress {
     classify: ClassifyError,
   ): Promise<StreamHead> {
     const bounds: Bounds = { deadlineMs: undefined, phase: "awaiting_response" };
-    const head = await this.#attempts(signal, call, bounds, buildRequest, classify, true);
-    // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
-    if (isContentEncoded(head.response.headers)) {
-      head.controller.abort(CANCEL_SENTINEL);
-      await head.response.body?.cancel().catch(() => {});
-      const error = LlmClientError.parse(
-        "streaming response is content-encoded although identity was requested",
-      );
-      head.permit.release(error.error, undefined, undefined);
-      throw error;
+    const secrets = this.#secrets(call);
+    try {
+      return { ...(await this.#attempts(signal, call, secrets, bounds, buildRequest, classify)), secrets };
+    } catch (err) {
+      secrets.wipe();
+      throw err;
     }
-    return head;
   }
 
   /** The time left before a unary call's deadline, or the per-attempt `awaitingResponseMs`. */
@@ -1089,21 +1046,43 @@ export class HttpEgress {
     return remaining;
   }
 
-  /**
-   * The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first response
-   * with a `2xx` head and its still-held permit, or throws the call's error.
-   */
+  /** Runs the attempt loop until a `2xx` head arrives. One with a content coding ends the call as `parse`. */
   async #attempts(
     signal: AbortSignal | undefined,
     call: CallSpec,
+    secrets: Secrets,
     bounds: Bounds,
     buildRequest: () => OutboundRequest,
     classify: ClassifyError,
-    isStream: boolean,
-  ): Promise<StreamHead> {
+  ): Promise<AcceptedHead> {
+    const head = await this.#attemptLoop(signal, call, secrets, bounds, buildRequest, classify);
+    if (isContentEncoded(head.response.headers)) {
+      const error = LlmClientError.parse("response is content-encoded although identity was requested");
+      head.permit.release(error.error, undefined, undefined);
+      head.controller.abort(CANCEL_SENTINEL);
+      await head.response.body?.cancel().catch(() => {});
+      throw error;
+    }
+    return head;
+  }
+
+  /**
+   * The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first response
+   * with a `2xx` head and its still-held permit, or throws the call's error. A failed attempt's error is cleaned
+   * of `secrets` before anything else sees it (spec §2.6).
+   */
+  async #attemptLoop(
+    signal: AbortSignal | undefined,
+    call: CallSpec,
+    secrets: Secrets,
+    bounds: Bounds,
+    buildRequest: () => OutboundRequest,
+    classify: ClassifyError,
+  ): Promise<AcceptedHead> {
     for (let attempt = 1; ; attempt++) {
-      if (signal?.aborted) {
-        throw LlmClientError.cancelled();
+      const ended = endedError(signal, this.#closing.signal);
+      if (ended !== undefined) {
+        throw ended;
       }
       const { permit, queuedMs } = await this.#admit(signal, call, bounds);
       let stepTimeoutMs: number;
@@ -1126,7 +1105,6 @@ export class HttpEgress {
           stepTimeoutMs,
           bounds.phase,
           signal,
-          isStream,
         );
         const status = response.status;
         const durationMs = performance.now() - sentAtMs;
@@ -1158,13 +1136,15 @@ export class HttpEgress {
           durationMs: performance.now() - sentAtMs,
         };
       }
+      failure = { ...failure, error: secrets.clean(failure.error) };
       permit.release(failure.error.error, failure.retryAfterMs, undefined);
 
       // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all before any
-      // 2xx head. Never a cancellation or a refused redirect.
+      // 2xx head. Never a cancellation, a refused redirect, or an answer whose vendor says not to retry.
       const redirect = failure.status !== undefined && failure.status >= 300 && failure.status < 400;
       const cancelled = failure.error.kind === "cancelled";
-      const decided = redirect || cancelled ? STOP : this.#decide(call, attempt, failure);
+      const refused = failure.headers !== undefined && firstHeader(failure.headers, "x-should-retry") === "false";
+      const decided = redirect || cancelled || refused ? STOP : this.#decide(call, attempt, failure);
       const report = (retry: RetryWait | undefined): void => {
         const headers = failure.headers;
         reportAttemptEnd(
@@ -1196,7 +1176,8 @@ export class HttpEgress {
 
   /**
    * A non-`2xx` response as the attempt's failure: its bounded body read, its delay hint (the
-   * headers', else a `429`'s body's, spec §6.2.4) and the adapter's classification of both.
+   * headers', else a `429`'s body's, spec §6.2.4) and the adapter's classification of both. A body with a
+   * content coding is not read, as if there were none.
    */
   async #errorResponseFailure(
     { response, controller }: StreamResponseHandle,
@@ -1210,17 +1191,20 @@ export class HttpEgress {
     const bodyTimeoutMs =
       bounds.deadlineMs !== undefined
         ? Math.max(0, bounds.deadlineMs - performance.now())
-        : this.#options.awaitingResponseMs;
+        : // What the wait for the head left of the attempt's bound.
+          Math.max(0, this.#options.awaitingResponseMs - durationMs);
     let error: LlmClientError;
     try {
-      const body = await readBodyBounded(
+      const received = await readBodyBounded(
         response,
         controller,
         signal,
         bodyTimeoutMs,
         bounds.phase,
-        MAX_ERROR_BODY_BYTES,
+        isContentEncoded(response.headers) ? 0 : MAX_ERROR_BODY_BYTES,
+        { keepPartial: true },
       );
+      const body = readableBody(received);
       // A header hint wins; a 429's body may give one (spec §6.2.4).
       if (status === 429) {
         retryAfterMs ??= bodyDelayHint(this.#kind, body, Date.now());
@@ -1247,7 +1231,7 @@ export class HttpEgress {
     }
     const info = this.#callInfo(call);
     const startedMs = performance.now();
-    const permit = await acquirePermit(limiter, info, signal, bounds);
+    const permit = await acquirePermit(limiter, info, signal, this.#closing.signal, bounds);
     return { permit: new PermitGuard(permit), queuedMs: performance.now() - startedMs };
   }
 
@@ -1293,24 +1277,26 @@ export class HttpEgress {
   }
 
   /**
-   * Sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline ends at the
-   * deadline as `upstream_timeout`.
+   * Sleeps a retry's delay; a cancellation or the provider's close ends it at once. A wait that would outlast
+   * a unary call's deadline ends at the deadline as `upstream_timeout`.
    */
   async #wait(signal: AbortSignal | undefined, bounds: Bounds, delayMs: number): Promise<void> {
+    const closed = this.#closing.signal;
+    const ended = endedError(signal, closed);
+    if (ended !== undefined) {
+      throw ended;
+    }
     if (delayMs === 0) {
       return;
     }
     if (bounds.deadlineMs !== undefined) {
-      if (signal?.aborted) {
-        throw LlmClientError.cancelled();
-      }
       const remaining = this.#remaining(bounds);
       if (delayMs >= remaining) {
-        await sleepCancellable(remaining, signal);
+        await sleepCancellable(remaining, signal, closed);
         throw LlmClientError.upstreamTimeout(bounds.phase);
       }
     }
-    await sleepCancellable(delayMs, signal);
+    await sleepCancellable(delayMs, signal, closed);
   }
 
   /**
@@ -1323,7 +1309,7 @@ export class HttpEgress {
     head: StreamHead,
     refuse: (body: Uint8Array) => LlmClientError,
   ): Promise<LlmClientError> {
-    const { response, controller, permit } = head;
+    const { response, controller, permit, secrets } = head;
     let error: LlmClientError;
     try {
       const body = await readBodyBounded(
@@ -1333,7 +1319,7 @@ export class HttpEgress {
         this.#options.streamIdleMs,
         "stream_idle",
         call.bodyLimit + 1,
-        true,
+        { betweenBytes: true },
       );
       error =
         body.length > call.bodyLimit
@@ -1342,6 +1328,8 @@ export class HttpEgress {
     } catch (err) {
       error = asClientError(err, "response handling failed");
     }
+    error = secrets.clean(error);
+    secrets.wipe();
     permit.release(error.error, undefined, undefined);
     return error;
   }
@@ -1362,7 +1350,7 @@ export class HttpEgress {
    * Drives an HTTP response stream whose body `decoder` reads, with raw-byte `streamIdleMs` liveness, biased
    * cancel, and prompt teardown when the consumer stops iterating. The permit is released when the stream
    * ends (with the latest usage a chunk stated), fails (before the error reaches the consumer), or is
-   * closed, cancelled or garbage-collected first (as `cancelled`).
+   * closed, cancelled or garbage-collected first (as `cancelled`), and the call's secrets are wiped with it.
    */
   createStream<C>(
     head: StreamHead,
@@ -1372,7 +1360,7 @@ export class HttpEgress {
     reading: ChunkReading<C>,
   ): AsyncIterable<C> {
     const idleMs = this.#options.streamIdleMs;
-    const { response, controller, permit } = head;
+    const { response, controller, permit, secrets } = head;
 
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let readerDone = false;
@@ -1389,6 +1377,7 @@ export class HttpEgress {
         return teardownPromise;
       }
       signal?.removeEventListener("abort", onAbort);
+      secrets.wipe();
       permit.release({ kind: "cancelled" }, undefined, undefined);
       teardownPromise = (async () => {
         if (!readerDone) {
@@ -1417,7 +1406,7 @@ export class HttpEgress {
       signal?.addEventListener("abort", onAbort, { once: true });
     }
 
-    /** Yields the chunks in order, noting the latest usage, then throws what decoding them threw. */
+    /** Yields the chunks in order, noting the latest usage, then throws the failure of decoding them. */
     function* deliver(
       chunks: readonly C[],
       failure: { readonly error: unknown } | undefined,
@@ -1430,19 +1419,18 @@ export class HttpEgress {
         yield chunk;
       }
       if (failure !== undefined) {
-        throw failure.error instanceof SseParserError
-          ? failure.error.toLlmClientError()
-          : failure.error;
+        throw failure.error;
       }
     }
 
-    /** Runs one step of the decoder, keeping the chunks it read before any error. */
+    /** Runs one step of the decoder, keeping the chunks it read before any error, which is cleaned at once. */
     function decode(step: (out: C[]) => void): Generator<C, void, void> {
       const out: C[] = [];
       try {
         step(out);
-      } catch (error) {
-        return deliver(out, { error });
+      } catch (err) {
+        const error = err instanceof SseParserError ? err.toLlmClientError() : err;
+        return deliver(out, { error: cleaned(secrets, error) });
       }
       return deliver(out, undefined);
     }
@@ -1450,6 +1438,10 @@ export class HttpEgress {
     async function* chunks(): AsyncGenerator<C, void, void> {
       if (signal?.aborted) {
         throw LlmClientError.cancelled();
+      }
+      if (teardownPromise !== undefined) {
+        // Read again after it ended or was closed: nothing is left.
+        return;
       }
       yield* deliver(initialChunks, undefined);
 
@@ -1461,6 +1453,11 @@ export class HttpEgress {
             throw LlmClientError.cancelled();
           }
           const readResult = await readChunkWithIdleAndCancel(reader, controller, idleMs, signal);
+          if (teardownPromise !== undefined) {
+            // Closed or cancelled while the read waited: the answer was cut off, which is not its end, and the
+            // secrets that would clean an error in it are wiped.
+            throw LlmClientError.cancelled();
+          }
           if (readResult.done) {
             readerDone = true;
             break;
@@ -1488,31 +1485,24 @@ export class HttpEgress {
     const stream: AsyncIterable<C> = {
       [Symbol.asyncIterator](): AsyncIterator<C> {
         const inner = generate();
-        let started = false;
         // The iterator keeps the stream reachable, so a stream is only collected when no iterator of it is.
         const iterator: AsyncIterator<C> & { readonly owner: AsyncIterable<C> } = {
           owner: stream,
-          next(): Promise<IteratorResult<C>> {
-            started = true;
-            return inner.next();
-          },
+          next: () => inner.next(),
+          // The generator takes a close only after the read it waits in: the teardown ends that read.
           async return(value?: unknown): Promise<IteratorResult<C>> {
-            if (!started) {
-              await teardown();
-            }
+            await teardown();
             return inner.return(value as undefined);
           },
           async throw(err?: unknown): Promise<IteratorResult<C>> {
-            if (!started) {
-              await teardown();
-            }
+            await teardown();
             return inner.throw(err);
           },
         };
         return iterator;
       },
     };
-    ABANDONED_STREAMS.register(stream, permit);
+    ABANDONED_STREAMS.register(stream, { permit, secrets });
     return stream;
   }
 }
@@ -1528,9 +1518,14 @@ async function readBodyBounded(
   timeoutMs: number,
   timeoutPhase: UpstreamTimeoutPhase,
   maxBytes: number,
-  // When true, `timeoutMs` bounds each wait for the next bytes, as `stream_idle` bounds the time between
-  // bytes of a stream; otherwise it bounds the whole read.
-  betweenBytes = false,
+  options: {
+    // `timeoutMs` bounds each wait for the next bytes, as `stream_idle` bounds the time between bytes of a
+    // stream; otherwise it bounds the whole read.
+    readonly betweenBytes?: boolean;
+    // A read that breaks off or times out gives what had arrived: a non-2xx status has already decided the
+    // error (spec §6.1). A cancellation still throws.
+    readonly keepPartial?: boolean;
+  } = {},
 ): Promise<Uint8Array> {
   if (signal?.aborted) {
     controller.abort(CANCEL_SENTINEL);
@@ -1582,12 +1577,16 @@ async function readBodyBounded(
       const slice = result.value.subarray(0, maxBytes - total);
       chunks.push(slice);
       total += slice.length;
-      if (betweenBytes) {
+      if (options.betweenBytes === true) {
         deadlineMs = performance.now() + timeoutMs;
       }
     }
   } catch (err) {
-    throw err instanceof LlmClientError ? err : transportStepFailure(err, signal, timedOut, timeoutPhase);
+    const failure =
+      err instanceof LlmClientError ? err : transportStepFailure(err, signal, timedOut, timeoutPhase);
+    if (options.keepPartial !== true || failure.kind === "cancelled") {
+      throw failure;
+    }
   } finally {
     signal?.removeEventListener("abort", onAbort);
     if (!readerDone) {

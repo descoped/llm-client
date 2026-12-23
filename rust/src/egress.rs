@@ -1,21 +1,26 @@
 use crate::adapters::{body_delay_hint, rate_limit_reason};
+use crate::credential::ProviderCredential;
 use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
 use crate::limiter::{AttemptOutcome, CallInfo, Permit};
 use crate::observer::{self, Operation, RetryWait};
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::ClientOptions;
+use crate::redact::Secrets;
 use crate::retry::{RetryContext, RetryDecision};
 use crate::sse::{SseEvent, SseParser};
-use crate::types::{SpeechChunk, SpeechUsage, StreamingChunk, TokenUsage};
+use crate::types::{
+    LlmRequest, ProviderTool, SpeechChunk, SpeechUsage, StreamingChunk, TokenUsage,
+};
 use futures_core::{Future, Stream};
-use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
@@ -39,7 +44,7 @@ pub fn sensitive_header_value(raw: Zeroizing<String>) -> Result<HeaderValue, Llm
     Ok(hv)
 }
 
-/// Biased cancellation race: `Cancelled` always wins same-poll ties (`spec/v0.1.md` §1.7).
+/// Biased cancellation race: `Cancelled` always wins same-poll ties (`spec/v0.3.md` §1.7).
 pub async fn cancel_or<T, F>(cancel: &CancellationToken, fut: F) -> Result<T, LlmProviderError>
 where
     F: Future<Output = Result<T, LlmProviderError>>,
@@ -66,7 +71,93 @@ pub(crate) fn parse_unsigned(value: &str) -> Option<u64> {
     Some(trimmed.parse().unwrap_or(u64::MAX))
 }
 
-/// The delay hint of a non-`2xx` response (`spec/v0.1.md` §6.2.4), uncapped and in whole
+const DAY_NAMES: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+const MONTH_NAMES: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// A number of exactly `len` ASCII digits.
+fn parse_digits(text: &str, len: usize) -> Option<u64> {
+    (text.len() == len && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+fn is_leap_year(year: u64) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+/// The days from the first day of year 1 to the first day of `year`.
+fn days_before_year(year: u64) -> u64 {
+    let past = year - 1;
+    past * 365 + past / 4 - past / 100 + past / 400
+}
+
+/// An RFC 9110 HTTP-date (section 5.6.7: IMF-fixdate, RFC 850 or asctime) in seconds since the Unix epoch, `0` for one
+/// before it. The day name is not compared with the date (`spec/v0.3.md` §6.2.4).
+fn parse_http_date(value: &str, now_epoch_s: u64) -> Option<u64> {
+    let short_day =
+        |name: &str| name.len() == 3 && DAY_NAMES.iter().any(|day| day.starts_with(name));
+    let epoch_day = days_before_year(1970);
+    let parts: Vec<&str> = value.split(' ').collect();
+    let (year, month, day, time) = match parts[..] {
+        [name, day, month, year, time, "GMT"] if name.strip_suffix(',').is_some_and(short_day) => {
+            (parse_digits(year, 4)?, month, parse_digits(day, 2)?, time)
+        }
+        [name, date, time, "GMT"]
+            if name
+                .strip_suffix(',')
+                .is_some_and(|day| DAY_NAMES.contains(&day)) =>
+        {
+            let [day, month, year] = date.split('-').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            let today = epoch_day + now_epoch_s / 86_400;
+            let this_year = (1970..).find(|year| days_before_year(year + 1) > today)?;
+            let latest = this_year + 50;
+            let year = latest - (latest - parse_digits(year, 2)?) % 100;
+            (year, month, parse_digits(day, 2)?, time)
+        }
+        [name, month, day, time, year] if short_day(name) => {
+            (parse_digits(year, 4)?, month, parse_digits(day, 2)?, time)
+        }
+        [name, month, "", day, time, year] if short_day(name) => {
+            (parse_digits(year, 4)?, month, parse_digits(day, 1)?, time)
+        }
+        _ => return None,
+    };
+    let [hour, minute, second] = time.split(':').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let (hour, minute, second) = (
+        parse_digits(hour, 2)?,
+        parse_digits(minute, 2)?,
+        parse_digits(second, 2)?,
+    );
+    let month = MONTH_NAMES.iter().position(|name| *name == month)?;
+    let february = if is_leap_year(year) { 29 } else { 28 };
+    let month_days = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if year < 1900 || day == 0 || day > month_days[month] || hour > 23 || minute > 59 || second > 60
+    {
+        return None;
+    }
+    let days = days_before_year(year) + month_days[..month].iter().sum::<u64>() + day - 1;
+    let seconds = hour * 3600 + minute * 60 + second;
+    Some(
+        days.checked_sub(epoch_day)
+            .map_or(0, |days| days * 86_400 + seconds),
+    )
+}
+
+/// The delay hint of a non-`2xx` response (`spec/v0.3.md` §6.2.4), uncapped and in whole
 /// milliseconds: a valid `retry-after-ms` wins over `Retry-After` (delta-seconds or HTTP-date; a
 /// past date is a `0 ms` hint). Anything else is no hint.
 pub fn parse_delay_hint(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
@@ -78,8 +169,9 @@ pub fn parse_delay_hint(headers: &HeaderMap, now: SystemTime) -> Option<Duration
     if let Some(secs) = parse_unsigned(value) {
         return Some(Duration::from_secs(secs));
     }
-    let target = httpdate::parse_http_date(trim_ows(value)).ok()?;
-    let delta = target.duration_since(now).unwrap_or(Duration::ZERO);
+    let since_epoch = now.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
+    let target = parse_http_date(trim_ows(value), since_epoch.as_secs())?;
+    let delta = Duration::from_secs(target).saturating_sub(since_epoch);
     Some(Duration::from_millis(
         u64::try_from(delta.as_millis()).unwrap_or(u64::MAX),
     ))
@@ -90,7 +182,7 @@ pub(crate) fn ceil_seconds(hint: Duration) -> u64 {
     u64::try_from(hint.as_millis().div_ceil(1000)).unwrap_or(u64::MAX)
 }
 
-/// Extracts only the safe diagnostic header allowlist (`spec/v0.1.md` §6.3).
+/// Extracts only the safe diagnostic header allowlist (`spec/v0.3.md` §6.3).
 pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
     let mut safe = BTreeMap::new();
     for name in headers.keys() {
@@ -120,15 +212,45 @@ pub fn capture_safe_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
     safe
 }
 
+/// Whether a response names a content coding other than `identity`. The body of such a response is never read:
+/// `identity` was requested, and a small compressed body can hold any amount of data (spec §6.1).
+fn is_content_encoded(headers: &HeaderMap) -> bool {
+    headers.get_all(CONTENT_ENCODING).iter().any(|value| {
+        value
+            .as_bytes()
+            .split(|b| *b == b',')
+            .map(<[u8]>::trim_ascii)
+            .any(|coding| !coding.is_empty() && !coding.eq_ignore_ascii_case(b"identity"))
+    })
+}
+
 /// The call an egress request belongs to: what the retry policy and the limiter are told.
 #[derive(Debug, Clone)]
 pub(crate) struct CallSpec {
     operation: Operation,
     model: Option<String>,
     started: Instant,
+    /// The secrets the call sends beside the provider's own.
+    secrets: Secrets,
 }
 
 impl CallSpec {
+    /// The call with the tokens `request` holds for its MCP servers.
+    pub(crate) fn with_mcp_tokens(mut self, request: &LlmRequest) -> Self {
+        self.secrets = Secrets::of(request.provider_tools.iter().flat_map(|tool| {
+            let servers = match tool {
+                ProviderTool::Mcp(mcp) => mcp.servers.as_slice(),
+                ProviderTool::WebSearch(_)
+                | ProviderTool::WebFetch(_)
+                | ProviderTool::CodeExecution(_)
+                | ProviderTool::FileSearch(_)
+                | ProviderTool::ToolSearch(_) => &[],
+            };
+            servers.iter().filter_map(|s| s.authorization.as_ref())
+        }));
+        self
+    }
+
     pub(crate) fn dispatch(model: &str) -> Self {
         Self::new(Operation::Dispatch, Some(model))
     }
@@ -186,6 +308,7 @@ impl CallSpec {
             operation,
             model: model.map(ToOwned::to_owned),
             started: Instant::now(),
+            secrets: Secrets::default(),
         }
     }
 }
@@ -222,7 +345,7 @@ pub(crate) fn classify_generic_status(
 
 /// An HTTP attempt not yet reported to the observer. If the call's future is dropped first (Rust's
 /// native task cancellation), dropping the guard reports the attempt without a status
-/// (`spec/v0.1.md` §6.5).
+/// (`spec/v0.3.md` §6.5).
 struct InFlightAttempt {
     sent_at: Instant,
     queued: Option<Duration>,
@@ -338,6 +461,13 @@ impl Bounds {
     }
 }
 
+/// Whether the vendor says that the request must not be sent again (spec §6.2.1).
+fn is_retry_refused(headers: Option<&HeaderMap>) -> bool {
+    headers
+        .and_then(|headers| headers.get("x-should-retry"))
+        .is_some_and(|value| value == "false")
+}
+
 /// An attempt that failed before any `2xx` response head arrived.
 struct Failure {
     error: LlmProviderError,
@@ -351,6 +481,7 @@ struct Failure {
 pub(crate) struct StreamHead {
     response: Response,
     permit: PermitGuard,
+    secrets: Secrets,
 }
 
 impl StreamHead {
@@ -383,13 +514,11 @@ fn transport_error(error: reqwest::Error) -> LlmProviderError {
     LlmProviderError::http(detail)
 }
 
-/// Reads a response body under `cancel` and `timeout`. A `2xx` body is capped at
-/// `MAX_RESPONSE_BODY_BYTES` (larger fails as `parse`); an error body is truncated at
-/// `MAX_ERROR_BODY_BYTES`.
+/// Reads a `2xx` body whole, up to `limit` bytes, within `timeout`.
 async fn read_body(
     mut resp: Response,
     cancel: &CancellationToken,
-    success_limit: Option<usize>,
+    limit: usize,
     timeout: Duration,
     phase: UpstreamTimeoutPhase,
 ) -> Result<Vec<u8>, LlmProviderError> {
@@ -397,30 +526,55 @@ async fn read_body(
         let read = async {
             let mut buf: Vec<u8> = Vec::new();
             while let Some(chunk) = resp.chunk().await? {
-                if let Some(limit) = success_limit {
-                    if buf.len() + chunk.len() > limit {
-                        return Ok(Err(limit));
-                    }
-                    buf.extend_from_slice(&chunk);
-                } else {
-                    let take = chunk.len().min(MAX_ERROR_BODY_BYTES - buf.len());
-                    buf.extend_from_slice(&chunk[..take]);
-                    if buf.len() >= MAX_ERROR_BODY_BYTES {
-                        break;
-                    }
+                if buf.len() + chunk.len() > limit {
+                    return Ok(None);
                 }
+                buf.extend_from_slice(&chunk);
             }
-            Ok::<_, reqwest::Error>(Ok(buf))
+            Ok::<_, reqwest::Error>(Some(buf))
         };
         match tokio::time::timeout(timeout, read).await {
-            Ok(Ok(Ok(buf))) => Ok(buf),
-            Ok(Ok(Err(limit))) => Err(LlmProviderError::parse(format!(
+            Ok(Ok(Some(buf))) => Ok(buf),
+            Ok(Ok(None)) => Err(LlmProviderError::parse(format!(
                 "response body exceeds {limit} bytes"
             ))),
             Ok(Err(e)) if e.is_timeout() => Err(LlmProviderError::UpstreamTimeout { phase }),
             Ok(Err(e)) => Err(transport_error(e)),
             Err(_) => Err(LlmProviderError::UpstreamTimeout { phase }),
         }
+    })
+    .await
+}
+
+/// Reads a non-`2xx` body, up to `MAX_ERROR_BODY_BYTES`. The status has already decided the error, so a body that
+/// breaks off or is not there within `timeout` is what arrived of it; only a cancellation fails (spec §6.1). Bytes
+/// that are not UTF-8 are replaced, so that the rest stays readable (spec §7, "Encoding of vendor JSON"). A body with
+/// a content coding is not read, as if there were none.
+async fn read_error_body(
+    mut resp: Response,
+    cancel: &CancellationToken,
+    timeout: Duration,
+) -> Result<Vec<u8>, LlmProviderError> {
+    if is_content_encoded(resp.headers()) {
+        return Ok(Vec::new());
+    }
+    cancel_or(cancel, async {
+        let mut buf: Vec<u8> = Vec::new();
+        let read = async {
+            while let Ok(Some(chunk)) = resp.chunk().await {
+                let take = chunk.len().min(MAX_ERROR_BODY_BYTES - buf.len());
+                buf.extend_from_slice(&chunk[..take]);
+                if buf.len() >= MAX_ERROR_BODY_BYTES {
+                    break;
+                }
+            }
+        };
+        // A timeout keeps what was read before it.
+        let _ = tokio::time::timeout(timeout, read).await;
+        Ok(match String::from_utf8_lossy(&buf) {
+            Cow::Owned(text) => text.into_bytes(),
+            Cow::Borrowed(_) => buf,
+        })
     })
     .await
 }
@@ -574,6 +728,7 @@ pub struct HttpEgress {
     options: ClientOptions,
     provider: String,
     kind: ProviderKind,
+    secrets: Secrets,
 }
 
 impl HttpEgress {
@@ -582,6 +737,7 @@ impl HttpEgress {
     pub(crate) fn new(
         options: ClientOptions,
         profile: &ProviderProfile,
+        credential: Option<&ProviderCredential>,
     ) -> Result<Self, LlmProviderError> {
         options.validate()?;
         if options.observer.is_some() {
@@ -589,7 +745,11 @@ impl HttpEgress {
                 "an observer is attached by create_provider or a direct vendor factory, not by a concrete adapter",
             ));
         }
+        // Every request asks for a body as it is (spec §6.1). No cookie store: none is kept or sent.
+        let identity =
+            HeaderMap::from_iter([(ACCEPT_ENCODING, HeaderValue::from_static("identity"))]);
         let mut builder = Client::builder()
+            .default_headers(identity)
             .connect_timeout(options.connect_timeout)
             .redirect(reqwest::redirect::Policy::none());
         if profile
@@ -607,6 +767,7 @@ impl HttpEgress {
             options,
             provider: profile.id().to_owned(),
             kind: profile.kind(),
+            secrets: Secrets::of(credential),
         })
     }
 
@@ -677,17 +838,11 @@ impl HttpEgress {
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .map(ToOwned::to_owned);
-            let body = read_body(
-                resp,
-                cancel,
-                Some(call.body_limit()),
-                remaining,
-                bounds.phase,
-            )
-            .await?;
+            let body = read_body(resp, cancel, call.body_limit(), remaining, bounds.phase).await?;
             parse(content_type.as_deref(), &body)
         }
-        .await;
+        .await
+        .map_err(|e| self.clean(call, e));
         match &result {
             Ok(value) => permit.release(None, None, usage(value)),
             Err(e) => permit.release(Some(e.clone()), None, None),
@@ -712,36 +867,19 @@ impl HttpEgress {
             deadline: None,
             phase: UpstreamTimeoutPhase::AwaitingResponse,
         };
-        // Stream idle is measured on raw wire bytes, so the body must not be content-encoded.
-        let (response, mut permit) = self
-            .attempts(
-                cancel,
-                call,
-                bounds,
-                || {
-                    build_req(&self.client)
-                        .map(|req| req.header(reqwest::header::ACCEPT_ENCODING, "identity"))
-                },
-                &classify,
-            )
+        let (response, permit) = self
+            .attempts(cancel, call, bounds, || build_req(&self.client), &classify)
             .await?;
-        // A server that ignores `identity` would feed compressed bytes to the SSE parser: refuse.
-        let encoded = response
-            .headers()
-            .get_all(reqwest::header::CONTENT_ENCODING)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(','))
-            .map(str::trim)
-            .any(|v| !v.is_empty() && !v.eq_ignore_ascii_case("identity"));
-        if encoded {
-            let error = LlmProviderError::parse(
-                "streaming response is content-encoded although identity was requested",
-            );
-            permit.release(Some(error.clone()), None, None);
-            return Err(error);
-        }
-        Ok(StreamHead { response, permit })
+        Ok(StreamHead {
+            response,
+            permit,
+            secrets: self.secrets.with(&call.secrets),
+        })
+    }
+
+    /// `error` without the secrets the call sent (spec §2.6).
+    fn clean(&self, call: &CallSpec, error: LlmProviderError) -> LlmProviderError {
+        self.secrets.with(&call.secrets).clean(error)
     }
 
     /// The time left before a unary call's deadline, or the per-attempt `awaiting_response`.
@@ -760,7 +898,8 @@ impl HttpEgress {
     }
 
     /// The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first
-    /// response with a `2xx` head and its still-held permit, or the call's error.
+    /// response with a `2xx` head and its still-held permit, or the call's error. A `2xx` answer with a content
+    /// coding ends the call as `parse`.
     async fn attempts<B>(
         &self,
         cancel: &CancellationToken,
@@ -798,7 +937,7 @@ impl HttpEgress {
                 }
             })
             .await;
-            let failure = match sent {
+            let mut failure = match sent {
                 Err(error) => Failure {
                     error,
                     status: None,
@@ -813,37 +952,44 @@ impl HttpEgress {
                     if (200..300).contains(&status) {
                         in_flight.report(Some(status), Some(resp.headers()), duration, None);
                         self.on_success(call);
+                        if is_content_encoded(resp.headers()) {
+                            let error = LlmProviderError::parse(
+                                "response is content-encoded although identity was requested",
+                            );
+                            permit.release(Some(error.clone()), None, None);
+                            return Err(error);
+                        }
                         return Ok((resp, permit));
                     }
                     let headers = resp.headers().clone();
                     let header_hint = parse_delay_hint(&headers, SystemTime::now());
+                    // What the wait for the head left of the attempt's bound.
                     let body_timeout = match bounds.deadline {
                         Some(deadline) => {
                             deadline.saturating_duration_since(tokio::time::Instant::now())
                         }
-                        None => self.options.awaiting_response,
+                        None => step_timeout.saturating_sub(in_flight.sent_at.elapsed()),
                     };
-                    let (error, retry_after) =
-                        match read_body(resp, cancel, None, body_timeout, bounds.phase).await {
-                            Ok(body) => {
-                                // A header hint wins; a 429's body may give one (spec §6.2.4).
-                                let retry_after = header_hint.or_else(|| {
-                                    (status == 429)
-                                        .then(|| {
-                                            body_delay_hint(self.kind, &body, SystemTime::now())
-                                        })
-                                        .flatten()
-                                });
-                                let error = classify(&ErrorResponse {
-                                    status,
-                                    body: &body,
-                                    retry_after,
-                                    kind: self.kind,
-                                });
-                                (error, retry_after)
-                            }
-                            Err(e) => (e, header_hint),
-                        };
+                    let (error, retry_after) = match read_error_body(resp, cancel, body_timeout)
+                        .await
+                    {
+                        Ok(body) => {
+                            // A header hint wins; a 429's body may give one (spec §6.2.4).
+                            let retry_after = header_hint.or_else(|| {
+                                (status == 429)
+                                    .then(|| body_delay_hint(self.kind, &body, SystemTime::now()))
+                                    .flatten()
+                            });
+                            let error = classify(&ErrorResponse {
+                                status,
+                                body: &body,
+                                retry_after,
+                                kind: self.kind,
+                            });
+                            (error, retry_after)
+                        }
+                        Err(e) => (e, header_hint),
+                    };
                     Failure {
                         error,
                         status: Some(status),
@@ -853,13 +999,15 @@ impl HttpEgress {
                     }
                 }
             };
+            failure.error = self.clean(call, failure.error);
             permit.release(Some(failure.error.clone()), failure.retry_after, None);
 
             // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all
-            // before any 2xx head. Never a cancellation or a refused redirect.
+            // before any 2xx head. Never a cancellation, a refused redirect, or an answer whose
+            // vendor says not to retry.
             let redirect = failure.status.is_some_and(|s| (300..400).contains(&s));
             let cancelled = failure.error == LlmProviderError::Cancelled;
-            let decision = if redirect || cancelled {
+            let decision = if redirect || cancelled || is_retry_refused(failure.headers.as_ref()) {
                 RetryDecision::Stop
             } else {
                 self.decide(call, attempt, &failure)
@@ -1017,6 +1165,7 @@ impl HttpEgress {
         let StreamHead {
             response,
             mut permit,
+            secrets,
         } = head;
         let error = match read_stream_body(
             response,
@@ -1029,6 +1178,7 @@ impl HttpEgress {
             Ok(body) => refuse(&body),
             Err(e) => e,
         };
+        let error = secrets.clean(error);
         permit.release(Some(error.clone()), None, None);
         error
     }
@@ -1077,6 +1227,7 @@ impl HttpEgress {
             self.options.stream_idle,
             byte_stream,
             head.permit,
+            head.secrets,
             initial_chunks,
             cancel,
             decoder,
@@ -1099,10 +1250,12 @@ impl StreamItem for StreamingChunk {
             | Self::ToolUseStart { .. }
             | Self::RedactedThinking { .. }
             | Self::ProviderTool { .. } => true,
-            Self::TextStop
+            Self::TextSignature { .. }
+            | Self::TextStop
             | Self::Citation { .. }
             | Self::ThinkingSignature { .. }
             | Self::ThinkingEncrypted { .. }
+            | Self::ThinkingStop
             | Self::ToolUseDelta { .. }
             | Self::ToolUseSignature { .. }
             | Self::ToolUseStop
@@ -1115,7 +1268,22 @@ impl StreamItem for StreamingChunk {
     fn usage(&self) -> Option<TokenUsage> {
         match self {
             Self::MessageDelta { usage, .. } => *usage,
-            _ => None,
+            Self::TextDelta { .. }
+            | Self::TextSignature { .. }
+            | Self::TextStop
+            | Self::Citation { .. }
+            | Self::ThinkingDelta { .. }
+            | Self::ThinkingSignature { .. }
+            | Self::ThinkingEncrypted { .. }
+            | Self::ThinkingStop
+            | Self::RedactedThinking { .. }
+            | Self::ToolUseStart { .. }
+            | Self::ToolUseDelta { .. }
+            | Self::ToolUseSignature { .. }
+            | Self::ToolUseStop
+            | Self::ProviderTool { .. }
+            | Self::ModelId { .. }
+            | Self::UpstreamRoute { .. } => None,
         }
     }
 }
@@ -1222,6 +1390,7 @@ pub(crate) fn spawn_byte_stream<S, B, C, D>(
     idle: Duration,
     byte_stream: S,
     permit: PermitGuard,
+    secrets: Secrets,
     initial_chunks: Vec<C>,
     cancel: CancellationToken,
     decoder: D,
@@ -1294,7 +1463,7 @@ where
             }
             match decoded {
                 Err(e) => {
-                    fail(&tx, &cancel, e).await;
+                    fail(&tx, &cancel, secrets.clean(e)).await;
                     return;
                 }
                 Ok(()) if ended => {
@@ -1312,7 +1481,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{CancelBiasedStream, PermitGuard, SseDecoder, spawn_byte_stream};
+    use super::{CancelBiasedStream, PermitGuard, Secrets, SseDecoder, spawn_byte_stream};
     use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
     use crate::types::StreamingChunk;
     use futures_core::Stream;
@@ -1351,6 +1520,7 @@ mod tests {
             Duration::from_millis(60),
             ReceiverByteStream(rx),
             PermitGuard::new(None),
+            Secrets::default(),
             Vec::<StreamingChunk>::new(),
             cancel,
             SseDecoder::new(|_ev| Ok(Vec::new())),
@@ -1374,6 +1544,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(4);
         tx.send(Ok(StreamingChunk::TextDelta {
             text: "stale".into(),
+            phase: None,
         }))
         .await
         .unwrap();

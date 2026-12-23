@@ -4,6 +4,7 @@ import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmResponse;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.AggregatorError;
@@ -16,7 +17,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Normative {@code StreamAggregator} state machine ({@code spec/v0.1.md} §4.2).
+ * Normative {@code StreamAggregator} state machine ({@code spec/v0.3.md} §4.2).
  *
  * <p>Reassembles {@link StreamingChunk} frames into the exact same {@link LlmResponse} (including
  * {@link FinishReason} parity) as unary {@code dispatch()}.
@@ -24,10 +25,13 @@ import org.jspecify.annotations.Nullable;
 public final class StreamAggregator {
     private final List<ContentBlock> content = new ArrayList<>();
     private StringBuilder textBuf;
+    private @Nullable String textPhaseBuf;
+    private @Nullable StringBuilder textSignatureBuf;
     private final List<Citation> citationsBuf = new ArrayList<>();
     private StringBuilder thinkingBuf;
     private StringBuilder thinkingSignatureBuf;
     private StringBuilder thinkingEncryptedBuf;
+    private @Nullable ProviderKind thinkingProviderBuf;
     private ToolUseInFlight toolUseBuf;
     private FinishReason finishReason;
     private TokenUsage usage;
@@ -47,12 +51,24 @@ public final class StreamAggregator {
     public void push(StreamingChunk chunk) {
         Objects.requireNonNull(chunk, "chunk");
         switch (chunk) {
-            case StreamingChunk.TextDelta(var text) -> {
+            case StreamingChunk.TextDelta(var text, var phase) -> {
                 flushThinking();
+                // A signature closes the text before it.
+                if (textSignatureBuf != null || !Objects.equals(phase, textPhaseBuf)) {
+                    flushText();
+                    textPhaseBuf = phase;
+                }
                 if (textBuf == null) {
                     textBuf = new StringBuilder();
                 }
                 textBuf.append(text);
+            }
+            case StreamingChunk.TextSignature(var signature) -> {
+                flushThinking();
+                if (textSignatureBuf == null) {
+                    textSignatureBuf = new StringBuilder();
+                }
+                textSignatureBuf.append(signature);
             }
             case StreamingChunk.TextStop _ -> flushText();
             case StreamingChunk.CitationChunk(var citation) -> {
@@ -73,20 +89,23 @@ public final class StreamAggregator {
                 }
                 thinkingBuf.append(text);
             }
-            case StreamingChunk.ThinkingSignature(var signature) -> {
+            case StreamingChunk.ThinkingSignature(var provider, var signature) -> {
                 flushText();
+                thinkingProviderBuf = provider;
                 if (thinkingSignatureBuf == null) {
                     thinkingSignatureBuf = new StringBuilder();
                 }
                 thinkingSignatureBuf.append(signature);
             }
-            case StreamingChunk.ThinkingEncrypted(var encrypted) -> {
+            case StreamingChunk.ThinkingEncrypted(var provider, var encrypted) -> {
                 flushText();
+                thinkingProviderBuf = provider;
                 if (thinkingEncryptedBuf == null) {
                     thinkingEncryptedBuf = new StringBuilder();
                 }
                 thinkingEncryptedBuf.append(encrypted);
             }
+            case StreamingChunk.ThinkingStop _ -> flushThinking();
             case StreamingChunk.RedactedThinking(var data) -> {
                 flushText();
                 flushThinking();
@@ -133,7 +152,7 @@ public final class StreamAggregator {
                 } else {
                     JsonValue parsed;
                     try {
-                        parsed = JsonCodec.parse(rawArgs);
+                        parsed = AdapterSupport.parseModelJson(rawArgs);
                     } catch (IllegalArgumentException ex) {
                         throw new AggregatorError.InvalidToolArgs(ex.getMessage()).toException();
                     }
@@ -142,7 +161,8 @@ public final class StreamAggregator {
                     }
                     if (!(parsed instanceof JsonValue.JsonObject obj)) {
                         throw new AggregatorError.InvalidToolArgs(
-                                        "tool input must be a JSON object, got " + parsed)
+                                        "tool input must be a JSON object, got "
+                                                + parsed.getClass().getSimpleName())
                                 .toException();
                     }
                     input = obj;
@@ -210,14 +230,16 @@ public final class StreamAggregator {
     }
 
     private void flushText() {
-        if (textBuf != null) {
-            String text = textBuf.toString();
-            textBuf = null;
-            if (!text.isEmpty()) {
-                content.add(new ContentBlock.Text(text, citationsBuf));
-            }
-            citationsBuf.clear();
+        String phase = textPhaseBuf;
+        textPhaseBuf = null;
+        String text = textBuf == null ? "" : textBuf.toString();
+        textBuf = null;
+        String signature = textSignatureBuf == null ? null : textSignatureBuf.toString();
+        textSignatureBuf = null;
+        if (!text.isEmpty() || signature != null) {
+            content.add(new ContentBlock.Text(text, citationsBuf, phase, signature));
         }
+        citationsBuf.clear();
     }
 
     private void flushThinking() {
@@ -227,8 +249,10 @@ public final class StreamAggregator {
         thinkingSignatureBuf = null;
         String enc = thinkingEncryptedBuf == null ? null : thinkingEncryptedBuf.toString();
         thinkingEncryptedBuf = null;
+        ProviderKind provider = thinkingProviderBuf;
+        thinkingProviderBuf = null;
         if (!text.isEmpty() || sig != null || enc != null) {
-            content.add(new ContentBlock.Thinking(text, sig, enc));
+            content.add(new ContentBlock.Thinking(text, sig, enc, provider));
         }
     }
 

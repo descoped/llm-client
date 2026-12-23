@@ -31,8 +31,27 @@ A `Provider` is the connection to one provider instance: its profile, its creden
 An absent accessor means the provider does not offer that kind of call; the provider kind and its credential decide it,
 never a model name. Every adapter but `system_one` gives out a chat; `system_one` gives out only a decider, and
 `openrouter` and `openai` have one beside their chat. A call interface shares the provider's credential, limiter, retry
-policy, timeouts, and observer, and has no close of its own: after the provider is closed, its calls fail with
-`configuration`. [Names across languages](names.md#core-call-interface) gives each language's spelling.
+policy, timeouts, and observer, and has no close of its own. [Names across languages](names.md#core-call-interface)
+gives each language's spelling.
+
+## Closing a provider
+
+Closing a provider returns at once. It wipes the provider's copy of the secret and sends nothing new, and what was
+already sent finishes, because the vendor may have run and billed it:
+
+| At the close | What happens |
+| --- | --- |
+| A later call | Fails with `configuration`, `provider has been closed` |
+| A call waiting in the [limiter](retries-and-timeouts.md) or for a retry, and `list_models` between two pages | Ends at once with the same error |
+| A request already sent, also when its body or stream is still arriving | Runs to its answer or its own error, under its own timeouts |
+| A request already sent that fails and would be retried | Ends with the same `configuration` error; nothing is sent again |
+
+A stream can therefore be returned out of the block that closes its provider and read afterwards. To stop a call that
+was sent, [cancel it](cancellation.md) or close its stream. The connections go when the last call or stream ends, so
+read every stream to its end or close it.
+
+Rust has no close. A chat or another call interface keeps working after the provider is dropped, a stream needs
+neither, and the secret is wiped when the last of them is dropped.
 
 ## Provider kinds
 
@@ -54,7 +73,7 @@ trailing slashes from `base_url` before appending its wire path.
 ## Profiles and endpoint rules
 
 `ProviderProfile` is immutable and secret-free. Its fields are `id`, `kind`, `base_url`, `deployment`, `api_version`,
-`reasoning_field`, `serves`, `default_model`, and `default_reasoning`.
+`reasoning_field`, and `serves`.
 
 Validation enforces these rules at construction and rejects violations with `ProfileError`:
 
@@ -67,7 +86,12 @@ Validation enforces these rules at construction and rejects violations with `Pro
 - `base_url` rejects whitespace (Unicode `White_Space`) and control characters anywhere, userinfo (`@`), query
   strings (`?`), and fragments (`#`). The authority must be ASCII without `\` or `%`, ensuring the validated host
   matches the dialed host; encode internationalized hostnames in IDNA ASCII (`xn--exmple-cua.com`, not `exämple.com`).
-  Path prefixes are preserved and trailing `/` characters are stripped.
+- The host in `base_url` is an IPv6 address in brackets, an IPv4 address of four octets, or a name of letters, digits,
+  `-` and `_` between dots. A name whose last part is a number (`1.2.3.999`, `gateway.1`) is refused, as are an `xn--`
+  part that is not Punycode and a port outside 1 to 65535. Java's HTTP client cannot reach a host with `_`, so Java
+  refuses one.
+- The path in `base_url` is kept as written, without its trailing `/` characters. It holds only the characters of an
+  RFC 3986 path; write any other percent-encoded (`caf%C3%A9`, not `café`).
 - `deployment` and `api_version` are valid only on `openai_compatible` and must be set or omitted together. Both must be
   non-blank (not empty or only Unicode `White_Space`), and `deployment` cannot be `.` or `..`.
 - `reasoning_field` (`reasoning_content` or `reasoning`) is valid only on `openai_compatible` without Azure fields. It
@@ -75,9 +99,6 @@ Validation enforces these rules at construction and rejects violations with `Pro
   replay.
 - `serves` stores deduplicated canonical model IDs in first-seen order for [Models and routing](models-and-routing.md).
 - JSON and map parsers reject any unknown key with `ProfileError`.
-
-`default_model` and `default_reasoning` are stored on the profile as caller metadata. Neither `dispatch` nor
-`dispatch_stream` applies them implicitly, because every `LlmRequest` requires an explicit `model`.
 
 ## Direct factories and create_provider
 

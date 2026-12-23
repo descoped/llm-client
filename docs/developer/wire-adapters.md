@@ -42,8 +42,9 @@ Error translation covers vendor-specific failure classes across unary and stream
   `metadata.error_type` is `content_policy_violation` or `refusal` (`null` fields count as absent).
 - Rate limits (`429`) classify the reason from the error body (`quota` for exhausted credit, spend, or billing limits;
   `rate` otherwise), and every non-`2xx` response extracts delay hints from `retry-after-ms` or `Retry-After` (falling
-  back to body hints on Gemini and OpenRouter `429` responses). OpenRouter also maps `402` to `Configuration`, `408` to
-  `Transient`, and `metadata.error_type` `context_length_exceeded` to `ContextExceeded`.
+  back to body hints on Gemini and OpenRouter `429` responses). OpenRouter also maps `402` to `Configuration`
+  (to `RateLimited` for a full in-flight budget), `408` to `Transient`, and `metadata.error_type`
+  `context_length_exceeded` to `ContextExceeded`.
 - Mid-stream SSE errors return typed stream errors (`ContextExceeded`, `RateLimited`, `Transient`, or `Status`; on
   OpenRouter also `Configuration` and `Filtered`). This covers `error` events on Responses and Anthropic,
   `response.failed` on Responses, and `error` objects inside Chat Completions and Gemini chunks.
@@ -65,8 +66,8 @@ Every concrete adapter enforces identical safety, capability, and transport inva
 - **Minimum output tokens**: the chat of `openai` enforces `min_output_tokens` of `16`, while `openai_compatible`,
   `openrouter`, `gemini`, and `anthropic` enforce `1`. Pre-flight checks compare `request.max_tokens` against this floor
   before any HTTP request.
-- **Default capability sets**: every kind's chat advertises `streaming`, `tool_use`, `structured_outputs`, and
-  `multi_turn_reasoning`. `openai`, `gemini`, and `anthropic` add `prompt_caching`; those three and `openrouter` add
+- **Default capability sets**: every kind's chat advertises `streaming`, `tool_use`, and
+  `structured_outputs`. `openai`, `gemini`, and `anthropic` add `prompt_caching`; those three and `openrouter` add
   `web_search`; `gemini`, `anthropic`, and `openrouter` add `web_fetch`; `openai`, `gemini`, and `anthropic` add
   `code_execution`; `openai` and `gemini` add `file_search`; `openai`, `gemini`, and `anthropic` add `mcp` and
   `computer_use`; `openai` and `anthropic` add `tool_search`. Callers can override defaults via
@@ -76,8 +77,8 @@ Every concrete adapter enforces identical safety, capability, and transport inva
   is checked by `preflight_check`. Per-model limits and features come exclusively from `list_models`.
 - **Delegation to `HttpEgress`**: concrete adapters delegate HTTP transport, no-redirect policy, every timeout, and the
   attempt loop with its retry policy and limiter to shared `HttpEgress`. `HttpEgress` also enforces body caps (32 MiB
-  unary response, 256 MiB for `embed`, `generate_image`, and `generate_speech`, 1 MiB error body), streaming
-  `Accept-Encoding: identity`, safe diagnostic header capture, and attempt-level observer hooks.
+  unary response, 256 MiB for `embed`, `generate_image`, and `generate_speech`, 1 MiB error body),
+  `Accept-Encoding: identity` on every request, safe diagnostic header capture, and attempt-level observer hooks.
 - **Observer attachment in factories only**: call-level observation wraps the adapter inside `create_provider` (Java
   `LlmProviders.create`) and direct factories. Concrete adapter constructors never accept `ClientOptions.observer`
   directly. Rust, TypeScript, Python, and Go fail closed with a configuration error if `observer` is set on a concrete
@@ -88,7 +89,7 @@ Every concrete adapter enforces identical safety, capability, and transport inva
 Every closed union on `ProviderKind` uses exhaustive matching with no wildcard fallback. Follow the change order in
 [Changing behaviour](changing-behaviour.md) and verify parity with [Conformance suite](tck.md) when adding a kind:
 
-1. **Specification and JSON schemas**: update `spec/v0.1.md` and `spec/schemas/provider-profile.schema.json`
+1. **Specification and JSON schemas**: update `spec/v0.3.md` and `spec/schemas/provider-profile.schema.json`
    (`$defs/ProviderKind`, plus `$defs/ModelSpec.properties.provider` if adding a catalog key).
    `spec/schemas/tck-wire-scenario.schema.json` references `ProviderKind` from the profile schema.
 2. **Conformance suite and parity tooling**: add a wire suite under `tck/wire/` and update profile, credential,
@@ -100,7 +101,7 @@ Every closed union on `ProviderKind` uses exhaustive matching with no wildcard f
    `resolve_model_route` and `reconcile_catalog`.
 4. **Profile validation and pre-flight matches in every implementation**: update `ProviderProfile` rules for base URL
    requirements, kind-specific fields, and authless eligibility. Update exhaustive `ProviderKind` matches in
-   `preflight_check` (Java `Preflight.check`)—gating `sampling.top_k`, reasoning `none`, media, provider tools,
+   `preflight_check` (Java `Preflight.check`)—gating sampling fields, reasoning `none`, media, provider tools,
    `strict`, and computer use—plus `429` rate-limit reason and body delay-hint extractors.
 5. **Adapter, factory dispatch, and direct factory in every implementation**: implement the concrete adapter (credential
    checks, auth headers, request/response/stream/error translation, `list_models`, the `chat` with its capabilities and

@@ -7,7 +7,8 @@ from typing import Any, assert_never
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
-    TextBlocks,
+    NO_ERROR_MESSAGE,
+    StreamBlocks,
     as_nonneg_int,
     as_token_count,
     citation_span,
@@ -21,10 +22,16 @@ from descoped_llm_client.adapters._common import (
     json_in_string,
     mcp_token,
     media_url,
+    no_answer,
+    no_open_call,
     non_empty_str,
+    openai_transient_status,
     parse_openai_error,
     parse_openai_models_list,
+    read_answer,
+    read_event,
     set_options,
+    tool_arguments,
     tool_result_output,
     url_citation,
     wire_domains,
@@ -160,7 +167,6 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.STREAMING,
         ChatCapability.TOOL_USE,
         ChatCapability.STRUCTURED_OUTPUTS,
-        ChatCapability.MULTI_TURN_REASONING,
         ChatCapability.PROMPT_CACHING,
         ChatCapability.WEB_SEARCH,
         ChatCapability.CODE_EXECUTION,
@@ -202,7 +208,7 @@ class OpenAiResponsesProvider(Provider):
         self._profile = profile
         self._auth_mode = self._credential.auth_mode()
         try:
-            self._egress = HttpEgress(opts, profile)
+            self._egress = HttpEgress(opts, profile, self._credential)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             self._credential.close()
@@ -327,17 +333,11 @@ class OpenAiResponsesProvider(Provider):
         model = req.model
 
         def parse(raw_body: bytes) -> LlmResponse:
-            try:
-                val = _loads_strict_json(raw_body)
-            except (ValueError, RecursionError) as exc:
-                raise LlmProviderError.parse(f"invalid Responses JSON: {exc}") from exc
-            if not isinstance(val, dict):
-                raise LlmProviderError.parse("invalid Responses JSON: root must be object")
-            return _parse_responses_body(val, model)
+            return _parse_responses_body(read_answer(raw_body, "Responses"), model)
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(model),
+            CallSpec.dispatch(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -355,7 +355,7 @@ class OpenAiResponsesProvider(Provider):
 
         head = await self._egress.stream(
             cancel,
-            CallSpec.dispatch_stream(req.model),
+            CallSpec.dispatch_stream(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -399,7 +399,7 @@ class OpenAiResponsesProvider(Provider):
 
 
 class _OpenAiDecider(Decider):
-    """OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI): ``POST {base}/v1/decisions`` with the
+    """OpenAI's decision route (`spec/v0.3.md` §7.6, OpenAI): ``POST {base}/v1/decisions`` with the
     provider's key."""
 
     def __init__(self, provider: OpenAiResponsesProvider) -> None:
@@ -567,8 +567,13 @@ def _media_part(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
 _COMPUTER = "computer"
 
 
-def _computer_call_id(item: Mapping[str, Any]) -> str:
-    return non_empty_str(item.get("call_id")) or ""
+def _call_id(item: Mapping[str, Any]) -> str:
+    """The id of a call's item: its ``call_id``, else its ``id``, else a minted one (spec §7)."""
+    return (
+        non_empty_str(item.get("call_id"))
+        or non_empty_str(item.get("id"))
+        or f"openai-call:{uuid.uuid4()}"
+    )
 
 
 def _computer_input(item: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -644,7 +649,9 @@ def _tool_result_item(block: ToolResultBlock, toolsets: Mapping[str, str]) -> di
 
 def _reasoning_item(block: ThinkingBlock) -> dict[str, Any] | None:
     """A thinking block as a reasoning item; None when it has neither summary nor encrypted
-    content."""
+    content, or is another provider's."""
+    if block.provider not in (None, ProviderKind.OPENAI):
+        return None
     if not block.text and block.encrypted is None:
         return None
     item: dict[str, Any] = {
@@ -665,15 +672,28 @@ def _message_items(msg: Message, toolsets: Mapping[str, str]) -> list[dict[str, 
     role, text_part_type = wire_role
     items: list[dict[str, Any]] = []
     pending_parts: list[dict[str, Any]] = []
+    pending_phase: str | None = None
 
     def flush_parts() -> None:
         if pending_parts:
-            items.append({"type": "message", "role": role, "content": list(pending_parts)})
+            items.append(
+                set_options(
+                    type="message", role=role, content=list(pending_parts), phase=pending_phase
+                )
+            )
             pending_parts.clear()
 
     for block in msg.content:
         match block:
+            case TextBlock(text="", signature=str()):
+                # Only Gemini reads a signature, and without a text nothing else is there.
+                pass
             case TextBlock(text=text):
+                # OpenAI asks for the phase of every assistant message back (spec §7).
+                phase = block.phase if msg.role is Role.ASSISTANT else None
+                if phase != pending_phase:
+                    flush_parts()
+                    pending_phase = phase
                 pending_parts.append({"type": text_part_type, "text": text})
             case ImageBlock() | DocumentBlock():
                 pending_parts.append(_media_part(block))
@@ -807,15 +827,6 @@ def _parse_responses_usage(usage_val: Any) -> TokenUsage:
 #: The event of a response that failed, and the detail of its error when the response names none.
 _RESPONSE_FAILED = "response.failed"
 
-#: The status each of the vendor's server-side error types and codes stands for: 529 when
-#: it is overloaded, 500 otherwise.
-_TRANSIENT_TYPES: dict[str | None, int] = {
-    "server_error": 500,
-    "api_error": 500,
-    "overloaded_error": 529,
-}
-_TRANSIENT_CODES: dict[str | None, int] = {"server_error": 500, "overloaded": 529}
-
 
 def _classify_error_object(error: dict[str, Any], model: str) -> LlmProviderError:
     """The error an OpenAI error object gives outside an error response: a stream's `error` event,
@@ -826,16 +837,15 @@ def _classify_error_object(error: dict[str, Any], model: str) -> LlmProviderErro
     if err_ty == "error":
         err_ty = None
     raw_msg = error.get("message")
-    message = raw_msg if isinstance(raw_msg, str) else "upstream stream error"
+    message = raw_msg if isinstance(raw_msg, str) else NO_ERROR_MESSAGE
     if is_openai_context_overflow(code, err_ty, message):
         return LlmProviderError.context_exceeded(model=model)
     if is_openai_quota_code(code):
         return LlmProviderError.rate_limited(RateLimitReason.QUOTA)
     if code == "rate_limit_exceeded" or err_ty == "rate_limit_error":
         return LlmProviderError.rate_limited(RateLimitReason.RATE)
-    # Overloaded when either the type or the code says so.
-    status = max(_TRANSIENT_TYPES.get(err_ty, 0), _TRANSIENT_CODES.get(code, 0))
-    if status:
+    status = openai_transient_status(code, err_ty)
+    if status is not None:
         # The vendor's code (else type) names the error; the status is a field of its own.
         return LlmProviderError.transient(status=status, detail=f"{code or err_ty}: {message}")
     formatted = f"{code}: {message}" if code else message
@@ -890,21 +900,22 @@ class _ResponseOutput:
             self._refusal(item)
 
     def _message(self, item: dict[str, Any]) -> None:
+        phase = non_empty_str(item.get("phase"))
         for part in entries(item.get("content")):
             part_type = part.get("type")
             text = part.get("text")
             if part_type == "output_text" and isinstance(text, str) and text:
                 citations = citations_in(part.get("annotations"), _parse_annotation)
-                self.content.append(TextBlock(text=text, citations=citations))
+                self.content.append(TextBlock(text=text, citations=citations, phase=phase))
             elif part_type == "refusal":
-                self._refusal(part)
+                self._refusal(part, phase)
 
-    def _refusal(self, refusal: dict[str, Any]) -> None:
+    def _refusal(self, refusal: dict[str, Any], phase: str | None = None) -> None:
         """A refusal, as a message part or an item of its own."""
         self.saw_refusal = True
         text = non_empty_str(refusal.get("refusal"))
         if text is not None:
-            self.content.append(TextBlock(text=text))
+            self.content.append(TextBlock(text=text, phase=phase))
 
     def _reasoning(self, item: dict[str, Any]) -> None:
         summary_text = "\n".join(
@@ -913,7 +924,11 @@ class _ResponseOutput:
         encrypted = non_empty_str(item.get("encrypted_content"))
         if summary_text or encrypted is not None:
             self.content.append(
-                ThinkingBlock(text=summary_text, signature=None, encrypted=encrypted)
+                ThinkingBlock(
+                    text=summary_text,
+                    encrypted=encrypted,
+                    provider=None if encrypted is None else ProviderKind.OPENAI,
+                )
             )
 
     def _function_call(self, item: dict[str, Any]) -> None:
@@ -921,20 +936,15 @@ class _ResponseOutput:
         # overlapping_tool_use_start (spec §7).
         if self.saw_cut_call:
             raise LlmProviderError.parse("OpenAI function_call item after a cut-off function_call")
-        raw_args = item.get("arguments")
-        inp = _tool_args_object(raw_args if isinstance(raw_args, str) else "")
+        inp = _tool_args_object(tool_arguments(item.get("arguments")))
         if item.get("status") == "incomplete" or inp is None:
             self.saw_cut_call = True
             return
-        call_id = item.get("call_id")
-        if not isinstance(call_id, str):
-            raw_id = item.get("id")
-            call_id = raw_id if isinstance(raw_id, str) else ""
         raw_name = item.get("name")
         self.saw_tool_call = True
         self.content.append(
             ToolUseBlock(
-                id=call_id,
+                id=_call_id(item),
                 name=raw_name if isinstance(raw_name, str) else "",
                 input=inp,
                 signature=None,
@@ -952,7 +962,7 @@ class _ResponseOutput:
         self.saw_tool_call = True
         self.content.append(
             ToolUseBlock(
-                id=_computer_call_id(item),
+                id=_call_id(item),
                 name=_COMPUTER,
                 input=inp,
                 toolset=OPENAI_COMPUTER_CALL,
@@ -960,10 +970,23 @@ class _ResponseOutput:
         )
 
 
+def _check_ended(status: Any) -> None:
+    """Refuse a response that has not ended, such as a queued or a cancelled one; one without a
+    status has (spec §7)."""
+    if non_empty_str(status) is not None and status not in ("completed", "incomplete"):
+        raise LlmProviderError.parse(f"the Responses answer is not final: its status is {status}")
+
+
 def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     status = val.get("status")
     if status == "failed":
         raise _failed_response_error(val, fallback_model)
+    error = val.get("error")
+    if isinstance(error, dict):
+        raise _classify_error_object(error, fallback_model)
+    _check_ended(status)
+    if not isinstance(val.get("output"), list):
+        raise no_answer("Responses", "output")
     output = _ResponseOutput()
     for item in entries(val.get("output")):
         output.add(item)
@@ -1024,26 +1047,38 @@ def _part_key(event: Mapping[str, Any]) -> tuple[int, int]:
     return as_nonneg_int(event.get("output_index")), as_nonneg_int(event.get("content_index"))
 
 
+def _function_call_start(item: dict[str, Any]) -> ToolUseStartChunk:
+    """The start of a ``function_call`` item's tool call."""
+    return ToolUseStartChunk(
+        id=_call_id(item),
+        name=non_empty_str(item.get("name")) or "",
+        namespace=non_empty_str(item.get("namespace")),
+    )
+
+
 class _ResponsesStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
         self._open_items: dict[int, str] = {}
+        # The phase of each open message, by output index.
+        self._phases: dict[int, str | None] = {}
         # The joined argument deltas of each open function_call, by output index.
         self._call_args: dict[int, list[str]] = {}
+        # The output indexes of the open items whose text or summary came in deltas.
+        self._streamed: set[int] = set()
+        # The line breaks between the parts of a summary that are held back, by output index: they
+        # go before the next delta of the item, and are dropped when no delta came (spec §7).
+        self._held_breaks: dict[int, list[StreamingChunk]] = {}
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
-        self._text = TextBlocks()
+        self._blocks = StreamBlocks()
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
-        if not data:
+        # OpenRouter ends a stream with `[DONE]`, after the event that ends the answer (spec §7).
+        if not data or data == "[DONE]":
             return []
-        try:
-            val = _loads_strict_json(data)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Responses SSE JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            return []
+        val = read_event(data, "Responses")
         # The SSE event name, else the type the data names.
         event_name = ev.event
         if event_name is None:
@@ -1072,21 +1107,27 @@ class _ResponsesStreamTranslator:
                 self._text_delta(val, chunks)
             case "response.function_call_arguments.delta":
                 self._function_call_arguments_delta(val, chunks)
+            case "response.function_call_arguments.done":
+                self._function_call_arguments_done(val, chunks)
             case "response.reasoning_summary_part.added":
                 # Unary joins the parts of a summary with a line break; so does the stream
                 # (spec §7).
                 if as_nonneg_int(val.get("summary_index")) > 0:
-                    chunks.append(ThinkingDeltaChunk(text="\n"))
+                    held = self._held_breaks.setdefault(as_nonneg_int(val.get("output_index")), [])
+                    held.append(ThinkingDeltaChunk(text="\n"))
             case "response.reasoning_summary_text.delta":
                 delta = non_empty_str(val.get("delta"))
                 if delta is not None:
+                    idx = as_nonneg_int(val.get("output_index"))
+                    self._streamed.add(idx)
+                    chunks.extend(self._held_breaks.pop(idx, []))
                     chunks.append(ThinkingDeltaChunk(text=delta))
             case "response.completed" | "response.incomplete" | "response.failed":
                 self._response_finished(event_name, val, chunks)
             case _:
                 # Any other event carries nothing the stream gives out.
                 pass
-        self._text.after(chunks)
+        self._blocks.after(chunks, as_nonneg_int(val.get("output_index")))
         return chunks
 
     def _response_created(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
@@ -1103,50 +1144,81 @@ class _ResponsesStreamTranslator:
         ty = item.get("type")
         ty_str = ty if isinstance(ty, str) else ""
         self._open_items[idx] = ty_str
+        self._phases[idx] = non_empty_str(item.get("phase"))
         if ty_str != "function_call":
             return
-        raw_cid = item.get("call_id") or item.get("id")
-        call_id = raw_cid if isinstance(raw_cid, str) and raw_cid else f"openai-call:{uuid.uuid4()}"
-        raw_name = item.get("name")
+        tool_arguments(item.get("arguments"))
         self._call_args[idx] = []
-        chunks.append(
-            ToolUseStartChunk(
-                id=call_id,
-                name=raw_name if isinstance(raw_name, str) else "",
-                namespace=non_empty_str(item.get("namespace")),
-            )
-        )
+        chunks.append(_function_call_start(item))
 
     def _output_item_done(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
+        """An output item ends, whole, by its type. What no delta brought is read from it, also when
+        no ``added`` came before it (spec §7)."""
         idx = as_nonneg_int(val.get("output_index"))
-        ty_str = self._open_items.pop(idx, None)
-        item = val.get("item")
-        if ty_str == "function_call":
-            item_status = item.get("status") if isinstance(item, dict) else None
-            args = "".join(self._call_args.pop(idx, []))
-            # An incomplete or cut-off call stays open: the aggregator discards it under
-            # max_tokens or filtered and fails closed otherwise (spec §7).
-            if item_status != "incomplete" and _tool_args_object(args) is not None:
-                self._saw_tool_call = True
-                chunks.append(ToolUseStopChunk())
+        raw_item = val.get("item")
+        item: dict[str, Any] = raw_item if isinstance(raw_item, dict) else {}
+        kind = self._open_items.pop(idx, None) or item.get("type")
+        is_streamed = idx in self._streamed
+        self._streamed.discard(idx)
+        self._phases.pop(idx, None)
+        breaks = self._held_breaks.pop(idx, [])
+        if is_streamed:
+            chunks.extend(breaks)
+        if kind == "function_call":
+            self._function_call_done(idx, item, chunks)
+        elif not item:
             return
-        if not isinstance(item, dict):
-            return
-        if ty_str == OPENAI_COMPUTER_CALL:
+        elif kind == OPENAI_COMPUTER_CALL:
             self._computer_call_done(item, chunks)
-        elif ty_str == "reasoning":
-            encrypted = non_empty_str(item.get("encrypted_content"))
-            if encrypted is not None:
-                chunks.append(ThinkingEncryptedChunk(encrypted=encrypted))
-        elif item.get("type") in _PROVIDER_TOOL_ITEMS:
+        elif kind in _PROVIDER_TOOL_ITEMS:
             chunks.append(ProviderToolChunk(provider=ProviderKind.OPENAI, data=item))
+        else:
+            self._content_done(idx, {**item, "type": kind}, chunks, is_streamed=is_streamed)
+
+    def _function_call_done(
+        self, idx: int, item: dict[str, Any], chunks: list[StreamingChunk]
+    ) -> None:
+        """A function call ends, with the arguments of its item when no delta brought any."""
+        whole = tool_arguments(item.get("arguments"))
+        fragments = self._call_args.pop(idx, None)
+        if fragments is None:
+            chunks.append(_function_call_start(item))
+        args = "".join(fragments or [])
+        if not args and whole:
+            args = whole
+            chunks.append(ToolUseDeltaChunk(partial_args=whole))
+        # An incomplete or cut-off call stays open: the aggregator discards it under
+        # max_tokens or filtered and fails closed otherwise (spec §7).
+        if item.get("status") != "incomplete" and _tool_args_object(args) is not None:
+            self._saw_tool_call = True
+            chunks.append(ToolUseStopChunk())
+
+    def _content_done(
+        self, idx: int, item: dict[str, Any], chunks: list[StreamingChunk], *, is_streamed: bool
+    ) -> None:
+        """A ``message``, ``refusal`` or ``reasoning`` item ends: its text when no delta came, and
+        its encrypted value."""
+        whole = _ResponseOutput()
+        whole.add(item)
+        self._saw_refusal = self._saw_refusal or whole.saw_refusal
+        for part, block in enumerate(whole.content):
+            if isinstance(block, TextBlock) and not is_streamed:
+                self._blocks.push(chunks, (idx, part), block.text, block.phase)
+                chunks.extend(CitationChunk(citation=c) for c in block.citations)
+            elif isinstance(block, ThinkingBlock):
+                if block.text and not is_streamed:
+                    chunks.append(ThinkingDeltaChunk(text=block.text))
+                if block.encrypted is not None:
+                    chunks.append(
+                        ThinkingEncryptedChunk(
+                            provider=ProviderKind.OPENAI, encrypted=block.encrypted
+                        )
+                    )
 
     def _computer_call_done(self, item: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A computer call comes whole when its item is done: its start, its input, its stop."""
         chunks.append(
-            ToolUseStartChunk(
-                id=_computer_call_id(item), name=_COMPUTER, toolset=OPENAI_COMPUTER_CALL
-            )
+            ToolUseStartChunk(id=_call_id(item), name=_COMPUTER, toolset=OPENAI_COMPUTER_CALL)
         )
         inp = _computer_input(item)
         if inp is not None:
@@ -1156,7 +1228,7 @@ class _ResponsesStreamTranslator:
 
     def _annotation_added(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A citation, given out only while the text block of its part is open."""
-        if self._text.is_open(_part_key(val)):
+        if self._blocks.is_open(_part_key(val)):
             chunks.extend(
                 CitationChunk(citation=c)
                 for c in citations_in([val.get("annotation")], _parse_annotation)
@@ -1166,18 +1238,36 @@ class _ResponsesStreamTranslator:
         """Text of an answer or of a refusal, in the text block of its part."""
         delta = non_empty_str(val.get("delta"))
         if delta is not None:
-            self._text.push(chunks, _part_key(val), delta)
+            idx = as_nonneg_int(val.get("output_index"))
+            self._streamed.add(idx)
+            self._blocks.push(chunks, _part_key(val), delta, self._phases.get(idx))
 
     def _function_call_arguments_delta(
         self, val: dict[str, Any], chunks: list[StreamingChunk]
     ) -> None:
-        delta = non_empty_str(val.get("delta"))
-        if delta is None:
+        delta = tool_arguments(val.get("delta"))
+        if delta:
+            self._open_call(val).append(delta)
+            chunks.append(ToolUseDeltaChunk(partial_args=delta))
+
+    def _function_call_arguments_done(
+        self, val: dict[str, Any], chunks: list[StreamingChunk]
+    ) -> None:
+        """The whole arguments, sent when no delta was."""
+        whole = tool_arguments(val.get("arguments"))
+        if not whole:
             return
-        idx = as_nonneg_int(val.get("output_index"))
-        if idx in self._call_args:
-            self._call_args[idx].append(delta)
-        chunks.append(ToolUseDeltaChunk(partial_args=delta))
+        fragments = self._open_call(val)
+        if not fragments:
+            fragments.append(whole)
+            chunks.append(ToolUseDeltaChunk(partial_args=whole))
+
+    def _open_call(self, val: dict[str, Any]) -> list[str]:
+        """The argument pieces of the open function call an event is about."""
+        fragments = self._call_args.get(as_nonneg_int(val.get("output_index")))
+        if fragments is None:
+            raise no_open_call()
+        return fragments
 
     def _response_finished(
         self, event_name: str, val: dict[str, Any], chunks: list[StreamingChunk]
@@ -1188,6 +1278,7 @@ class _ResponsesStreamTranslator:
         status = resp.get("status")
         if status == "failed" or event_name == _RESPONSE_FAILED:
             raise _failed_response_error(resp, self._model)
+        _check_ended(status)
         model = non_empty_str(resp.get("model"))
         if model is not None:
             chunks.append(ModelIdChunk(model=model))
@@ -1196,12 +1287,12 @@ class _ResponsesStreamTranslator:
             finish_reason = FinishReasonFiltered(reason=SafetyCategorySafety())
         elif status == "incomplete" or event_name == "response.incomplete":
             finish_reason = _incomplete_finish_reason(resp)
-        elif self._saw_tool_call and status == "completed":
+        elif self._saw_tool_call:
             finish_reason = FinishReasonToolUse()
         else:
             finish_reason = FinishReasonEndTurn()
         usage_val = resp.get("usage")
-        usage = _parse_responses_usage(usage_val) if usage_val is not None else None
+        usage = _parse_responses_usage(usage_val) if isinstance(usage_val, dict) else None
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
 
 

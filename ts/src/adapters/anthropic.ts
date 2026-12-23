@@ -55,17 +55,24 @@ import {
   extractSingleSystemText,
   jsonBody,
   nonNegIntField,
-  modelsPageJson,
-  parseVendorJson,
+  parseVendorBody,
+  eventObject,
+  jsonAnswer,
+  noOpenCall,
+  noAnswer,
+  NO_ERROR_MESSAGE,
   mcpToken,
   providerToolBlock,
   publishedFacts,
   rateLimitReason,
   setOptions,
   sumTokenCounts,
-  TextBlocks,
+  StreamBlocks,
   wireLocation,
   textAndMedia,
+  jsonInString,
+  toolArguments,
+  mergeCounts,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -73,7 +80,7 @@ import { withOptions } from "./provider_options.js";
 const utf8Encoder = new TextEncoder();
 
 export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
-export const ANTHROPIC_VERSION = "2023-06-01";
+export const ANTHROPIC_VERSION = "2026-10-21";
 export const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
 /** The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7). */
 export const ANTHROPIC_MCP_BETA = "mcp-client-2026-11-21";
@@ -82,7 +89,6 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
-  "multi_turn_reasoning",
   "prompt_caching",
   "web_search",
   "web_fetch",
@@ -130,7 +136,7 @@ export class AnthropicProvider implements Provider {
 
     const resolved = resolveClientOptions(options);
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(resolved, profile);
+    this.#egress = new HttpEgress(resolved, profile, () => this.#credential);
     this.#profile = profile;
     this.#credential = cloneCredential(credential);
     this.#authMode = authMode;
@@ -163,7 +169,7 @@ export class AnthropicProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request.model),
+      CallSpec.dispatch(request),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(),
@@ -172,10 +178,7 @@ export class AnthropicProvider implements Provider {
         body: jsonBody(body),
       }),
       (resp) => classifyAnthropicError(resp, request.model),
-      (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Anthropic");
-        return parseAnthropicBody(val, request.model);
-      },
+      (raw) => parseAnthropicBody(jsonAnswer(raw, "Anthropic"), request.model),
       (response) => response.usage,
     );
   }
@@ -186,7 +189,7 @@ export class AnthropicProvider implements Provider {
 
     const head = await this.#egress.stream(
       signal,
-      CallSpec.dispatchStream(request.model),
+      CallSpec.dispatchStream(request),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(),
@@ -255,7 +258,7 @@ export class AnthropicProvider implements Provider {
         headers: this.#buildAuthAndVersionHeaders(false),
       }),
       (resp) => classifyAnthropicError(resp, ""),
-      (raw) => modelsPageJson(raw, "Anthropic models"),
+      (raw) => parseVendorBody(raw, "Anthropic models"),
       () => undefined,
     );
     return asRecord(val);
@@ -263,6 +266,7 @@ export class AnthropicProvider implements Provider {
 
   close(): void {
     this.#closed = true;
+    this.#egress.close();
     this.#credential.close();
   }
 
@@ -346,16 +350,13 @@ function parseModelEntry(item: unknown): ModelInfo {
   };
 }
 
-/** The `last_id` that asks for the next page: present, well-formed and not seen before, then held as seen. */
+/** The `last_id` that asks for the next page: present and not seen before, then held as seen. */
 function nextPageCursor(root: Record<string, unknown> | undefined, seenCursors: Set<string>): string {
   const nextCursor = asNonEmptyString(root?.["last_id"]);
   if (nextCursor === undefined) {
     throw LlmClientError.parse(
       "Anthropic models response set has_more=true without non-empty last_id",
     );
-  }
-  if (!nextCursor.isWellFormed()) {
-    throw LlmClientError.parse("Anthropic models list last_id cursor is not well-formed Unicode");
   }
   if (seenCursors.has(nextCursor)) {
     throw LlmClientError.parse("Anthropic models list repeated last_id cursor");
@@ -517,7 +518,7 @@ function wireComputerUse(computerUse: ComputerUse): Record<string, unknown> {
     case "desktop":
       return { type: "computer_toolset_20260801", ...options };
     case "mobile":
-      // Refused pre-flight (spec §2.5 step 12).
+      // Refused pre-flight (spec §2.5 step 11).
       throw LlmClientError.configuration(
         "Anthropic's computer use has a desktop and a browser, no mobile",
       );
@@ -570,14 +571,6 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   if (Object.keys(outputConfig).length > 0) {
     body["output_config"] = outputConfig;
   }
-  Object.assign(
-    body,
-    setOptions({
-      temperature: request.sampling.temperature,
-      top_p: request.sampling.top_p,
-      top_k: request.sampling.top_k,
-    }),
-  );
 
   return withOptions(body, request);
 }
@@ -587,7 +580,7 @@ function wireMessage(msg: Message, toolsets: ReadonlyMap<string, string>): Recor
   const role = wireRole(msg.role);
   const blocks: unknown[] = [];
   for (const block of msg.content) {
-    const wire = wireContentBlock(block, toolsets);
+    const wire = wireContentBlock(role, block, toolsets);
     if (wire !== undefined) {
       blocks.push(wire);
     }
@@ -608,14 +601,24 @@ function wireRole(role: Role): "user" | "assistant" {
   }
 }
 
-/** One content block as Anthropic's block, or `undefined` for another provider's block or an answer's `container`. */
+/** The id of a call as Anthropic takes it: it refuses every character but these (spec §7). */
+function wireId(id: string): string {
+  return id.replaceAll(/[^a-zA-Z0-9_-]/gu, "_");
+}
+
+/** One content block as Anthropic's block, or `undefined` for one that only another provider reads or an answer's `container`. */
 function wireContentBlock(
+  role: "user" | "assistant",
   block: ContentBlock,
   toolsets: ReadonlyMap<string, string>,
 ): Record<string, unknown> | undefined {
   switch (block.kind) {
     case "text": {
-      const citations = wireCitations(block.citations ?? []);
+      if (block.text === "" && block.signature !== undefined) {
+        return undefined;
+      }
+      // Anthropic refuses citations in a user message (spec §7).
+      const citations = role === "assistant" ? wireCitations(block.citations ?? []) : [];
       return {
         type: "text",
         text: block.text,
@@ -630,7 +633,7 @@ function wireContentBlock(
     case "tool_use":
       return {
         type: "tool_use",
-        id: block.id,
+        id: wireId(block.id),
         name: block.name,
         input: block.input,
         ...toolsetName(block.toolset),
@@ -638,7 +641,7 @@ function wireContentBlock(
     case "tool_result":
       return {
         type: "tool_result",
-        tool_use_id: block.tool_use_id,
+        tool_use_id: wireId(block.tool_use_id),
         content: textAndMedia(block.output, "text", [
           ...(block.media ?? []).map(mediaBlock),
           ...(block.data !== undefined ? [block.data] : []),
@@ -647,10 +650,9 @@ function wireContentBlock(
         ...toolsetName(toolsets.get(block.tool_use_id)),
       };
     case "thinking": {
-      if (block.signature === undefined || block.signature.length === 0) {
-        throw LlmClientError.configuration(
-          "replayed Anthropic thinking block requires a non-empty signature",
-        );
+      // Anthropic signs all its thinking and refuses a block without a signature.
+      if (block.provider !== "anthropic" || (block.signature ?? "") === "") {
+        return undefined;
       }
       return {
         type: "thinking",
@@ -766,17 +768,6 @@ function readCounts(usageVal: unknown): AnthropicCounts {
   };
 }
 
-/** The counts of `message_delta` in place of those of `message_start`, where it reports them. */
-function updateCounts(held: AnthropicCounts, later: AnthropicCounts): AnthropicCounts {
-  return {
-    input: later.input ?? held.input,
-    cacheCreation: later.cacheCreation ?? held.cacheCreation,
-    cacheRead: later.cacheRead ?? held.cacheRead,
-    output: later.output ?? held.output,
-    searches: later.searches ?? held.searches,
-  };
-}
-
 function tokenUsage(counts: AnthropicCounts): TokenUsage {
   const cacheRead = counts.cacheRead ?? 0;
   return {
@@ -817,11 +808,10 @@ const PROVIDER_TOOL_BLOCKS: ReadonlySet<string | undefined> = new Set([
 const SERVER_CALL_BLOCKS: ReadonlySet<unknown> = new Set(["server_tool_use", "mcp_tool_use"]);
 
 function mapAnthropicStopReason(
-  stopReason: string | undefined,
+  stopReason: string,
   stopDetails: unknown,
 ): FinishReason {
   switch (stopReason) {
-    case undefined:
     case "end_turn":
       return { kind: "end_turn" };
     case "max_tokens":
@@ -874,10 +864,13 @@ function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined
     case "thinking": {
       const text = asString(b["thinking"]) ?? "";
       const signature = asNonEmptyString(b["signature"]);
+      if (text.length === 0 && signature === undefined) {
+        return undefined;
+      }
       return {
         kind: "thinking",
         text,
-        ...(signature !== undefined ? { signature } : {}),
+        ...(signature !== undefined ? { signature, provider: "anthropic" } : {}),
       };
     }
     case "redacted_thinking": {
@@ -892,7 +885,7 @@ function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined
 }
 
 /** A `tool_use` block, whose `input` is an object or absent. */
-function parseToolUse(b: Record<string, unknown>): ContentBlock {
+function parseToolUse(b: Record<string, unknown>): Extract<ContentBlock, { kind: "tool_use" }> {
   const id = asString(b["id"]) ?? "";
   const name = asString(b["name"]) ?? "";
   const rawInput = b["input"];
@@ -914,15 +907,17 @@ function parseToolUse(b: Record<string, unknown>): ContentBlock {
   };
 }
 
-function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("Anthropic response body must be a JSON object");
+function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
+  if (asRecord(root["error"]) !== undefined) {
+    throw anthropicStreamError(root, fallbackModel);
   }
 
   const content: ContentBlock[] = [];
   const blocks = root["content"];
-  for (const rawBlock of Array.isArray(blocks) ? blocks : []) {
+  if (!Array.isArray(blocks)) {
+    throw noAnswer("Anthropic", "content");
+  }
+  for (const rawBlock of blocks) {
     const b = asRecord(rawBlock);
     const block = b === undefined ? undefined : parseContentBlock(b);
     if (block !== undefined) {
@@ -930,16 +925,20 @@ function parseAnthropicBody(val: unknown, fallbackModel: string): LlmResponse {
     }
   }
 
-  const finishReason = mapAnthropicStopReason(
-    asString(root["stop_reason"]),
-    root["stop_details"],
-  );
+  const stopReason = asNonEmptyString(root["stop_reason"]);
+  if (stopReason === undefined) {
+    throw noAnswer("Anthropic", "stop_reason");
+  }
+  let finishReason = mapAnthropicStopReason(stopReason, root["stop_details"]);
+  // As the stream aggregator does (spec §4.2).
+  if (finishReason.kind === "end_turn" && content.some((block) => block.kind === "tool_use")) {
+    finishReason = { kind: "tool_use" };
+  }
   // A call cut off by the token limit: a stream never closes its block (spec §7).
-  const last = content.at(-1);
+  const lastKind = asRecord(blocks.at(-1))?.["type"];
   if (
     finishReason.kind === "max_tokens" &&
-    (last?.kind === "tool_use" ||
-      (last?.kind === "provider_tool" && SERVER_CALL_BLOCKS.has(last.data["type"])))
+    (lastKind === "tool_use" || SERVER_CALL_BLOCKS.has(lastKind))
   ) {
     content.pop();
   }
@@ -974,13 +973,13 @@ function serverToolInput(json: string): JsonObject {
 
 class AnthropicStreamTranslator {
   readonly #model: string;
-  #counts: AnthropicCounts = {};
-  readonly #text = new TextBlocks();
-  /** The citations of the open text block, which arrive before its text. */
-  #citations: Citation[] = [];
-  /** The open provider tool block and the joined fragments of its input. */
-  #providerTool: { readonly data: Record<string, unknown>; input: string } | undefined;
-  readonly #blockKinds = new Map<number, string>();
+  /** The counts of `usage` so far. */
+  #counts: Record<string, unknown> = {};
+  readonly #blocks = new StreamBlocks();
+  /** The citations not sent yet, by the index of their text block: they arrive before the text they follow. */
+  #citations: { readonly idx: number; readonly citation: Citation }[] = [];
+  /** The open `tool_use` and provider tool blocks by index: as each started, and the joined pieces of its input. */
+  readonly #calls = new Map<number, { readonly block: Record<string, unknown>; input: string }>();
 
   constructor(model: string) {
     this.#model = model;
@@ -991,11 +990,7 @@ class AnthropicStreamTranslator {
     if (data.length === 0) {
       return [];
     }
-    const val = parseVendorJson(data, "Anthropic SSE");
-    const root = asRecord(val);
-    if (root === undefined) {
-      return [];
-    }
+    const root = eventObject(data, "Anthropic");
 
     const ty = asString(root["type"]) ?? ev.event ?? "";
     const chunks: StreamingChunk[] = [];
@@ -1017,12 +1012,12 @@ class AnthropicStreamTranslator {
         this.#messageDelta(root, chunks);
         break;
       case "error":
-        throw anthropicStreamError(root, data, this.#model);
+        throw anthropicStreamError(root, this.#model);
       default:
         break;
     }
 
-    this.#text.after(chunks);
+    this.#blocks.after(chunks, nonNegIntField(root, "index") ?? 0);
     return chunks;
   }
 
@@ -1036,7 +1031,7 @@ class AnthropicStreamTranslator {
     if (m !== undefined) {
       chunks.push({ kind: "model_id", model: m });
     }
-    this.#counts = readCounts(msg["usage"]);
+    this.#counts = mergeCounts(this.#counts, asRecord(msg["usage"]) ?? {});
   }
 
   /** `content_block_start`: a tool call begins, a redacted thinking block arrives whole, or a provider tool block opens. */
@@ -1046,12 +1041,18 @@ class AnthropicStreamTranslator {
     if (cb === undefined) {
       return;
     }
+    this.#sendCitations(chunks);
     const kind = asString(cb["type"]) ?? "";
-    this.#blockKinds.set(idx, kind);
-    if (kind === "tool_use") {
-      const id = asString(cb["id"]) ?? "";
-      const name = asString(cb["name"]) ?? "";
-      const toolset = asNonEmptyString(cb["toolset_name"]);
+    // What the start already has comes before the deltas (spec §7).
+    if (kind === "text") {
+      this.#holdCitations(idx, cb["citations"]);
+      this.#blockDelta(idx, { type: "text_delta", text: cb["text"] }, chunks);
+    } else if (kind === "thinking") {
+      this.#blockDelta(idx, { type: "thinking_delta", thinking: cb["thinking"] }, chunks);
+      this.#blockDelta(idx, { type: "signature_delta", signature: cb["signature"] }, chunks);
+    } else if (kind === "tool_use") {
+      const { id, name, toolset } = parseToolUse(cb);
+      this.#calls.set(idx, { block: cb, input: "" });
       chunks.push({
         kind: "tool_use_start",
         id,
@@ -1064,26 +1065,30 @@ class AnthropicStreamTranslator {
         chunks.push({ kind: "redacted_thinking", data: d });
       }
     } else if (PROVIDER_TOOL_BLOCKS.has(kind)) {
-      this.#providerTool = { data: cb, input: "" };
+      this.#calls.set(idx, { block: cb, input: "" });
     }
   }
 
   /** `content_block_delta`: a fragment of text, a citation, thinking, a signature or a call's input. */
   #contentBlockDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asRecord(root["delta"]);
-    if (delta === undefined) {
-      return;
+    if (delta !== undefined) {
+      this.#blockDelta(nonNegIntField(root, "index") ?? 0, delta, chunks);
     }
+  }
+
+  /** One delta of the block at `idx`, by its type. */
+  #blockDelta(idx: number, delta: Record<string, unknown>, chunks: StreamingChunk[]): void {
     switch (asString(delta["type"])) {
       case "text_delta": {
         const t = asNonEmptyString(delta["text"]);
         if (t !== undefined) {
-          this.#text.push(chunks, String(nonNegIntField(root, "index") ?? 0), t);
+          this.#blocks.push(chunks, String(idx), t);
         }
         break;
       }
       case "citations_delta":
-        this.#citations.push(...citationsIn([delta["citation"]], parseCitation));
+        this.#holdCitations(idx, [delta["citation"]]);
         break;
       case "thinking_delta": {
         const t = asNonEmptyString(delta["thinking"]);
@@ -1095,54 +1100,79 @@ class AnthropicStreamTranslator {
       case "signature_delta": {
         const s = asNonEmptyString(delta["signature"]);
         if (s !== undefined) {
-          chunks.push({ kind: "thinking_signature", signature: s });
+          chunks.push({ kind: "thinking_signature", provider: "anthropic", signature: s });
         }
         break;
       }
       case "input_json_delta":
-        this.#inputJsonDelta(asNonEmptyString(delta["partial_json"]), chunks);
+        this.#inputJsonDelta(idx, toolArguments(delta["partial_json"]), chunks);
         break;
       default:
         break;
     }
   }
 
-  /** A fragment of a call's input: held for the open provider tool block, else sent on as the caller's tool's arguments. */
-  #inputJsonDelta(partial: string | undefined, chunks: StreamingChunk[]): void {
-    if (partial === undefined) {
+  /** A piece of the input of the open call at `idx`; that of a caller's tool is sent on too. */
+  #inputJsonDelta(idx: number, partial: string, chunks: StreamingChunk[]): void {
+    if (partial === "") {
       return;
     }
-    if (this.#providerTool !== undefined) {
-      this.#providerTool.input += partial;
-    } else {
+    const call = this.#calls.get(idx);
+    if (call === undefined) {
+      throw noOpenCall();
+    }
+    call.input += partial;
+    if (call.block["type"] === "tool_use") {
       chunks.push({ kind: "tool_use_delta", partial_args: partial });
     }
   }
 
-  /** `content_block_stop`: a tool call ends, a text block's citations follow it, a provider tool block is sent whole. */
-  #contentBlockStop(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
-    const idx = nonNegIntField(root, "index") ?? 0;
-    const kind = this.#blockKinds.get(idx);
-    this.#blockKinds.delete(idx);
-    if (kind === "tool_use") {
-      chunks.push({ kind: "tool_use_stop" });
-    }
-    if (this.#text.isOpen(String(idx))) {
-      for (const held of this.#citations) {
-        chunks.push({ kind: "citation", citation: held });
-      }
-    }
-    this.#citations = [];
-    if (this.#providerTool !== undefined) {
-      const { data: block, input } = this.#providerTool;
-      this.#providerTool = undefined;
+  /** The end of a call: a caller's tool's stop, or a provider tool block whole. */
+  #closeCall(block: Record<string, unknown>, input: string, chunks: StreamingChunk[]): void {
+    if (block["type"] !== "tool_use") {
       chunks.push(
         providerToolBlock(
           "anthropic",
           input.length > 0 ? { ...block, input: serverToolInput(input) } : block,
         ),
       );
+      return;
     }
+    // Without a piece the input is the one the block started with.
+    const started = parseToolUse(block).input;
+    if (input === "" && Object.keys(started).length > 0) {
+      chunks.push({ kind: "tool_use_delta", partial_args: jsonInString(started) });
+    }
+    chunks.push({ kind: "tool_use_stop" });
+  }
+
+  /** `content_block_stop`: the call with its index ends, or a text block's citations follow it. */
+  #contentBlockStop(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const idx = nonNegIntField(root, "index") ?? 0;
+    this.#sendCitations(chunks);
+    this.#citations = this.#citations.filter((held) => held.idx !== idx);
+    const call = this.#calls.get(idx);
+    if (call !== undefined) {
+      this.#calls.delete(idx);
+      this.#closeCall(call.block, call.input, chunks);
+    }
+  }
+
+  #holdCitations(idx: number, citations: unknown): void {
+    for (const citation of citationsIn(citations, parseCitation)) {
+      this.#citations.push({ idx, citation });
+    }
+  }
+
+  /** Sends the citations of the text that is still open, before a block that starts or ends closes it. */
+  #sendCitations(chunks: StreamingChunk[]): void {
+    this.#citations = this.#citations.filter(({ idx, citation }) => {
+      const open = this.#blocks.isOpen(String(idx));
+      if (open) {
+        chunks.push({ kind: "citation", citation });
+      }
+      return !open;
+    });
   }
 
   /** `message_delta`: the container, the stop reason and the counts so far. */
@@ -1152,16 +1182,16 @@ class AnthropicStreamTranslator {
     if (container !== undefined) {
       chunks.push(providerToolBlock("anthropic", { container }));
     }
-    const stopReason = asString(delta?.["stop_reason"]);
+    const stopReason = asNonEmptyString(delta?.["stop_reason"]);
     const stopDetails = delta?.["stop_details"];
     const finishReason =
       stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;
-    let usage: TokenUsage | undefined;
     const rawUsage = asRecord(root["usage"]);
-    if (rawUsage !== undefined) {
-      this.#counts = updateCounts(this.#counts, readCounts(rawUsage));
-      usage = tokenUsage(this.#counts);
-    }
+    this.#counts = mergeCounts(this.#counts, rawUsage ?? {});
+    // Without a new count those of `message_start` stand (spec §7).
+    const held = Object.keys(this.#counts).length > 0;
+    const usage =
+      rawUsage !== undefined || held ? tokenUsage(readCounts(this.#counts)) : undefined;
     chunks.push({
       kind: "message_delta",
       ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
@@ -1170,15 +1200,11 @@ class AnthropicStreamTranslator {
   }
 }
 
-/** An `error` event after the `2xx` head, as the error its type names. */
-function anthropicStreamError(
-  root: Record<string, unknown>,
-  data: string,
-  model: string,
-): LlmClientError {
-  const errObj = asRecord(root["error"]) ?? root;
-  const errType = asString(errObj["type"]) ?? "";
-  const msg = asString(errObj["message"]) ?? "upstream stream error";
+/** An `error` event, or a unary `2xx` body with an `error` object, as the error its type names (spec §7). */
+function anthropicStreamError(root: Record<string, unknown>, model: string): LlmClientError {
+  const errObj = asRecord(root["error"]);
+  const errType = asString(errObj?.["type"]) ?? "";
+  const msg = asString(errObj?.["message"]) ?? NO_ERROR_MESSAGE;
   const formatted = errType.length === 0 ? msg : `${errType}: ${msg}`;
   if (errType === "overloaded_error") {
     return LlmClientError.transient(529, formatted);
@@ -1186,8 +1212,11 @@ function anthropicStreamError(
   if (errType === "api_error") {
     return LlmClientError.transient(500, formatted);
   }
+  if (errType === "timeout_error") {
+    return LlmClientError.transient(504, formatted);
+  }
   if (errType === "rate_limit_error") {
-    return LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(data)));
+    return LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(JSON.stringify(root))));
   }
   if (isContextExceeded(errType, msg)) {
     return LlmClientError.contextExceeded(model);

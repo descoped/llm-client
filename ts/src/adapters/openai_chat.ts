@@ -12,7 +12,7 @@ import {
   type DecisionRequest,
   type DecisionResponse,
 } from "../decision.js";
-import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
+import { CallSpec, classifyGenericStatus, HttpEgress, retryAfterSeconds, type ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { decisionTokens } from "../observer.js";
@@ -66,14 +66,17 @@ import {
   asRecord,
   asString,
   decodeUtf8Lossy,
+  eventObject,
   encodePathSegment,
   encodeQueryValue,
   isOpenAiContextOverflow,
   isOpenAiQuotaCode,
+  openAiTransientStatus,
   jsonBody,
   jsonInString,
   nonNegIntField,
-  parseVendorJson,
+  noAnswer,
+  NO_ERROR_MESSAGE,
   parseOpenAiError,
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
@@ -84,6 +87,11 @@ import {
   urlCitation,
   wireLocation,
   jsonAnswer,
+  noOpenCall,
+  toolArguments,
+  StreamBlocks,
+  mergeCounts,
+  requireWellFormed,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import {
@@ -133,7 +141,6 @@ const DEFAULT_CHAT_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
-  "multi_turn_reasoning",
 ];
 
 const OPENROUTER_CAPABILITIES: readonly ChatCapability[] = [
@@ -153,7 +160,7 @@ export class OpenAiChatProvider implements Provider {
   readonly transcriber: Transcriber;
   readonly imageGenerator: ImageGenerator;
   readonly speechGenerator: SpeechGenerator;
-  /** OpenRouter's decision route (`spec/v0.1.md` §7.6, OpenRouter); Chat Completions has none. */
+  /** OpenRouter's decision route (`spec/v0.3.md` §7.6, OpenRouter); Chat Completions has none. */
   readonly decider?: Decider;
   #closed = false;
 
@@ -165,7 +172,7 @@ export class OpenAiChatProvider implements Provider {
     options: ResolvedClientOptions,
   ) {
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(options, profile);
+    this.#egress = new HttpEgress(options, profile, () => this.#credential);
     this.#profile = profile;
     this.#credential = credential === undefined ? undefined : cloneCredential(credential);
     this.#authMode = authMode;
@@ -189,7 +196,8 @@ export class OpenAiChatProvider implements Provider {
       url: () => this.#endpointUrl("embeddings"),
       headers: () => this.#buildHeaders(false),
       body: (request) => this.#embeddingBody(request),
-      textTooLong: openAiTextTooLong,
+      textTooLong: (resp, model) =>
+        openAiTextTooLong(resp, model, dialect === "openrouter" ? withProviderMessage : undefined),
       classifyError: (resp, model) => this.#classifyError(resp, model),
       read: (raw, request) => parseOpenAiEmbeddings(raw, request, dialect === "openrouter"),
     });
@@ -227,7 +235,7 @@ export class OpenAiChatProvider implements Provider {
       classifyError: (resp, model) => this.#classifyError(resp, model),
       read: (raw, contentType, { format, model }) =>
         readAudio(raw, contentType, format, (error) =>
-          classifyChatErrorObject(error, raw, model, dialect === "openrouter"),
+          classifyChatErrorObject(error, model, dialect === "openrouter"),
         ),
       decoder: (contentType, { format }) => {
         const mediaType = audioType(contentType, format);
@@ -327,7 +335,7 @@ export class OpenAiChatProvider implements Provider {
     const isOpenRouter = this.#dialect === "openrouter";
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request.model),
+      CallSpec.dispatch(request),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl("chat/completions"),
@@ -337,22 +345,19 @@ export class OpenAiChatProvider implements Provider {
       }),
       (resp) => this.#classifyError(resp, request.model),
       (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Chat Completions");
-        const root = asRecord(val);
-        const choices = root?.["choices"];
+        const root = jsonAnswer(raw, "Chat Completions");
+        const choices = root["choices"];
         // A provider that failed after part of the answer: OpenRouter puts the error on the choice.
         const choiceErr =
           isOpenRouter && Array.isArray(choices) ? asRecord(asRecord(choices[0])?.["error"]) : undefined;
-        const bodyErr = asRecord(root?.["error"]);
+        const bodyErr = asRecord(root["error"]);
         if (bodyErr !== undefined) {
-          throw classifyChatErrorObject(bodyErr, raw, request.model, isOpenRouter);
+          throw classifyChatErrorObject(bodyErr, request.model, isOpenRouter);
         }
         if (choiceErr !== undefined) {
-          // Only the error, never the partial answer beside it, can end up in the detail.
-          const error = new TextEncoder().encode(JSON.stringify({ error: choiceErr }));
-          throw classifyChatErrorObject(choiceErr, error, request.model, isOpenRouter);
+          throw classifyChatErrorObject(choiceErr, request.model, isOpenRouter);
         }
-        return parseChatBody(val, request.model, isOpenRouter);
+        return parseChatBody(root, request.model, isOpenRouter);
       },
       (response) => response.usage,
     );
@@ -364,7 +369,7 @@ export class OpenAiChatProvider implements Provider {
 
     const head = await this.#egress.stream(
       signal,
-      CallSpec.dispatchStream(request.model),
+      CallSpec.dispatchStream(request),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl("chat/completions"),
@@ -428,6 +433,7 @@ export class OpenAiChatProvider implements Provider {
 
   close(): void {
     this.#closed = true;
+    this.#egress.close();
     this.#credential?.close();
   }
 
@@ -615,7 +621,8 @@ export class OpenAiChatProvider implements Provider {
         errObj = undefined;
       }
       const named = errObj === undefined ? undefined : withProviderMessage(errObj);
-      const orErr = classifyOpenRouterErrorObject(resp.status, named, raw, model);
+      const message = asString(named?.["message"]) ?? raw;
+      const orErr = classifyOpenRouterErrorObject(resp.status, named, message, retryAfterSeconds(resp), model);
       if (orErr !== undefined) {
         return orErr;
       }
@@ -633,7 +640,7 @@ export class OpenAiChatProvider implements Provider {
 
 /**
  * The answer to `request` in the body of a `2xx` answer from OpenRouter's decision route: System One's, with the
- * cost and the receipt in `upstream_route` as on its chat (`spec/v0.1.md` §7.6, OpenRouter).
+ * cost and the receipt in `upstream_route` as on its chat (`spec/v0.3.md` §7.6, OpenRouter).
  */
 export function parseOpenRouterDecision(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
   const body = readDecisionBody(raw);
@@ -680,12 +687,12 @@ function withProviderMessage(errObj: Record<string, unknown>): Record<string, un
 }
 
 function classifyOpenRouterErrorObject(
-  status: number,
+  status: number | undefined,
   errObj: Record<string, unknown> | undefined,
-  raw: string,
+  msg: string,
+  retryAfter: number | undefined,
   model: string,
 ): LlmClientError | undefined {
-  const msg = asString(errObj?.["message"]) ?? raw;
   const meta = asRecord(errObj?.["metadata"]);
   const errorType = asString(meta?.["error_type"]);
   if (errorType === "context_length_exceeded") {
@@ -694,7 +701,10 @@ function classifyOpenRouterErrorObject(
 
   switch (status) {
     case 402:
-      return LlmClientError.configuration(msg);
+      // The account's other calls hold its budget for now: the credit is not spent (spec §7).
+      return meta?.["limit_source"] === "openrouter_in_flight_budget"
+        ? LlmClientError.rateLimited("rate", retryAfter)
+        : LlmClientError.configuration(msg);
     case 403:
       if (
         (meta?.["reasons"] !== undefined && meta["reasons"] !== null) ||
@@ -888,12 +898,11 @@ function assistantMessage(
           function: { name: block.name, arguments: jsonInString(block.input) },
         });
         break;
-      // Never into the visible `content`. A block with another vendor's signature or
-      // encrypted value means nothing to this one, so it is left out.
+      // Never into the visible `content`. What another provider signed or encrypted is left out.
       case "thinking":
-        if (block.encrypted !== undefined) {
+        if (block.encrypted !== undefined && block.provider === "openrouter") {
           reasoningDetails.push(...parseReasoningDetails(block.encrypted));
-        } else if (block.signature === undefined) {
+        } else if (block.encrypted === undefined && block.signature === undefined) {
           reasoning += block.text;
         }
         break;
@@ -1042,6 +1051,9 @@ function buildChatBody(
   if (request.sampling.top_p !== undefined) {
     body["top_p"] = request.sampling.top_p;
   }
+  if (request.sampling.top_k !== undefined) {
+    body["top_k"] = request.sampling.top_k;
+  }
 
   if (request.reasoning !== undefined) {
     switch (dialect) {
@@ -1069,6 +1081,7 @@ function buildChatBody(
  * value; empty for another vendor's value.
  */
 function parseReasoningDetails(encrypted: string): readonly Record<string, unknown>[] {
+  requireWellFormed(encrypted);
   let items: unknown;
   try {
     items = parseJson(encrypted);
@@ -1197,7 +1210,7 @@ function parseOpenRouterRoute(root: Record<string, unknown>): UpstreamRoute | un
   const rawCost = usage?.["cost"];
   let settledCostUsd: string | undefined;
   if (typeof rawCost === "string") {
-    settledCostUsd = rawCost;
+    settledCostUsd = asNonEmptyString(rawCost);
   } else if (typeof rawCost === "number") {
     if (!Number.isFinite(rawCost)) {
       throw LlmClientError.parse("OpenRouter usage.cost is not a finite number");
@@ -1247,15 +1260,17 @@ function isCompleteJsonObject(raw: string): boolean {
   }
 }
 
-function parseChatBody(val: unknown, fallbackModel: string, isOpenRouter: boolean): LlmResponse {
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("Chat Completions body must be a JSON object");
-  }
-
+function parseChatBody(
+  root: Record<string, unknown>,
+  fallbackModel: string,
+  isOpenRouter: boolean,
+): LlmResponse {
   const choices = root["choices"];
-  const choice = Array.isArray(choices) ? asRecord(choices[0]) : undefined;
-  const rawFinishReason = asString(choice?.["finish_reason"]);
+  if (!Array.isArray(choices)) {
+    throw noAnswer("Chat Completions", "choices");
+  }
+  const choice = asRecord(choices[0]);
+  const rawFinishReason = asNonEmptyString(choice?.["finish_reason"]);
   const msg = asRecord(choice?.["message"]);
   const content = msg === undefined ? [] : chatMessageContent(msg, rawFinishReason, isOpenRouter);
   const sawRefusal = msg !== undefined && asNonEmptyString(msg["refusal"]) !== undefined;
@@ -1295,17 +1310,21 @@ function chatMessageContent(
   const refusal = asNonEmptyString(msg["refusal"]);
   if (refusal !== undefined) {
     content.push({ kind: "text", text: refusal });
-  } else {
-    const text = asNonEmptyString(msg["content"]);
-    if (text !== undefined) {
-      content.push(citedText(text, annotationCitations(msg)));
-    }
-    content.push(...chatToolCalls(msg["tool_calls"], rawFinishReason));
   }
+  const text = asNonEmptyString(msg["content"]);
+  if (text !== undefined) {
+    content.push(citedText(text, annotationCitations(msg)));
+  }
+  content.push(...chatToolCalls(msg["tool_calls"], rawFinishReason));
   if (isOpenRouter) {
     addReasoningDetails(content, msg);
   }
   return content;
+}
+
+/** The id of a call the server gave none (spec §7). */
+function mintedCallId(): string {
+  return `chat-call:${randomUUID()}`;
 }
 
 /** The tool calls of an answer's message, without a last call that was cut off (spec §7). */
@@ -1321,13 +1340,17 @@ function chatToolCalls(tcs: unknown, rawFinishReason: string | undefined): Conte
     }
     // Only the last call can be cut off (spec §7).
     const cutOff = endsMidCall(rawFinishReason) && i === tcs.length - 1;
-    const id = asString(tc["id"]) ?? "";
     const func = asRecord(tc["function"]);
     const name = asString(func?.["name"]) ?? "";
-    const input = toolCallInput(asString(func?.["arguments"]) ?? "", cutOff);
+    const args = toolArguments(func?.["arguments"]);
+    if (name === "" && args !== "") {
+      throw noOpenCall();
+    }
+    const input = name === "" ? undefined : toolCallInput(args, cutOff);
     if (input === undefined) {
       continue;
     }
+    const id = asNonEmptyString(tc["id"]) ?? mintedCallId();
     calls.push({ kind: "tool_use", id, name, input });
   }
   return calls;
@@ -1363,6 +1386,11 @@ function toolCallInput(argsStr: string, cutOff: boolean): JsonObject | undefined
   return parsed as JsonObject;
 }
 
+/** Whether an entry of `tool_calls` names a tool: one that does not is no call (spec §7). */
+function isNamedCall(tc: unknown): boolean {
+  return asNonEmptyString(asRecord(asRecord(tc)?.["function"])?.["name"]) !== undefined;
+}
+
 /** Adds an OpenRouter message's `reasoning_details` as the encrypted value of a thinking block. */
 function addReasoningDetails(content: ContentBlock[], msg: Record<string, unknown>): void {
   const encrypted = encodeReasoningDetails(reasoningDetailItems(msg));
@@ -1372,12 +1400,12 @@ function addReasoningDetails(content: ContentBlock[], msg: Record<string, unknow
   // As the stream aggregator does (spec §4.2): the value joins the thinking block it follows,
   // and a tool call ends that block even when it is dropped as truncated.
   const toolCalls = msg["tool_calls"];
-  const called = Array.isArray(toolCalls) && toolCalls.length > 0;
+  const called = Array.isArray(toolCalls) && toolCalls.some(isNamedCall);
   const last = content.at(-1);
   if (last?.kind === "thinking" && !called) {
-    content[content.length - 1] = { ...last, encrypted };
+    content[content.length - 1] = { ...last, encrypted, provider: "openrouter" };
   } else {
-    content.push({ kind: "thinking", text: "", encrypted });
+    content.push({ kind: "thinking", text: "", encrypted, provider: "openrouter" });
   }
 }
 
@@ -1390,7 +1418,7 @@ export function parseOpenAiTranscript(
   const root = jsonAnswer(raw, "transcription");
   const error = asRecord(root["error"]);
   if (error !== undefined) {
-    throw classifyChatErrorObject(error, raw, model, isOpenRouter);
+    throw classifyChatErrorObject(error, model, isOpenRouter);
   }
   const route = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
   return {
@@ -1408,7 +1436,7 @@ export function parseOpenAiImages(
   const root = jsonAnswer(raw, "image");
   const error = asRecord(root["error"]);
   if (error !== undefined) {
-    throw refusedPrompt(error) ?? classifyChatErrorObject(error, raw, model, isOpenRouter);
+    throw refusedPrompt(error) ?? classifyChatErrorObject(error, model, isOpenRouter);
   }
   const route = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
   return {
@@ -1426,7 +1454,7 @@ export function parseOpenAiEmbeddings(
   const root = jsonAnswer(raw, "embeddings");
   const error = asRecord(root["error"]);
   if (error !== undefined) {
-    throw classifyChatErrorObject(error, raw, request.model, isOpenRouter);
+    throw classifyChatErrorObject(error, request.model, isOpenRouter);
   }
   const model = asNonEmptyString(root["model"]);
   const route = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
@@ -1445,24 +1473,20 @@ export function parseOpenAiEmbeddings(
  */
 function classifyChatErrorObject(
   wireErr: Record<string, unknown>,
-  rawBody: Uint8Array,
   model: string,
   isOpenRouter: boolean,
 ): LlmClientError {
-  const errObj = isOpenRouter ? withProviderMessage(wireErr) : wireErr;
+  const stated: Record<string, unknown> = { ...wireErr, message: asString(wireErr["message"]) ?? NO_ERROR_MESSAGE };
+  const errObj = isOpenRouter ? withProviderMessage(stated) : stated;
   // An empty code or type counts as absent (spec §7).
   const code = asNonEmptyString(errObj["code"]);
   const ty = asNonEmptyString(errObj["type"]);
-  const msg = asString(errObj["message"]) ?? "upstream stream error";
-  // A numeric code is the status; a `status` field is not read.
-  const statusNum = nonNegIntField(errObj, "code");
-  if (isOpenRouter && statusNum !== undefined) {
-    const orErr = classifyOpenRouterErrorObject(
-      statusNum,
-      errObj,
-      decodeUtf8Lossy(rawBody),
-      model,
-    );
+  const msg = asString(errObj["message"]) ?? NO_ERROR_MESSAGE;
+  // A numeric code that is an error status is the status; a `status` field is not read.
+  const number = nonNegIntField(errObj, "code");
+  const statusNum = number !== undefined && number >= 400 && number <= 599 ? number : undefined;
+  if (isOpenRouter) {
+    const orErr = classifyOpenRouterErrorObject(statusNum, errObj, msg, undefined, model);
     if (orErr !== undefined) {
       return orErr;
     }
@@ -1479,37 +1503,44 @@ function classifyChatErrorObject(
   ) {
     return LlmClientError.rateLimited(quota ? "quota" : "rate");
   }
-  const failure = serverFailure(statusNum, ty, msg);
+  const failure = serverFailure(statusNum, code, ty, msg);
   if (failure !== undefined) {
     return failure;
   }
-  const formatted = code !== undefined && code.length > 0 ? `${code}: ${msg}` : msg;
+  const formatted = code !== undefined ? `${code}: ${msg}` : msg;
   return LlmClientError.status(statusNum ?? 400, formatted);
 }
 
 /** A failure on the provider's side, as a `5xx` code or the vendor's server error type, is transient. */
 function serverFailure(
   statusNum: number | undefined,
+  code: string | undefined,
   ty: string | undefined,
   msg: string,
 ): LlmClientError | undefined {
-  // The detail names the vendor's error type, never the HTTP status (a field of its own, spec §2.6).
-  if (statusNum !== undefined && statusNum >= 500 && statusNum <= 599) {
-    return LlmClientError.transient(statusNum, ty !== undefined ? `${ty}: ${msg}` : msg);
+  // The detail names the vendor's code, or else its type, never the HTTP status (spec §2.6 and §7).
+  const name = code ?? ty;
+  const detail = name !== undefined ? `${name}: ${msg}` : msg;
+  if (statusNum !== undefined && statusNum >= 500) {
+    return LlmClientError.transient(statusNum, detail);
   }
-  if (ty === "server_error" || ty === "api_error" || ty === "overloaded_error") {
-    return LlmClientError.transient(ty === "overloaded_error" ? 529 : 500, `${ty}: ${msg}`);
-  }
-  return undefined;
+  const status = openAiTransientStatus(code, ty);
+  return status !== undefined ? LlmClientError.transient(status, detail) : undefined;
 }
 
 class ChatStreamTranslator {
   readonly #isOpenRouter: boolean;
   readonly #model: string;
   #openTool: { index: number; id: string; args: string } | undefined;
+  /** The last id of each call that has no name yet, by index. */
+  readonly #earlyIds = new Map<number, string>();
   #sawRefusal = false;
   #finishEmitted = false;
   readonly #reasoningDetails = new StreamedReasoningDetails();
+  /** The refusal and the content of the message, a text block each. */
+  readonly #blocks = new StreamBlocks();
+  /** The counts of `usage` so far. */
+  #usage: Record<string, unknown> = {};
 
   constructor(isOpenRouter: boolean, model: string) {
     this.#isOpenRouter = isOpenRouter;
@@ -1525,20 +1556,11 @@ class ChatStreamTranslator {
       return this.#done();
     }
 
-    const val = parseVendorJson(data, "Chat SSE");
-    const root = asRecord(val);
-    if (root === undefined) {
-      return [];
-    }
+    const root = eventObject(data, "Chat");
 
     const errObj = asRecord(root["error"]);
     if (errObj !== undefined) {
-      throw classifyChatErrorObject(
-        errObj,
-        new TextEncoder().encode(data),
-        this.#model,
-        this.#isOpenRouter,
-      );
+      throw classifyChatErrorObject(errObj, this.#model, this.#isOpenRouter);
     }
 
     const chunks: StreamingChunk[] = [];
@@ -1557,11 +1579,10 @@ class ChatStreamTranslator {
       this.#choice(choice, chunks);
     }
 
-    if (root["usage"] !== undefined && root["usage"] !== null) {
-      chunks.push({
-        kind: "message_delta",
-        usage: parseChatUsage(root["usage"]),
-      });
+    const usage = asRecord(root["usage"]);
+    if (usage !== undefined) {
+      this.#usage = mergeCounts(this.#usage, usage);
+      chunks.push({ kind: "message_delta", usage: parseChatUsage(this.#usage) });
     }
 
     return chunks;
@@ -1593,7 +1614,7 @@ class ChatStreamTranslator {
     if (delta !== undefined) {
       this.#delta(delta, chunks);
     }
-    const frStr = asString(choice["finish_reason"]);
+    const frStr = asNonEmptyString(choice["finish_reason"]);
     if (frStr !== undefined) {
       this.#finish(frStr, chunks);
     }
@@ -1611,11 +1632,11 @@ class ChatStreamTranslator {
     const refusal = asNonEmptyString(delta["refusal"]);
     if (refusal !== undefined) {
       this.#sawRefusal = true;
-      chunks.push({ kind: "text_delta", text: refusal });
+      this.#blocks.push(chunks, "refusal", refusal);
     }
     const text = asNonEmptyString(delta["content"]);
     if (text !== undefined) {
-      chunks.push({ kind: "text_delta", text });
+      this.#blocks.push(chunks, "content", text);
     }
     for (const found of annotationCitations(delta)) {
       chunks.push({ kind: "citation", citation: found });
@@ -1629,11 +1650,13 @@ class ChatStreamTranslator {
         }
       }
     }
+    this.#blocks.after(chunks, 0);
   }
 
   /**
    * One piece of a streamed tool call: a name opens a call (and ends the open one) unless the
-   * piece belongs to the open call; arguments extend the open call at the same index.
+   * piece belongs to the open call, with the last id its index had; arguments extend the open call,
+   * which must have the same index.
    */
   #toolCallDelta(tc: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const idx = nonNegIntField(tc, "index") ?? 0;
@@ -1650,16 +1673,20 @@ class ChatStreamTranslator {
         chunks.push({ kind: "tool_use_stop" });
         this.#openTool = undefined;
       }
-      const id = rawId ?? `chat-call:${randomUUID()}`;
+      const id = rawId ?? this.#earlyIds.get(idx) ?? mintedCallId();
+      this.#earlyIds.delete(idx);
       this.#openTool = { index: idx, id, args: "" };
       chunks.push({ kind: "tool_use_start", id, name });
+    } else if (rawId !== undefined && this.#openTool?.index !== idx) {
+      this.#earlyIds.set(idx, rawId);
     }
-    if (this.#openTool !== undefined && this.#openTool.index === idx) {
-      const args = asNonEmptyString(func?.["arguments"]);
-      if (args !== undefined) {
-        this.#openTool.args += args;
-        chunks.push({ kind: "tool_use_delta", partial_args: args });
+    const args = toolArguments(func?.["arguments"]);
+    if (args !== "") {
+      if (this.#openTool?.index !== idx) {
+        throw noOpenCall();
       }
+      this.#openTool.args += args;
+      chunks.push({ kind: "tool_use_delta", partial_args: args });
     }
   }
 
@@ -1686,7 +1713,7 @@ class ChatStreamTranslator {
   #pushReasoningDetails(chunks: StreamingChunk[]): void {
     const encrypted = this.#reasoningDetails.take();
     if (encrypted !== undefined) {
-      chunks.push({ kind: "thinking_encrypted", encrypted });
+      chunks.push({ kind: "thinking_encrypted", provider: "openrouter", encrypted });
     }
   }
 }

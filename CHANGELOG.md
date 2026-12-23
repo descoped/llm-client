@@ -4,11 +4,104 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-23
+
+Published: Rust, TypeScript, Python, Java, Go
+
+This release makes `validate_dialect` a check you can rely on: a schema that passes has only what OpenAI, Anthropic and
+Gemini all take. It also stops sending a tool as strict when OpenAI's strict mode refuses its schema. Requests and
+responses are otherwise the same as in 0.3.1. The OpenTelemetry packages have no changes and stay at 0.3.0. Python and
+Java go from 0.3.0 to 0.3.2, because 0.3.1 had no changes for them.
+
+A schema that passed before can be refused now. Three changes cover most of them:
+
+- List every property in `required`, and write a value that may be missing as `"type": ["string", "null"]`.
+- Write an `enum` whose value may be missing as an `anyOf` of the `enum` and `{ "type": "null" }`.
+- Remove the keywords that are not in the [list][dialect], such as `allOf`, `not` and `format: "uri"`.
+
+What changed:
+
+- **`validate_dialect` refuses what a vendor refuses.** It passed schemas that OpenAI or Claude answers with an error,
+  such as an `enum` beside a list of types, an optional property, an array without `items`, a keyword beside `$ref`, and
+  `allOf`, `not` or `format: "uri"`. The check is now a closed list of what OpenAI, Anthropic and Gemini all take, and
+  any other keyword is refused. The list is in the [structured output guide][dialect]. It was compared with live answers
+  of the three vendors.
+- **Tools whose schema OpenAI's strict mode does not take are no longer sent as strict.** `is_strict_conformant` answered
+  true for a `pattern` with a word boundary or a backreference, which OpenAI answers with HTTP `500`, and for an `enum`
+  or `const` value that is not of the node's type. A lookaround written inside a character class or after a backslash is
+  no longer taken for one.
+- **Documentation:** the reasoning page says how to get the text of Claude's thinking. The structured output page shows
+  how to write a schema with many values that may be missing, and says that Claude does not enforce string lengths.
+
+[dialect]: https://llmc.descoped.io/docs/guide/structured-output/#one-schema-for-several-providers
+
+## 0.3.1 - 2026-12-22
+
+Published: Rust, TypeScript, Go
+
+This release makes the closed vocabularies easy to use from configuration: Rust reads every one from its name, and
+TypeScript and Go list the ones they did not list before. Requests and responses are the same as in 0.3.0. Python, Java
+and the OpenTelemetry packages have no changes and stay at 0.3.0.
+
+- **Rust:** every closed enum is read from its name with `str::parse`, writes it with `as_str`, and lists its values in
+  `ALL`, for example `"high".parse::<ReasoningEffort>()`. An unknown name is a `configuration` error that lists the
+  names there are. Before, only some of the enums had `as_str` or `ALL`, and none could be parsed without `serde_json`.
+- **TypeScript and Go:** the lists that were missing are there: `ALL_IMAGE_FORMATS`, `ALL_IMAGE_BACKGROUNDS`,
+  `ALL_SPEECH_FORMATS` and `ALL_AIMD_KEYS` in TypeScript, `AllImageFormats`, `AllImageBackgrounds` and
+  `AllSpeechFormats` in Go.
+- **Documentation:** the reasoning page says that reasoning is paid from `max_tokens` and how to see it, the retries
+  page has timeouts for interactive use, and the names page shows how each language reads a closed vocabulary by name.
+
+## 0.3.0 - 2026-12-22
+
+Published: Rust, TypeScript, Python, Java, Go, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry, Java OpenTelemetry, Go OpenTelemetry
+
+This release adds decisions, lets a conversation change provider, and makes a stream and a plain call give the same
+response. The specification is at 0.3, and every rule in it is held by a shared case, a unit test in every language or
+a stated reason.
+
+### Highlights
+
+- **Decisions.** `decide` asks typed questions about a state and gives the probabilities of each answer. It runs on
+  TypeSafe's System One protocol, which local servers such as Ollama speak too, on OpenRouter and on OpenAI, where the
+  state can hold images: see [decisions](docs/guide/decisions.md).
+- **Change provider in the middle of a conversation**, also after reasoning and tool calls: see
+  [continue with another provider](docs/guide/reasoning.md#continue-with-another-provider).
+- **The provider is the connection, and chat is one of its calls**, beside embeddings, transcription, images, speech
+  and decisions: `provider.chat()`, then `dispatch` or `dispatch_stream`.
+- **A stream ends in the same response as `dispatch`**, block by block, for every provider.
+- **Closing means the same everywhere:** a closed provider sends nothing new and lets the calls that were sent finish.
+- **A key that a server repeats in its error text** is redacted before the error reaches the caller.
+
+### Upgrade notes
+
+By language. The entries below give the details.
+
+- **All five languages:**
+  - `LlmProvider` is now `Provider`. A chat call is `provider.chat()` and then `dispatch`.
+  - `ProviderCapability` is now `ChatCapability`, without `basic_completion` and `multi_turn_reasoning`, and
+    `capabilities_override` is `chat_capabilities_override`. `ProviderProfile` has no `default_model` and
+    `default_reasoning`. Remove these names from saved profiles, cassettes and catalogs: they are refused.
+  - `context_exceeded` has no `limit_tokens` and `requested_tokens`.
+  - Exhaustive matches need branches for the chunks `thinking_stop` and `text_signature`, the provider kind
+    `system_one` and the operation `decide`.
+  - In a saved conversation, a `thinking` block with a `signature` or an `encrypted` value needs its `provider`.
+  - `anthropic` refuses `temperature`, `top_p` and `top_k` before the call: its new API version has none of them.
+  - `validate_dialect` no longer runs before a call. Call it yourself for a schema that goes to several providers.
+- **Rust:** patterns and literals that list every field of `ContentBlock::Text`, `ContentBlock::Thinking`,
+  `StreamingChunk::TextDelta`, `StreamingChunk::ThinkingSignature` and `StreamingChunk::ThinkingEncrypted` need the new
+  fields. `serde_json` keeps the insertion order of a map in the whole build.
+- **Java:** the records of the same names have more components, and `ContextExceeded` has one. The one-argument
+  `dispatch` and `dispatchStream` are on `Chat`.
+- **Go:** `ChatOnly` is now `NoCalls`, `CapabilitySet` is `ChatCapabilitySet`, and `NewContextExceededError` takes the
+  model only. A request read from JSON holds its schemas as `json.RawMessage`.
+- **The OpenTelemetry packages** need client 0.3.0 or later.
+
 ### Added
 
 - **Decisions, all five languages:** a sixth provider kind, `system_one`, speaks TypeSafe's System One decision
   protocol, and its provider gives out a `Decider` and no chat
-  ([the specification](spec/v0.1.md#76-decider-contract), [Decisions](docs/guide/decisions.md)).
+  ([the specification](spec/v0.3.md#76-decider-contract), [Decisions](docs/guide/decisions.md)).
   - `decide` asks typed questions about one state, text or JSON, in one call: `yes_no` (with optional definitions of
     yes and no), `choice` (2 to 255 options, in order) and `score` (2 to 10 levels). Each answer comes back typed, in
     question order, with the probabilities, pick, score and confidence the provider sent, a refusal as its own
@@ -25,7 +118,7 @@ All notable changes to `descoped/llm-client` are documented here.
   - `x-typesafe-request-id` joins the diagnostic headers the observer sees, and the observer has the operation
     `decide`; the OpenTelemetry observers name it `decision`. A cassette does not record decisions.
 - **Decisions through OpenRouter:** an `openrouter` provider gives out a `Decider` too, beside its chat
-  ([the specification](spec/v0.1.md#76-decider-contract)). `decide` sends the same questions and reads the same
+  ([the specification](spec/v0.3.md#76-decider-contract)). `decide` sends the same questions and reads the same
   answers as `system_one`, over `POST {base}/decisions` with the kind's key, attribution headers and provider
   preferences. `DecisionResponse.upstream_route` holds the settled cost and the receipt as chat reads them, while the
   raw `cost` fields stay in the usage's `vendor`. OpenRouter's capability `400` for a model that does not take a kind
@@ -33,7 +126,7 @@ All notable changes to `descoped/llm-client` are documented here.
   over-context error that OpenRouter wraps in its message is `context_exceeded`, and the over-context phrases of the
   decision protocol now also hold DeepInfra's `prompt tokens exceed max_num_batched_tokens`.
 - **Decisions through OpenAI:** an `openai` provider gives out a `Decider` too, beside its chat, over OpenAI's
-  generally available `POST /v1/decisions` route ([the specification](spec/v0.1.md#76-decider-contract)). The
+  generally available `POST /v1/decisions` route ([the specification](spec/v0.3.md#76-decider-contract)). The
   questions go as a list named by their ids (`predicate`, `choice` with its choices, `score` with its levels), a
   text state as `input` and a JSON state as one `input_json` part. Its capabilities have every question type, a
   JSON state and a refusal, and no definitions of yes and no, which OpenAI's predicate has no field for: a `yes_no`
@@ -43,18 +136,58 @@ All notable changes to `descoped/llm-client` are documented here.
   the token limit." is `context_exceeded`, and a model without decisions is its `404`, a `status` error.
 - **Images in the state of a decision:** a `DecisionState` can be `parts`, a list of `StatePart`s: `text`, `json` and
   `image` (a `MediaSource`, base64 data or an address), in any order; an image alone is one part
-  ([the specification](spec/v0.1.md#76-decider-contract)). An `openai` decider sends them as the parts of one user
+  ([the specification](spec/v0.3.md#76-decider-contract)). An `openai` decider sends them as the parts of one user
   message. The new `DecisionCapabilities.state_parts` says whether a decider takes such a state: it is `true` on
   `openai` and `false` on `system_one` and `openrouter`, which refuse one before the call. Also refused before the
   call are a state without parts, a blank text part, a JSON part that breaks a rule of a JSON state, and base64 data
   whose media type is not an image type. An image OpenAI cannot read or fetch is its `400`, a `status` error with its
   message.
+- **Decisions in the live smoke tests, all five languages:** a new check, `decisions`, on `openai` and `openrouter`, and
+  a new target, `system_one`, for a decision server of one's own (`SMOKE_SYSTEM_ONE_BASE_URL` and
+  `SMOKE_SYSTEM_ONE_MODEL`).
+- **All five languages:** `StreamingChunk` has a new variant, `thinking_stop`, which has no fields and closes the open
+  reasoning block ([the specification](spec/v0.3.md#41-streamingchunk-17-variants)). A stream has it only when another
+  reasoning block follows directly. Code that matches on every variant needs a branch for it.
+- **All five languages:** a web search can be limited to a time: `web_search` has a new option, `time_range`, with a
+  `start` and an `end` ([the specification](spec/v0.3.md#24-canonical-requests--messages)). Only the Gemini API has a
+  field for it, so the other providers and Vertex AI refuse it before the call.
+- **All five languages:** a `text` block and a `text_delta` chunk have an optional `phase`, which is what OpenAI says
+  the text is: `commentary`, a remark on the way to the answer, or `final_answer`
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). It goes back to OpenAI with the message, as
+  OpenAI asks. It was dropped, and a model that does not get it back can stop early. A Rust pattern or literal of
+  `ContentBlock::Text` and `StreamingChunk::TextDelta` has the new field, and the Java records `ContentBlock.Text` and
+  `StreamingChunk.TextDelta` have one more component.
+- **All five languages:** the signature Gemini puts on a text is kept and sent back, as Google recommends
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). It was dropped. A `text` block has an optional
+  `signature`, and `StreamingChunk` has a new variant, `text_signature`, which closes the text block it belongs to. A
+  text that Gemini signs in the middle of an answer is therefore a block of its own. Code that matches on every variant
+  needs a branch for it.
+- **All five languages:** a `thinking` block has a `provider`, which says whose `signature` or `encrypted` value it
+  holds, and so have the chunks `thinking_signature` and `thinking_encrypted`
+  ([the specification](spec/v0.3.md#24-canonical-requests--messages)). A block with one of the values and no `provider`
+  is refused before the call, as `configuration`. In a saved conversation, set it to the kind of the provider that gave
+  the answer.
+- **Rust, Java and Go:** code that builds or takes apart these types needs the new fields. The records
+  `ContentBlock.Text`, `ContentBlock.Thinking`, `StreamingChunk.ThinkingSignature` and
+  `StreamingChunk.ThinkingEncrypted` have one more component, `signature` last on a text, `provider` last on a thinking
+  block and first on the two chunks. A Rust pattern or literal that lists every field of the same variants, and a Go
+  literal without field names, need it too.
 
 ### Changed
 
+- **All five languages:** the `anthropic` provider uses Anthropic's API version `2026-10-21`
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). That version has no `temperature`, `top_p`
+  or `top_k` on any model, so a request to `anthropic` with one of them is refused before the call, as
+  `configuration`. A text with citations in a user message goes out without them, because Anthropic refuses them there.
+- **All five languages:** no body is decompressed any more. Every request, streamed or not, sends `Accept-Encoding:
+  identity`; a `2xx` answer with another `Content-Encoding` is `parse` without its body being read, and an error answer
+  with one is classified by its status and headers ([the
+  specification](spec/v0.3.md#61-timeouts-options--redirect-policy-clientoptions)). Python and TypeScript asked for
+  compressed answers and unpacked them before they counted the bytes, so in Python a small body could fill the memory;
+  Rust and Java read a compressed body as if it were text.
 - **Breaking, all five languages:** the provider is the connection, and chat is one of the calls it gives out, as
   embeddings, transcription, images and speech already were
-  ([the specification](spec/v0.1.md#25-provider-chat-and-chatcapability)).
+  ([the specification](spec/v0.3.md#25-provider-chat-and-chatcapability)).
   - `LlmProvider` is now `Provider`: its name, kind, authentication mode, `list_models`, closing, and the optional
     call interfaces `chat()`, `embedder()`, `transcriber()`, `image_generator()` and `speech_generator()`.
   - `Chat` holds `capabilities()`, `min_output_tokens()`, `dispatch` and `dispatch_stream`. A chat call is
@@ -68,22 +201,287 @@ All notable changes to `descoped/llm-client` are documented here.
     longer names the provider.
   - Go's `ChatOnly`, embedded by a provider of your own, is now `NoCalls`, which has none of the call interfaces; the
     provider defines the ones it has. Java's one-argument `dispatch` and `dispatchStream` overloads are on `Chat`.
+- **All five languages:** `context_exceeded` has no `limit_tokens` and `requested_tokens` any more: no provider's error
+  filled them. In Go, `NewContextExceededError` takes the model only, and in Java `ContextExceeded` has one component.
+- **All five languages:** a `base_url` is judged as written, by the same rules everywhere ([the
+  specification](spec/v0.3.md#23-providerprofile-and-profileerror)). Port 0, a host that looks like an IPv4 address
+  and is none (`1.2.3.999`), an empty label (`gw..example`), a label that starts or ends with `-`, a character no host
+  name has, an `xn--` label that is not the Punycode of a name (`xn--a`), and a path with a broken percent escape or a
+  character that must be percent-encoded are `invalid_base_url`. Each was accepted in some languages and refused in
+  others. A label longer than 63 characters or a name longer than 253 is refused too.
+- **All five languages:** the schema of a `json_schema` response format is sent as the caller wrote it
+  ([the specification](spec/v0.3.md#52-cross-provider-json-schema-dialect-validate_dialect)). `validate_dialect` no
+  longer runs before the call: it refused `minimum`, `maximum` and other keywords that OpenAI and Gemini take, because
+  Claude does not. A provider that refuses a schema answers with its own `400`, a `status` error with its message. The
+  function stays for a schema that goes to several providers.
+- **All five languages:** `ProviderProfile` has no `default_model` and `default_reasoning` any more, and
+  `ChatCapability` no `multi_turn_reasoning`. No call read them, so setting them had no effect. A profile, a cassette
+  or a `ModelSpec` catalog in JSON that has one of them is refused.
+- **TCK:** `tck/rules.json` maps every paragraph, list item, table row and code block of the specification to what
+  holds its rules: cases, unit tests in every language, or the reason why neither can. `tck/verify_parity.py` fails on
+  text that is new or changed, on a rule that nothing holds and on a case that no rule asks for. The rules that had no
+  case have one, or a unit test in every language.
+- **The specification is at 0.3:** [`spec/v0.3.md`](spec/v0.3.md) replaces `spec/v0.1.md`, and the `$id`s of the JSON
+  schemas and the `spec_version` of the shared cases follow it. It takes up everything in this release, and its rules
+  are the ones the shared cases and all five languages are checked against.
 
 ### Fixed
 
+- **All five languages:** a conversation can go on with another provider after an answer with reasoning or a tool call
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). Checked against the APIs.
+  - Reasoning that only the first provider can read is left out. Gemini answered `400` to a signature from Claude, and a
+    `thinking` block without a signature was refused before a call to `anthropic`.
+  - The first call of an answer that another provider gave goes to Gemini with the `thoughtSignature` Google documents
+    for it. Gemini answered `400`.
+  - A character that Anthropic does not take in the id of a call, such as a colon, goes to it as `_`, in the call and in
+    its result. Anthropic answered `400`.
+- **All five languages:** a text that is too long for the model behind OpenRouter is `context_exceeded` in an
+  embeddings call also when OpenRouter keeps the provider's text in `error.metadata.raw`. It was `status` with `400`
+  ([the specification](spec/v0.3.md#72-embedder-contract)).
+- **Go:** `provider_options` that add a key beside a schema, such as `text.verbosity` on OpenAI, leave the schema's
+  keys in the caller's order. They were sorted, which changes the order in which the model writes its answer.
+- **Go:** the text of a `filtered` error names the reason (`request filtered: recitation`). It said
+  `request filtered: {}`.
+- **Java:** a cancellation is no longer lost when a wait begins in the same instant: a listener that
+  `CancellationToken.onCancel` registers while another thread cancels always runs, and runs once. The call could wait
+  for its whole retry delay.
+- **Java:** `phase` of `ContentBlock.Text` and `StreamingChunk.TextDelta` is declared `@Nullable`, so Kotlin reads it
+  as `String?`.
+- **Python:** a duration, a sampling value or a speech speed that no double can hold is refused with `configuration`,
+  and a stream whose `usage` is nested too deeply ends with `parse`. They raised `OverflowError` and
+  `RecursionError`.
+- **Rust:** `parse_decision` no longer panics on a score question without levels.
+- **All five languages:** a `429` from OpenAI with the code `billing_not_active` is `rate_limited` with `reason: quota`
+  and is not retried ([the specification](spec/v0.3.md#62-retry-policy-and-limiter)). It was retried as a rate limit,
+  although the account's owner has to review the billing first.
+- **All five languages:** `parse_json` reads the JSON of an answer that comes after other text, as it does when a model
+  searches the web first. It joined every text of the response and failed with `parse`. It now leaves out OpenAI's
+  commentary and the text before the last call of a provider's tool
+  ([the specification](spec/v0.3.md#43-llmresponse-projections-message-tool-helpers-direct-factories--collect_stream)).
+- **All five languages:** `validate_dialect` takes what OpenAI, Anthropic and Gemini all take. Checked against
+  the three APIs.
+  - `type` may be a list, such as `["string", "null"]`, and `minLength`, `maxLength` and a `pattern` without a
+    lookaround are allowed. They were refused.
+  - The limits of 24 optional properties and 16 `anyOf` branches are gone, with their constants. They hold for some
+    models of one vendor, which counts properties with a union and not branches. A vendor that refuses the size of a
+    schema answers with its own `400`.
+- **All five languages:** `sampling.top_k` is sent to `openrouter` and `openai_compatible`, which have it (vLLM, SGLang,
+  llama.cpp and LM Studio among the servers). It was refused before the call; `openai` and `anthropic` have none and
+  refuse it.
+- **All five languages:** four answers that vendors document are read as the vendor means them.
+  - A response with `x-should-retry: false`, which OpenAI and Anthropic send when the same request must not be sent
+    again, ends the call. The policies that retry repeated it before.
+  - OpenAI's `server_is_overloaded` and `service_unavailable_error` inside a stream or a `2xx` body are `transient` with
+    `503`, not `status` with `400`.
+  - Anthropic's `timeout_error` inside a stream is `transient` with `504`, not `status` with `400`.
+  - OpenRouter's `402` for a full in-flight budget, which passes when running calls end, is `rate_limited` with its
+    `Retry-After`, so the default policy waits and an `AimdLimiter` slows down. Any other `402` stays `configuration`.
+- **Go:** a stream closed early releases its limiter permit as `cancelled` also when its whole answer, or its error, had
+  already arrived. The permit now follows what the reader of the stream saw, as in the other languages; before, a short
+  answer closed after its first chunk counted as a success that grew an `AimdLimiter`.
+- **All five languages:** a tool whose `strict` is unset is sent to OpenAI with `strict: true` only when OpenAI takes its
+  schema. `is_strict_conformant` said yes to an object that may be null and is not closed, an array without `items`, a
+  property without a type, a `$ref` with a description beside it, a `$ref` to nothing, an object without `properties`,
+  a pattern with a lookaround and objects nested more than 10 levels deep, and OpenAI refused the whole request with
+  a `400`. It now also says yes to `minLength` and `maxLength`, and to keywords such as `pattern` on a string that may
+  be null.
+- **All five languages:** a credential that a server repeats in its error text no longer reaches the error. A gateway
+  that wrote the key it was sent into its answer put that key into the message of the `LlmProviderError`, and so into
+  the caller's logs. Each occurrence of the provider's key or token, and of an MCP server's token, is now replaced with
+  `<redacted:api_key>` or its own kind, for every call and stream, before the limiter and the retry policy see the
+  error. The match is exact, so a key of any form is found.
+- **TypeScript:** a stream that was closed finds its end when it is read again, as the specification says. It ended as
+  `cancelled`.
+- **TypeScript and Java:** the error of a text that is not JSON no longer quotes a piece of the text, which could be a
+  part of a key. Java gives the line and the column.
+- **Rust, TypeScript and Java:** the error about streamed tool arguments that are not a JSON object no longer quotes
+  them. It is made outside the call that knows the key, so a key a server put there reached the caller's logs. Nor does
+  TypeScript's `responseParseJson` quote the text it could not read, or the error about a decision answer that holds a
+  key twice name that key in Rust, TypeScript and Python.
+- **Python:** `connect_timeout` bounds opening the connection only, as in the other languages. It also cut off the
+  sending of a large request on a slow line.
+- **Python:** a `CancellationToken` that calls in several event loops share wakes all of them. Only the loop that waited
+  last woke at once.
+- **Python:** a provider or a stream used from a second event loop raises `LlmProviderError` of kind `configuration`
+  that says so, before anything is sent. It raised asyncio's `RuntimeError`. `aclose()` works from any event loop.
+- **Python:** no cookie a server sets is stored or sent back, as in the other languages.
+- **Python, TypeScript, Java and Go:** closing a provider means the same in each: it returns at once, sends nothing
+  new, and lets a request that was sent finish, its body and stream included ([the
+  specification](spec/v0.3.md#17-explicit-budgets-and-native-cancellation)). A call that waits in the limiter, for a
+  retry or between two pages of `list_models` ends at once as `configuration`, and so does one that was sent, failed
+  and would be retried.
+  - **Python and Java** broke the calls that were running: they failed as `http`, a stream lost the rest of its answer,
+    and an error body was cut short. The HTTP client now closes when the last call or stream ends.
+  - **All four** left a call in the limiter's queue or in a retry's wait there until the wait was over or the deadline
+    ended it as `upstream_timeout`. TypeScript asked the limiter once more before it refused.
+  - **Go** closes the HTTP/2 connection of a closed provider when its last call ends, and not 90 seconds later.
+- **TCK:** scenarios state each moment a close can reach a call, and the error text of a closed provider.
+  `client_options.close_times`, `pause_before_first_chunk_ms` and a `wait_ms` on the recording limiter are new, and a
+  connection can break after `delay_headers_ms`. In Rust, `close_after_ms` drops the provider, so the scenarios whose
+  calls finish run there too.
+- **Python, TypeScript, Java and Go:** closing a stream while another task, thread or goroutine waits for its next chunk
+  ends that wait as `cancelled`. In Go the stream seemed to have ended, so a cut-off answer looked complete; Python
+  raised `RuntimeError` from `aclose()`, TypeScript waited for the next bytes, and Java gave `http`. A Go stream gives
+  no chunk any more once it is closed.
+- **Python, TypeScript and Java:** a stream that is read while it is being closed is reported to the observer as
+  `abandoned`. A read that found the end because of the close reported the call as `ok`.
+- **Go:** text that is not well-formed Unicode is refused as `configuration` in a `json.RawMessage` and in
+  `OpenRouterProviderPreferences` too. A request read from JSON with the escape of a lone surrogate is refused; it was
+  read, and sent, with U+FFFD in its place.
+- **All five languages:** the error body of a stream's request is read within what is left of `awaiting_response`. It
+  got the whole time again.
+- **TypeScript:** a response header sent more than once is read as in the other languages: the first `Retry-After` is
+  the delay hint, and an event has all values of a diagnostic header. Node dropped the second `Retry-After`.
+- **TypeScript, Python and Go:** a request the provider refuses, such as one with a `temperature` of NaN, fails through
+  a `RecordingProvider` with the provider's own error, `configuration`. It was `internal`. A cancelled call through one
+  is `cancelled` first, in Rust and Java too.
+- **Rust, TypeScript, Java and Go:** the digest of a request that JSON cannot carry is `internal`, as in Python. It was
+  the digest of another request, with the text or the number replaced.
+- **All five languages:** `openrouter_referer` and `openrouter_title` with a space at either end are refused as
+  `configuration` when the provider is built. The space was dropped on the way, and Python failed each call as `http`.
+- **Java:** an IPv6 `base_url` whose IPv4 tail has a leading zero, such as `https://[::1.2.3.04]`, is refused, as in the
+  other languages.
+- **Java:** an image or audio answer of more than about 75 MB is read up to the limit of 256 MiB. It was `parse`.
+- **Go:** the getters of `ProviderProfile` give out copies, so a profile cannot be changed through them, and a provider
+  keeps its own copy of `OpenRouterReferer` and `OpenRouterTitle`.
 - **Rust:** `ToolSearch` is re-exported at the crate root, like every other provider tool's options type.
 - **Rust, TypeScript and Java:** a `400` from an OpenAI-compatible server whose body is JSON but not an object, such as
   a bare string, is `status` with its text, as in Python and Go, also when the text names a context length. It was
   `context_exceeded`.
+- An empty `finish_reason` from a Chat Completions server counts as absent
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). In Rust, TypeScript, Python
+  and Java it ended a streamed tool call, so arguments that came in a later chunk were lost and the call had an empty
+  input. In all five languages a whole answer with one was `filtered`.
+- **Releases:** a release stops when an OpenTelemetry package uses a name that the lowest client it accepts does not
+  have, and the Go package is also built against that client from the module proxy before it is tagged.
+- **Rust:** a decision's answer with a number in it no longer fails as `parse` when another crate of the build turns on
+  `serde_json`'s `arbitrary_precision` feature. The README's install line names the version its examples are written
+  for.
+- **TypeScript:** a connection refused by every address of a host, such as `localhost`, says so: the `http` error had
+  an empty detail. A model list that is not UTF-8 is `parse` on `openai`, `openai_compatible` and `openrouter` too;
+  the bad bytes were replaced in the model's id.
+- **Java:** `decide` encodes its body once the limiter has admitted the attempt, as every other call does.
+- **Go:** a stream whose context is cancelled ends its goroutine and gives its place in the limiter back also when the
+  caller does not call `Close` and chunks are still waiting.
+- **All five languages:** a non-`2xx` answer keeps its status when its body breaks off or stalls. It was `http` or
+  `upstream_timeout`, so a `429` cut short was not retried as a rate limit and the limiter did not see it.
+- **All five languages:** a recursive `$ref` that goes through a property named `definitions` or `$defs` is refused
+  by `validate_dialect`, as every other cycle is. A cycle is reported at the same definition in every language, whatever
+  order the schema's map keeps.
+- **Rust, TypeScript, Java and Go:** a request read from JSON whose `schema` or `input_schema` is not a JSON object is
+  refused, as Python refuses it.
+- **All five languages:** the probabilities of a decision's answer may add up to `1` within `0.02`. The limit was
+  `1e-6`, so an answer from a server that rounds each probability, as Ollaya does to four decimals, failed as `parse`:
+  three options of a third each add up to 0.9999.
+- **All five languages:** a date in `Retry-After` is read alike everywhere, by RFC 9110. The date decides, also when
+  the server names the wrong weekday (Rust and Java gave no hint); a day its month does not have is no hint (Java read
+  the last day of it); a leap second is read; a two-digit year is the latest one at most 50 years ahead; and Go no
+  longer takes names in another case or fractions of a second. The Rust crate no longer depends on `httpdate`.
+- **Rust and Go:** the keys of a JSON schema are sent in the order the caller gave them, as the other languages send
+  them. They were sorted, so a model asked for `reasoning` and then `answer` wrote the answer first. The Rust client
+  turns on `serde_json`'s `preserve_order` for it, with 1.0.129 as the lowest version, so a `serde_json::Map` keeps
+  its insertion order in the whole build that uses the client. In Go a `json.RawMessage` or a struct keeps its order;
+  a `map` has none and is sent sorted. A request read from JSON holds its schemas as `json.RawMessage`, no longer as a
+  `map[string]any`.
+- **Python:** a speech answer nested deeper than the interpreter's parser goes is `parse`. It raised `RecursionError`.
+- An embedding in base64 with bits left over after its last byte is `parse` in Python, TypeScript and Java too, and an
+  event of Gemini's speech stream that is not a JSON object is `parse` in Rust, Python and TypeScript too.
+- **All five languages:** the chat adapters read an answer by the same rules
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)). Before, some of them, or
+  `dispatch` and a stream of one adapter, gave different results.
+  - `data: [DONE]` at the end of a Responses stream, as OpenRouter sends it, is passed over. It was `parse`.
+  - A tool call that comes without an id gets one in `dispatch` too, on Chat Completions and Responses. llama.cpp sends
+    such calls, and each had an empty id, so no result could name its call. A computer call without a `call_id` takes
+    its item's `id`.
+  - A streamed Chat Completions call starts at its name. An id that came in an earlier chunk is kept for it; Go started
+    a call without a name there.
+  - A `2xx` body or a stream event that is not a JSON object, and a `2xx` body without `choices`, `output`, `content`
+    or Gemini's `candidates` and `promptFeedback`, is `parse`. A missing field gave an empty answer.
+  - An `error` object in a `2xx` body is that error on `openai`, `gemini` and `anthropic` too, classified as on a
+    stream.
+  - An error object after a `2xx` head that has no message says `upstream stream error`, and a `transient` error of
+    Chat Completions names the vendor's code, or else its type. An integer code outside 400 to 599 is not read as a
+    status.
+  - A prompt that is too long is `context_exceeded` also in SGLang's words and with the error type older llama.cpp
+    sends, and OpenRouter's `context_length_exceeded` is one whatever the code and the message say.
+  - A `usage` that is `null` or no object counts as absent. At the end of a Responses stream a list, a string or a
+    number there gave a usage of zero, except in Go. An Anthropic `message_delta` without one keeps the counts of
+    `message_start`.
+  - A Responses stream whose last event has no `status` takes it from the event's name, so an answer with a tool call
+    ends as `tool_use`, and the item of a tool that OpenAI runs is passed on also when no event had added it.
+  - Gemini gets back an id of the caller's that starts with `gemini:` but does not end in a UUID in its usual text form.
+    Some languages took it for a minted one and left it out.
+- **All five languages:** a stream gives the same blocks as `dispatch` for the same answer
+  ([the specification](spec/v0.3.md#7-normative-wire-adapter-contracts)).
+  - Reasoning blocks that follow each other directly stay apart on a stream, with a `thinking_stop` between them. Two
+    `reasoning` items of the Responses API became one block when the first had no encrypted value, and the encrypted
+    values of two items without a summary were glued into one that OpenAI cannot read.
+  - Gemini's `text` parts that follow each other are one text block in `dispatch` too, and so are its `thought` parts
+    up to a signature.
+  - An Anthropic thinking block with no text and no signature is left out in `dispatch` too.
+  - Tool arguments that are neither a string, `null` nor absent are `parse`. They became an empty input, in `dispatch`
+    and on a stream.
+  - A piece of tool arguments for a call that has ended, or never started, is `parse` on Chat Completions, Responses
+    and Anthropic. It was dropped or added to another call. On Anthropic each piece goes to the call its index names,
+    also when a server tool's call is open beside it. A Chat Completions call without a name is no longer a call
+    with an empty name: it is left out, or `parse` when it has arguments.
+  - A Responses stream that brings no delta for a call's arguments, a text, a refusal or a reasoning summary takes them
+    from the event that ends them, and an item that no event announced is read there too. The arguments became an empty
+    input, and the rest was lost.
+  - What an Anthropic stream already has at a block's start, a text, a thinking or a tool's input, is kept. An `input`
+    there that is not an object is `parse`.
+  - A Chat Completions refusal no longer hides the content and the tool calls that come with it: `dispatch` left them
+    out, and a stream joined refusal and content into one text.
+  - An Anthropic answer without a `stop_reason`, a Gemini one without a `finishReason`, and a Gemini one with neither a
+    candidate nor a `blockReason` is `parse` in `dispatch` too, also when the field is empty. They were `end_turn`: both
+    vendors leave the field out only of an answer that is not finished.
+  - An Anthropic call that is followed by an empty text or an unknown block in an answer that ends at `max_tokens` is
+    kept in `dispatch` too. It was taken for the call that was cut off.
+  - The citations of an Anthropic text are kept on a stream when another block starts or ends beside it. They were
+    dropped.
+  - Gemini's `args` of a call that are not an object are `parse` on a stream too, as in Java. The other languages passed
+    them on as the call's arguments.
+  - An Anthropic answer with a tool call whose `stop_reason` is `end_turn` ends as `tool_use` in `dispatch` too.
+  - A token count that a later `usage` of a Gemini or Chat Completions stream, Gemini's speech stream too, leaves out
+    keeps its value. It became zero, or absent on the speech stream.
+  - An empty `cost` from OpenRouter counts as absent; it was an empty `settled_cost_usd`, except in Go.
+  - A Responses answer whose status is `queued`, `in_progress`, `cancelled` or unknown is `parse`. It was an empty or
+    partial answer that ended as `end_turn`, also with `background: true` in the provider options.
+- **All five languages:** embeddings, transcription, images and speech of Gemini read an answer as its chat does. An
+  `error` object in a `2xx` body is that error, classified, so a `503` there is `transient`; it was `parse`. A
+  transcript, an image or speech without a `finishReason` is `parse`, on the speech stream when it ends without one: it
+  is not finished, and was given as a whole answer.
+- **All five languages:** an event of Gemini's speech stream that fails gives none of its audio; the parts before the
+  bad one were given. The audio of earlier events is still given before the error.
+- **Python:** a speech answer whose body is not valid JSON, such as one with `NaN`, is no longer read for an `error`
+  object.
+- **TypeScript, Python, Java and Go:** a vendor's JSON that writes a lone surrogate as an escape (`"\ud800"`) anywhere
+  is malformed, as in Rust: an answer or a stream event is `parse`, a tool call's arguments are `invalid_tool_args` or
+  `parse`, `parse_json` refuses it, and an error body is taken as text
+  ([the specification](spec/v0.3.md#common-response-rules)). Go put U+FFFD in its place without a word, and the others
+  handed over a string that no UTF-8 text can hold. The halves of a pair split over two events are no longer joined.
+- **TypeScript, Python, Java and Go:** the body of an answer read as JSON must be UTF-8 without a byte order mark, on
+  every operation; any other is `parse`, as in Rust. TypeScript and Go replaced the bytes that are not UTF-8, Python and
+  Java read UTF-16 and UTF-32 too, and TypeScript, Python and Java skipped a byte order mark.
+- **All five languages:** an error body with bytes that are not UTF-8 is read with those bytes replaced. Rust, Python
+  and Java did not find `insufficient_quota` or a delay hint in it, and in Go the message kept the raw bytes.
+- **All five languages:** `max_tokens`, `top_k`, `max_uses`, `max_content_tokens` and `max_results` have one upper
+  bound, 2147483647, and a larger value is `configuration`, read from JSON or set in code. Each language had its own
+  bound or none.
+- **Go and Java:** bytes in a stream that are not UTF-8 are replaced as the WHATWG decoder replaces them, as in the
+  other languages: Go wrote one U+FFFD for a whole run of them, and Java one for an encoded surrogate instead of three.
+- **Go:** a request or a cassette whose JSON holds an unknown key or a wrong value is an `LlmProviderError` of kind
+  `configuration`, as in TypeScript, Python and Java. It was a plain error. Text that is no JSON is still refused by
+  `encoding/json` itself, with its own error.
 - The Java tests close every credential and provider they create, also when an assertion fails, so no secret is
   left for the garbage collector to wipe.
 
 ## 0.2.0 - 2026-12-21
 
-Published: Rust, Python, Java, Go, Java OpenTelemetry, Go OpenTelemetry
+Published: Rust, TypeScript, Python, Java, Go, Java OpenTelemetry, Go OpenTelemetry
 
-Not yet on their registries: TypeScript, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry. Each waits
-for its registry's publishing setup.
+Not yet on their registries: Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry. Each waits for its
+registry's publishing setup.
 
 A minor release of the clients, and the first release of their OpenTelemetry packages. The same contract runs in
 every language, held to the shared test suite.
@@ -536,8 +934,8 @@ Breaking changes, by language. The entries below give the details.
 - **TypeScript:** `ClientOptions.capabilitiesOverride` that is not a `Set` (such as `null` from untyped code) fails as
   `configuration` instead of being read differently by each adapter.
 - **TypeScript, Python, Java and Go:** every operation builds its request inside the attempt, once the limiter has
-  admitted it, as the [attempt loop](spec/v0.1.md#621-the-attempt-loop) says: the URL, the headers and the body
-  encoded to bytes. Text that is not [well-formed](spec/v0.1.md#common-request-and-sampling-rules), such as a lone
+  admitted it, as the [attempt loop][spec-0.2.0-attempt-loop] says: the URL, the headers and the body
+  encoded to bytes. Text that is not [well-formed][spec-0.2.0-sampling-rules], such as a lone
   surrogate or bytes that are not UTF-8, now gives the same error on every operation and in every language: a limiter
   that refuses the attempt answers first with `rate_limited` (`limiter`), and an admitted attempt fails as
   `configuration`, sends nothing and releases its permit with that error. Until now TypeScript, Java and Go encoded the
@@ -553,7 +951,7 @@ Breaking changes, by language. The entries below give the details.
   vendor's answer no longer fail as `configuration` on one. Rust is not affected: a Rust `String` cannot hold such
   text.
 - **TypeScript, Java and Go:** an MCP server's `authorization` is read at every attempt of a call, as the
-  [spec](spec/v0.1.md#24-conversation-request-and-response-types) says. A credential the caller closes during the call,
+  [spec][spec-0.2.0-request-types] says. A credential the caller closes during the call,
   such as while it waits to retry a `429`, ends the call as `configuration`, and that attempt is not sent. Until now
   the token was written into the body once per call, so a retry sent the token of a closed credential. Python already
   did this, and in Rust the request owns the credential, which has no close. The bytes on the wire are the same.
@@ -958,6 +1356,10 @@ Breaking changes, by language. The entries below give the details.
   `descoped_llm_client::egress::*` paths no longer resolve. `HttpEgress` could no longer be built outside the crate.
   `capture_safe_headers`, `exponential_backoff`, `parse_retry_after`, `MAX_RESPONSE_BODY_BYTES` and
   `MAX_ERROR_BODY_BYTES` are public at the crate root; validate options with `ClientOptions::validate`.
+
+[spec-0.2.0-attempt-loop]: https://github.com/descoped/llm-client/blob/v0.2.0/spec/v0.1.md#621-the-attempt-loop
+[spec-0.2.0-sampling-rules]: https://github.com/descoped/llm-client/blob/v0.2.0/spec/v0.1.md#common-request-and-sampling-rules
+[spec-0.2.0-request-types]: https://github.com/descoped/llm-client/blob/v0.2.0/spec/v0.1.md#24-conversation-request-and-response-types
 
 ## 0.1.1 - 2026-12-17
 

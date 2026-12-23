@@ -3,6 +3,7 @@ import { parseUnsignedMs } from "../egress.js";
 import { LlmClientError, type RateLimitReason } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind } from "../profile.js";
+import { compareCodePoints } from "../routing.js";
 import {
   isReasoningEffort,
   isPlainObject,
@@ -10,8 +11,12 @@ import {
   type JsonObject,
   type Message,
   type ModelInfo,
+  hasLoneSurrogate,
+  JSON_ESCAPES,
+  jsonProblem,
   parseWireJson,
   type StreamingChunk,
+  textDelta,
   type UserLocation,
   writtenAsInteger,
   type ContentBlock,
@@ -20,58 +25,10 @@ import {
   type FinishReason,
 } from "../types.js";
 
-const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
-const strictDecoder = new TextDecoder("utf-8", { fatal: true });
-
-/**
- * The JSON of a list-models page (spec §7, "Well-formed text"): bytes that are not UTF-8 fail as `parse`, as text that
- * is not JSON does, its message naming `what` was read.
- */
-export function modelsPageJson(raw: Uint8Array, what: string): unknown {
-  let text: string;
-  try {
-    text = strictDecoder.decode(raw);
-  } catch (err) {
-    throw invalidJson(what, err);
-  }
-  return parseVendorJson(text, what);
-}
-
-/** Orders two strings by Unicode code point, not by UTF-16 code unit as `<` does. */
-export function compareCodePoints(a: string, b: string): number {
-  const ia = a[Symbol.iterator]();
-  const ib = b[Symbol.iterator]();
-  for (;;) {
-    const ca = ia.next();
-    const cb = ib.next();
-    if (ca.done || cb.done) {
-      return (ca.done ? 0 : 1) - (cb.done ? 0 : 1);
-    }
-    const d = (ca.value.codePointAt(0) ?? 0) - (cb.value.codePointAt(0) ?? 0);
-    if (d !== 0) {
-      return d;
-    }
-  }
-}
+const lossyDecoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
+const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const NOT_WELL_FORMED = "request is not encodable: a string is not well-formed Unicode";
-
-/**
- * Each escape of JSON text, read from the left: a backslash and the character it escapes, so an
- * escaped backslash is passed whole and never starts a `\u`. A lone surrogate is the one escape
- * `JSON.stringify` writes as `\udxxx` (a pair is written as itself); its four hex digits are group 1.
- */
-const JSON_ESCAPES = /\\(?:u(d[89a-f][0-9a-f]{2})|[^])/g;
-
-/** Whether JSON text holds a string with a lone surrogate. */
-function hasLoneSurrogate(text: string): boolean {
-  for (const [, hex] of text.matchAll(JSON_ESCAPES)) {
-    if (hex !== undefined) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /** Refuses JSON text that holds a string with a lone surrogate (spec §7, "Well-formed text"). */
 export function requireWellFormedJson(text: string): string {
@@ -129,6 +86,11 @@ function writeInString(value: unknown): string {
   return text;
 }
 
+/** An error body with the bytes that are not UTF-8 replaced (spec §7, "Encoding of vendor JSON"). */
+export function readableBody(body: Uint8Array): Uint8Array {
+  return utf8Encoder.encode(decodeUtf8Lossy(body));
+}
+
 export function decodeUtf8Lossy(bytes: Uint8Array): string {
   return lossyDecoder.decode(bytes);
 }
@@ -143,6 +105,25 @@ export function asString(val: unknown): string | undefined {
 
 export function asNonEmptyString(val: unknown): string | undefined {
   return typeof val === "string" && val.length > 0 ? val : undefined;
+}
+
+/**
+ * Tool arguments as a vendor sends them, JSON inside a string: `null` or nothing is empty, and anything
+ * else is `parse` (spec §7).
+ */
+export function toolArguments(val: unknown): string {
+  if (val === undefined || val === null) {
+    return "";
+  }
+  if (typeof val !== "string") {
+    throw LlmClientError.parse("tool arguments must be a string");
+  }
+  return val;
+}
+
+/** A piece of tool arguments for a call that has ended or never started (spec §7). */
+export function noOpenCall(): LlmClientError {
+  return LlmClientError.parse("a piece of tool arguments for a call that is not open");
 }
 
 /**
@@ -173,6 +154,23 @@ export function sumTokenCounts(...counts: number[]): number {
 }
 
 /**
+ * The JSON of the body of a `2xx` answer: bytes that are not UTF-8, or that start with a byte order mark, fail as
+ * `parse`, as text that is not JSON does (spec §7, "Encoding of vendor JSON"). `what` names the answer.
+ */
+export function parseVendorBody(raw: Uint8Array, what: string): unknown {
+  return parseVendorJson(vendorText(raw, what), what);
+}
+
+/** The text of the body of a `2xx` answer; bytes that are not UTF-8 fail as `parse`. */
+export function vendorText(raw: Uint8Array, what: string): string {
+  try {
+    return strictDecoder.decode(raw);
+  } catch (err) {
+    throw invalidJson(what, err);
+  }
+}
+
+/**
  * The JSON of a vendor's answer, page or stream event, read by `parseWireJson` (spec §7, common response rules): text
  * that is not JSON fails as `parse`, its message naming `what` was read.
  */
@@ -185,7 +183,7 @@ export function parseVendorJson(text: string, what: string): unknown {
 }
 
 function invalidJson(what: string, err: unknown): LlmClientError {
-  return LlmClientError.parse(`invalid ${what} JSON: ${err instanceof Error ? err.message : String(err)}`);
+  return LlmClientError.parse(`invalid ${what} JSON: ${jsonProblem(err)}`);
 }
 
 /** Parses OpenAI / OpenAI-compatible / Azure / OpenRouter `{ data: [{ id, ... }] }` model lists. */
@@ -193,7 +191,7 @@ export function parseOpenAiModelsList(
   rawBody: Uint8Array,
   includeOpenRouterFields: boolean,
 ): ModelInfo[] {
-  const val = parseVendorJson(decodeUtf8Lossy(rawBody), "models list");
+  const val = parseVendorBody(rawBody, "models list");
   const root = asRecord(val);
   const data = root?.["data"];
   if (!Array.isArray(data)) {
@@ -315,7 +313,7 @@ export class McpToken {
 
 /**
  * The place of an MCP server's token in a body, `prefix` before it; pre-flight has checked the
- * `authorization` is an open `oauth_bearer` credential (spec §2.5, step 10).
+ * `authorization` is an open `oauth_bearer` credential (spec §2.5, step 9).
  */
 export function mcpToken(credential: ProviderCredential, prefix = ""): McpToken {
   return new McpToken(credential, prefix);
@@ -394,39 +392,66 @@ export function providerToolBlock(
 }
 
 /**
- * Keeps apart the text blocks of a stream that follow each other directly: it knows which block
- * the last text came from, until a block of another kind ends it (spec §7).
+ * The token counts of two `usage` objects of one stream: a count that `next`, the later one, leaves out, or
+ * that is no token count, keeps its earlier value (spec §7).
  */
-export class TextBlocks {
-  #open: string | undefined;
+export function mergeCounts(
+  held: Readonly<Record<string, unknown>>,
+  next: Record<string, unknown>,
+): Record<string, unknown> {
+  const counts: Record<string, unknown> = { ...held };
+  for (const [name, value] of Object.entries(next)) {
+    const nested = asRecord(value);
+    const count =
+      nested === undefined
+        ? nonNegIntField(next, name)
+        : mergeCounts(asRecord(held[name]) ?? {}, nested);
+    if (count !== undefined) {
+      counts[name] = count;
+    }
+  }
+  return counts;
+}
 
-  /** Adds text of the block `key`, after a `text_stop` when another text block is still open. */
-  push(chunks: StreamingChunk[], key: string, text: string): void {
-    if (this.#open !== undefined && this.#open !== key) {
+/**
+ * Keeps apart the text blocks of a stream that follow each other directly, and its thinking blocks: it
+ * knows which block the last text or thinking came from, until another kind ends it (spec §7).
+ */
+export class StreamBlocks {
+  #text: string | undefined;
+  #thinking: number | undefined;
+
+  /** Adds text of the block `key`, with its `phase`, after a `text_stop` when another text block is still open. */
+  push(chunks: StreamingChunk[], key: string, text: string, phase?: string): void {
+    this.#closeText(chunks);
+    if (this.#text !== undefined && this.#text !== key) {
       chunks.push({ kind: "text_stop" });
     }
-    this.#open = key;
-    chunks.push({ kind: "text_delta", text });
+    this.#text = key;
+    chunks.push(textDelta(text, phase));
   }
 
   isOpen(key: string): boolean {
-    return this.#open === key;
+    return this.#text === key;
   }
 
-  /** Looks at the chunks of one event: one that closes the text leaves no block open. */
-  after(chunks: readonly StreamingChunk[]): void {
-    for (const chunk of chunks) {
+  /** Leaves no text open when a chunk of another kind follows the last text among the event's `chunks`. */
+  #closeText(chunks: readonly StreamingChunk[]): void {
+    for (const chunk of chunks.toReversed()) {
       switch (chunk.kind) {
+        case "text_delta":
+          return;
         case "thinking_delta":
         case "thinking_signature":
         case "thinking_encrypted":
         case "redacted_thinking":
         case "provider_tool":
         case "tool_use_start":
-          this.#open = undefined;
-          break;
-        case "text_delta":
+          this.#text = undefined;
+          return;
+        case "text_signature":
         case "text_stop":
+        case "thinking_stop":
         case "citation":
         case "tool_use_delta":
         case "tool_use_signature":
@@ -440,9 +465,52 @@ export class TextBlocks {
       }
     }
   }
+
+  /**
+   * Looks at the chunks of one event, whose thinking is of the block `thinking`: a `thinking_stop` goes
+   * before it when another thinking block is still open, and a chunk of another kind leaves no block open.
+   */
+  after(chunks: StreamingChunk[], thinking: number): void {
+    this.#closeText(chunks);
+    let stopAt: number | undefined;
+    for (const [at, chunk] of chunks.entries()) {
+      switch (chunk.kind) {
+        case "thinking_delta":
+        case "thinking_signature":
+        case "thinking_encrypted":
+          if (this.#thinking !== undefined && this.#thinking !== thinking) {
+            stopAt = at;
+          }
+          this.#thinking = thinking;
+          break;
+        case "redacted_thinking":
+        case "provider_tool":
+        case "tool_use_start":
+        case "text_delta":
+          this.#thinking = undefined;
+          break;
+        case "text_signature":
+        case "text_stop":
+        case "thinking_stop":
+        case "citation":
+        case "tool_use_delta":
+        case "tool_use_signature":
+        case "tool_use_stop":
+        case "message_delta":
+        case "model_id":
+        case "upstream_route":
+          break;
+        default:
+          assertNever(chunk, "unhandled StreamingChunk");
+      }
+    }
+    if (stopAt !== undefined) {
+      chunks.splice(stopAt, 0, { kind: "thinking_stop" });
+    }
+  }
 }
 
-/** Extracts at most one text-only `system` message (`spec/v0.1.md` §7). */
+/** Extracts at most one text-only `system` message (`spec/v0.3.md` §7). */
 export function extractSingleSystemText(messages: readonly Message[]): string | undefined {
   let found: string | undefined;
   for (const msg of messages) {
@@ -514,6 +582,7 @@ export function encodePathSegment(segment: string): string {
 /** The OpenAI-family `error.code` values that say the account's quota or spend limit is reached. */
 const OPENAI_QUOTA_CODES: ReadonlySet<string> = new Set([
   "insufficient_quota",
+  "billing_not_active",
   "credit_balance_exhausted",
   "project_spend_limit_exceeded",
   "organization_spend_limit_exceeded",
@@ -521,13 +590,27 @@ const OPENAI_QUOTA_CODES: ReadonlySet<string> = new Set([
   "organization_usage_limit_exceeded",
 ]);
 
+/**
+ * The status of a server-side failure an OpenAI-family error object names by its code or its type, and
+ * `undefined` for any other error (spec §7).
+ */
+export function openAiTransientStatus(code: string | undefined, ty: string | undefined): number | undefined {
+  if (code === "overloaded" || ty === "overloaded_error") {
+    return 529;
+  }
+  if (code === "server_is_overloaded" || ty === "service_unavailable_error") {
+    return 503;
+  }
+  return code === "server_error" || ty === "server_error" || ty === "api_error" ? 500 : undefined;
+}
+
 /** Whether an OpenAI-family `error.code` says the account's credit or spend limit is reached. */
 export function isOpenAiQuotaCode(code: unknown): boolean {
   return typeof code === "string" && OPENAI_QUOTA_CODES.has(code);
 }
 
 /**
- * The `reason` of a `429` (`spec/v0.1.md` §6.2.4): `quota` when the error body says the account's
+ * The `reason` of a `429` (`spec/v0.3.md` §6.2.4): `quota` when the error body says the account's
  * credit, spend or billing limit is reached, else `rate`. A body that is not JSON, or lacks the
  * vendor's field, gives `rate`.
  */
@@ -699,13 +782,15 @@ const OPENAI_OVERFLOW_PHRASES = [
   "exceeds the available context size",
   "maximum context length",
   "maximum model length",
+  "longer than the model's context length",
   "context window",
   "n_ctx",
 ] as const;
 
 /**
  * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
- * `BadRequestError` is vLLM's type for every `400`, so there the message decides.
+ * `BadRequestError` is vLLM's type for every `400`, `invalid_request_error` older llama.cpp's, so there the
+ * message decides.
  */
 export function isOpenAiContextOverflow(
   code: string | undefined,
@@ -717,7 +802,7 @@ export function isOpenAiContextOverflow(
     code === "context_length_exceeded" ||
     type === "exceed_context_size_error" ||
     (code === undefined &&
-      (type === undefined || type === "BadRequestError") &&
+      (type === undefined || type === "BadRequestError" || type === "invalid_request_error") &&
       OPENAI_OVERFLOW_PHRASES.some((phrase) => lower.includes(phrase)))
   );
 }
@@ -798,37 +883,66 @@ export function geminiTokenCounts(
 }
 
 /**
- * The first candidate of a complete Gemini answer, or the error that says why there is none. `what` names
- * the answer; `finishReason` maps Gemini's reasons (spec §7).
+ * The first candidate of a Gemini answer or of a stream's event, and whether it says that it is finished; or
+ * the error that says why there is none. `what` names the answer; `finishReason` maps Gemini's reasons (spec §7).
  */
-export function finishedGeminiCandidate(
+export function readGeminiCandidate(
   root: Record<string, unknown>,
   what: string,
-  finishReason: (reason: string | undefined) => FinishReason,
-): Record<string, unknown> {
+  finishReason: (reason: string) => FinishReason,
+): { candidate: Record<string, unknown>; finished: boolean } {
   const candidate = entries(root["candidates"])[0];
-  const finish = finishReason(
-    asNonEmptyString(
-      candidate === undefined
-        ? asRecord(root["promptFeedback"])?.["blockReason"]
-        : candidate["finishReason"],
-    ),
+  const reason = asNonEmptyString(
+    candidate === undefined
+      ? asRecord(root["promptFeedback"])?.["blockReason"]
+      : candidate["finishReason"],
   );
-  if (finish.kind === "filtered") {
+  const finish = reason === undefined ? undefined : finishReason(reason);
+  if (finish?.kind === "filtered") {
     throw LlmClientError.filtered(finish.reason);
   }
-  if (finish.kind === "max_tokens") {
+  if (finish?.kind === "max_tokens") {
     throw LlmClientError.parse(`the ${what} answer is cut off at the model's output limit`);
   }
   if (candidate === undefined) {
-    throw LlmClientError.parse(`the ${what} answer has no candidate`);
+    throw noAnswer(what, "candidate");
+  }
+  return { candidate, finished: finish !== undefined };
+}
+
+/** The first candidate of a complete Gemini answer; one without a `finishReason` is not finished (spec §7). */
+export function finishedGeminiCandidate(
+  root: Record<string, unknown>,
+  what: string,
+  finishReason: (reason: string) => FinishReason,
+): Record<string, unknown> {
+  const { candidate, finished } = readGeminiCandidate(root, what, finishReason);
+  if (!finished) {
+    throw noAnswer(what, "finishReason");
   }
   return candidate;
 }
 
+/** The error text of an error object after a `2xx` head that has no message (spec §7). */
+export const NO_ERROR_MESSAGE = "upstream stream error";
+
+/** An SSE event's data as the JSON object it must be (spec §7). */
+export function eventObject(data: string, what: string): Record<string, unknown> {
+  const root = asRecord(parseVendorJson(data, `${what} SSE`));
+  if (root === undefined) {
+    throw LlmClientError.parse(`a ${what} SSE event is not a JSON object`);
+  }
+  return root;
+}
+
+/** The error of a `2xx` answer that lacks the field its content is in (spec §7). */
+export function noAnswer(what: string, field: string): LlmClientError {
+  return LlmClientError.parse(`the ${what} answer has no ${field}`);
+}
+
 /** The JSON object of an answer; `what` names the answer. */
 export function jsonAnswer(raw: Uint8Array, what: string): Record<string, unknown> {
-  const val = parseVendorJson(decodeUtf8Lossy(raw), what);
+  const val = parseVendorBody(raw, what);
   const root = asRecord(val);
   if (root === undefined) {
     throw LlmClientError.parse(`the ${what} answer is not a JSON object`);

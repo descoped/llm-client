@@ -1,10 +1,8 @@
-"""The speech generator of every adapter that has one (`spec/v0.1.md` §7.5): the pre-flight, the
+"""The speech generator of every adapter that has one (`spec/v0.3.md` §7.5): the pre-flight, the
 request bodies and the answer, whole or as a stream."""
 
 from __future__ import annotations
 
-import json
-import math
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
@@ -15,7 +13,10 @@ from descoped_llm_client.adapters._common import (
     entries,
     finished_gemini_candidate,
     gemini_token_counts,
+    merge_counts,
+    no_answer,
     non_empty_str,
+    read_gemini_candidate,
     refuse_empty_texts,
 )
 from descoped_llm_client.egress import (
@@ -46,6 +47,7 @@ from descoped_llm_client.types import (
     SpeechResponse,
     SpeechUsage,
     _loads_strict_json,
+    is_finite,
 )
 
 #: The parse error of an answer, whole or streamed, that holds no audio.
@@ -137,7 +139,7 @@ class HttpSpeechGenerator(SpeechGenerator):
             ),
             lambda resp: connection.classify_error(resp, req.model),
         )
-        answer_type = head.response.headers.get("content-type")
+        answer_type = head.content_type
         decoder = streaming.decoder(answer_type, req)
         if decoder is None:
 
@@ -150,9 +152,8 @@ class HttpSpeechGenerator(SpeechGenerator):
 
             await egress.refuse_stream(cancel, call, head, refuse)
         return HttpSpeechStream(
-            head.response,
+            head,
             egress.decode_stream(head, (), cancel, decoder, SPEECH_CHUNKS),
-            head.permit,
         )
 
 
@@ -186,7 +187,7 @@ def _check_speed(kind: ProviderKind, speed: Any) -> None:
     if not (
         isinstance(speed, int | float)
         and not isinstance(speed, bool)
-        and math.isfinite(speed)
+        and is_finite(speed)
         and speed > 0
     ):
         raise LlmProviderError.configuration("request.speed must be a finite number above 0")
@@ -324,14 +325,14 @@ class AudioDecoder:
 def _json_object(raw: bytes) -> dict[str, Any]:
     """The body as a JSON object, or an empty one when it is not one."""
     try:
-        val = json.loads(raw.decode("utf-8"))
-    except ValueError:
+        val = _loads_strict_json(raw)
+    except (ValueError, RecursionError):
         return {}
     return val if isinstance(val, dict) else {}
 
 
 def read_gemini_speech(
-    val: dict[str, Any], finish_reason: Callable[[Any], FinishReason]
+    val: dict[str, Any], finish_reason: Callable[[str], FinishReason]
 ) -> SpeechResponse:
     """Reads an answer of Gemini; ``finish_reason`` maps its reasons (spec §7)."""
     files = _inline_data(finished_gemini_candidate(val, "speech", finish_reason))
@@ -373,21 +374,23 @@ def _speech_usage(val: dict[str, Any]) -> SpeechUsage | None:
 
 class GeminiSpeechEvents:
     """Reads Gemini's ``streamGenerateContent`` events: each ``inlineData`` part is a piece of the
-    audio, and the last ``modelVersion`` and ``usageMetadata`` are the end chunk's.
+    audio, and the last ``modelVersion`` and the counts of all ``usageMetadata`` are the end
+    chunk's.
 
     ``finish_reason`` maps Gemini's reasons (spec §7); ``stream_error`` is the error of an
     ``error`` event, given the object and the event's data."""
 
     def __init__(
         self,
-        finish_reason: Callable[[Any], FinishReason],
-        stream_error: Callable[[dict[str, Any], str], LlmProviderError],
+        finish_reason: Callable[[str], FinishReason],
+        stream_error: Callable[[dict[str, Any]], LlmProviderError],
     ) -> None:
         self._finish_reason = finish_reason
         self._stream_error = stream_error
         self._model: str | None = None
-        self._usage: SpeechUsage | None = None
+        self._usage: dict[str, Any] = {}
         self._heard = False
+        self._finished = False
 
     def decoder(self) -> SseDecoder[SpeechChunk]:
         return SseDecoder(self._event, self._end)
@@ -401,24 +404,28 @@ class GeminiSpeechEvents:
         except (ValueError, RecursionError) as exc:
             raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
-            return
+            raise LlmProviderError.parse("a Gemini SSE event is not a JSON object")
         error = val.get("error")
         if isinstance(error, dict):
-            raise self._stream_error(error, data)
+            raise self._stream_error(error)
         model = non_empty_str(val.get("modelVersion"))
         if model is not None:
             self._model = model
-        if "usageMetadata" in val:
-            self._usage = _speech_usage(val)
+        usage = val.get("usageMetadata")
+        if isinstance(usage, dict):
+            self._usage = merge_counts(self._usage, usage)
         if "candidates" not in val and "promptFeedback" not in val:
             return
-        candidate = finished_gemini_candidate(val, "speech", self._finish_reason)
-        for file in _inline_data(candidate):
-            audio, media_type = _read_audio_part(file)
-            self._heard = True
-            yield SpeechAudioChunk(audio, media_type)
+        candidate, finished = read_gemini_candidate(val, "speech", self._finish_reason)
+        # An event that fails gives none of its audio (spec §7).
+        chunks = [SpeechAudioChunk(*_read_audio_part(file)) for file in _inline_data(candidate)]
+        self._finished = self._finished or finished
+        self._heard = self._heard or bool(chunks)
+        yield from chunks
 
     def _end(self) -> list[SpeechChunk]:
         if not self._heard:
             raise LlmProviderError.parse(_NO_AUDIO)
-        return [SpeechEndChunk(self._model, self._usage)]
+        if not self._finished:
+            raise no_answer("speech", "finishReason")
+        return [SpeechEndChunk(self._model, _speech_usage({"usageMetadata": self._usage}))]

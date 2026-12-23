@@ -80,7 +80,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
@@ -217,7 +222,7 @@ final class TckConformanceTest {
         List<JsonValue> failedJson = failed.stream().map(s -> (JsonValue) JsonValue.of(s)).toList();
         JsonValue.JsonObject report =
                 JsonValue.objectBuilder()
-                        .put("spec_version", "0.1")
+                        .put("spec_version", "0.3")
                         .put("language", "java")
                         .put("passed", JsonValue.array(passedJson))
                         .put("failed", JsonValue.array(failedJson))
@@ -1333,6 +1338,9 @@ final class TckConformanceTest {
                 }
                 decoded = true;
             } catch (LlmProviderException ex) {
+                if (!(ex.error() instanceof LlmProviderError.Configuration)) {
+                    throw new AssertionError(id + ": refused as " + ex.error());
+                }
                 decoded = false;
             }
             boolean ok =
@@ -1730,6 +1738,12 @@ final class TckConformanceTest {
         }
     }
 
+    /** How many of the scenarios that state a wait run side by side. */
+    private static final int WAITING_SCENARIOS_AT_ONCE = 8;
+
+    /** A wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes. */
+    private static final Pattern STATED_WAIT = Pattern.compile("_ms\":[1-9]");
+
     private static void runWireSuites(
             Path root,
             HttpClient controlHttp,
@@ -1744,20 +1758,140 @@ final class TckConformanceTest {
                             .sorted(Comparator.comparing(Path::toString))
                             .toList();
         }
+        Map<String, JsonValue.JsonObject> scenarios = new LinkedHashMap<>();
         for (Path wf : wireFiles) {
-            JsonValue.JsonObject doc = loadJsonObject(wf);
-            for (JsonValue scVal : doc.getArray("scenarios").orElseThrow().elements()) {
-                JsonValue.JsonObject sc = scVal.asObject().orElseThrow();
-                String id = sc.getString("id").orElseThrow();
-                try {
-                    executeWireScenario(controlHttp, serverUrl, sc);
-                    passed.add(id);
-                } catch (Throwable ex) {
-                    System.err.println("FAIL " + id + ": " + ex.getMessage());
-                    failed.add(id);
-                }
+            for (JsonValue sc : loadJsonObject(wf).getArray("scenarios").orElseThrow().elements()) {
+                JsonValue.JsonObject scenario = sc.asObject().orElseThrow();
+                scenarios.put(scenario.getString("id").orElseThrow(), scenario);
             }
         }
+        Map<String, Throwable> errors = new ConcurrentHashMap<>();
+        BiConsumer<String, JsonValue.JsonObject> run =
+                (id, sc) -> {
+                    try {
+                        executeWireScenario(controlHttp, serverUrl, sc);
+                    } catch (Throwable ex) {
+                        errors.put(id, ex);
+                    }
+                };
+        Map<String, JsonValue.JsonObject> waiting = new LinkedHashMap<>();
+        scenarios.forEach(
+                (id, sc) -> {
+                    if (STATED_WAIT.matcher(JsonCodec.stringify(sc)).find()) {
+                        waiting.put(id, sc);
+                    } else {
+                        run.accept(id, sc);
+                    }
+                });
+        // The ones that wait run last, beside each other alone: a large body next to them would hold
+        // up their timers.
+        try (ExecutorService threads = Executors.newFixedThreadPool(WAITING_SCENARIOS_AT_ONCE)) {
+            waiting.forEach((id, sc) -> threads.execute(() -> run.accept(id, sc)));
+        }
+        for (String id : scenarios.keySet()) {
+            Throwable error = errors.get(id);
+            if (error == null) {
+                passed.add(id);
+            } else {
+                System.err.println("FAIL " + id + ": " + error.getMessage());
+                failed.add(id);
+            }
+        }
+    }
+
+    /** A UUID in the text form of RFC 9562 section 4. */
+    private static final Pattern UUID_TEXT =
+            Pattern.compile(
+                    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
+    /**
+     * {@code exp} with each received id in the place of the {@code {"minted": prefix}} that stands
+     * for it, when it is the prefix and a UUID; lists those ids in {@code minted} (spec §8.2).
+     */
+    private static JsonValue fillMinted(
+            JsonValue exp, Optional<JsonValue> got, List<String> minted) {
+        if (exp instanceof JsonValue.JsonArray list) {
+            List<JsonValue> items =
+                    got.flatMap(JsonValue::asArray)
+                            .map(JsonValue.JsonArray::elements)
+                            .orElse(List.of());
+            List<JsonValue> filled = new ArrayList<>();
+            for (int i = 0; i < list.elements().size(); i++) {
+                Optional<JsonValue> item =
+                        i < items.size() ? Optional.of(items.get(i)) : Optional.empty();
+                filled.add(fillMinted(list.elements().get(i), item, minted));
+            }
+            return JsonValue.array(filled);
+        }
+        if (!(exp instanceof JsonValue.JsonObject object)) {
+            return exp;
+        }
+        Map<String, JsonValue> filled = new LinkedHashMap<>();
+        object.fields()
+                .forEach(
+                        (key, field) -> {
+                            Optional<JsonValue> value =
+                                    got.flatMap(JsonValue::asObject).flatMap(o -> o.optional(key));
+                            Optional<String> prefix =
+                                    "id".equals(key)
+                                            ? field.asObject().flatMap(o -> o.getString("minted"))
+                                            : Optional.empty();
+                            if (prefix.isPresent()
+                                    && value.orElse(null) instanceof JsonValue.JsonString(var id)
+                                    && id.startsWith(prefix.get())
+                                    && UUID_TEXT
+                                            .matcher(id.substring(prefix.get().length()))
+                                            .matches()) {
+                                minted.add(id);
+                                filled.put(key, value.get());
+                            } else {
+                                filled.put(key, fillMinted(field, value, minted));
+                            }
+                        });
+        return new JsonValue.JsonObject(filled);
+    }
+
+    /** A chunk as the JSON the minted ids are read from: only a call's start has an id. */
+    private static JsonValue callIdOf(StreamingChunk chunk) {
+        return chunk instanceof StreamingChunk.ToolUseStart start
+                ? JsonValue.objectBuilder().put("id", JsonValue.of(start.id())).build()
+                : JsonValue.emptyObject();
+    }
+
+    /**
+     * A chat case's expectation with its minted ids filled in: all different, and the same in the
+     * chunks and the response of a stream.
+     */
+    private static JsonValue.JsonObject withMintedIds(
+            JsonValue.JsonObject exp, List<StreamingChunk> chunks, LlmResponse response) {
+        List<String> streamed = new ArrayList<>();
+        List<String> answered = new ArrayList<>();
+        Map<String, JsonValue> filled = new LinkedHashMap<>(exp.fields());
+        exp.getArray("chunks")
+                .ifPresent(
+                        want -> {
+                            JsonValue got =
+                                    JsonValue.array(
+                                            chunks.stream()
+                                                    .map(TckConformanceTest::callIdOf)
+                                                    .toList());
+                            filled.put("chunks", fillMinted(want, Optional.of(got), streamed));
+                        });
+        if (response != null && exp.getObject("response").isPresent()) {
+            filled.put(
+                    "response",
+                    fillMinted(exp.get("response"), Optional.of(response.toJson()), answered));
+            if (!chunks.isEmpty() && !streamed.equals(answered)) {
+                throw new AssertionError(
+                        "minted ids of the chunks " + streamed + ", of the response " + answered);
+            }
+        }
+        for (List<String> ids : List.of(streamed, answered)) {
+            if (Set.copyOf(ids).size() != ids.size()) {
+                throw new AssertionError("a minted id twice: " + ids);
+            }
+        }
+        return new JsonValue.JsonObject(filled);
     }
 
     private static void executeWireScenario(
@@ -1815,6 +1949,8 @@ final class TckConformanceTest {
         Optional<JsonValue.JsonObject> coOpt = sc.getObject("client_options");
         if (coOpt.isPresent()) {
             JsonValue.JsonObject co = coOpt.get();
+            co.getLong("connect_timeout_ms")
+                    .ifPresent(v -> optsBuilder.connectTimeout(Duration.ofMillis(v)));
             co.getLong("unary_deadline_ms")
                     .ifPresent(v -> optsBuilder.unaryDeadline(Duration.ofMillis(v)));
             co.getLong("awaiting_response_ms")
@@ -1839,7 +1975,10 @@ final class TckConformanceTest {
                 String limiterKind = limiter.get().getString("kind").orElseThrow();
                 switch (limiterKind) {
                     case "recording" -> {
-                        recording = new RecordingLimiter();
+                        recording =
+                                new RecordingLimiter(
+                                        Duration.ofMillis(
+                                                limiter.get().getLong("wait_ms").orElse(0L)));
                         optsBuilder.limiter(recording);
                     }
                     case "aimd" -> optsBuilder.limiter(new AimdLimiter(aimdParamsFrom(limiter.get())));
@@ -1857,6 +1996,8 @@ final class TckConformanceTest {
 
         Long closeAfterMs =
                 sc.getObject("client_options").flatMap(o -> o.getLong("close_after_ms")).orElse(null);
+        long closeTimes =
+                sc.getObject("client_options").flatMap(o -> o.getLong("close_times")).orElse(1L);
         CancellationToken cancel = CancellationToken.create();
         Thread cancelThread = null;
         if (cancelAfterMs != null) {
@@ -1889,7 +2030,14 @@ final class TckConformanceTest {
         } else if (recorder != null) {
             optsBuilder.observer(recorder);
         }
-        String secret = sc.getObject("credential").flatMap(c -> c.getString("key")).orElse(null);
+        String secret =
+                sc.getObject("credential")
+                        .flatMap(
+                                c ->
+                                        Stream.of("key", "token", "access_token")
+                                                .flatMap(f -> c.getString(f).stream())
+                                                .findFirst())
+                        .orElse(null);
         Long abandonAfterChunks = sc.getLong("abandon_after_chunks").orElse(null);
 
         if ("list_models".equals(mode)) {
@@ -1899,7 +2047,7 @@ final class TckConformanceTest {
             try (ProviderCredential _ = credential;
                     Provider provider =
                             LlmProviders.create(profile, credential, optsBuilder.build())) {
-                closeAfter(provider, closeAfterMs);
+                closeAfter(provider, closeAfterMs, closeTimes);
                 actualModels = provider.listModels(cancel);
             } catch (LlmProviderException ex) {
                 actualErr = ex.error();
@@ -1930,7 +2078,7 @@ final class TckConformanceTest {
                                 "models[" + i + "].id mismatch: got '" + actual.id() + "', exp '" + expId + "'");
                     }
                     String expDisplayName = expM.getString("display_name").orElse(null);
-                    if (!java.util.Objects.equals(actual.displayName(), expDisplayName)) {
+                    if (!Objects.equals(actual.displayName(), expDisplayName)) {
                         throw new AssertionError(
                                 "models["
                                         + i
@@ -1940,7 +2088,7 @@ final class TckConformanceTest {
                                         + expDisplayName);
                     }
                     Long expContextWindow = expM.getLong("context_window").orElse(null);
-                    if (!java.util.Objects.equals(actual.contextWindow(), expContextWindow)) {
+                    if (!Objects.equals(actual.contextWindow(), expContextWindow)) {
                         throw new AssertionError(
                                 "models["
                                         + i
@@ -1950,7 +2098,7 @@ final class TckConformanceTest {
                                         + expContextWindow);
                     }
                     Long expMaxOutput = expM.getLong("max_output").orElse(null);
-                    if (!java.util.Objects.equals(actual.maxOutput(), expMaxOutput)) {
+                    if (!Objects.equals(actual.maxOutput(), expMaxOutput)) {
                         throw new AssertionError(
                                 "models["
                                         + i
@@ -2000,13 +2148,13 @@ final class TckConformanceTest {
                 if (embedder.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("embedder: " + embedder);
                 }
-                if (embedder.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (embedder.isPresent()) {
+                    closeAfter(provider, closeAfterMs, closeTimes);
+                    embedded =
+                            embedder.get()
+                                    .embed(EmbeddingRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                embedded =
-                        embedder.get()
-                                .embed(EmbeddingRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 embedErr = ex.error();
             } finally {
@@ -2035,6 +2183,9 @@ final class TckConformanceTest {
                     }
                     verifyExpectedError(embedErr, exp.getObject("error").orElseThrow());
                 }
+                case "absent" -> {
+                    // The part is not there, checked above.
+                }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
@@ -2054,13 +2205,13 @@ final class TckConformanceTest {
                 if (transcriber.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("transcriber: " + transcriber);
                 }
-                if (transcriber.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (transcriber.isPresent()) {
+                    closeAfter(provider, closeAfterMs, closeTimes);
+                    transcript =
+                            transcriber.get()
+                                    .transcribe(TranscriptionRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                transcript =
-                        transcriber.get()
-                                .transcribe(TranscriptionRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 transcribeErr = ex.error();
             } finally {
@@ -2089,6 +2240,9 @@ final class TckConformanceTest {
                     }
                     verifyExpectedError(transcribeErr, exp.getObject("error").orElseThrow());
                 }
+                case "absent" -> {
+                    // The part is not there, checked above.
+                }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
@@ -2108,13 +2262,13 @@ final class TckConformanceTest {
                 if (generator.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("image generator: " + generator);
                 }
-                if (generator.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (generator.isPresent()) {
+                    closeAfter(provider, closeAfterMs, closeTimes);
+                    drawn =
+                            generator.get()
+                                    .generateImage(ImageRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                drawn =
-                        generator.get()
-                                .generateImage(ImageRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 imageErr = ex.error();
             } finally {
@@ -2143,6 +2297,9 @@ final class TckConformanceTest {
                     }
                     verifyExpectedError(imageErr, exp.getObject("error").orElseThrow());
                 }
+                case "absent" -> {
+                    // The part is not there, checked above.
+                }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
@@ -2161,7 +2318,7 @@ final class TckConformanceTest {
                 SpeechGenerator generator =
                         provider.speechGenerator()
                                 .orElseThrow(() -> new AssertionError("no speech generator"));
-                closeAfter(provider, closeAfterMs);
+                closeAfter(provider, closeAfterMs, closeTimes);
                 try (SpeechStream stream =
                         generator.generateSpeechStream(
                                 SpeechRequest.fromJson(sc.get("request")), cancel)) {
@@ -2224,13 +2381,13 @@ final class TckConformanceTest {
                 if (generator.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("speech generator: " + generator);
                 }
-                if (generator.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (generator.isPresent()) {
+                    closeAfter(provider, closeAfterMs, closeTimes);
+                    spoken =
+                            generator.get()
+                                    .generateSpeech(SpeechRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                spoken =
-                        generator.get()
-                                .generateSpeech(SpeechRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 speechErr = ex.error();
             } finally {
@@ -2259,6 +2416,9 @@ final class TckConformanceTest {
                     }
                     verifyExpectedError(speechErr, exp.getObject("error").orElseThrow());
                 }
+                case "absent" -> {
+                    // The part is not there, checked above.
+                }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
@@ -2278,11 +2438,11 @@ final class TckConformanceTest {
                 if (decider.isEmpty() != "absent".equals(outcome)) {
                     throw new AssertionError("decider: " + decider);
                 }
-                if (decider.isEmpty()) {
-                    return;
+                // An absent part makes no call; what the scenario left is checked all the same.
+                if (decider.isPresent()) {
+                    closeAfter(provider, closeAfterMs, closeTimes);
+                    decided = decider.get().decide(DecisionRequest.fromJson(sc.get("request")), cancel);
                 }
-                closeAfter(provider, closeAfterMs);
-                decided = decider.get().decide(DecisionRequest.fromJson(sc.get("request")), cancel);
             } catch (LlmProviderException ex) {
                 decideErr = ex.error();
             } finally {
@@ -2310,6 +2470,9 @@ final class TckConformanceTest {
                         throw new AssertionError("expected error, got " + decided);
                     }
                     verifyExpectedError(decideErr, exp.getObject("error").orElseThrow());
+                }
+                case "absent" -> {
+                    // The part is not there, checked above.
                 }
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
@@ -2356,15 +2519,18 @@ final class TckConformanceTest {
             if (maybeChat.isEmpty() != "absent".equals(outcome)) {
                 throw new AssertionError("chat: " + maybeChat);
             }
-            if (maybeChat.isEmpty()) {
-                return;
+            if (maybeChat.isPresent()) {
+                closeAfter(provider, closeAfterMs, closeTimes);
             }
-            closeAfter(provider, closeAfterMs);
-            Chat chat = maybeChat.get();
-            if ("unary".equals(mode)) {
+            Chat chat = maybeChat.orElse(null);
+            if (chat == null) {
+                // An absent chat makes no call; what the scenario left is checked all the same.
+            } else if ("unary".equals(mode)) {
                 actualResp = chat.dispatch(request, cancel);
             } else if ("stream".equals(mode) && abandonAfterChunks != null) {
                 try (ChunkStream stream = chat.dispatchStream(request, cancel)) {
+                    sc.getLong("pause_before_first_chunk_ms")
+                            .ifPresent(TckConformanceTest::pause);
                     for (long i = 0; i < abandonAfterChunks; i++) {
                         received.add(
                                 stream.next()
@@ -2378,15 +2544,16 @@ final class TckConformanceTest {
             } else if ("stream".equals(mode)) {
                 // pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
                 Long pauseMs = sc.getLong("pause_after_first_chunk_ms").orElse(null);
+                ChunkStream stream = chat.dispatchStream(request, cancel);
+                sc.getLong("pause_before_first_chunk_ms").ifPresent(TckConformanceTest::pause);
                 actualResp =
-                        chat.dispatchStream(request, cancel)
-                                .collect(
-                                        chunk -> {
-                                            received.add(chunk);
-                                            if (received.size() == 1 && pauseMs != null) {
-                                                pause(pauseMs);
-                                            }
-                                        });
+                        stream.collect(
+                                chunk -> {
+                                    received.add(chunk);
+                                    if (received.size() == 1 && pauseMs != null) {
+                                        pause(pauseMs);
+                                    }
+                                });
             } else {
                 throw new IllegalStateException("Unknown mode: " + mode);
             }
@@ -2400,16 +2567,15 @@ final class TckConformanceTest {
             }
             if (interrupter != null) {
                 interrupter.interrupt();
-                interrupter.join();
-                // Clear an interrupt that arrived after the call ended.
-                Thread.interrupted();
+                joinAndClearInterrupt(interrupter);
             }
         }
 
         // Exactly the chunks the caller received, before an error too; a case without any says so
         // by leaving `expected.chunks` out.
+        JsonValue.JsonObject filled = withMintedIds(exp, received, actualResp);
         List<StreamingChunk> expChunks =
-                exp.getArray("chunks").stream()
+                filled.getArray("chunks").stream()
                         .flatMap(a -> a.elements().stream())
                         .map(StreamingChunk::fromJson)
                         .toList();
@@ -2427,14 +2593,17 @@ final class TckConformanceTest {
             if (actualErr != null) {
                 throw new AssertionError("expected ok, got error: " + actualErr);
             }
-            LlmResponse expResp = LlmResponse.fromJson(exp.get("response"));
-            if (!expResp.equals(actualResp)) {
+            // A case about something else (the limiter's events) may leave the response unstated.
+            if (exp.containsKey("response")
+                    && !LlmResponse.fromJson(filled.get("response")).equals(actualResp)) {
                 throw new AssertionError(
                         "response mismatch\ngot: "
                                 + JsonCodec.stringifyPretty(actualResp.toJson())
                                 + "\nexp: "
-                                + JsonCodec.stringifyPretty(expResp.toJson()));
+                                + JsonCodec.stringifyPretty(exp.get("response")));
             }
+        } else if ("absent".equals(outcome)) {
+            // The provider has no chat, checked above.
         } else if ("error".equals(outcome)) {
             if (actualErr == null) {
                 throw new AssertionError("expected error, got ok response: " + actualResp);
@@ -2447,6 +2616,23 @@ final class TckConformanceTest {
         verifyObserver(recorder, expObserver, secret);
         verifyRetryParts(exp, scripted, recording);
         verifyServerSession(controlHttp, serverUrl, sid);
+    }
+
+    /**
+     * Waits until {@code interrupter} has ended, then clears the interrupt it gave this thread. The
+     * library leaves a cancelled caller interrupted, and {@code join} throws in an interrupted
+     * thread, so an interrupt during the wait is dropped and the wait goes on.
+     */
+    private static void joinAndClearInterrupt(Thread interrupter) {
+        while (true) {
+            try {
+                interrupter.join();
+                Thread.interrupted();
+                return;
+            } catch (InterruptedException ignored) {
+                // The interrupt of the case itself; the exception has cleared it.
+            }
+        }
     }
 
     /**
@@ -2489,9 +2675,14 @@ final class TckConformanceTest {
         }
     }
 
-    /** A limiter that admits every attempt at once and records each acquire and release (spec section 8.2). */
+    /** Admits every attempt, after a wait when it has one, and records each acquire and release (spec section 8.2). */
     private static final class RecordingLimiter implements Limiter {
         final List<JsonValue> events = new CopyOnWriteArrayList<>();
+        private final Duration wait;
+
+        RecordingLimiter(Duration wait) {
+            this.wait = wait;
+        }
 
         @Override
         public Permit acquire(CallInfo info, CancellationToken cancel) {
@@ -2505,6 +2696,7 @@ final class TckConformanceTest {
                                             info.providerKind(),
                                             info.model()))
                             .build());
+            cancel.sleepCancellable(wait);
             return outcome -> {
                 JsonValue.JsonObject.Builder release =
                         JsonValue.objectBuilder().put("usage", outcome.usage() != null);
@@ -2599,6 +2791,13 @@ final class TckConformanceTest {
         }
     }
 
+    /** Whether an event has one of the fields that its case does not state: an unexpected one fails it. */
+    private static boolean hasUnstated(
+            JsonValue.JsonObject expected, JsonValue.JsonObject actual, String... fields) {
+        return Arrays.stream(fields)
+                .anyMatch(f -> !expected.containsKey(f) && actual.containsKey(f));
+    }
+
     private static void verifyObserver(
             RecordingObserver recorder, Optional<JsonValue.JsonObject> expected, String secret) {
         if (recorder == null) {
@@ -2626,7 +2825,9 @@ final class TckConformanceTest {
             boolean headersDiffer = want.containsKey("safe_headers")
                     && !want.fields().get("safe_headers")
                             .equals(gotAttempt.fields().get("safe_headers"));
-            if (headersDiffer || !isSubset(want, gotAttempt)) {
+            if (headersDiffer
+                    || hasUnstated(want, gotAttempt, "http_status", "retry")
+                    || !isSubset(want, gotAttempt)) {
                 throw new AssertionError(
                         "observer attempts[" + i + "]: got " + gotAttempt + ", exp " + want);
             }
@@ -2647,7 +2848,9 @@ final class TckConformanceTest {
         withTtft.put("has_ttft", call.containsKey("ttft_ms"));
         withTtft.put("has_usage", call.containsKey("usage"));
         Optional<JsonValue.JsonObject> want = exp.getObject("call_end");
-        if (want.isPresent() && !isSubset(want.get(), withTtft.build())) {
+        if (want.isPresent()
+                && (hasUnstated(want.get(), call, "error_kind", "timeout_phase")
+                        || !isSubset(want.get(), withTtft.build()))) {
             throw new AssertionError("observer call_end: got " + call + ", exp " + want.get());
         }
         if (secret != null) {
@@ -2838,20 +3041,26 @@ final class TckConformanceTest {
         return map;
     }
 
-    /** {@code close_after_ms}: closes the provider that long after the call starts; 0 closes it now. */
-    private static void closeAfter(Provider provider, Long delayMs) {
+    /** {@code close_after_ms}: closes the provider, {@code times} in a row, that long from now. */
+    private static void closeAfter(Provider provider, Long delayMs, long times) {
         if (delayMs == null) {
             return;
         }
+        Runnable close =
+                () -> {
+                    for (long i = 0; i < times; i++) {
+                        provider.close();
+                    }
+                };
         if (delayMs == 0L) {
-            provider.close();
+            close.run();
             return;
         }
         Thread.ofVirtual()
                 .start(
                         () -> {
                             pause(delayMs);
-                            provider.close();
+                            close.run();
                         });
     }
 
@@ -2899,7 +3108,7 @@ final class TckConformanceTest {
                                                 .map(v -> v.asString().orElseThrow())
                                                 .toList())
                         .orElseGet(() -> expected.getBoolean(field).orElse(null));
-        if (!java.util.Objects.equals(actual, want)) {
+        if (!Objects.equals(actual, want)) {
             throw new AssertionError(
                     "models[" + index + "]." + field + " mismatch: got " + actual + ", exp " + want);
         }
@@ -2922,7 +3131,7 @@ final class TckConformanceTest {
                             "capability mismatch: got " + cap + ", exp " + expCap);
                 }
             }
-            case LlmProviderError.ContextExceeded(var model, _, _) -> {
+            case LlmProviderError.ContextExceeded(var model) -> {
                 Optional<String> m = expErr.getString("model");
                 if (m.isPresent() && !model.equals(m.get())) {
                     throw new AssertionError("model mismatch: got " + model + ", exp " + m.get());
@@ -2955,6 +3164,13 @@ final class TckConformanceTest {
                             "message mismatch: got " + message + ", exp " + m.get());
                 }
             }
+            case LlmProviderError.Configuration(var message) -> {
+                Optional<String> m = expErr.getString("message");
+                if (m.isPresent() && !m.get().equals(message)) {
+                    throw new AssertionError(
+                            "message mismatch: got " + message + ", exp " + m.get());
+                }
+            }
             case LlmProviderError.UpstreamTimeout(var phase) -> {
                 Optional<String> p = expErr.getString("phase");
                 if (p.isPresent() && !phase.wireValue().equals(p.get())) {
@@ -2967,14 +3183,13 @@ final class TckConformanceTest {
                 if (r.isPresent() && !reason.wireValue().equals(r.get())) {
                     throw new AssertionError("reason mismatch: got " + reason + ", exp " + r.get());
                 }
-                Optional<Long> s = expErr.getLong("retry_after_seconds");
-                if (s.isPresent() && !s.get().equals(secs)) {
+                Long s = expErr.getLong("retry_after_seconds").orElse(null);
+                if (!Objects.equals(s, secs)) {
                     throw new AssertionError(
-                            "retry_after_seconds mismatch: got " + secs + ", exp " + s.get());
+                            "retry_after_seconds mismatch: got " + secs + ", exp " + s);
                 }
             }
             case LlmProviderError.Cancelled _,
-                    LlmProviderError.Configuration _,
                     LlmProviderError.Parse _,
                     LlmProviderError.Http _,
                     LlmProviderError.Internal _ -> {}

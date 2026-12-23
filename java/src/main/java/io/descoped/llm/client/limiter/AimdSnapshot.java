@@ -3,7 +3,7 @@ package io.descoped.llm.client.limiter;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One key's state as {@link AimdCore#snapshot} reports it ({@code spec/v0.1.md} §6.2.6).
+ * One key's state as {@link AimdCore#snapshot} reports it ({@code spec/v0.3.md} §6.2.6).
  *
  * @param limit the concurrency limit, a real number
  * @param inFlight the attempts holding a place

@@ -1,16 +1,16 @@
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import type { ChatCapability, SafetyCategory } from "./types.js";
 
 export type UpstreamTimeoutPhase = "request_deadline" | "awaiting_response" | "stream_idle";
 
-export const ALL_UPSTREAM_TIMEOUT_PHASES: readonly UpstreamTimeoutPhase[] = [
-  "request_deadline",
-  "awaiting_response",
-  "stream_idle",
-] as const;
+export const ALL_UPSTREAM_TIMEOUT_PHASES = allOf<UpstreamTimeoutPhase>({
+  request_deadline: true,
+  awaiting_response: true,
+  stream_idle: true,
+});
 
-/** Why a call ended as `rate_limited` (`spec/v0.1.md` §2.6, §6.2.4). */
+/** Why a call ended as `rate_limited` (`spec/v0.3.md` §2.6, §6.2.4). */
 export type RateLimitReason =
   /** The vendor's rate limit answered `429`; retrying later can succeed. */
   | "rate"
@@ -19,22 +19,13 @@ export type RateLimitReason =
   /** The caller's `Limiter` refused to admit the attempt. */
   | "limiter";
 
-export const ALL_RATE_LIMIT_REASONS: readonly RateLimitReason[] = [
-  "rate",
-  "quota",
-  "limiter",
-] as const;
+export const ALL_RATE_LIMIT_REASONS = allOf<RateLimitReason>({ rate: true, quota: true, limiter: true });
 
 export type LlmProviderError =
   | { readonly kind: "cancelled" }
   | { readonly kind: "configuration"; readonly message: string }
   | { readonly kind: "capability_unsupported"; readonly capability: ChatCapability }
-  | {
-      readonly kind: "context_exceeded";
-      readonly model: string;
-      readonly limit_tokens?: number;
-      readonly requested_tokens?: number;
-    }
+  | { readonly kind: "context_exceeded"; readonly model: string }
   | { readonly kind: "filtered"; readonly reason: SafetyCategory }
   | {
       readonly kind: "rate_limited";
@@ -106,17 +97,8 @@ export class LlmClientError extends Error {
     return new LlmClientError({ kind: "capability_unsupported", capability });
   }
 
-  static contextExceeded(
-    model: string,
-    limit_tokens?: number,
-    requested_tokens?: number,
-  ): LlmClientError {
-    return new LlmClientError({
-      kind: "context_exceeded",
-      model,
-      ...(limit_tokens !== undefined ? { limit_tokens } : {}),
-      ...(requested_tokens !== undefined ? { requested_tokens } : {}),
-    });
+  static contextExceeded(model: string): LlmClientError {
+    return new LlmClientError({ kind: "context_exceeded", model });
   }
 
   static filtered(reason: SafetyCategory): LlmClientError {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -251,6 +252,20 @@ func (c *ProviderCredential) isClosed() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.closed
+}
+
+// exposeSecret returns a copy of the secret itself, whatever its kind; nil without a credential, once it is closed,
+// and for a gcp_adc without an access token.
+func (c *ProviderCredential) exposeSecret() []byte {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed || !c.hasToken {
+		return nil
+	}
+	return slices.Clone(c.secret.b)
 }
 
 // exposeAPIKey returns a copy of the API key bytes if this credential is api_key.

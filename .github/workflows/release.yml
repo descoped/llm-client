@@ -7,7 +7,7 @@ name: Release
 #   gh workflow run release.yml -f version=0.1.0                          # 1. Maven Central
 #   gh workflow run release.yml -f version=0.1.0 -f step=github-release   # 2. once it is on Maven Central
 #
-# 1. Maven Central: checks the version's CHANGELOG section on the tag, and takes the artifacts its 'Published:' line
+# 1. Maven Central: checks the version's CHANGELOG section on main, and takes the artifacts its 'Published:' line
 #    names: llm-client for Java, llm-client-otel for Java OpenTelemetry (.github/scripts/check-release.sh); a release
 #    that publishes neither stops there. Each artifact has a bundle of its own: java/ builds llm-client, and otel/java/
 #    builds llm-client-otel against the client of the same tag. On Temurin JDK 25 it signs every artifact with the
@@ -15,12 +15,12 @@ name: Release
 #    (.github/scripts/check-central-bundle.sh: 1 module, 16 signed files, no <distributionManagement>) and a signature
 #    against the owner's public key on keys.openpgp.org, then uploads those exact bundles via the Portal publisher API
 #    (CENTRAL_TOKEN_USER, CENTRAL_TOKEN_PASSWORD) and waits until the Portal has validated each; the Portal then
-#    publishes them automatically (publishingType=AUTOMATIC). An artifact already on Central at the version is skipped,
-#    so a rerun uploads only what is missing. No tests run here: CI and release:prepare ran them. Only a tag in main's
-#    history is released.
+#    publishes them automatically (publishingType=AUTOMATIC). An artifact that Maven Central already serves at the
+#    version is skipped; one the Portal has accepted but not yet published is not seen, so look there before a rerun.
+#    No tests run here: CI and release:prepare ran them. Only a tag in main's history is released.
 # 2. GitHub release: when the release publishes Java or Java OpenTelemetry, only once each is on repo1.maven.org (fails
 #    immediately if not; rerun later); creates or updates the GitHub release v<version> with the version's CHANGELOG.md
-#    section as its notes.
+#    section on main as its notes.
 #
 # dry_run builds, signs and verifies both bundles from main at the given version without uploading or publishing: it
 # never receives the Central Portal token.
@@ -94,6 +94,7 @@ jobs:
       - name: The Java artifacts the release publishes
         id: artifacts
         run: |
+          git show "$GITHUB_SHA:CHANGELOG.md" > CHANGELOG.md  # from main, as in the publish workflows
           if published="$(.github/scripts/check-release.sh "$VERSION")"; then
             if ! grep -qxF -e Java -e "Java OpenTelemetry" <<< "$published"; then
               neither="$VERSION publishes neither Java nor Java OpenTelemetry (Published: $(paste -sd, <<< "$published"))"
@@ -274,12 +275,14 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          fetch-depth: 0  # check-release.sh reads the tag of the lowest client
           ref: refs/tags/v${{ inputs.version }}
           persist-credentials: false
 
       # A release that publishes neither Java artifact has nothing to wait for: its packages are published in any order.
       - name: Are the Java artifacts on repo1.maven.org, when the release publishes them
         run: |
+          git show "$GITHUB_SHA:CHANGELOG.md" > CHANGELOG.md
           published="$(.github/scripts/check-release.sh "$VERSION")"
           missing=false
           for package in "Java:llm-client" "Java OpenTelemetry:llm-client-otel"; do
@@ -313,7 +316,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ github.sha }}  # the notes come from main, which can name a package that joined after the tag
           persist-credentials: false
 
       - name: Release notes from the CHANGELOG

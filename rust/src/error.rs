@@ -11,23 +11,13 @@ pub enum UpstreamTimeoutPhase {
     StreamIdle,
 }
 
-impl UpstreamTimeoutPhase {
-    pub const ALL: [UpstreamTimeoutPhase; 3] = [
-        UpstreamTimeoutPhase::RequestDeadline,
-        UpstreamTimeoutPhase::AwaitingResponse,
-        UpstreamTimeoutPhase::StreamIdle,
-    ];
+closed_names!(UpstreamTimeoutPhase, "timeout phase", {
+    RequestDeadline => "request_deadline",
+    AwaitingResponse => "awaiting_response",
+    StreamIdle => "stream_idle",
+});
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::RequestDeadline => "request_deadline",
-            Self::AwaitingResponse => "awaiting_response",
-            Self::StreamIdle => "stream_idle",
-        }
-    }
-}
-
-/// Why a call ended as `rate_limited` (`spec/v0.1.md` §2.6, §6.2.4).
+/// Why a call ended as `rate_limited` (`spec/v0.3.md` §2.6, §6.2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RateLimitReason {
@@ -40,21 +30,11 @@ pub enum RateLimitReason {
     Limiter,
 }
 
-impl RateLimitReason {
-    pub const ALL: [RateLimitReason; 3] = [
-        RateLimitReason::Rate,
-        RateLimitReason::Quota,
-        RateLimitReason::Limiter,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Rate => "rate",
-            Self::Quota => "quota",
-            Self::Limiter => "limiter",
-        }
-    }
-}
+closed_names!(RateLimitReason, "rate limit reason", {
+    Rate => "rate",
+    Quota => "quota",
+    Limiter => "limiter",
+});
 
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -67,13 +47,7 @@ pub enum LlmProviderError {
     #[error("capability unsupported: {capability:?}")]
     CapabilityUnsupported { capability: ChatCapability },
     #[error("context window exceeded for model {model}")]
-    ContextExceeded {
-        model: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limit_tokens: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        requested_tokens: Option<u64>,
-    },
+    ContextExceeded { model: String },
     #[error("request filtered: {reason:?}")]
     Filtered { reason: SafetyCategory },
     #[error("rate limited ({})", reason.as_str())]

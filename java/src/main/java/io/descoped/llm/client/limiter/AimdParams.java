@@ -5,7 +5,7 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * The parameters of {@link AimdCore} and {@link AimdLimiter} ({@code spec/v0.1.md} §6.2.6).
+ * The parameters of {@link AimdCore} and {@link AimdLimiter} ({@code spec/v0.3.md} §6.2.6).
  * Construction with a parameter outside its rule fails with {@link LlmProviderError.Configuration}.
  *
  * @param key what the limits are kept per

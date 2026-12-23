@@ -1,9 +1,11 @@
 package io.descoped.llm.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.egress.RateLimitRetry;
 import io.descoped.llm.client.egress.ResilientRetry;
@@ -11,10 +13,21 @@ import io.descoped.llm.client.egress.RetryBudgetParams;
 import io.descoped.llm.client.egress.RetryParams;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.ProfileError;
+import io.descoped.llm.client.error.ProfileException;
+import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.limiter.AimdParams;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.json.JsonValue;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
@@ -161,5 +174,94 @@ class ClientOptionsTest {
                 .unaryDeadline(Duration.ofNanos(Long.MAX_VALUE))
                 .streamIdle(Duration.ofNanos(Long.MAX_VALUE))
                 .build();
+    }
+
+    /**
+     * A server that takes the connection and never answers the TLS handshake: the connect timeout ends the
+     * call, long before the deadline, as the phase of a unary call and of a stream (spec §6.1).
+     */
+    @Test
+    void connectTimeoutEndsAStalledHandshake() throws Exception {
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
+        CancellationToken none = CancellationToken.none();
+        try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+                Provider provider =
+                        LlmProviders.openaiCompatible(
+                                "https://127.0.0.1:" + server.getLocalPort(),
+                                "k",
+                                ClientOptions.builder().connectTimeout(Duration.ofMillis(100)).build())) {
+            Chat chat = provider.chat().orElseThrow();
+            LlmProviderException unary =
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
+            LlmProviderException stream =
+                    assertThrows(LlmProviderException.class, () -> chat.dispatchStream(request, none));
+            assertEquals(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.REQUEST_DEADLINE), unary.error());
+            assertEquals(new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.AWAITING_RESPONSE), stream.error());
+        }
+    }
+
+    /** What the chat of each kind advertises when the caller says nothing (spec §2.5). */
+    @Test
+    void everyKindAdvertisesItsOwnCapabilities() {
+        Map<ProviderKind, String> more =
+                Map.of(
+                        ProviderKind.OPENAI, "prompt_caching web_search code_execution file_search mcp tool_search computer_use",
+                        ProviderKind.OPENAI_COMPATIBLE, "",
+                        ProviderKind.GEMINI, "prompt_caching web_search web_fetch code_execution file_search mcp computer_use",
+                        ProviderKind.ANTHROPIC, "prompt_caching web_search web_fetch code_execution mcp tool_search computer_use",
+                        ProviderKind.OPENROUTER, "web_search web_fetch");
+        for (var entry : more.entrySet()) {
+            ProviderKind kind = entry.getKey();
+            ProviderProfileParams.Builder params = ProviderProfileParams.builder("p", kind);
+            if (kind == ProviderKind.OPENAI_COMPATIBLE) {
+                params.baseUrl("http://127.0.0.1:1");
+            }
+            try (ProviderCredential credential = ProviderCredential.apiKey("k");
+                    Provider provider =
+                            LlmProviders.create(ProviderProfile.of(params.build()), credential)) {
+                Set<String> expected =
+                        new TreeSet<>(
+                                List.of("streaming", "tool_use", "structured_outputs"));
+                expected.addAll(entry.getValue().isEmpty() ? List.of() : List.of(entry.getValue().split(" ")));
+                Set<String> got = new TreeSet<>();
+                provider.chat()
+                        .orElseThrow()
+                        .capabilities()
+                        .forEach(capability -> got.add(capability.name().toLowerCase(Locale.ROOT)));
+                assertEquals(expected, got, kind.toString());
+            }
+        }
+    }
+
+    /** The refusal of a plain http:// address names the address as the caller wrote it (spec §2.3). */
+    @Test
+    void anInsecureBaseUrlIsNamedInItsError() {
+        String url = "http://Models.example.com/v1/";
+        ProviderProfileParams params =
+                ProviderProfileParams.builder("p", ProviderKind.OPENAI_COMPATIBLE).baseUrl(url).build();
+        ProfileException error =
+                assertThrows(ProfileException.class, () -> ProviderProfile.of(params));
+        assertEquals(new ProfileError.InsecureBaseUrl(url), error.error());
+    }
+
+    /** A refused key of provider_options is named, never its value (spec §7). */
+    @Test
+    void aRefusedProviderOptionIsNamedWithoutItsValue() {
+        LlmRequest request =
+                LlmRequest.builder("m", List.of(Message.user("hi")), 16)
+                        .providerOptions(
+                                (JsonValue.JsonObject)
+                                        JsonCodec.parse("{\"messages\": [{\"content\": \"s3cret\"}]}"))
+                        .build();
+        try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1")) {
+            Chat chat = provider.chat().orElseThrow();
+            LlmProviderException refused =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> chat.dispatch(request, CancellationToken.none()));
+            assertInstanceOf(LlmProviderError.Configuration.class, refused.error());
+            assertTrue(refused.toString().contains("messages"), refused.toString());
+            assertFalse(refused.toString().contains("s3cret"), refused.toString());
+        }
     }
 }

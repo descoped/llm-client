@@ -11,16 +11,16 @@ import io.descoped.llm.client.json.JsonValue;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.StreamSupport;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
- * What the embedders share ({@code spec/v0.1.md} §7.2): the request bodies, the refusal of a text
+ * What the embedders share ({@code spec/v0.3.md} §7.2): the request bodies, the refusal of a text
  * that is too long, and the vectors of the answer.
  */
 final class Embeddings {
@@ -104,7 +104,7 @@ final class Embeddings {
                 .flatMap(error -> error.getString("message"))
                 .map(message -> message.toLowerCase(Locale.ROOT))
                 .filter(message -> message.contains("exceeds the maximum number of tokens"))
-                .map(_ -> LlmProviderError.ContextExceeded.of(model));
+                .map(_ -> new LlmProviderError.ContextExceeded(model));
     }
 
     /** The answer, with its list of vectors kept apart. */
@@ -116,8 +116,16 @@ final class Embeddings {
         }
     }
 
-    static EmbeddingResponse parseGemini(byte[] body, EmbeddingRequest request) {
+    /** @param upstreamError the error of an {@code error} object, from that object */
+    static EmbeddingResponse parseGemini(
+            byte[] body,
+            EmbeddingRequest request,
+            Function<JsonValue.JsonObject, LlmProviderError> upstreamError) {
         JacksonBridge.Apart answer = readAnswer(body, "embeddings");
+        Optional<JsonValue.JsonObject> error = answer.rest().getObject("error");
+        if (error.isPresent()) {
+            throw upstreamError.apply(error.get()).toException();
+        }
         return new EmbeddingResponse(
                 vectorsInOrder(answer.taken(), "values", request),
                 null,
@@ -212,13 +220,7 @@ final class Embeddings {
     }
 
     private static float[] fromBase64(String text) {
-        byte[] bytes;
-        try {
-            // The decoder takes a text without its padding; the length shows that it is missing.
-            bytes = text.length() % 4 == 0 ? Base64.getDecoder().decode(text) : null;
-        } catch (IllegalArgumentException _) {
-            bytes = null;
-        }
+        byte[] bytes = AdapterSupport.decodeBase64(text).orElse(null);
         if (bytes == null || bytes.length % Float.BYTES != 0) {
             throw malformed("a vector is not base64 that holds whole 32-bit floats");
         }

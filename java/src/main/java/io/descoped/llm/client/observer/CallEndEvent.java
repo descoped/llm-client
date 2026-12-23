@@ -8,7 +8,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One finished call ({@code spec/v0.1.md} §6.5), reported exactly once and after all of its
+ * One finished call ({@code spec/v0.3.md} §6.5), reported exactly once and after all of its
  * attempt events. The finish reason is not repeated here: the caller has it in the response.
  *
  * @param callId the call's number within its provider instance, from 1

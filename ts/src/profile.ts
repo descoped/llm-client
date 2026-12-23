@@ -1,6 +1,8 @@
+import { isIPv4, isIPv6 } from "node:net";
 import { ProfileValidationError } from "./error.js";
-import { assertNever } from "./exhaustive.js";
-import { isPlainObject, isReasoningEffort, type ReasoningEffort } from "./types.js";
+import { allOf, assertNever } from "./exhaustive.js";
+import { isAsciiOrPunycode } from "./punycode.js";
+import { isPlainObject } from "./types.js";
 
 const IDENTIFIER_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
@@ -14,17 +16,17 @@ export type ProviderKind =
   | "gemini"
   | "anthropic"
   | "openrouter"
-  /** TypeSafe's System One decision protocol (`spec/v0.1.md` §7.6): decisions and no chat. */
+  /** TypeSafe's System One decision protocol (`spec/v0.3.md` §7.6): decisions and no chat. */
   | "system_one";
 
-export const ALL_PROVIDER_KINDS: readonly ProviderKind[] = [
-  "openai",
-  "openai_compatible",
-  "gemini",
-  "anthropic",
-  "openrouter",
-  "system_one",
-] as const;
+export const ALL_PROVIDER_KINDS = allOf<ProviderKind>({
+  openai: true,
+  openai_compatible: true,
+  gemini: true,
+  anthropic: true,
+  openrouter: true,
+  system_one: true,
+});
 
 const PROVIDER_KIND_SET: ReadonlySet<string> = new Set(ALL_PROVIDER_KINDS);
 
@@ -56,10 +58,7 @@ export function catalogProviderForKind(kind: ProviderKind): string {
  */
 export type ReasoningField = "reasoning_content" | "reasoning";
 
-export const ALL_REASONING_FIELDS: readonly ReasoningField[] = [
-  "reasoning_content",
-  "reasoning",
-] as const;
+export const ALL_REASONING_FIELDS = allOf<ReasoningField>({ reasoning_content: true, reasoning: true });
 
 const REASONING_FIELD_SET: ReadonlySet<string> = new Set(ALL_REASONING_FIELDS);
 
@@ -75,8 +74,6 @@ export interface ProviderProfileParams {
   readonly deployment?: string | null;
   readonly reasoning_field?: ReasoningField | null;
   readonly serves?: readonly string[] | null;
-  readonly default_model?: string | null;
-  readonly default_reasoning?: ReasoningEffort | null;
 }
 
 export interface NormalizedProviderProfileJson {
@@ -87,8 +84,6 @@ export interface NormalizedProviderProfileJson {
   readonly deployment: string | null;
   readonly reasoning_field: ReasoningField | null;
   readonly serves: readonly string[];
-  readonly default_model: string | null;
-  readonly default_reasoning: ReasoningEffort | null;
 }
 
 const KNOWN_PROFILE_FIELDS: ReadonlySet<string> = new Set([
@@ -99,27 +94,14 @@ const KNOWN_PROFILE_FIELDS: ReadonlySet<string> = new Set([
   "deployment",
   "reasoning_field",
   "serves",
-  "default_model",
-  "default_reasoning",
 ]);
-
-/**
- * Exact loopback hosts only (spec §2.1), judged on the host as written: `localhost`
- * (case-insensitive), `127.0.0.1` and `[::1]`. The URL parser's normal forms (`127.1`,
- * `2130706433`, `0x7f.0.0.1`, `[0:0:0:0:0:0:0:1]`) are refused.
- */
-function isLoopbackAuthority(authority: string): boolean {
-  const host = authority.startsWith("[")
-    ? authority.slice(0, authority.indexOf("]") + 1)
-    : (authority.split(":")[0] ?? "");
-  return host.toLowerCase() === "localhost" || host === "127.0.0.1" || host === "[::1]";
-}
 
 // Blank and surrounding whitespace are the Unicode White_Space property (spec §2.5), not
 // `String.prototype.trim`'s set (which strips U+FEFF and keeps U+0085).
 const WHITE_SPACE = /\p{White_Space}/u;
 const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
 const NON_ASCII = /[^\x00-\x7f]/;
+const CONTROL = /[\x00-\x1f\x7f]/;
 
 /**
  * `text` without the White_Space at either end, found one character at a time from each end, so the
@@ -146,114 +128,136 @@ function withoutTrailingSlashes(url: string): string {
   return url.slice(0, end);
 }
 
-/**
- * The authority is judged as written, so it must be what the URL parser connects to: ASCII only
- * (an IDNA mapping would turn it into another host), and no `\` (read as a path delimiter) or
- * `%` (decoded into the host).
- */
-function checkAuthorityAsWritten(authority: string): void {
-  if (NON_ASCII.test(authority)) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
-    });
-  }
-  if (authority.includes("\\") || authority.includes("%")) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: String.raw`base_url authority must not contain '\' or '%'`,
-    });
-  }
+function invalidBaseUrl(detail: string): ProfileValidationError {
+  return new ProfileValidationError({ kind: "invalid_base_url", detail });
 }
 
-function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopback: boolean } {
-  if (raw.length === 0) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url must not be empty",
-    });
+/**
+ * The host of an authority without userinfo, as written, an IPv6 one with its brackets. Refused: no
+ * host, an open bracket, and a port that is not empty (the scheme's own, RFC 3986 §3.2.3) or a number
+ * from 1 to 65535 (port 0 is reserved, RFC 6335 §6).
+ */
+function hostOf(authority: string): string {
+  const parts = /^(\[[^\]]*\]|[^:[][^:]*)(?::(\d*))?$/.exec(authority);
+  const host = parts?.[1];
+  if (host === undefined) {
+    throw invalidBaseUrl("base_url must have a host and, after it, at most a port");
   }
+  const port = parts?.[2] ?? "";
+  if (port !== "" && (Number(port) < 1 || Number(port) > 65535)) {
+    throw invalidBaseUrl("base_url port must be a number from 1 to 65535");
+  }
+  return host;
+}
+
+/**
+ * Exact loopback hosts only (spec §2.3), judged on the host as written: `localhost`
+ * (case-insensitive), `127.0.0.1` and `[::1]`. The URL parser's normal forms (`127.1`,
+ * `2130706433`, `0x7f.0.0.1`, `[0:0:0:0:0:0:0:1]`) are refused.
+ */
+function isLoopbackHost(host: string): boolean {
+  return host.toLowerCase() === "localhost" || host === "127.0.0.1" || host === "[::1]";
+}
+
+/** The longest label and host name DNS carries (RFC 1035 section 2.3.4). */
+const MAX_LABEL = 63;
+const MAX_NAME = 253;
+
+/**
+ * Whether `host` is an IPv6 address in brackets, an IPv4 address, or a name (spec §2.3): labels of
+ * letters, digits, `-` and `_`, with no `-` at either end, and one trailing dot allowed. A host whose
+ * last label is a number, in decimal or as `0x` hex, can only be an IPv4 address (WHATWG URL, "ends
+ * in a number").
+ */
+function isHost(host: string): boolean {
+  if (host.startsWith("[")) {
+    return isIPv6(host.slice(1, -1));
+  }
+  const name = host.endsWith(".") ? host.slice(0, -1) : host;
+  const labels = name.split(".");
+  if (/^(?:\d+|0[xX][\da-fA-F]*)$/.test(labels.at(-1)!)) {
+    return isIPv4(host);
+  }
+  return (
+    name.length <= MAX_NAME &&
+    labels.every(
+      (label) =>
+        label.length <= MAX_LABEL &&
+        /^[\w-]+$/.test(label) &&
+        !label.startsWith("-") &&
+        !label.endsWith("-") &&
+        isAsciiOrPunycode(label),
+    )
+  );
+}
+
+/** The characters of an RFC 3986 path, each `%` with its two hex digits. */
+const URL_PATH = /^(?:[\w.~!$&'()*+,;=:@/-]|%[\da-fA-F]{2})*$/;
+
+/**
+ * Checks a base URL as written (spec §2.3), so what is judged is what the request goes to, and every
+ * language refuses the same ones. No message but `insecure_base_url`'s echoes `raw`: it may carry
+ * `user:password@` userinfo.
+ */
+function validateAndNormalizeBaseUrl(raw: string): { normalized: string; loopback: boolean } {
   // Whitespace is the Unicode White_Space property (spec §2.5).
   if (WHITE_SPACE.test(raw)) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url must not contain whitespace",
-    });
+    throw invalidBaseUrl("base_url must not contain whitespace");
   }
-  for (let i = 0; i < raw.length; i++) {
-    const code = raw.codePointAt(i)!;
-    if (code < 0x20 || code === 0x7f) {
-      throw new ProfileValidationError({
-        kind: "invalid_base_url",
-        detail: "base_url must not contain control characters",
-      });
-    }
+  if (CONTROL.test(raw)) {
+    throw invalidBaseUrl("base_url must not contain control characters");
   }
-
   // The scheme must be followed directly by `//`: the authority judged below is then the one
   // the URL parser connects to (`http:evil.example/://localhost` is refused).
   const schemeEnd = raw.indexOf("://");
-  if (schemeEnd === -1 || !/^[A-Za-z][A-Za-z0-9+.-]*$/.test(raw.slice(0, schemeEnd))) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url must be an absolute URL with scheme://authority",
-    });
+  const scheme = raw.slice(0, Math.max(schemeEnd, 0));
+  if (!/^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme)) {
+    throw invalidBaseUrl("base_url must be an absolute URL with scheme://authority");
   }
-
   const afterScheme = raw.slice(schemeEnd + 3);
   const authorityEnd = afterScheme.search(/[/?#]/);
   const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
-  checkAuthorityAsWritten(authority);
-
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    // The message never echoes `raw`: it may carry `user:password@` userinfo.
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "malformed URL",
-    });
+  const path = afterScheme.slice(authority.length);
+  // ASCII only (an IDNA mapping would turn it into another host), and no `\` (read as a path
+  // delimiter) or `%` (decoded into the host).
+  if (NON_ASCII.test(authority)) {
+    throw invalidBaseUrl(
+      "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)",
+    );
   }
-
-  // The authority as written too, so a bare `@` (`https://@example.com`) is userinfo.
-  if (parsed.username !== "" || parsed.password !== "" || authority.includes("@")) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url must not contain userinfo",
-    });
+  if (authority.includes("\\") || authority.includes("%")) {
+    throw invalidBaseUrl(String.raw`base_url authority must not contain '\' or '%'`);
   }
-
-  if (parsed.search !== "" || parsed.hash !== "" || raw.includes("?") || raw.includes("#")) {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url must not contain query or fragment",
-    });
+  if (authority.includes("@")) {
+    throw invalidBaseUrl("base_url must not contain userinfo");
   }
-
-  if (!parsed.hostname || authority === "") {
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: "base_url must have a host",
-    });
+  if (/[?#]/.test(path)) {
+    throw invalidBaseUrl("base_url must not contain query or fragment");
   }
-
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    const scheme = parsed.protocol.replace(/:$/, "");
-    throw new ProfileValidationError({
-      kind: "invalid_base_url",
-      detail: `unsupported scheme '${scheme}'`,
-    });
+  const host = hostOf(authority);
+  const loopback = isLoopbackHost(host);
+  switch (scheme.toLowerCase()) {
+    case "https":
+      break;
+    case "http":
+      if (!loopback) {
+        throw new ProfileValidationError({ kind: "insecure_base_url", url: raw });
+      }
+      break;
+    default:
+      throw invalidBaseUrl(`unsupported scheme '${scheme}'`);
   }
-  // Plain http reaches loopback only.
-  const loopback = isLoopbackAuthority(authority);
-  if (parsed.protocol === "http:" && !loopback) {
-    throw new ProfileValidationError({
-      kind: "insecure_base_url",
-      url: raw,
-    });
+  if (!isHost(host)) {
+    throw invalidBaseUrl("base_url host is not a valid host name");
   }
-
+  if (!URL_PATH.test(path)) {
+    throw invalidBaseUrl("base_url path must be percent-encoded (RFC 3986)");
+  }
+  // What passes above can still be a host the HTTP library does not address, such as an `xn--`
+  // label that is no Punycode.
+  if (!URL.canParse(raw)) {
+    throw invalidBaseUrl("malformed URL");
+  }
   return { normalized: withoutTrailingSlashes(raw), loopback };
 }
 
@@ -379,8 +383,6 @@ export class ProviderProfile {
   /** The assistant message field in which the server takes its reasoning text back. */
   readonly reasoningField: ReasoningField | undefined;
   readonly serves: readonly string[];
-  readonly defaultModel: string | undefined;
-  readonly defaultReasoning: ReasoningEffort | undefined;
   /**
    * Whether a provider may be built without a credential (spec §2.2): a loopback `system_one`, or a loopback
    * `openai_compatible` without the Azure fields.
@@ -395,8 +397,6 @@ export class ProviderProfile {
     deployment: string | undefined;
     reasoningField: ReasoningField | undefined;
     serves: readonly string[];
-    defaultModel: string | undefined;
-    defaultReasoning: ReasoningEffort | undefined;
     allowsAuthless: boolean;
   }) {
     this.id = fields.id;
@@ -406,8 +406,6 @@ export class ProviderProfile {
     this.deployment = fields.deployment;
     this.reasoningField = fields.reasoningField;
     this.serves = Object.freeze([...fields.serves]);
-    this.defaultModel = fields.defaultModel;
-    this.defaultReasoning = fields.defaultReasoning;
     this.allowsAuthless = fields.allowsAuthless;
     Object.freeze(this);
   }
@@ -467,15 +465,6 @@ export class ProviderProfile {
     // Duplicates are dropped, keeping the first occurrence (spec: `serves` is normalized).
     const serves =
       params.serves !== undefined && params.serves !== null ? [...new Set(params.serves)] : [];
-    const defaultModel = params.default_model ?? undefined;
-    const defaultReasoning = params.default_reasoning ?? undefined;
-
-    if (defaultReasoning !== undefined && !isReasoningEffort(defaultReasoning)) {
-      throw new ProfileValidationError({
-        kind: "invalid_id",
-        detail: "invalid default_reasoning",
-      });
-    }
 
     return new ProviderProfile({
       id: params.id,
@@ -485,8 +474,6 @@ export class ProviderProfile {
       deployment,
       reasoningField,
       serves,
-      defaultModel,
-      defaultReasoning,
       allowsAuthless,
     });
   }
@@ -521,7 +508,6 @@ export class ProviderProfile {
     const api_version = optString(value["api_version"], "api_version");
     const deployment = optString(value["deployment"], "deployment");
     const reasoning_field = optMember(value["reasoning_field"], isReasoningField, "reasoning_field");
-    const default_model = optString(value["default_model"], "default_model");
 
     let serves: string[] = [];
     const rawServes = value["serves"];
@@ -544,12 +530,6 @@ export class ProviderProfile {
       }
     }
 
-    const default_reasoning = optMember(
-      value["default_reasoning"],
-      isReasoningEffort,
-      "default_reasoning",
-    );
-
     // An absent field is null, as `create` takes it.
     return ProviderProfile.create({
       id,
@@ -559,8 +539,6 @@ export class ProviderProfile {
       deployment,
       reasoning_field,
       serves,
-      default_model,
-      default_reasoning,
     });
   }
 
@@ -577,8 +555,6 @@ export class ProviderProfile {
       deployment: this.deployment ?? null,
       reasoning_field: this.reasoningField ?? null,
       serves: [...this.serves],
-      default_model: this.defaultModel ?? null,
-      default_reasoning: this.defaultReasoning ?? null,
     };
   }
 }

@@ -3,6 +3,8 @@ package io.descoped.llm.client.cassette;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -15,7 +17,7 @@ import java.util.Objects;
 
 /**
  * RFC 8785 (JCS) canonical JSON serializer and deterministic SHA-256 request digest
- * ({@code spec/v0.1.md} §6.4).
+ * ({@code spec/v0.3.md} §6.4).
  */
 public final class JcsCanonicalizer {
     private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
@@ -49,8 +51,12 @@ public final class JcsCanonicalizer {
         String canonical = canonicalize(request.toJson());
         try {
             MessageDigest sha = MessageDigest.getInstance("SHA-256");
-            byte[] digest = sha.digest(canonical.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
+            sha.update(StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(canonical)));
+            return HexFormat.of().formatHex(sha.digest());
+        } catch (CharacterCodingException _) {
+            // RFC 8785 takes I-JSON, whose text is well-formed.
+            throw new LlmProviderError.Internal("request text is not well-formed Unicode")
+                    .toException();
         } catch (NoSuchAlgorithmException ex) {
             throw new LlmProviderError.Internal("SHA-256 unavailable: " + ex.getMessage())
                     .toException();

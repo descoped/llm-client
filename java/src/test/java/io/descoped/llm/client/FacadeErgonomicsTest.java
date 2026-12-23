@@ -32,7 +32,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /**
- * Unit and integration tests for facade ergonomics ({@code spec/v0.1.md} §1.6, §4.3, §6.4, §7.1):
+ * Unit and integration tests for facade ergonomics ({@code spec/v0.3.md} §1.6, §4.3, §6.4, §7.1):
  * all 7 direct vendor factories, {@code char[]} wiping, closed-provider check ordering,
  * {@link ChunkStream#collect}, 1-arg {@link Provider} overloads, and {@link ReplayProvider}.
  */
@@ -156,12 +156,11 @@ final class FacadeErgonomicsTest {
                                 ProviderProfile.of(
                                         new ProviderProfileParams(
                                                 null, ProviderKind.OPENAI, null, null, null, null,
-                                                List.of(), null, null)),
+                                                List.of())),
                         () ->
                                 ProviderProfile.of(
                                         new ProviderProfileParams(
-                                                "p", null, null, null, null, null, List.of(), null,
-                                                null)));
+                                                "p", null, null, null, null, null, List.of())));
         for (Runnable call : profiles) {
             assertThrows(ProfileException.class, call::run);
         }

@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Cooperative, thread-safe cancellation token ensuring cancellation wins same-poll ties and
- * surfaces exclusively as {@link LlmProviderError.Cancelled} ({@code spec/v0.1.md} §1.7).
+ * surfaces exclusively as {@link LlmProviderError.Cancelled} ({@code spec/v0.3.md} §1.7).
  */
 public final class CancellationToken {
     private static final CancellationToken NONE = new CancellationToken(false);
@@ -52,13 +52,16 @@ public final class CancellationToken {
         }
         if (cancelled.compareAndSet(false, true)) {
             for (Runnable listener : listeners) {
+                // Whoever removes a listener runs it: onCancel does so for one that comes after this snapshot.
+                if (!listeners.remove(listener)) {
+                    continue;
+                }
                 try {
                     listener.run();
                 } catch (RuntimeException _) {
                     // Best-effort wakeup of all listeners.
                 }
             }
-            listeners.clear();
         }
     }
 

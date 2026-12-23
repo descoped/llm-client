@@ -5,7 +5,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The transcript of a {@link TranscriptionRequest} ({@code spec/v0.1.md} §7.3).
+ * The transcript of a {@link TranscriptionRequest} ({@code spec/v0.3.md} §7.3).
  *
  * @param text the whole transcript; empty when nothing is said
  * @param languages the languages the provider found, as it names them

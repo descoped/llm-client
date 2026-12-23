@@ -3,7 +3,7 @@ package io.descoped.llm.client;
 import java.util.Objects;
 
 /**
- * Closed native reasoning effort vocabulary ({@code spec/v0.1.md} §2.4).
+ * Closed native reasoning effort vocabulary ({@code spec/v0.3.md} §2.4).
  */
 public enum ReasoningEffort {
     /** Explicitly disable reasoning where supported. */

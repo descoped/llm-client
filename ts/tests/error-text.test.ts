@@ -61,4 +61,16 @@ describe("transport failures", () => {
     const out = `${String(err)} ${JSON.stringify(err)} ${err instanceof Error ? err.message : ""}`;
     expect(out).not.toContain("/v1/chat/completions");
   });
+
+  it("name the cause when every address of a host refuses", async () => {
+    // localhost has two addresses here, so Node reports an AggregateError with an empty message.
+    using provider = openaiCompatible("http://localhost:1");
+    const err = await provider.listModels().then(
+      () => {
+        throw new Error("expected the call to fail");
+      },
+      (e: unknown) => e,
+    );
+    expect(String(err)).toContain("ECONNREFUSED");
+  });
 });

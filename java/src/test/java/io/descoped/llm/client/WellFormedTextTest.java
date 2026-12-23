@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.descoped.llm.client.cassette.JcsCanonicalizer;
+import io.descoped.llm.client.cassette.RecordingProvider;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.RateLimitReason;
@@ -139,6 +141,65 @@ class WellFormedTextTest {
         }
     }
 
+    /** The digest of such a request cannot be written: the recorder leaves the refusal to its provider. */
+    @Test
+    void aRecorderRefusesWithTheErrorOfItsProvider() {
+        try (Provider recorder = new RecordingProvider(LlmProviders.openaiCompatible(CLOSED))) {
+            LlmRequest req = request("m", Message.user(LONE));
+            assertInstanceOf(
+                    LlmProviderError.Internal.class, errorOf(() -> JcsCanonicalizer.requestDigest(req)));
+            Chat chat = recorder.chat().orElseThrow();
+            assertInstanceOf(LlmProviderError.Configuration.class, errorOf(() -> chat.dispatch(req)));
+            CancellationToken cancelled = CancellationToken.create();
+            cancelled.cancel();
+            assertInstanceOf(
+                    LlmProviderError.Cancelled.class, errorOf(() -> chat.dispatch(req, cancelled)));
+        }
+    }
+
+    @Test
+    void loneSurrogateInOpenRoutersPreferencesIsConfigurationOnEveryOperation() {
+        ClientOptions options =
+                ClientOptions.builder()
+                        .openrouterProviderPreferences(
+                                JsonValue.fromJava(Map.of("order", List.of(LONE))))
+                        .build();
+        LlmRequest chat = request("m", Message.user("hi"));
+        Map<String, Call> calls =
+                Map.of(
+                        "dispatch", p -> p.chat().orElseThrow().dispatch(chat),
+                        "dispatch_stream", p -> p.chat().orElseThrow().dispatchStream(chat),
+                        "embed",
+                                p -> p.embedder().orElseThrow()
+                                        .embed(new EmbeddingRequest("m", List.of("ok"))),
+                        "transcribe",
+                                p -> p.transcriber().orElseThrow()
+                                        .transcribe(
+                                                new TranscriptionRequest(
+                                                        "m", MediaSource.base64("audio/wav", "UklGRg=="))),
+                        "generate_image",
+                                p -> p.imageGenerator().orElseThrow()
+                                        .generateImage(new ImageRequest("m", "a cat")),
+                        "generate_speech",
+                                p -> p.speechGenerator().orElseThrow()
+                                        .generateSpeech(new SpeechRequest("m", "hi", SpeechFormat.MP3)),
+                        "decide",
+                                p -> p.decider().orElseThrow()
+                                        .decide(
+                                                new DecisionRequest(
+                                                        "m",
+                                                        DecisionState.text("s"),
+                                                        List.of(Question.yesNo("q", "x")))));
+        try (Provider provider = LlmProviders.openrouter("sk-test", CLOSED, options)) {
+            calls.forEach(
+                    (operation, call) ->
+                            assertInstanceOf(
+                                    LlmProviderError.Configuration.class,
+                                    errorOf(() -> call.call(provider)),
+                                    operation));
+        }
+    }
+
     /**
      * spec §6.2.1, step 2: the request is built, its body encoded, once the attempt is admitted,
      * whichever operation it comes through. A limiter that refuses answers first; one that admits
@@ -193,6 +254,29 @@ class WellFormedTextTest {
         assertEquals(
                 calls.stream().map(call -> call.getKey() + ": " + limiter).toList(), refused);
         assertEquals(3, admitted.size());
+    }
+
+    @Test
+    void decideOnTextThatIsNotWellFormedFailsAfterAdmission() {
+        Limiter refusing =
+                (_, _) -> {
+                    throw new LlmProviderError.RateLimited(RateLimitReason.LIMITER, null)
+                            .toException();
+                };
+        ClientOptions options = ClientOptions.builder().limiter(refusing).build();
+        DecisionRequest request =
+                new DecisionRequest(
+                        "m", DecisionState.text(LONE), List.of(Question.yesNo("q", "Is it?")));
+        List<LlmProviderError> errors = new ArrayList<>();
+        try (Provider systemOne = LlmProviders.systemOne("k", CLOSED, options);
+                Provider openai = LlmProviders.openai("k", CLOSED, options);
+                Provider openrouter = LlmProviders.openrouter("k", CLOSED, options)) {
+            for (Provider p : List.of(systemOne, openai, openrouter)) {
+                errors.add(errorOf(() -> p.decider().orElseThrow().decide(request)));
+            }
+        }
+        LlmProviderError limiter = new LlmProviderError.RateLimited(RateLimitReason.LIMITER, null);
+        assertEquals(List.of(limiter, limiter, limiter), errors);
     }
 
     @FunctionalInterface
@@ -307,6 +391,26 @@ class WellFormedTextTest {
         @Override
         public void close() throws IOException {
             socket.close();
+        }
+    }
+
+    /** An int holds no count above the bound of spec §2.4, but a negative one. */
+    @Test
+    void aNegativeCountOfAProviderToolIsConfiguration() {
+        try (Provider provider = LlmProviders.anthropic("sk-test", CLOSED, null)) {
+            for (ProviderTool tool :
+                    List.of(
+                            new ProviderTool.WebSearch(-1, null, null, null, null),
+                            new ProviderTool.WebFetch(-1, null, null, null),
+                            new ProviderTool.WebFetch(null, null, null, -1))) {
+                LlmRequest request =
+                        LlmRequest.builder("m", List.of(Message.user("hi")), 16)
+                                .providerTools(List.of(tool))
+                                .build();
+                assertInstanceOf(
+                        LlmProviderError.Configuration.class,
+                        errorOf(() -> provider.chat().orElseThrow().dispatch(request)));
+            }
         }
     }
 }

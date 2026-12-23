@@ -33,7 +33,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
- * Decisions ({@code spec/v0.1.md} §7.6): the types, the request rules, the System One wire, and
+ * Decisions ({@code spec/v0.3.md} §7.6): the types, the request rules, the System One wire, and
  * the decision routes of OpenRouter and OpenAI.
  */
 class DecisionTest {
@@ -350,7 +350,7 @@ class DecisionTest {
         };
         for (String[] c : cases) {
             LlmProviderError error = exchange(request, Integer.parseInt(c[0]), c[1]).error();
-            assertEquals(new LlmProviderError.ContextExceeded("m", null, null), error, c[1]);
+            assertEquals(new LlmProviderError.ContextExceeded("m"), error, c[1]);
         }
         LlmProviderError limited =
                 exchange(request, 429, "{\"detail\":\"max_tokens_exceeded\"}").error();
@@ -415,13 +415,13 @@ class DecisionTest {
                 "{\"error\":{\"message\":\"Provider returned error\",\"code\":400,\"metadata\":{\"raw\":"
                         + "\"{\\\"error\\\":{\\\"message\\\":\\\"9 prompt tokens exceed max_num_batched_tokens=8\\\"}}\"}}}";
         assertEquals(
-                new LlmProviderError.ContextExceeded("m", null, null),
+                new LlmProviderError.ContextExceeded("m"),
                 openRouterExchange(request, null, 400, wrapped).error());
         String inMessage =
                 "{\"error\":{\"message\":\"HTTP 400: {\\\"detail\\\":\\\"9 prompt tokens exceed "
                         + "max_num_batched_tokens=8\\\"}\",\"code\":400}}";
         assertEquals(
-                new LlmProviderError.ContextExceeded("m", null, null),
+                new LlmProviderError.ContextExceeded("m"),
                 openRouterExchange(request, null, 400, inMessage).error());
         String refused =
                 "{\"error\":{\"message\":\"The model does not take score questions\",\"code\":400,"
@@ -454,7 +454,7 @@ class DecisionTest {
                 "{\"error\":{\"message\":\"Decision input exceeds the token limit.\","
                         + "\"type\":\"invalid_request_error\",\"param\":null,\"code\":null}}";
         assertEquals(
-                new LlmProviderError.ContextExceeded("m", null, null),
+                new LlmProviderError.ContextExceeded("m"),
                 openAiExchange(request(Question.yesNo("a", "x")), 400, over).error());
         LlmRequest chat = LlmRequest.builder("m", List.of(Message.user("x")), 16).build();
         Exchange onChat =

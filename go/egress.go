@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,8 +76,8 @@ func ParseDelayHint(headers http.Header, now time.Time) (time.Duration, bool) {
 	if secs, ok := parseUnsignedOWS(raw[0]); ok {
 		return saturatingDuration(secs, time.Second), true
 	}
-	target, err := http.ParseTime(strings.Trim(raw[0], " \t"))
-	if err != nil {
+	target, ok := parseHTTPDate(strings.Trim(raw[0], " \t"), now)
+	if !ok {
 		return 0, false
 	}
 	delta := target.Sub(now)
@@ -86,11 +87,67 @@ func ParseDelayHint(headers http.Header, now time.Time) (time.Duration, bool) {
 	return delta.Truncate(time.Millisecond), true
 }
 
+// httpDateForms are the three forms of an RFC 9110 HTTP-date (section 5.6.7): IMF-fixdate, RFC 850 and asctime.
+// http.ParseTime reads names in any case and fractions of a second, which are not HTTP-dates.
+var httpDateForms = []*regexp.Regexp{
+	regexp.MustCompile(`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?P<day>\d{2}) (?P<month>[A-Z][a-z]{2}) (?P<year>\d{4}) ` +
+		`(?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2}) GMT$`),
+	regexp.MustCompile(`^(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, (?P<day>\d{2})-(?P<month>[A-Z][a-z]{2})-` +
+		`(?P<year>\d{2}) (?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2}) GMT$`),
+	regexp.MustCompile(`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?P<month>[A-Z][a-z]{2}) (?P<day>[ \d]\d) ` +
+		`(?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2}) (?P<year>\d{4})$`),
+}
+
+var httpDateMonths = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+
+// parseHTTPDate reads an HTTP-date. The day name is not compared with the date (spec §6.2.4).
+func parseHTTPDate(value string, now time.Time) (time.Time, bool) {
+	for _, form := range httpDateForms {
+		match := form.FindStringSubmatch(value)
+		if match == nil {
+			continue
+		}
+		number := func(name string) int {
+			// The form matched, so the field is digits, and a space before a one-digit day.
+			n, _ := strconv.Atoi(strings.TrimSpace(match[form.SubexpIndex(name)]))
+			return n
+		}
+		year, day, hour, minute, second := number("year"), number("day"), number("hour"), number("minute"), number("second")
+		month := time.Month(slices.Index(httpDateMonths, match[form.SubexpIndex("month")]) + 1)
+		if len(match[form.SubexpIndex("year")]) == 2 {
+			latest := now.UTC().Year() + 50
+			year = latest - (latest-year)%100
+		}
+		// Day 0 of the next month is the last day of this one.
+		monthDays := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		if month == 0 || year < 1900 || day < 1 || day > monthDays || hour > 23 || minute > 59 || second > 60 {
+			return time.Time{}, false
+		}
+		return time.Date(year, month, day, hour, minute, second, 0, time.UTC), true
+	}
+	return time.Time{}, false
+}
+
+// openAITransientStatus is the status of a server-side failure an OpenAI-family error object names by its code or its
+// type, 0 for any other error (spec §7).
+func openAITransientStatus(code, ty string) uint16 {
+	switch {
+	case code == "overloaded" || ty == "overloaded_error":
+		return 529
+	case code == "server_is_overloaded" || ty == "service_unavailable_error":
+		return http.StatusServiceUnavailable
+	case code == "server_error" || ty == "server_error" || ty == "api_error":
+		return http.StatusInternalServerError
+	default:
+		return 0
+	}
+}
+
 // isOpenAIQuotaCode reports whether an OpenAI-family error.code says the account's credit, spend or
 // billing limit is reached (spec §6.2.4).
 func isOpenAIQuotaCode(code string) bool {
 	switch code {
-	case "insufficient_quota", "credit_balance_exhausted",
+	case "insufficient_quota", "billing_not_active", "credit_balance_exhausted",
 		"project_spend_limit_exceeded", "organization_spend_limit_exceeded",
 		"api_key_spend_limit_exceeded", "organization_usage_limit_exceeded":
 		return true
@@ -317,6 +374,20 @@ func isSafeASCIIHeaderValue(s string) bool {
 	return true
 }
 
+// isContentEncoded reports whether a response names a content coding other than identity. The body of such a
+// response is never read: identity was requested, and a small compressed body can hold any amount of data
+// (spec §6.1).
+func isContentEncoded(headers http.Header) bool {
+	for _, value := range headers.Values("Content-Encoding") {
+		for coding := range strings.SplitSeq(value, ",") {
+			if coding = strings.Trim(coding, " \t"); coding != "" && !strings.EqualFold(coding, "identity") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // asProviderError is err as the call's typed error; anything else is an internal error.
 func asProviderError(err error) *LlmProviderError {
 	var pe *LlmProviderError
@@ -331,6 +402,16 @@ type httpEgress struct {
 	options  ClientOptions
 	provider string // the profile id
 	kind     ProviderKind
+	// redacted is the text that replaces the provider's secret in an error, empty for a provider without one.
+	redacted string
+	// closing is done once the provider is closed: nothing is sent from then on (spec §1.7).
+	closing    context.Context
+	beginClose context.CancelFunc
+	mu         sync.Mutex
+	// running counts the calls and streams that have begun and not ended; the client is theirs until the last ends.
+	running int
+	// secret is the provider's own secret as the calls keep it out of their errors, nil once closed.
+	secret *secretBytes
 }
 
 // proxyUnlessPlainHTTP sends a plain http:// request, which can only reach a loopback host
@@ -344,8 +425,8 @@ func proxyUnlessPlainHTTP(r *http.Request) (*url.URL, error) {
 }
 
 // newHTTPEgress is the egress of one provider's profile: the retry policy and limiter are told its id
-// and kind.
-func newHTTPEgress(options ClientOptions, profile *ProviderProfile) *httpEgress {
+// and kind. The secret of cred, nil for a provider without one, is kept out of every error.
+func newHTTPEgress(options ClientOptions, profile *ProviderProfile, cred *ProviderCredential) *httpEgress {
 	opts := options.withDefaults()
 	dialer := &net.Dialer{
 		Timeout:   opts.ConnectTimeout,
@@ -360,7 +441,14 @@ func newHTTPEgress(options ClientOptions, profile *ProviderProfile) *httpEgress 
 		TLSHandshakeTimeout:   opts.ConnectTimeout,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+	redacted := ""
+	if cred != nil {
+		redacted = cred.RedactedString()
+	}
+	closing, beginClose := context.WithCancel(context.Background())
 	return &httpEgress{
+		closing:    closing,
+		beginClose: beginClose,
 		client: &http.Client{
 			Transport: transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -370,6 +458,8 @@ func newHTTPEgress(options ClientOptions, profile *ProviderProfile) *httpEgress 
 		options:  opts,
 		provider: profile.ID(),
 		kind:     profile.Kind(),
+		redacted: redacted,
+		secret:   newSecretBytes(cred.exposeSecret()),
 	}
 }
 
@@ -377,10 +467,84 @@ func (e *httpEgress) Options() ClientOptions {
 	return e.options
 }
 
+// Close wipes the egress's copy of the secret and closes idle connections. Nothing is sent from now on: a call that
+// waits to send ends as closed, and one already sent runs on, with its own copy of the secret (spec §1.7).
 func (e *httpEgress) Close() {
-	if e != nil && e.client != nil {
+	if e == nil {
+		return
+	}
+	e.beginClose()
+	e.mu.Lock()
+	if e.secret != nil {
+		clear(e.secret.b)
+		e.secret = nil
+	}
+	e.mu.Unlock()
+	if e.client != nil {
 		e.client.CloseIdleConnections()
 	}
+}
+
+// ended is why a call may send nothing more: the caller has cancelled it, which wins, or the provider is closed.
+func (e *httpEgress) ended(ctx context.Context) *LlmProviderError {
+	switch {
+	case ctx.Err() != nil:
+		return NewCancelledError()
+	case e.closing.Err() != nil:
+		return NewConfigurationError(errProviderClosed)
+	}
+	return nil
+}
+
+// begin starts call: it copies the secrets the call sends and counts it as running until the end it returns, called
+// once, wipes them.
+func (e *httpEgress) begin(ctx context.Context, call *callSpec) (*sentSecrets, func(), *LlmProviderError) {
+	if err := e.ended(ctx); err != nil {
+		return nil, nil, err
+	}
+	secrets, err := e.secretsOf(call)
+	if err != nil {
+		return nil, nil, err
+	}
+	e.mu.Lock()
+	e.running++
+	e.mu.Unlock()
+	return secrets, func() {
+		secrets.wipe()
+		e.mu.Lock()
+		e.running--
+		last := e.running == 0 && e.closing.Err() != nil
+		e.mu.Unlock()
+		if last {
+			// The connections this call and others used when the provider was closed. net/http takes a cancelled
+			// HTTP/2 stream off its connection in the background, so that one may be idle only a moment later.
+			e.client.CloseIdleConnections()
+			time.AfterFunc(time.Second, e.client.CloseIdleConnections)
+		}
+	}, nil
+}
+
+// secretsOf copies the secrets call sends, for the caller to wipe when the call ends. A provider whose secret is
+// gone fails as closed: nothing is sent that could not be kept out of an error. An MCP credential closed by now
+// has nothing to copy, and fails when the body is encoded.
+func (e *httpEgress) secretsOf(call *callSpec) (*sentSecrets, *LlmProviderError) {
+	var secrets []sentSecret
+	if e.redacted != "" {
+		e.mu.Lock()
+		if e.secret == nil {
+			e.mu.Unlock()
+			return nil, NewConfigurationError(errProviderClosed)
+		}
+		own := newSecretBytes(slices.Clone(e.secret.b))
+		e.mu.Unlock()
+		secrets = append(secrets, sentSecret{secret: own, redacted: e.redacted})
+	}
+	for _, credential := range call.mcpTokens {
+		if token := newSecretBytes(credential.exposeSecret()); token != nil {
+			secrets = append(secrets, sentSecret{secret: token, redacted: credential.RedactedString()})
+		}
+	}
+	return newSentSecrets(secrets), nil
 }
 
 type reqBuilder func(ctx context.Context) (*http.Request, error)
@@ -390,6 +554,24 @@ type callSpec struct {
 	operation Operation
 	model     string
 	started   time.Time
+	// mcpTokens are the credentials the call sends beside the provider's own.
+	mcpTokens []*ProviderCredential
+}
+
+// withMCPTokens adds the credentials req holds for its MCP servers.
+func (c *callSpec) withMCPTokens(req LlmRequest) *callSpec {
+	for _, tool := range req.ProviderTools {
+		switch t := tool.(type) {
+		case MCPTool:
+			for _, server := range t.Servers {
+				if server.Authorization != nil {
+					c.mcpTokens = append(c.mcpTokens, server.Authorization)
+				}
+			}
+		case WebSearchTool, WebFetchTool, CodeExecutionTool, FileSearchTool, ToolSearchTool:
+		}
+	}
+	return c
 }
 
 func dispatchCall(model string) *callSpec {
@@ -450,6 +632,15 @@ type errorResponse struct {
 	kind       ProviderKind
 }
 
+// retryAfterSeconds is the delay hint in whole seconds, as a rate_limited error carries it, nil without one.
+func (r errorResponse) retryAfterSeconds() *uint64 {
+	if r.retryAfter == nil {
+		return nil
+	}
+	seconds := ceilSeconds(durationMs(*r.retryAfter))
+	return &seconds
+}
+
 // classifier turns a non-2xx response into the call's error.
 type classifier func(errorResponse) *LlmProviderError
 
@@ -458,12 +649,7 @@ type classifier func(errorResponse) *LlmProviderError
 // other as status.
 func classifyGenericStatus(r errorResponse, message string) *LlmProviderError {
 	if r.status == http.StatusTooManyRequests {
-		var secs *uint64
-		if r.retryAfter != nil {
-			s := ceilSeconds(durationMs(*r.retryAfter))
-			secs = &s
-		}
-		return NewRateLimitedErrorWithReason(RateLimitReasonFor(r.kind, r.body), secs)
+		return NewRateLimitedErrorWithReason(RateLimitReasonFor(r.kind, r.body), r.retryAfterSeconds())
 	}
 	if r.status >= 500 && r.status <= 599 {
 		return NewTransientError(uint16(r.status), message)
@@ -592,22 +778,25 @@ func unaryTypedCall[T any](
 	usage func(T) *TokenUsage,
 ) (T, error) {
 	var zero T
-	if ctx.Err() != nil {
-		return zero, NewCancelledError()
+	secrets, end, endedErr := e.begin(ctx, call)
+	if endedErr != nil {
+		return zero, endedErr
 	}
+	defer end()
 	b := bounds{deadline: time.Now().Add(e.options.UnaryDeadline), phase: TimeoutPhaseRequestDeadline}
-	resp, cancelReq, permit, err := e.attempts(ctx, call, b, build, classify)
+	resp, cancelReq, permit, err := e.attempts(ctx, call, secrets, b, build, classify)
 	if err != nil {
 		return zero, err
 	}
 	body, readErr := e.readSuccessBody(ctx, resp, cancelReq, b, call.bodyLimit())
 	if readErr != nil {
+		readErr = secrets.clean(readErr)
 		permit.release(readErr, nil, nil)
 		return zero, readErr
 	}
 	value, parseErr := parse(resp.Header.Get(headerContentType), body)
 	if parseErr != nil {
-		pe := asProviderError(parseErr)
+		pe := secrets.clean(asProviderError(parseErr))
 		permit.release(pe, nil, nil)
 		return zero, pe
 	}
@@ -648,7 +837,8 @@ func (e *httpEgress) readSuccessBody(
 	return body, nil
 }
 
-// readBody reads at most limit bytes of resp's body under ctx and timeout.
+// readBody reads at most limit bytes of resp's body under ctx and timeout. A read that times out or breaks
+// off returns what had arrived beside its error.
 func (e *httpEgress) readBody(
 	ctx context.Context,
 	resp *http.Response,
@@ -670,9 +860,9 @@ func (e *httpEgress) readBody(
 	}
 	if err != nil {
 		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(err) {
-			return nil, NewUpstreamTimeoutError(phase)
+			return body, NewUpstreamTimeoutError(phase)
 		}
-		return nil, NewHTTPError(transportErrorText(err))
+		return body, NewHTTPError(transportErrorText(err))
 	}
 	return body, nil
 }
@@ -730,11 +920,14 @@ func (i idleReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// streamHead is a streaming response whose 2xx head arrived, with the permit its stream releases.
+// streamHead is a streaming response whose 2xx head arrived, with the permit its stream releases, the secrets that
+// are kept out of its errors, and the end its stream calls once, after the body is closed.
 type streamHead struct {
 	resp      *http.Response
 	cancelReq context.CancelFunc
 	permit    *permitGuard
+	secrets   *sentSecrets
+	end       func()
 }
 
 // stream runs a streaming request through the attempt loop (spec §6.2.1), each attempt bounded by
@@ -744,53 +937,39 @@ func (e *httpEgress) stream(
 	call *callSpec,
 	build reqBuilder,
 	classify classifier,
-) (*streamHead, error) {
-	if ctx.Err() != nil {
-		return nil, NewCancelledError()
+) (head *streamHead, err error) {
+	secrets, end, endedErr := e.begin(ctx, call)
+	if endedErr != nil {
+		return nil, endedErr
 	}
-	// Stream idle is measured on raw wire bytes, so the body must not be content-encoded: an explicit
-	// Accept-Encoding also stops net/http from transparently decompressing.
-	identity := func(ctx context.Context) (*http.Request, error) {
-		req, err := build(ctx)
-		if err == nil && req.Header.Get("Accept-Encoding") == "" {
-			req.Header.Set("Accept-Encoding", "identity")
+	defer func() {
+		if head == nil {
+			end()
 		}
-		return req, err
-	}
+	}()
 	b := bounds{phase: TimeoutPhaseAwaitingResponse}
-	resp, cancelReq, permit, err := e.attempts(ctx, call, b, identity, classify)
+	resp, cancelReq, permit, err := e.attempts(ctx, call, secrets, b, build, classify)
 	if err != nil {
 		return nil, err
 	}
-	// A server that ignores identity would feed compressed bytes to the SSE parser: refuse.
-	for _, value := range resp.Header.Values("Content-Encoding") {
-		for _, token := range strings.Split(value, ",") {
-			if token = strings.TrimSpace(token); token != "" && !strings.EqualFold(token, "identity") {
-				_ = resp.Body.Close()
-				cancelReq()
-				refused := NewParseError("streaming response is content-encoded although identity was requested")
-				permit.release(refused, nil, nil)
-				return nil, refused
-			}
-		}
-	}
-	return &streamHead{resp: resp, cancelReq: cancelReq, permit: permit}, nil
+	return &streamHead{resp: resp, cancelReq: cancelReq, permit: permit, secrets: secrets, end: end}, nil
 }
 
 // attempts is the attempt loop (spec §6.2.1): admit, send, classify (a 2xx head calls the policy's
 // OnSuccess), release, decide. It returns the
 // first response with a 2xx head, its request's cancel function and its still-held permit, or the
-// call's error.
+// call's error, without the secrets the call sent. A 2xx answer with a content coding ends the call as parse.
 func (e *httpEgress) attempts(
 	ctx context.Context,
 	call *callSpec,
+	secrets *sentSecrets,
 	b bounds,
 	build reqBuilder,
 	classify classifier,
 ) (*http.Response, context.CancelFunc, *permitGuard, error) {
 	for attempt := 1; ; attempt++ {
-		if ctx.Err() != nil {
-			return nil, nil, nil, NewCancelledError()
+		if err := e.ended(ctx); err != nil {
+			return nil, nil, nil, err
 		}
 		permit, queued, admitErr := e.admit(ctx, call, b)
 		if admitErr != nil {
@@ -801,22 +980,39 @@ func (e *httpEgress) attempts(
 			permit.release(remErr, nil, nil)
 			return nil, nil, nil, remErr
 		}
-		// Built only once admitted: a provider closed while the call waited fails here and sends nothing.
+		if err := e.ended(ctx); err != nil {
+			permit.release(err, nil, nil)
+			return nil, nil, nil, err
+		}
+		// Built only once admitted: what was closed while the call waited fails here and sends nothing.
 		reqCtx, cancelReq := context.WithCancel(ctx)
 		req, err := build(reqCtx)
 		if err != nil {
 			cancelReq()
-			permit.release(asProviderError(err), nil, nil)
-			return nil, nil, nil, err
+			buildErr := secrets.clean(asProviderError(err))
+			permit.release(buildErr, nil, nil)
+			return nil, nil, nil, buildErr
 		}
+		// Every request asks for a body as it is (spec §6.1); a header of our own also stops net/http from
+		// asking for gzip and inflating it.
+		req.Header.Set("Accept-Encoding", "identity")
 
 		sent := e.sendAttempt(req, stepTimeout, cancelReq)
 		f, failed := e.classifyAttempt(ctx, b, classify, permit, sent, cancelReq)
 		if !failed {
 			reportAttempt(ctx, sent.resp.StatusCode, sent.resp.Header, sent.duration, nil, queued)
 			e.onSuccess(call)
+			if isContentEncoded(sent.resp.Header) {
+				_ = sent.resp.Body.Close()
+				cancelReq()
+				refused := NewParseError("response is content-encoded although identity was requested")
+				permit.release(refused, nil, nil)
+				return nil, nil, nil, refused
+			}
 			return sent.resp, cancelReq, permit, nil
 		}
+		// Classified from the vendor's own text; from here on nobody sees that text (spec §2.6).
+		f.err = secrets.clean(f.err)
 		permit.release(f.err, f.retryAfter, nil)
 
 		delay, stopErr := e.decideRetry(ctx, call, attempt, f, queued)
@@ -915,11 +1111,14 @@ func (e *httpEgress) classifyErrorResponse(
 	if hint, ok := ParseDelayHint(headers, time.Now()); ok {
 		f.retryAfter = &hint
 	}
-	body, readErr := e.readErrorBody(ctx, resp, cancelReq, b)
+	body, readErr := e.readErrorBody(ctx, resp, cancelReq, b, duration)
 	if readErr != nil {
 		f.err = readErr
 		return f
 	}
+	// The status decides the error: bytes that are not UTF-8 are replaced, so that the rest stays readable (spec §7,
+	// "Encoding of vendor JSON").
+	body = []byte(decodeUTF8(body))
 	if f.retryAfter == nil && status == http.StatusTooManyRequests {
 		if ms, ok := BodyDelayHint(e.kind, body, time.Now()); ok {
 			hint := saturatingDuration(uint64(ms), time.Millisecond)
@@ -946,7 +1145,9 @@ func (e *httpEgress) decideRetry(
 ) (time.Duration, *LlmProviderError) {
 	var decision RetryDecision = RetryDecisionStop{}
 	redirect := f.status >= 300 && f.status < 400
-	if !redirect && f.err.Kind != ErrKindCancelled {
+	// The vendor says that the request must not be sent again (spec §6.2.1).
+	refused := f.headers.Get("X-Should-Retry") == "false"
+	if !redirect && !refused && f.err.Kind != ErrKindCancelled {
 		decision = e.decide(call, attempt, f)
 	}
 	retry, invalid := checkDecision(decision)
@@ -986,12 +1187,15 @@ func checkDecision(decision RetryDecision) (*RetryDecisionRetry, *LlmProviderErr
 }
 
 // readErrorBody reads a non-2xx body, truncated at MaxErrorBodyBytes, within a unary call's deadline or
-// a stream attempt's awaiting_response.
+// what the wait for the head left of a stream attempt's awaiting_response. The status has already decided
+// the error, so a body that breaks off or is not there in time is what arrived of it, and one with a
+// content coding is not read, as if there were none; only a cancellation fails (spec §6.1).
 func (e *httpEgress) readErrorBody(
 	ctx context.Context,
 	resp *http.Response,
 	cancelReq context.CancelFunc,
 	b bounds,
+	untilHead time.Duration,
 ) ([]byte, *LlmProviderError) {
 	defer func() {
 		_ = resp.Body.Close()
@@ -1000,26 +1204,35 @@ func (e *httpEgress) readErrorBody(
 	if ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
-	timeout := e.options.AwaitingResponse
+	if isContentEncoded(resp.Header) {
+		return nil, nil
+	}
+	timeout := max(e.options.AwaitingResponse-untilHead, 0)
 	if !b.deadline.IsZero() {
 		timeout = max(time.Until(b.deadline), 0)
 	}
-	return e.readBody(ctx, resp, cancelReq, timeout, b.phase, MaxErrorBodyBytes)
+	body, err := e.readBody(ctx, resp, cancelReq, timeout, b.phase, MaxErrorBodyBytes)
+	if err != nil && err.Kind == ErrKindCancelled {
+		return nil, err
+	}
+	return body, nil
 }
 
 // admit asks the limiter, when one is set, to admit the attempt; it returns the permit and the time
-// spent waiting. A unary call's deadline bounds the wait.
+// spent waiting. A unary call's deadline bounds the wait, and the provider's close ends it.
 func (e *httpEgress) admit(ctx context.Context, call *callSpec, b bounds) (*permitGuard, *time.Duration, *LlmProviderError) {
 	limiter := e.options.Limiter
 	if limiter == nil {
 		return nil, nil, nil
 	}
 	info := e.callInfo(call)
-	acquireCtx := ctx
+	acquireCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(e.closing, cancel)()
 	if !b.deadline.IsZero() {
-		var cancel context.CancelFunc
-		acquireCtx, cancel = context.WithDeadline(ctx, b.deadline)
-		defer cancel()
+		var cancelDeadline context.CancelFunc
+		acquireCtx, cancelDeadline = context.WithDeadline(acquireCtx, b.deadline)
+		defer cancelDeadline()
 	}
 	started := time.Now()
 	permit, err, panicked := acquireContained(limiter, acquireCtx, info)
@@ -1037,6 +1250,8 @@ func (e *httpEgress) admit(ctx context.Context, call *callSpec, b bounds) (*perm
 		switch {
 		case isProviderErr && pe.Kind != ErrKindCancelled:
 			return nil, nil, pe
+		case e.closing.Err() != nil:
+			return nil, nil, e.ended(ctx)
 		case errors.Is(acquireCtx.Err(), context.DeadlineExceeded):
 			return nil, nil, b.timeout()
 		case isProviderErr:
@@ -1098,17 +1313,17 @@ func (e *httpEgress) decide(call *callSpec, attempt int, f failure) (decision Re
 	return e.options.RetryPolicy.Decide(rc)
 }
 
-// wait sleeps a retry's delay, cancellably. A wait that would outlast a unary call's deadline ends at
-// the deadline as upstream_timeout.
+// wait sleeps a retry's delay; a cancellation or the provider's close ends it at once. A wait that would outlast a unary
+// call's deadline ends at the deadline as upstream_timeout.
 func (e *httpEgress) wait(ctx context.Context, b bounds, delay time.Duration) *LlmProviderError {
 	if delay == 0 {
 		return nil
 	}
 	var timeoutErr *LlmProviderError
+	if err := e.ended(ctx); err != nil {
+		return err
+	}
 	if !b.deadline.IsZero() {
-		if ctx.Err() != nil {
-			return NewCancelledError()
-		}
 		rem, err := e.remaining(b)
 		if err != nil {
 			return err
@@ -1121,13 +1336,13 @@ func (e *httpEgress) wait(ctx context.Context, b bounds, delay time.Duration) *L
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
-		return NewCancelledError()
+	case <-e.closing.Done():
 	case <-t.C:
-		if ctx.Err() != nil {
-			return NewCancelledError()
+		if e.ended(ctx) == nil {
+			return timeoutErr
 		}
-		return timeoutErr
 	}
+	return e.ended(ctx)
 }
 
 type rawReadResult struct {
@@ -1143,6 +1358,7 @@ func (e *httpEgress) refuseStream(
 	head *streamHead,
 	refuse func(body []byte) error,
 ) error {
+	defer head.end()
 	body, err := readStreamBody(ctx, head.resp, head.cancelReq, e.options.StreamIdle, call.bodyLimit())
 	if err == nil {
 		err = NewInternalError("the refused stream has no error")
@@ -1150,6 +1366,7 @@ func (e *httpEgress) refuseStream(
 			err = asProviderError(refused)
 		}
 	}
+	err = head.secrets.clean(err)
 	head.permit.release(err, nil, nil)
 	return err
 }
@@ -1214,8 +1431,9 @@ func (e *httpEgress) spawnSSEStream(
 }
 
 // spawnStream drives a response stream whose body decoder reads, with raw-byte stream_idle liveness, biased
-// cancellation, and prompt teardown when the consumer calls Close(). The permit is released when the stream
-// ends, fails, or is closed: at a clean end with the latest usage a chunk stated.
+// cancellation, and prompt teardown when the consumer calls Close(). The permit is released with what the consumer
+// saw: the end it read, with the latest usage a chunk stated, the error it read, or cancelled when it closes the
+// stream or cancels the call first, however far the producer had got.
 func spawnStream[C any](
 	e *httpEgress,
 	ctx context.Context,
@@ -1228,6 +1446,8 @@ func spawnStream[C any](
 		resp:         head.resp,
 		cancelReq:    head.cancelReq,
 		permit:       head.permit,
+		secrets:      head.secrets,
+		end:          head.end,
 		decoder:      decoder,
 		kind:         kind,
 		idle:         e.options.StreamIdle,
@@ -1237,11 +1457,16 @@ func spawnStream[C any](
 	}
 	producerDone := make(chan struct{})
 
+	// A caller that cancels may never read the stream again.
+	unwatch := context.AfterFunc(ctx, p.permit.releaseCancelled)
+
 	// Close waits for the producer to stop, so the stream's permit is released when Close returns.
 	closeFn := func() {
 		close(p.consumerDone)
 		p.cancelReq()
 		<-producerDone
+		unwatch()
+		p.permit.releaseCancelled()
 	}
 
 	go func() {
@@ -1249,22 +1474,38 @@ func spawnStream[C any](
 		p.run(ctx, initialChunks)
 	}()
 
-	return newChunkReader(ctx, p.outCh, closeFn, kind)
+	reader := newChunkReader(ctx, p.outCh, closeFn, kind)
+	reader.settle = func(err error) {
+		unwatch()
+		switch {
+		case err != nil:
+			p.permit.release(asProviderError(err), nil, nil)
+		case p.completed:
+			p.permit.release(nil, nil, p.usage)
+		default:
+			p.permit.releaseCancelled()
+		}
+	}
+	return reader
 }
 
 // streamProducer is the goroutine of one response stream: it reads the body, decodes it into chunks and
-// hands them to the consumer over outCh, and releases the stream's permit once.
+// hands them to the consumer over outCh, and ends the call when it stops.
 type streamProducer[C any] struct {
 	resp         *http.Response
 	cancelReq    context.CancelFunc
 	permit       *permitGuard
+	secrets      *sentSecrets
+	end          func()
 	decoder      chunkDecoder[C]
 	kind         chunkKind[C]
 	idle         time.Duration
 	outCh        chan chunkItem[C]
 	consumerDone chan struct{}
-	// usage is the latest usage a chunk stated: for DispatchStream what StreamAggregator keeps.
-	usage *TokenUsage
+	// usage is the latest usage a chunk stated: for DispatchStream what StreamAggregator keeps. The consumer reads it
+	// and completed, whether the response ended cleanly, once outCh is closed.
+	usage     *TokenUsage
+	completed bool
 }
 
 // run hands over the initial chunks, then reads the body until the stream ends, fails, is cancelled or
@@ -1273,11 +1514,9 @@ func (p *streamProducer[C]) run(ctx context.Context, initialChunks []C) {
 	defer func() {
 		p.cancelReq()
 		_ = p.resp.Body.Close()
+		p.end()
 		close(p.outCh)
 	}()
-	// Every path that has not released the permit (a close, a cancellation) releases it as
-	// cancelled, before the consumer can see the end of the stream.
-	defer p.permit.releaseCancelled()
 
 	if !p.sendAll(ctx, initialChunks, nil) {
 		return
@@ -1336,7 +1575,6 @@ func (p *streamProducer[C]) readRaw(ctx context.Context, rawCh chan<- rawReadRes
 // once the stream ended.
 func (p *streamProducer[C]) awaitNext(ctx context.Context, rawCh <-chan rawReadResult, idleTimer *time.Timer) bool {
 	if ctx.Err() != nil {
-		p.deliverCancelled()
 		return false
 	}
 	select {
@@ -1347,7 +1585,6 @@ func (p *streamProducer[C]) awaitNext(ctx context.Context, rawCh <-chan rawReadR
 
 	select {
 	case <-ctx.Done():
-		p.deliverCancelled()
 		return false
 	case <-p.consumerDone:
 		return false
@@ -1363,19 +1600,16 @@ func (p *streamProducer[C]) awaitNext(ctx context.Context, rawCh <-chan rawReadR
 // caller cancelled it meanwhile.
 func (p *streamProducer[C]) expireIdle(ctx context.Context) {
 	if ctx.Err() != nil {
-		p.deliverCancelled()
 		return
 	}
 	idleErr := NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
-	p.permit.release(idleErr, nil, nil)
-	p.deliverLast(chunkItem[C]{err: idleErr})
+	p.deliverLast(ctx, chunkItem[C]{err: idleErr})
 }
 
 // handleRead hands over the chunks a read's bytes complete and restarts the idle timer, then ends the
 // stream when the read ended the body. It returns false once the stream ended.
 func (p *streamProducer[C]) handleRead(ctx context.Context, res rawReadResult, idleTimer *time.Timer) bool {
 	if ctx.Err() != nil {
-		p.deliverCancelled()
 		return false
 	}
 	if len(res.data) > 0 {
@@ -1401,30 +1635,28 @@ func (p *streamProducer[C]) handleRead(ctx context.Context, res rawReadResult, i
 }
 
 // endRead ends the stream at the read error that ended the body: at EOF the decoder's last chunks and
-// a release with the stream's usage, else upstream_timeout or http, unless the caller cancelled it.
+// a clean end, else upstream_timeout or http, unless the caller cancelled it.
 func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 	if errors.Is(readErr, io.EOF) {
-		if chunks, err := p.decoder.finish(); p.sendAll(ctx, chunks, err) {
-			p.permit.release(nil, nil, p.usage)
-		}
+		chunks, err := p.decoder.finish()
+		p.completed = p.sendAll(ctx, chunks, err)
 		return
 	}
 	if ctx.Err() != nil {
-		p.deliverCancelled()
 		return
 	}
 	var errOut *LlmProviderError
 	if isTimeoutError(readErr) {
 		errOut = NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 	} else {
-		errOut = NewHTTPError(transportErrorText(readErr))
+		errOut = p.secrets.clean(NewHTTPError(transportErrorText(readErr)))
 	}
-	p.permit.release(errOut, nil, nil)
-	p.deliverLast(chunkItem[C]{err: errOut})
+	p.deliverLast(ctx, chunkItem[C]{err: errOut})
 }
 
 // sendItem hands one item to the consumer; false once the stream ended (the consumer closed it, or the
-// caller cancelled it, when the consumer is handed the cancellation).
+// caller cancelled it). A cancellation is not handed over: the consumer reads it from the same context,
+// and one who has stopped reading would never take it (spec §6.2.1).
 func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) bool {
 	// Biased check for consumer close or caller cancellation.
 	select {
@@ -1433,7 +1665,6 @@ func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) boo
 	default:
 	}
 	if item.err == nil && ctx.Err() != nil {
-		p.deliverCancelled()
 		return false
 	}
 	if item.err == nil {
@@ -1445,27 +1676,15 @@ func (p *streamProducer[C]) sendItem(ctx context.Context, item chunkItem[C]) boo
 	case <-p.consumerDone:
 		return false
 	case <-ctx.Done():
-		p.deliverLast(streamCancellationItem(item))
 		return false
 	case p.outCh <- item:
 		return true
 	}
 }
 
-// streamCancellationItem is the item that ends a stream the caller cancelled: item itself when it
-// already is a cancellation, else a new one.
-func streamCancellationItem[C any](item chunkItem[C]) chunkItem[C] {
-	if pe, ok := item.err.(*LlmProviderError); ok && pe.Kind == ErrKindCancelled {
-		return item
-	}
-	return chunkItem[C]{err: NewCancelledError()}
-}
-
-// fail releases the permit with the stream's error, then delivers the error, so a consumer that sees
-// the error also sees the permit released.
+// fail delivers the stream's error, without the secrets the call sent.
 func (p *streamProducer[C]) fail(ctx context.Context, err error) {
-	p.permit.release(asProviderError(err), nil, nil)
-	_ = p.sendItem(ctx, chunkItem[C]{err: err})
+	_ = p.sendItem(ctx, chunkItem[C]{err: p.secrets.clean(asProviderError(err))})
 }
 
 // sendAll hands chunks over in order, then fails with err when there is one; false once the stream ended.
@@ -1482,17 +1701,14 @@ func (p *streamProducer[C]) sendAll(ctx context.Context, chunks []C, err error) 
 	return true
 }
 
-// deliverLast hands over the item that ends the stream, unless the consumer has closed it.
-func (p *streamProducer[C]) deliverLast(item chunkItem[C]) {
+// deliverLast hands over the error that ends the stream, unless the consumer has closed it or the caller
+// has cancelled it.
+func (p *streamProducer[C]) deliverLast(ctx context.Context, item chunkItem[C]) {
 	select {
 	case p.outCh <- item:
 	case <-p.consumerDone:
+	case <-ctx.Done():
 	}
-}
-
-// deliverCancelled ends the stream with cancelled, unless the consumer has closed it.
-func (p *streamProducer[C]) deliverCancelled() {
-	p.deliverLast(chunkItem[C]{err: NewCancelledError()})
 }
 
 func isTimeoutError(err error) bool {

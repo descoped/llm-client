@@ -45,8 +45,8 @@ inspected, and serialized without exposing keys.
 
 | Type | Responsibility | Contains secrets |
 |---|---|---|
-| `ProviderKind` | Selects the native wire adapter (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`) | No |
-| `ProviderProfile` | Immutable endpoint settings (`id`, `kind`, `base_url`, optional Azure fields, `reasoning_field`, `serves`, defaults) | No |
+| `ProviderKind` | Selects the native wire adapter (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`, `system_one`) | No |
+| `ProviderProfile` | Immutable endpoint settings (`id`, `kind`, `base_url`, optional Azure fields, `reasoning_field`, `serves`) | No |
 | `ProviderCredential` | Authentication material (`api_key`, `oauth_bearer`, `gcp_adc`), passed explicitly at provider construction | Yes |
 | `ProviderAuthMode` | Secret-free projection (`unspecified`, `api_key`, `oauth_bearer`, `gcp_adc`) for status and health output | No |
 
@@ -63,9 +63,8 @@ Invalid inputs fail closed before any HTTP request is sent. Profile construction
 non-loopback `http://` base URLs, incomplete Azure settings, and Azure fields on non-`openai_compatible` kinds.
 
 Provider construction rejects incompatible credentials. Pre-flight validation rejects empty or duplicate tool names,
-unadvertised capabilities, invalid structured-output schemas, and `sampling.top_k` on OpenAI-family kinds. Model routing
-rejects ambiguous routes. See [Errors](guide/errors.md) for error types and [`spec/v0.1.md`](../spec/v0.1.md) for the
-normative rules.
+unadvertised capabilities, and sampling fields the provider's API does not have. Model routing rejects ambiguous routes.
+See [Errors](guide/errors.md) for error types and [`spec/v0.3.md`](../spec/v0.3.md) for the normative rules.
 
 ## Secret isolation and wiping
 
@@ -116,7 +115,7 @@ telemetry.
 
 ## Single specification and shared conformance suite
 
-[`spec/v0.1.md`](../spec/v0.1.md) and its Draft 2020-12 JSON schemas define every rule once. The shared suite in
+[`spec/v0.3.md`](../spec/v0.3.md) and its Draft 2020-12 JSON schemas define every rule once. The shared suite in
 [`tck/`](../tck/README.md) executes pure rule vectors, loopback HTTP and SSE wire scenarios, and RFC 8785 (JCS) cassette
 digests against every implementation.
 

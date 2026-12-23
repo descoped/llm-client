@@ -33,18 +33,27 @@ method, and free-function names are listed in [Names across languages](names.md#
 | `tool_uses` | Returns all `tool_use` blocks in wire order; see [Tool use](tool-use.md) |
 | `container_id` | ID of the provider code-execution container when present on a block; see [Provider tools](provider-tools.md#code-execution) |
 | `to_assistant_message()` | Wraps `content` verbatim in an assistant `Message` for multi-turn replay |
-| `parse_json()` | Parses `text` strictly as JSON without stripping markdown fences; see [Structured output](structured-output.md) |
+| `parse_json()` | Parses the text of the final answer strictly as JSON without stripping markdown fences; see [Structured output](structured-output.md) |
 
 Use `to_assistant_message()` when appending an assistant turn to conversation history. Vendors such as Anthropic,
 Gemini, and OpenAI Responses require opaque tokens (`thinking.signature`, `thinking.encrypted`, `tool_use.signature`,
-and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message from `text` drops them. See
-[Reasoning](reasoning.md).
+`text.signature` and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message from `text` drops them.
+See [Reasoning](reasoning.md).
+
+### Commentary and final answer
+
+An OpenAI model can write remarks on the way to its answer, for example between two web searches. A `text` block has
+the `phase` OpenAI gives it: `commentary` for a remark, `final_answer` for the answer. It is absent when the provider
+gives none, and only OpenAI does. A stream has the same `phase` on each `text_delta`, so an application can show
+remarks apart from the answer.
+
+`text` has both. `to_assistant_message()` keeps the `phase`, which OpenAI asks to have back: a model that does not get
+it can take a remark for its answer and stop early.
 
 ## Finish reasons and safety categories
 
 `finish_reason` is a closed `FinishReason` union (see [Finish reason](../glossary.md#finish-reason)). A response ending
-in `end_turn` that contains a `tool_use` block normalizes to `tool_use` in the streaming aggregator for all kinds, and
-in `dispatch` for every kind except `anthropic` (which already reports `tool_use`).
+in `end_turn` that contains a `tool_use` block normalizes to `tool_use`, in `dispatch` and on a stream.
 
 | Variant | Meaning |
 | --- | --- |
@@ -61,8 +70,9 @@ chunks as arguments arrive, a truncated tool call remains open and is dropped by
 `filtered`.
 
 When OpenAI Responses or Chat Completions emits a `refusal` block, the adapter preserves the refusal text in `content`
-and sets `finish_reason` to `filtered` (`safety`). When Gemini returns `promptFeedback.blockReason` with no candidates,
-`content` is empty and `finish_reason` carries the mapped `SafetyCategory`.
+and sets `finish_reason` to `filtered` (`safety`); text and tool calls that come with the refusal are kept. When Gemini
+returns `promptFeedback.blockReason` with no candidates, `content` is empty and `finish_reason` carries the mapped
+`SafetyCategory`.
 
 `SafetyCategory` is the closed vocabulary shared by `FinishReason.filtered` and `LlmProviderError.filtered`.
 
@@ -119,7 +129,11 @@ async def main() -> None:
     request = LlmRequest(model="claude-sonnet-4-6", messages=[Message.user("Check weather in Oslo.")], max_tokens=256)
     recorded = LlmResponse(
         content=(
-            ThinkingBlock(text="Need current conditions for Oslo.", signature="sig_abc123"),
+            ThinkingBlock(
+                text="Need current conditions for Oslo.",
+                signature="sig_abc123",
+                provider=ProviderKind.ANTHROPIC,
+            ),
             RedactedThinkingBlock(data="opaque_redacted_payload"),
             TextBlock(text="Checking the Oslo forecast."),
             ToolUseBlock(id="call_1", name="get_weather", input={"city": "Oslo"}),

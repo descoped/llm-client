@@ -1,6 +1,6 @@
 package io.descoped.llm.client.observer;
 
-/** Where the wait before a retry came from ({@code spec/v0.1.md} §6.2.2, §6.5). */
+/** Where the wait before a retry came from ({@code spec/v0.3.md} §6.2.2, §6.5). */
 public enum RetrySource {
     /** The attempt's delay hint ({@code retry-after-ms} or {@code Retry-After}), after the cap. */
     RETRY_AFTER("retry_after"),

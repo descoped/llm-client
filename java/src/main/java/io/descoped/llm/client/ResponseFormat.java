@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Closed structured response format vocabulary ({@code spec/v0.1.md} §2.4).
+ * Closed structured response format vocabulary ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface ResponseFormat permits ResponseFormat.Auto, ResponseFormat.JsonSchema {
 
@@ -92,9 +92,9 @@ public sealed interface ResponseFormat permits ResponseFormat.Auto, ResponseForm
                                                                 "ResponseFormat.json_schema missing 'name'")
                                                         .toException());
                 JsonValue schema = obj.get(JsonSchema.SCHEMA_KEY);
-                if (schema == null || schema.isNull()) {
+                if (!(schema instanceof JsonValue.JsonObject)) {
                     throw new LlmProviderError.Configuration(
-                                    "ResponseFormat.json_schema missing 'schema'")
+                                    "ResponseFormat.json_schema.schema must be a JSON object")
                             .toException();
                 }
                 yield new JsonSchema(name, schema);

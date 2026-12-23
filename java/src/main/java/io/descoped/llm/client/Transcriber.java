@@ -2,7 +2,7 @@ package io.descoped.llm.client;
 
 /**
  * Turns a recording into text, with the provider's credential, limiter, retry policy and observer
- * ({@code spec/v0.1.md} §7.3). {@link Provider#transcriber()} gives it out; closing the provider
+ * ({@code spec/v0.3.md} §7.3). {@link Provider#transcriber()} gives it out; closing the provider
  * ends it.
  */
 @FunctionalInterface

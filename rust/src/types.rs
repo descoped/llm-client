@@ -15,6 +15,29 @@ pub(crate) fn no_fields<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Re
     NoFields::deserialize(deserializer).map(|_| ())
 }
 
+/// The largest value of a count in an [`LlmRequest`], the same in every language (`spec/v0.3.md` §2.4).
+pub(crate) const MAX_COUNT: u32 = i32::MAX as u32;
+
+/// A count of a request: at most [`MAX_COUNT`].
+fn count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    match u32::deserialize(deserializer)? {
+        n if n > MAX_COUNT => Err(D::Error::custom(format!("{n} is above {MAX_COUNT}"))),
+        n => Ok(n),
+    }
+}
+
+/// An optional [`count`].
+fn optional_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+    #[derive(Deserialize)]
+    struct Count(#[serde(deserialize_with = "count")] u32);
+    Ok(Option::<Count>::deserialize(deserializer)?.map(|Count(n)| n))
+}
+
+/// A JSON Schema: a JSON object (`spec/v0.3.md` §2.4).
+fn json_object<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
+    Map::deserialize(deserializer).map(Value::Object)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -22,6 +45,12 @@ pub enum Role {
     User,
     Assistant,
 }
+
+closed_names!(Role, "role", {
+    System => "system",
+    User => "user",
+    Assistant => "assistant",
+});
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,6 +159,13 @@ pub enum ContentBlock {
             deserialize_with = "null_as_default"
         )]
         citations: Vec<Citation>,
+        /// What OpenAI says the text is, as it names it: `commentary`, a remark on the way to the
+        /// answer, or `final_answer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<String>,
+        /// Gemini's opaque signature of the text, which Google recommends to send back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signature: Option<String>,
     },
     /// An image for the model to read, in a `user` message or a tool result.
     Image {
@@ -169,7 +205,7 @@ pub enum ContentBlock {
         )]
         media: Vec<ContentBlock>,
         /// What the provider takes with a result in a form of its own, such as the open tabs of a
-        /// browser or a confirmed safety check (`spec/v0.1.md` §7).
+        /// browser or a confirmed safety check (`spec/v0.3.md` §7).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         data: Option<Map<String, Value>>,
     },
@@ -179,6 +215,9 @@ pub enum ContentBlock {
         signature: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         encrypted: Option<String>,
+        /// Whose `signature` or `encrypted` it is; there whenever one of them is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<ProviderKind>,
     },
     RedactedThinking {
         data: String,
@@ -220,7 +259,7 @@ fn deserialize_media<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ContentBlock
     Ok(media)
 }
 
-/// One source of a [`ContentBlock::Text`] in a response (`spec/v0.1.md` §2.4).
+/// One source of a [`ContentBlock::Text`] in a response (`spec/v0.3.md` §2.4).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Citation {
@@ -256,6 +295,8 @@ impl ContentBlock {
         Self::Text {
             text: text.into(),
             citations: Vec::new(),
+            phase: None,
+            signature: None,
         }
     }
 
@@ -360,13 +401,14 @@ impl From<&ToolUseRef<'_>> for String {
 pub struct ToolDefinition {
     pub name: String,
     pub description: String,
+    #[serde(deserialize_with = "json_object")]
     pub input_schema: Value,
-    /// Whether the provider must hold the arguments to the schema (`spec/v0.1.md` §5.3). `None`
+    /// Whether the provider must hold the arguments to the schema (`spec/v0.3.md` §5.3). `None`
     /// leaves the choice to the adapter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strict: Option<bool>,
     /// `Some(true)` keeps the tool out of the model's context until a
-    /// [`ProviderTool::ToolSearch`] finds it (`spec/v0.1.md` §2.4).
+    /// [`ProviderTool::ToolSearch`] finds it (`spec/v0.3.md` §2.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defer_loading: Option<bool>,
 }
@@ -395,7 +437,7 @@ impl ToolDefinition {
     }
 }
 
-/// A tool the provider runs itself (`spec/v0.1.md` §2.4).
+/// A tool the provider runs itself (`spec/v0.3.md` §2.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProviderTool {
@@ -465,7 +507,11 @@ impl ProviderTool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebSearch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub max_uses: Option<u32>,
     /// Only these domains. Not together with `blocked_domains`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -474,13 +520,20 @@ pub struct WebSearch {
     pub blocked_domains: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_location: Option<UserLocation>,
+    /// Only pages of this time. Only the Gemini API takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_range: Option<TimeRange>,
 }
 
 /// Options of [`ProviderTool::WebFetch`]. A provider refuses one it has no field for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebFetch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub max_uses: Option<u32>,
     /// Only these domains. Not together with `blocked_domains`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -488,7 +541,11 @@ pub struct WebFetch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_domains: Option<Vec<String>>,
     /// Most tokens of a page the model gets to read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub max_content_tokens: Option<u32>,
 }
 
@@ -507,7 +564,11 @@ pub struct CodeExecution {
 pub struct FileSearch {
     /// The provider's ids or names of the places that hold the files.
     pub stores: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub max_results: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<FileFilter>,
@@ -520,7 +581,7 @@ pub struct Mcp {
     pub servers: Vec<McpServer>,
 }
 
-/// One remote MCP server the provider reaches over HTTPS (`spec/v0.1.md` §2.4).
+/// One remote MCP server the provider reaches over HTTPS (`spec/v0.3.md` §2.4).
 ///
 /// `authorization` is a secret: it prints as `<redacted:oauth_bearer>` and is never part of the
 /// JSON form, so the `request_digest` and a cassette do not hold it, and decoding refuses the key.
@@ -593,7 +654,7 @@ impl From<FileFilter> for Value {
     }
 }
 
-/// Gives the model the provider's own actions on a screen (`spec/v0.1.md` §7). The caller carries
+/// Gives the model the provider's own actions on a screen (`spec/v0.3.md` §7). The caller carries
 /// them out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -626,6 +687,12 @@ pub enum ComputerEnvironment {
     Desktop,
 }
 
+closed_names!(ComputerEnvironment, "computer environment", {
+    Browser => "browser",
+    Mobile => "mobile",
+    Desktop => "desktop",
+});
+
 /// An approximate place to search from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -640,6 +707,15 @@ pub struct UserLocation {
     /// IANA time zone name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+}
+
+/// The time a web search is limited to: from `start` on and before `end`, each an RFC 3339 date and
+/// time with its offset, such as `2026-12-01T00:00:00Z`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeRange {
+    pub start: String,
+    pub end: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -664,6 +740,7 @@ pub enum ResponseFormat {
     Auto,
     JsonSchema {
         name: String,
+        #[serde(deserialize_with = "json_object")]
         schema: Value,
     },
 }
@@ -675,7 +752,11 @@ pub struct Sampling {
     pub temperature: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_count"
+    )]
     pub top_k: Option<u32>,
 }
 
@@ -691,25 +772,22 @@ pub enum ReasoningEffort {
     Max,
 }
 
-impl ReasoningEffort {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Minimal => "minimal",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Xhigh => "xhigh",
-            Self::Max => "max",
-        }
-    }
-}
+closed_names!(ReasoningEffort, "reasoning effort", {
+    None => "none",
+    Minimal => "minimal",
+    Low => "low",
+    Medium => "medium",
+    High => "high",
+    Xhigh => "xhigh",
+    Max => "max",
+});
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LlmRequest {
     pub model: String,
     pub messages: Vec<Message>,
+    #[serde(deserialize_with = "count")]
     pub max_tokens: u32,
     #[serde(default, deserialize_with = "null_as_default")]
     pub tools: Vec<ToolDefinition>,
@@ -730,14 +808,14 @@ pub struct LlmRequest {
     pub sampling: Sampling,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningEffort>,
-    /// Ask the provider to cache the prompt (`spec/v0.1.md` §7); omitted from the JSON form when `false`.
+    /// Ask the provider to cache the prompt (`spec/v0.3.md` §7); omitted from the JSON form when `false`.
     #[serde(
         default,
         skip_serializing_if = "std::ops::Not::not",
         deserialize_with = "null_as_default"
     )]
     pub prompt_caching: bool,
-    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7).
     #[serde(
         default,
         skip_serializing_if = "Map::is_empty",
@@ -880,7 +958,7 @@ pub struct UpstreamRoute {
     pub provider_receipt: Option<String>,
 }
 
-/// Texts to turn into vectors with `Embedder::embed` (`spec/v0.1.md` §7.2).
+/// Texts to turn into vectors with `Embedder::embed` (`spec/v0.3.md` §7.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmbeddingRequest {
@@ -894,7 +972,7 @@ pub struct EmbeddingRequest {
     /// OpenRouter `search_query`). Refused by providers without a field for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_type: Option<String>,
-    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7).
     #[serde(
         default,
         skip_serializing_if = "Map::is_empty",
@@ -974,7 +1052,7 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-/// A recording to turn into text with `Transcriber::transcribe` (`spec/v0.1.md` §7.3).
+/// A recording to turn into text with `Transcriber::transcribe` (`spec/v0.3.md` §7.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TranscriptionRequest {
@@ -996,7 +1074,7 @@ pub struct TranscriptionRequest {
     /// Asks who says what.
     #[serde(default, skip_serializing_if = "is_false")]
     pub speakers: bool,
-    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7).
     #[serde(
         default,
         skip_serializing_if = "Map::is_empty",
@@ -1156,14 +1234,10 @@ pub enum ImageBackground {
     Transparent,
 }
 
-impl ImageBackground {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Opaque => "opaque",
-            Self::Transparent => "transparent",
-        }
-    }
-}
+closed_names!(ImageBackground, "image background", {
+    Opaque => "opaque",
+    Transparent => "transparent",
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1173,17 +1247,13 @@ pub enum ImageFormat {
     Webp,
 }
 
-impl ImageFormat {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Png => "png",
-            Self::Jpeg => "jpeg",
-            Self::Webp => "webp",
-        }
-    }
-}
+closed_names!(ImageFormat, "image format", {
+    Png => "png",
+    Jpeg => "jpeg",
+    Webp => "webp",
+});
 
-/// An image to make or to change with `ImageGenerator::generate_image` (`spec/v0.1.md` §7.4).
+/// An image to make or to change with `ImageGenerator::generate_image` (`spec/v0.3.md` §7.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImageRequest {
@@ -1215,7 +1285,7 @@ pub struct ImageRequest {
     /// Asks for the same image again, where the server honours it. At most 2^53 − 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
-    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7).
     #[serde(
         default,
         skip_serializing_if = "Map::is_empty",
@@ -1369,7 +1439,7 @@ pub struct ImageResponse {
     pub upstream_route: Option<UpstreamRoute>,
 }
 
-/// The audio format of a [`SpeechRequest`] (`spec/v0.1.md` §7.5).
+/// The audio format of a [`SpeechRequest`] (`spec/v0.3.md` §7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpeechFormat {
@@ -1379,15 +1449,13 @@ pub enum SpeechFormat {
     Mp3,
 }
 
-impl SpeechFormat {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Wav => "wav",
-            Self::Pcm => "pcm",
-            Self::Mp3 => "mp3",
-        }
-    }
+closed_names!(SpeechFormat, "speech format", {
+    Wav => "wav",
+    Pcm => "pcm",
+    Mp3 => "mp3",
+});
 
+impl SpeechFormat {
     /// The media type of the format, for an answer that does not state one.
     pub(crate) fn media_type(self) -> &'static str {
         match self {
@@ -1398,7 +1466,7 @@ impl SpeechFormat {
     }
 }
 
-/// A text to read aloud with `SpeechGenerator::generate_speech` (`spec/v0.1.md` §7.5).
+/// A text to read aloud with `SpeechGenerator::generate_speech` (`spec/v0.3.md` §7.5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpeechRequest {
@@ -1416,7 +1484,7 @@ pub struct SpeechRequest {
     /// How fast, `1.0` being the model's own pace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
-    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.1.md` §7).
+    /// Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7).
     #[serde(
         default,
         skip_serializing_if = "Map::is_empty",
@@ -1509,7 +1577,7 @@ impl std::fmt::Debug for SpeechResponse {
     }
 }
 
-/// A chunk of `SpeechGenerator::generate_speech_stream` (`spec/v0.1.md` §7.5). Its JSON form has the
+/// A chunk of `SpeechGenerator::generate_speech_stream` (`spec/v0.3.md` §7.5). Its JSON form has the
 /// bytes as base64.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -1559,6 +1627,9 @@ pub struct LlmResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_route: Option<UpstreamRoute>,
 }
+
+/// The `phase` of a text that is a remark on the way to the answer.
+const COMMENTARY: &str = "commentary";
 
 impl LlmResponse {
     /// Concatenates all [`ContentBlock::Text`] blocks in wire order (`""` if none).
@@ -1661,23 +1732,49 @@ impl LlmResponse {
         }
     }
 
-    /// Parses [`Self::text`] strictly as JSON (no markdown-fence stripping), failing closed
+    /// The text of the final answer: without what a model wrote between the calls of a provider's
+    /// tools before it (`spec/v0.3.md` §4.3).
+    fn final_text(&self) -> String {
+        let mut out = String::new();
+        let mut after_tool = false;
+        for block in &self.content {
+            match block {
+                ContentBlock::Text { text, phase, .. } => {
+                    if phase.as_deref() != Some(COMMENTARY) {
+                        if std::mem::take(&mut after_tool) {
+                            out.clear();
+                        }
+                        out.push_str(text);
+                    }
+                }
+                ContentBlock::ProviderTool { .. } => after_tool = true,
+                ContentBlock::Image { .. }
+                | ContentBlock::Document { .. }
+                | ContentBlock::ToolUse { .. }
+                | ContentBlock::ToolResult { .. }
+                | ContentBlock::Thinking { .. }
+                | ContentBlock::RedactedThinking { .. } => {}
+            }
+        }
+        out
+    }
+
+    /// Parses the text of the final answer strictly as JSON (no markdown-fence stripping), failing closed
     /// with [`LlmProviderError::Parse`] on empty or malformed JSON.
     pub fn parse_json(&self) -> Result<Value, LlmProviderError> {
-        let text = self.text();
+        let text = self.final_text();
         serde_json::from_str::<Value>(&text)
             .map_err(|e| LlmProviderError::parse(format!("response text is not valid JSON: {e}")))
     }
 }
 
-/// What a provider's [`Chat`](crate::provider::Chat) can send, the same for every model (`spec/v0.1.md` §2.5).
+/// What a provider's [`Chat`](crate::provider::Chat) can send, the same for every model (`spec/v0.3.md` §2.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatCapability {
     Streaming,
     ToolUse,
     StructuredOutputs,
-    MultiTurnReasoning,
     PromptCaching,
     WebSearch,
     WebFetch,
@@ -1687,6 +1784,20 @@ pub enum ChatCapability {
     ToolSearch,
     ComputerUse,
 }
+
+closed_names!(ChatCapability, "capability", {
+    Streaming => "streaming",
+    ToolUse => "tool_use",
+    StructuredOutputs => "structured_outputs",
+    PromptCaching => "prompt_caching",
+    WebSearch => "web_search",
+    WebFetch => "web_fetch",
+    CodeExecution => "code_execution",
+    FileSearch => "file_search",
+    Mcp => "mcp",
+    ToolSearch => "tool_search",
+    ComputerUse => "computer_use",
+});
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1704,7 +1815,7 @@ pub struct ModelSpec {
     pub supported_reasoning: Vec<ReasoningEffort>,
 }
 
-/// One model as its provider publishes it in the model list (`spec/v0.1.md` §2.5).
+/// One model as its provider publishes it in the model list (`spec/v0.3.md` §2.5).
 ///
 /// `None` means the provider does not publish the fact, never that the model lacks it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1734,6 +1845,13 @@ pub struct ModelInfo {
 pub enum StreamingChunk {
     TextDelta {
         text: String,
+        /// The `phase` of the text block.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<String>,
+    },
+    /// The opaque signature of the current text block, which closes it (Gemini).
+    TextSignature {
+        signature: String,
     },
     /// Closes the current text block; sent only when another one follows directly.
     #[serde(deserialize_with = "no_fields")]
@@ -1746,11 +1864,16 @@ pub enum StreamingChunk {
         text: String,
     },
     ThinkingSignature {
+        provider: ProviderKind,
         signature: String,
     },
     ThinkingEncrypted {
+        provider: ProviderKind,
         encrypted: String,
     },
+    /// Closes the current reasoning block; sent only when another one follows directly.
+    #[serde(deserialize_with = "no_fields")]
+    ThinkingStop,
     RedactedThinking {
         data: String,
     },

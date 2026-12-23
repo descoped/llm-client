@@ -5512,7 +5512,7 @@
     },
     {
       "id": "vectors/decisions/parse-sum-within-tolerance",
-      "description": "Probabilities that add up to 1 within 1e-6 are accepted",
+      "description": "Probabilities a server rounded to four decimals, each a third, add up to 0.9999 and are read",
       "operation": "parse_decision",
       "provider_kind": "system_one",
       "request": {
@@ -5568,9 +5568,9 @@
             "type": "choice",
             "choice": "delivery",
             "probabilities": {
-              "delivery": 0.7500005,
-              "billing": 0.125,
-              "other": 0.125
+              "delivery": 0.3333,
+              "billing": 0.3333,
+              "other": 0.3333
             },
             "confidence": 0.5
           },
@@ -5610,15 +5610,15 @@
               "probabilities": [
                 {
                   "name": "delivery",
-                  "probability": 0.7500005
+                  "probability": 0.3333
                 },
                 {
                   "name": "billing",
-                  "probability": 0.125
+                  "probability": 0.3333
                 },
                 {
                   "name": "other",
-                  "probability": 0.125
+                  "probability": 0.3333
                 }
               ],
               "confidence": 0.5
@@ -9596,6 +9596,88 @@
       }
     },
     {
+      "id": "vectors/decisions/err-truncated-with-a-missing-answer",
+      "description": "A state that was cut is context_exceeded also when an answer is missing: the cut is the cause",
+      "operation": "parse_decision",
+      "provider_kind": "system_one",
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              {
+                "name": "delivery",
+                "description": "Shipping and delivery"
+              },
+              {
+                "name": "billing"
+              },
+              {
+                "name": "other"
+              }
+            ]
+          },
+          {
+            "kind": "yes_no",
+            "id": "refund",
+            "instructions": "Does the customer ask for a refund?"
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "laya-2",
+        "answers": {
+          "refund": {
+            "type": "noul",
+            "noul": 0.875,
+            "confidence": 0.75
+          },
+          "topic": {
+            "type": "choice",
+            "choice": "delivery",
+            "probabilities": {
+              "delivery": 0.75,
+              "billing": 0.125,
+              "other": 0.125
+            },
+            "confidence": 0.5
+          }
+        },
+        "usage": {
+          "input_tokens": 120,
+          "output_tokens": 3,
+          "input_tokens_details": {
+            "cached_tokens": 64
+          }
+        },
+        "truncated": true
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "context_exceeded",
+          "model": "laya"
+        }
+      }
+    },
+    {
       "id": "vectors/decisions/parse-openrouter-cost-and-receipt",
       "description": "OpenRouter's answer (jev-latest): usage.cost is upstream_route.settled_cost_usd, the shortest decimal of the number, and the response id its provider_receipt; cost, is_byok and cost_details stay in the vendor of usage, and id and provider in the response's vendor",
       "operation": "parse_decision",
@@ -9925,6 +10007,34 @@
             "id": "gen-dec-1700000000-tckNemotron0001",
             "provider": "DeepInfra"
           }
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/err-openrouter-truncated",
+      "description": "An answer about a state that was cut is context_exceeded on OpenRouter too",
+      "operation": "parse_decision",
+      "provider_kind": "openrouter",
+      "request": {
+        "model": "nvidia/nemotron-3.5-decision-8b",
+        "state": {
+          "kind": "text",
+          "text": "Ticket 4471 from Dana Ruiz, sent 14 March 2026 at 09:45: the blue mug (order total 38.50 USD) arrived after 6 days with a crack. Priya Shah from support called her on 2 March 2026 and 9 March 2026. The order had 2 mugs and 3 plates."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "Is the product damaged?"
+          }
+        ]
+      },
+      "body_text": "{\"model\":\"nvidia/nemotron-3.5-decision-8b-20261208\",\"answers\":{\"damaged\":{\"type\":\"noul\",\"noul\":0.9988664308599338}},\"truncated\":true,\"usage\":{\"input_tokens\":215,\"output_tokens\":1,\"cost\":0.00000903,\"is_byok\":false,\"cost_details\":{\"upstream_inference_cost\":0.00000903,\"upstream_inference_prompt_cost\":0.00000903,\"upstream_inference_completions_cost\":0}},\"id\":\"gen-dec-1700000000-tckNemotron0001\",\"provider\":\"DeepInfra\"}",
+      "expected": {
+        "ok": false,
+        "error": {
+          "kind": "context_exceeded",
+          "model": "nvidia/nemotron-3.5-decision-8b"
         }
       }
     },
@@ -14326,6 +14436,131 @@
         "ok": false,
         "error": {
           "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "vectors/decisions/parse-openai-truncated-is-a-vendor-field",
+      "description": "OpenAI documents no truncated, so one in its answer is a field of the vendor and no error",
+      "operation": "parse_decision",
+      "provider_kind": "openai",
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "damaged",
+            "instructions": "The customer reports a damaged product."
+          },
+          {
+            "kind": "choice",
+            "id": "department",
+            "instructions": "Which department should handle this first?",
+            "options": [
+              {
+                "name": "billing",
+                "description": "Payments, invoices and refunds."
+              },
+              {
+                "name": "technical",
+                "description": "Problems using the product or website."
+              },
+              {
+                "name": "shipping",
+                "description": "Delivery, tracking and damage in transit."
+              }
+            ]
+          },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is this ticket?",
+            "levels": [
+              "Low",
+              "Medium",
+              "High",
+              "Urgent"
+            ]
+          }
+        ]
+      },
+      "body_json": {
+        "model": "gpt-6-luna",
+        "answers": [
+          {
+            "type": "predicate",
+            "name": "damaged",
+            "probability": null,
+            "confidence": null
+          },
+          {
+            "type": "choice",
+            "name": "department",
+            "choice": null,
+            "probabilities": null,
+            "confidence": null
+          },
+          {
+            "type": "score",
+            "name": "urgency",
+            "score": null,
+            "probabilities": null,
+            "confidence": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 641,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 641
+        },
+        "truncated": true
+      },
+      "expected": {
+        "ok": true,
+        "response": {
+          "model": "gpt-6-luna",
+          "answers": [
+            {
+              "kind": "yes_no",
+              "id": "damaged"
+            },
+            {
+              "kind": "choice",
+              "id": "department"
+            },
+            {
+              "kind": "score",
+              "id": "urgency"
+            }
+          ],
+          "usage": {
+            "input_tokens": 641,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens": 0
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 641
+            }
+          },
+          "vendor": {
+            "truncated": true
+          }
         }
       }
     }

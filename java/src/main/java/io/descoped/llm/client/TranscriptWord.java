@@ -4,7 +4,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One word and when it is said ({@code spec/v0.1.md} §7.3).
+ * One word and when it is said ({@code spec/v0.3.md} §7.3).
  *
  * @param text the word
  * @param start seconds from the start of the recording

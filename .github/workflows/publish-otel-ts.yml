@@ -6,8 +6,8 @@ name: Publish the TypeScript OpenTelemetry package
 #   gh workflow run publish-otel-ts.yml -f version=0.1.0
 #
 # Authentication: npm authenticates via trusted publishing (OIDC) for this repository, workflow, and the npm
-# environment, and attaches provenance. npm binds a trusted publisher only to a package that exists, so the first
-# version is published by hand (RELEASING.md, "First release of a new package").
+# environment, and attaches provenance. npm binds a trusted publisher only to a package that exists, so a new
+# package is created by staging a setup version first (RELEASING.md, "First release of a new package").
 #
 # The `pack` job builds the client beside the package (its types are what the package compiles against), then
 # installs, typechecks, builds and packs the package without the npm environment or id-token, so no dependency code
@@ -75,10 +75,13 @@ jobs:
 
       # A release publishes only the packages its CHANGELOG.md section names, and every package must carry the version
       # (RELEASING.md): a release that does not publish TypeScript OpenTelemetry stops here. A dry run only warns.
+      # The section is read from main, so a package can join a release after its tag; the code is the tag's.
       - name: The release publishes TypeScript OpenTelemetry
         working-directory: .
         run: |
+          git show "$GITHUB_SHA:CHANGELOG.md" > CHANGELOG.md
           .github/scripts/check-release.sh "$VERSION" "TypeScript OpenTelemetry" || { [ "$DRY_RUN" = true ] && echo "::warning::a real release stops here"; }
+          git checkout --quiet -- CHANGELOG.md
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1

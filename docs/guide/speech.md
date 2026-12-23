@@ -175,6 +175,7 @@ from descoped_llm_client import SpeechFormat, SpeechRequest, openai_compatible
 async def main() -> None:
     async with openai_compatible("http://127.0.0.1:18095") as provider:
         generator = provider.speech_generator()
+        assert generator is not None
         request = SpeechRequest("qwen3-tts", "Hello from a server of my own.", SpeechFormat.PCM)
         speech = await generator.generate_speech(request)
     print(speech.media_type, len(speech.audio))

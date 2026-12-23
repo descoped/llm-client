@@ -55,14 +55,17 @@ import {
   asNonEmptyString,
   asRecord,
   asString,
-  decodeUtf8Lossy,
+  eventObject,
   extractSingleSystemText,
   isOpenAiContextOverflow,
   isOpenAiQuotaCode,
+  openAiTransientStatus,
+  jsonAnswer,
   jsonBody,
   jsonInString,
   nonNegIntField,
-  parseVendorJson,
+  noAnswer,
+  NO_ERROR_MESSAGE,
   parseOpenAiError,
   parseOpenAiModelsList,
   DEFAULT_DOCUMENT_NAME,
@@ -73,7 +76,9 @@ import {
   providerToolBlock,
   mcpToken,
   setOptions,
-  TextBlocks,
+  StreamBlocks,
+  noOpenCall,
+  toolArguments,
   urlCitation,
   wireLocation,
 } from "./shared.js";
@@ -97,7 +102,6 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
-  "multi_turn_reasoning",
   "prompt_caching",
   "web_search",
   "code_execution",
@@ -140,7 +144,7 @@ export class OpenAiResponsesProvider implements Provider {
     }
     const resolved = resolveClientOptions(options);
     // The egress refuses an observer; build it before the secret is copied, so a refusal leaves no copy.
-    this.#egress = new HttpEgress(resolved, profile);
+    this.#egress = new HttpEgress(resolved, profile, () => this.#credential);
     const ownedCredential = cloneCredential(credential);
     this.#profile = profile;
     this.#credential = ownedCredential;
@@ -214,7 +218,7 @@ export class OpenAiResponsesProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request.model),
+      CallSpec.dispatch(request),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(),
@@ -226,10 +230,7 @@ export class OpenAiResponsesProvider implements Provider {
         body: jsonBody(body),
       }),
       (resp) => classifyResponsesError(resp, request.model),
-      (raw) => {
-        const val = parseVendorJson(decodeUtf8Lossy(raw), "Responses");
-        return parseResponsesBody(val, request.model);
-      },
+      (raw) => parseResponsesBody(jsonAnswer(raw, "Responses"), request.model),
       (response) => response.usage,
     );
   }
@@ -240,7 +241,7 @@ export class OpenAiResponsesProvider implements Provider {
 
     const head = await this.#egress.stream(
       signal,
-      CallSpec.dispatchStream(request.model),
+      CallSpec.dispatchStream(request),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(),
@@ -260,7 +261,7 @@ export class OpenAiResponsesProvider implements Provider {
     return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
   }
 
-  /** One decision over OpenAI's `POST {base}/v1/decisions` (`spec/v0.1.md` §7.6, OpenAI). */
+  /** One decision over OpenAI's `POST {base}/v1/decisions` (`spec/v0.3.md` §7.6, OpenAI). */
   async #decide(unchecked: DecisionRequest, signal: AbortSignal | undefined): Promise<DecisionResponse> {
     refuseCancelledOrClosed(signal, this.#closed);
     // A caller without types may pass anything.
@@ -309,6 +310,7 @@ export class OpenAiResponsesProvider implements Provider {
 
   close(): void {
     this.#closed = true;
+    this.#egress.close();
     this.#credential.close();
   }
 
@@ -486,18 +488,35 @@ function messageItems(
   const inputItems: unknown[] = [];
   const textPartType = role === "user" ? "input_text" : "output_text";
   let pendingParts: unknown[] = [];
+  let pendingPhase: string | undefined;
   const flushParts = (): void => {
     if (pendingParts.length > 0) {
-      inputItems.push({ type: "message", role, content: pendingParts });
+      inputItems.push({
+        type: "message",
+        role,
+        content: pendingParts,
+        ...(pendingPhase !== undefined ? { phase: pendingPhase } : {}),
+      });
       pendingParts = [];
     }
   };
 
   for (const block of content) {
     switch (block.kind) {
-      case "text":
+      case "text": {
+        // Only Gemini reads a signature, and without a text nothing else is there.
+        if (block.text === "" && block.signature !== undefined) {
+          break;
+        }
+        // OpenAI asks for the phase of every assistant message back (spec §7).
+        const phase = role === "assistant" ? block.phase : undefined;
+        if (phase !== pendingPhase) {
+          flushParts();
+          pendingPhase = phase;
+        }
         pendingParts.push({ type: textPartType, text: block.text });
         break;
+      }
       case "image":
       case "document":
         pendingParts.push(mediaPart(block));
@@ -570,11 +589,12 @@ function callOutputItem(
   };
 }
 
-/** A thinking block as a `reasoning` item, or `undefined` when it has neither text nor an encrypted value. */
+/** A thinking block as a `reasoning` item, or `undefined` when it has neither text nor an encrypted value or is another provider's. */
 function reasoningItem(
   block: Extract<ContentBlock, { kind: "thinking" }>,
 ): Record<string, unknown> | undefined {
-  if (block.text.length === 0 && block.encrypted === undefined) {
+  const isForeign = block.provider !== undefined && block.provider !== "openai";
+  if (isForeign || (block.text.length === 0 && block.encrypted === undefined)) {
     return undefined;
   }
   const item: Record<string, unknown> = {
@@ -708,7 +728,7 @@ function classifyErrorObject(error: Record<string, unknown>, model: string): Llm
   // An empty code or type counts as absent (spec §7), and the event's own type "error" is no error type.
   const code = asNonEmptyString(error["code"]);
   const ty = error["type"] === "error" ? undefined : asNonEmptyString(error["type"]);
-  const msg = asString(error["message"]) ?? "upstream stream error";
+  const msg = asString(error["message"]) ?? NO_ERROR_MESSAGE;
   if (isOpenAiContextOverflow(code, ty, msg)) {
     return LlmClientError.contextExceeded(model);
   }
@@ -716,14 +736,8 @@ function classifyErrorObject(error: Record<string, unknown>, model: string): Llm
   if (quota || code === "rate_limit_exceeded" || ty === "rate_limit_error") {
     return LlmClientError.rateLimited(quota ? "quota" : "rate");
   }
-  if (
-    ty === "server_error" ||
-    ty === "api_error" ||
-    ty === "overloaded_error" ||
-    code === "server_error" ||
-    code === "overloaded"
-  ) {
-    const status = ty === "overloaded_error" || code === "overloaded" ? 529 : 500;
+  const status = openAiTransientStatus(code, ty);
+  if (status !== undefined) {
     // The detail names the vendor's code (else type), never the HTTP status (spec §2.6).
     const name = code ?? ty;
     return LlmClientError.transient(status, name !== undefined ? `${name}: ${msg}` : msg);
@@ -755,6 +769,15 @@ function mapIncompleteReason(reason: string | undefined): FinishReason {
 
 /** The name of a computer call, which has none on the wire. */
 const COMPUTER = "computer";
+
+/** The id of a call's item: its `call_id`, else its `id`, else a minted one (spec §7). */
+function callId(item: Record<string, unknown>): string {
+  return (
+    asNonEmptyString(item["call_id"]) ??
+    asNonEmptyString(item["id"]) ??
+    `openai-call:${randomUUID()}`
+  );
+}
 
 /** What a `computer_call` item asks for, or `undefined` when it was cut off. */
 function computerInput(item: Record<string, unknown>): JsonObject | undefined {
@@ -817,6 +840,7 @@ class ResponsesOutput {
     if (!Array.isArray(parts)) {
       return;
     }
+    const phase = asNonEmptyString(item["phase"]);
     for (const rawPart of parts) {
       const p = asRecord(rawPart);
       if (p === undefined) {
@@ -826,20 +850,20 @@ class ResponsesOutput {
       if (pType === "output_text") {
         const t = asNonEmptyString(p["text"]);
         if (t !== undefined) {
-          this.content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation)));
+          this.content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation), phase));
         }
       } else if (pType === "refusal") {
-        this.#refusal(p);
+        this.#refusal(p, phase);
       }
     }
   }
 
   /** A refusal, as an item or a message part: its text, and the answer counts as refused. */
-  #refusal(obj: Record<string, unknown>): void {
+  #refusal(obj: Record<string, unknown>, phase?: string): void {
     this.sawRefusal = true;
     const t = asNonEmptyString(obj["refusal"]);
     if (t !== undefined) {
-      this.content.push({ kind: "text", text: t });
+      this.content.push(citedText(t, [], phase));
     }
   }
 
@@ -862,7 +886,7 @@ class ResponsesOutput {
       this.content.push({
         kind: "thinking",
         text: summaryText,
-        ...(encrypted !== undefined ? { encrypted } : {}),
+        ...(encrypted !== undefined ? { encrypted, provider: "openai" } : {}),
       });
     }
   }
@@ -874,9 +898,9 @@ class ResponsesOutput {
     if (this.sawCutCall) {
       throw LlmClientError.parse("OpenAI function_call item after a cut-off function_call");
     }
-    const id = asString(item["call_id"]) ?? asString(item["id"]) ?? "";
+    const id = callId(item);
     const name = asString(item["name"]) ?? "";
-    const argsStr = asString(item["arguments"]) ?? "";
+    const argsStr = toolArguments(item["arguments"]);
     const input = toolArgsObject(argsStr);
     if (asString(item["status"]) === "incomplete" || input === undefined) {
       this.sawCutCall = true;
@@ -906,7 +930,7 @@ class ResponsesOutput {
     this.sawToolCall = true;
     this.content.push({
       kind: "tool_use",
-      id: asString(item["call_id"]) ?? "",
+      id: callId(item),
       name: COMPUTER,
       input,
       toolset: OPENAI_COMPUTER_CALL,
@@ -934,25 +958,33 @@ function checkCutCall(finishReason: FinishReason): void {
   }
 }
 
-function parseResponsesBody(val: unknown, fallbackModel: string): LlmResponse {
-  const root = asRecord(val);
-  if (root === undefined) {
-    throw LlmClientError.parse("OpenAI Responses body must be a JSON object");
+/** Refuses a response that has not ended, such as a queued or a cancelled one; one without a status has (spec §7). */
+function checkEnded(status: string | undefined): void {
+  if (status && status !== "completed" && status !== "incomplete") {
+    throw LlmClientError.parse(`the Responses answer is not final: its status is ${status}`);
   }
+}
 
+function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
   const respStatus = asString(root["status"]);
   if (respStatus === "failed") {
     throw failedResponseError(root, fallbackModel);
   }
+  const error = asRecord(root["error"]);
+  if (error !== undefined) {
+    throw classifyErrorObject(error, fallbackModel);
+  }
+  checkEnded(respStatus);
 
   const output = new ResponsesOutput();
   const outputs = root["output"];
-  if (Array.isArray(outputs)) {
-    for (const rawItem of outputs) {
-      const item = asRecord(rawItem);
-      if (item !== undefined) {
-        output.add(item);
-      }
+  if (!Array.isArray(outputs)) {
+    throw noAnswer("Responses", "output");
+  }
+  for (const rawItem of outputs) {
+    const item = asRecord(rawItem);
+    if (item !== undefined) {
+      output.add(item);
     }
   }
 
@@ -1000,12 +1032,30 @@ function partKey(event: Record<string, unknown>): string {
   return `${index("output_index")}/${index("content_index")}`;
 }
 
+/** The start of a `function_call` item's tool call. */
+function functionCallStart(item: Record<string, unknown>): StreamingChunk {
+  const namespace = asNonEmptyString(item["namespace"]);
+  return {
+    kind: "tool_use_start",
+    id: callId(item),
+    name: asString(item["name"]) ?? "",
+    ...(namespace !== undefined ? { namespace } : {}),
+  };
+}
+
 class ResponsesStreamTranslator {
   readonly #model: string;
-  readonly #openItems = new Map<number, { kind: string; args: string }>();
+  readonly #openItems = new Map<number, { kind: string; args: string; phase: string | undefined }>();
+  /** The output indexes of the open items whose text or summary came in deltas. */
+  readonly #streamed = new Set<number>();
+  /**
+   * How many line breaks between the parts of a summary are held back, by output index: they go before the
+   * next delta of the item, and are dropped when no delta came (spec §7).
+   */
+  readonly #heldBreaks = new Map<number, number>();
   #sawRefusal = false;
   #sawToolCall = false;
-  readonly #text = new TextBlocks();
+  readonly #blocks = new StreamBlocks();
 
   constructor(model: string) {
     this.#model = model;
@@ -1013,14 +1063,11 @@ class ResponsesStreamTranslator {
 
   translate(ev: SseEvent): StreamingChunk[] {
     const data = ev.data.trim();
+    // OpenRouter ends a stream with `[DONE]`, after the event that ends the answer (spec §7).
     if (data.length === 0 || data === "[DONE]") {
       return [];
     }
-    const val = parseVendorJson(data, "Responses SSE");
-    const root = asRecord(val);
-    if (root === undefined) {
-      return [];
-    }
+    const root = eventObject(data, "Responses");
 
     const eventName = ev.event ?? asString(root["type"]);
     if (eventName === undefined) {
@@ -1051,10 +1098,14 @@ class ResponsesStreamTranslator {
       case "response.function_call_arguments.delta":
         this.#argumentsDelta(root, chunks);
         break;
+      case "response.function_call_arguments.done":
+        this.#argumentsDone(root, chunks);
+        break;
       // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
       case "response.reasoning_summary_part.added":
         if ((nonNegIntField(root, "summary_index") ?? 0) > 0) {
-          chunks.push({ kind: "thinking_delta", text: "\n" });
+          const idx = nonNegIntField(root, "output_index") ?? 0;
+          this.#heldBreaks.set(idx, (this.#heldBreaks.get(idx) ?? 0) + 1);
         }
         break;
       case "response.reasoning_summary_text.delta":
@@ -1072,7 +1123,7 @@ class ResponsesStreamTranslator {
         break;
     }
 
-    this.#text.after(chunks);
+    this.#blocks.after(chunks, nonNegIntField(root, "output_index") ?? 0);
     return chunks;
   }
 
@@ -1093,48 +1144,87 @@ class ResponsesStreamTranslator {
     }
     const ty = asString(item["type"]) ?? "";
     if (ty === "function_call") {
-      const id =
-        asNonEmptyString(item["call_id"]) ??
-        asNonEmptyString(item["id"]) ??
-        `openai-call:${randomUUID()}`;
-      const name = asString(item["name"]) ?? "";
-      const namespace = asNonEmptyString(item["namespace"]);
-      chunks.push({
-        kind: "tool_use_start",
-        id,
-        name,
-        ...(namespace !== undefined ? { namespace } : {}),
-      });
+      toolArguments(item["arguments"]);
+      chunks.push(functionCallStart(item));
     }
-    this.#openItems.set(idx, { kind: ty, args: "" });
+    this.#openItems.set(idx, { kind: ty, args: "", phase: asNonEmptyString(item["phase"]) });
   }
 
   /**
-   * `response.output_item.done`: ends the open item at its index: a function call, a computer call
-   * (sent whole here), a reasoning item's encrypted value, or a provider's tool item.
+   * `response.output_item.done`: an output item ends, whole, by its type. What no delta brought is read
+   * from it, also when no `added` came before it (spec §7).
    */
   #outputItemDone(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const idx = nonNegIntField(root, "output_index") ?? 0;
     const open = this.#openItems.get(idx);
     this.#openItems.delete(idx);
+    const isStreamed = this.#streamed.delete(idx);
+    if (isStreamed) {
+      this.#sendBreaks(idx, chunks);
+    }
+    this.#heldBreaks.delete(idx);
     const item = asRecord(root["item"]);
-    const itemStatus = asString(item?.["status"]);
-    if (open?.kind === "function_call") {
-      // An incomplete or cut-off call stays open: the aggregator discards it under max_tokens
-      // or filtered and fails closed otherwise (spec §7).
-      if (itemStatus !== "incomplete" && toolArgsObject(open.args) !== undefined) {
-        this.#sawToolCall = true;
-        chunks.push({ kind: "tool_use_stop" });
-      }
-    } else if (open?.kind === OPENAI_COMPUTER_CALL && item !== undefined) {
+    const kind = asNonEmptyString(open?.kind) ?? asString(item?.["type"]) ?? "";
+    if (kind === "function_call") {
+      this.#functionCallDone(item ?? {}, open?.args, chunks);
+    } else if (item === undefined) {
+      return;
+    } else if (kind === OPENAI_COMPUTER_CALL) {
       this.#computerCallDone(item, chunks);
-    } else if (open?.kind === "reasoning") {
-      const enc = asNonEmptyString(item?.["encrypted_content"]);
-      if (enc !== undefined) {
-        chunks.push({ kind: "thinking_encrypted", encrypted: enc });
-      }
-    } else if (item !== undefined && PROVIDER_TOOL_ITEMS.has(item["type"])) {
+    } else if (PROVIDER_TOOL_ITEMS.has(kind)) {
       chunks.push(providerToolBlock("openai", item));
+    } else {
+      this.#contentDone(idx, { ...item, type: kind }, isStreamed, chunks);
+    }
+  }
+
+  /**
+   * A finished function call, with the arguments of its item when no delta brought any. An incomplete or
+   * cut-off call stays open: the aggregator discards it under max_tokens or filtered and fails closed
+   * otherwise (spec §7).
+   */
+  #functionCallDone(
+    item: Record<string, unknown>,
+    streamed: string | undefined,
+    chunks: StreamingChunk[],
+  ): void {
+    const whole = toolArguments(item["arguments"]);
+    if (streamed === undefined) {
+      chunks.push(functionCallStart(item));
+    }
+    if (!streamed && whole !== "") {
+      chunks.push({ kind: "tool_use_delta", partial_args: whole });
+    }
+    if (item["status"] !== "incomplete" && toolArgsObject(streamed || whole) !== undefined) {
+      this.#sawToolCall = true;
+      chunks.push({ kind: "tool_use_stop" });
+    }
+  }
+
+  /** A finished `message`, `refusal` or `reasoning` item: its text when no delta came, and its encrypted value. */
+  #contentDone(
+    idx: number,
+    item: Record<string, unknown>,
+    isStreamed: boolean,
+    chunks: StreamingChunk[],
+  ): void {
+    const whole = new ResponsesOutput();
+    whole.add(item);
+    this.#sawRefusal ||= whole.sawRefusal;
+    for (const [part, block] of whole.content.entries()) {
+      if (block.kind === "text" && !isStreamed) {
+        this.#blocks.push(chunks, `${idx}:${part}`, block.text, block.phase);
+        for (const found of block.citations ?? []) {
+          chunks.push({ kind: "citation", citation: found });
+        }
+      } else if (block.kind === "thinking") {
+        if (block.text !== "" && !isStreamed) {
+          chunks.push({ kind: "thinking_delta", text: block.text });
+        }
+        if (block.encrypted !== undefined) {
+          chunks.push({ kind: "thinking_encrypted", provider: "openai", encrypted: block.encrypted });
+        }
+      }
     }
   }
 
@@ -1142,7 +1232,7 @@ class ResponsesStreamTranslator {
   #computerCallDone(item: Record<string, unknown>, chunks: StreamingChunk[]): void {
     chunks.push({
       kind: "tool_use_start",
-      id: asString(item["call_id"]) ?? "",
+      id: callId(item),
       name: COMPUTER,
       toolset: OPENAI_COMPUTER_CALL,
     });
@@ -1160,13 +1250,15 @@ class ResponsesStreamTranslator {
   #textDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asNonEmptyString(root["delta"]);
     if (delta !== undefined) {
-      this.#text.push(chunks, partKey(root), delta);
+      this.#streamed.add(nonNegIntField(root, "output_index") ?? 0);
+      const phase = this.#openItems.get(nonNegIntField(root, "output_index") ?? 0)?.phase;
+      this.#blocks.push(chunks, partKey(root), delta, phase);
     }
   }
 
   /** `response.output_text.annotation.added`: a citation of the text block still open for its part. */
   #annotationAdded(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
-    if (!this.#text.isOpen(partKey(root))) {
+    if (!this.#blocks.isOpen(partKey(root))) {
       return;
     }
     for (const found of citationsIn([root["annotation"]], parseAnnotation)) {
@@ -1176,24 +1268,52 @@ class ResponsesStreamTranslator {
 
   /** `response.function_call_arguments.delta`: a piece of a function call's arguments. */
   #argumentsDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
-    const idx = nonNegIntField(root, "output_index") ?? 0;
-    const delta = asNonEmptyString(root["delta"]);
-    if (delta === undefined) {
+    const delta = toolArguments(root["delta"]);
+    if (delta !== "") {
+      this.#openCall(root).args += delta;
+      chunks.push({ kind: "tool_use_delta", partial_args: delta });
+    }
+  }
+
+  /** `response.function_call_arguments.done`: the whole arguments, sent when no delta was. */
+  #argumentsDone(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+    const whole = toolArguments(root["arguments"]);
+    if (whole === "") {
       return;
     }
-    const open = this.#openItems.get(idx);
-    if (open?.kind === "function_call") {
-      open.args += delta;
+    const open = this.#openCall(root);
+    if (open.args === "") {
+      open.args = whole;
+      chunks.push({ kind: "tool_use_delta", partial_args: whole });
     }
-    chunks.push({ kind: "tool_use_delta", partial_args: delta });
+  }
+
+  /** The open function call an event is about. */
+  #openCall(root: Record<string, unknown>): { args: string } {
+    const open = this.#openItems.get(nonNegIntField(root, "output_index") ?? 0);
+    if (open?.kind !== "function_call") {
+      throw noOpenCall();
+    }
+    return open;
   }
 
   /** `response.reasoning_summary_text.delta`: a piece of the reasoning summary. */
   #summaryTextDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const delta = asNonEmptyString(root["delta"]);
     if (delta !== undefined) {
+      const idx = nonNegIntField(root, "output_index") ?? 0;
+      this.#streamed.add(idx);
+      this.#sendBreaks(idx, chunks);
       chunks.push({ kind: "thinking_delta", text: delta });
     }
+  }
+
+  /** Sends the line breaks held back for an item. */
+  #sendBreaks(idx: number, chunks: StreamingChunk[]): void {
+    for (let held = this.#heldBreaks.get(idx) ?? 0; held > 0; held--) {
+      chunks.push({ kind: "thinking_delta", text: "\n" });
+    }
+    this.#heldBreaks.delete(idx);
   }
 
   /**
@@ -1206,6 +1326,7 @@ class ResponsesStreamTranslator {
     if (status === "failed" || eventName === "response.failed") {
       throw failedResponseError(resp, this.#model);
     }
+    checkEnded(status);
     this.#modelId(resp, chunks);
     const incomplete = status === "incomplete" || eventName === "response.incomplete";
     this.#openItems.clear();
@@ -1215,15 +1336,13 @@ class ResponsesStreamTranslator {
     } else if (incomplete) {
       const details = asRecord(resp["incomplete_details"]);
       finishReason = mapIncompleteReason(asString(details?.["reason"]));
-    } else if (this.#sawToolCall && status === "completed") {
+    } else if (this.#sawToolCall) {
       finishReason = { kind: "tool_use" };
     } else {
       finishReason = { kind: "end_turn" };
     }
-    const usage =
-      resp["usage"] !== undefined && resp["usage"] !== null
-        ? parseResponsesUsage(resp["usage"])
-        : undefined;
+    const rawUsage = asRecord(resp["usage"]);
+    const usage = rawUsage !== undefined ? parseResponsesUsage(rawUsage) : undefined;
     chunks.push({
       kind: "message_delta",
       finish_reason: finishReason,

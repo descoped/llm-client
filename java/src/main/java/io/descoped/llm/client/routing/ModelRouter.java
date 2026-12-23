@@ -18,7 +18,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Deterministic, fail-closed model route resolver ({@code spec/v0.1.md} §5.1).
+ * Deterministic, fail-closed model route resolver ({@code spec/v0.3.md} §5.1).
  */
 public final class ModelRouter {
     private ModelRouter() {}

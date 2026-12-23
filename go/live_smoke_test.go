@@ -63,8 +63,9 @@ type smokeEdgeVendor struct {
 	unknownModel  string
 	// minTokens is the adapter's min_output_tokens: the smallest max_tokens a request may carry.
 	minTokens uint32
-	// topKPreflight: top_k is refused before the network (the adapter has no such parameter), not sent.
-	topKPreflight bool
+	// samplingPreflight: the sampling values refused before the network (the API has no such
+	// parameter), not sent.
+	samplingPreflight []string
 	// nonePreflight: reasoning none is refused before the network (Gemini: no level turns
 	// thinking off).
 	nonePreflight bool
@@ -101,6 +102,8 @@ type smokeEdgeVendor struct {
 	// speechModel and speechVoice are the model and voice of the speech check, empty where the provider has no text to
 	// speech (OpenAI, Anthropic).
 	speechModel, speechVoice string
+	// decisionModel is the model of the decisions check, empty where the provider has no decisions (Anthropic, Gemini).
+	decisionModel string
 }
 
 // smokeThinkingProof is what a vendor returns with its reasoning that it checks again when the
@@ -125,7 +128,7 @@ var smokeAnthropicEdges = smokeEdgeVendor{
 	badKey:             "sk-ant-api03-not-a-real-key",
 	unknownModel:       "claude-no-such-model",
 	minTokens:          1,
-	topKPreflight:      false,
+	samplingPreflight:  []string{"temperature", "top_p", "top_k"},
 	nonePreflight:      false,
 	thinkingProof:      smokeProofSignature,
 	badKeyStatus:       401,
@@ -144,7 +147,7 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 	badKey:             "sk-proj-not-a-real-key",
 	unknownModel:       "gpt-no-such-model",
 	minTokens:          16,
-	topKPreflight:      true,
+	samplingPreflight:  []string{"top_k"},
 	nonePreflight:      false,
 	thinkingProof:      smokeProofEncrypted,
 	badKeyStatus:       401,
@@ -157,18 +160,19 @@ var smokeOpenAIEdges = smokeEdgeVendor{
 	embeddingModel:     "text-embedding-3-small",
 	transcriptionModel: "gpt-transcribe",
 	imageModel:         "gpt-image-2.5-flare",
+	decisionModel:      "gpt-6-luna",
 }
 
 var smokeGeminiEdges = smokeEdgeVendor{
-	kind:          ProviderKindGemini,
-	badKeyProfile: "smoke-gemini-bad-key",
-	baseURLEnv:    "SMOKE_GEMINI_BASE_URL",
-	badKey:        "AIza-not-a-real-key",
-	unknownModel:  "gemini-no-such-model",
-	minTokens:     1,
-	topKPreflight: false,
-	nonePreflight: true,
-	thinkingProof: smokeProofToolSignature,
+	kind:              ProviderKindGemini,
+	badKeyProfile:     "smoke-gemini-bad-key",
+	baseURLEnv:        "SMOKE_GEMINI_BASE_URL",
+	badKey:            "AIza-not-a-real-key",
+	unknownModel:      "gemini-no-such-model",
+	minTokens:         1,
+	samplingPreflight: nil,
+	nonePreflight:     true,
+	thinkingProof:     smokeProofToolSignature,
 	// Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
 	badKeyStatus:       400,
 	unknownModelStatus: 404,
@@ -185,16 +189,16 @@ var smokeGeminiEdges = smokeEdgeVendor{
 }
 
 var smokeOpenRouterEdges = smokeEdgeVendor{
-	kind:          ProviderKindOpenRouter,
-	badKeyProfile: "smoke-openrouter-bad-key",
-	baseURLEnv:    "SMOKE_OPENROUTER_BASE_URL",
-	badKey:        "sk-or-v1-not-a-real-key",
-	unknownModel:  "openai/no-such-model",
-	minTokens:     16,
-	topKPreflight: true,
-	nonePreflight: false,
-	thinkingProof: smokeProofEncrypted,
-	badKeyStatus:  401,
+	kind:              ProviderKindOpenRouter,
+	badKeyProfile:     "smoke-openrouter-bad-key",
+	baseURLEnv:        "SMOKE_OPENROUTER_BASE_URL",
+	badKey:            "sk-or-v1-not-a-real-key",
+	unknownModel:      "openai/no-such-model",
+	minTokens:         16,
+	samplingPreflight: nil,
+	nonePreflight:     false,
+	thinkingProof:     smokeProofEncrypted,
+	badKeyStatus:      401,
 	// OpenRouter answers a model id it does not know with 400, not 404.
 	unknownModelStatus: 400,
 	promptCache:        false,
@@ -207,6 +211,8 @@ var smokeOpenRouterEdges = smokeEdgeVendor{
 	imageModel:         "openai/gpt-image-2.5-flare",
 	speechModel:        "google/gemini-3.8-flash-lite-tts",
 	speechVoice:        "Kore",
+	// OpenRouter's alias for the newest release of the family.
+	decisionModel: "~typesafe/jev-latest",
 }
 
 // smokeEdgeVendorFor returns the edge checks of a provider kind, or nil when it has none.
@@ -867,8 +873,8 @@ func smokeStreamCollect(ctx context.Context, chat Chat, req LlmRequest) (*LlmRes
 			seen = append(seen, "tool_use_delta")
 		case ToolUseSignatureChunk:
 			seen = append(seen, "tool_use_signature")
-		case TextDeltaChunk, TextStopChunk, CitationChunk, ProviderToolChunk, RedactedThinkingChunk,
-			ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
+		case TextDeltaChunk, TextSignatureChunk, TextStopChunk, ThinkingStopChunk, CitationChunk, ProviderToolChunk,
+			RedactedThinkingChunk, ToolUseStopChunk, MessageDeltaChunk, ModelIDChunk, UpstreamRouteChunk:
 		default:
 			return nil, nil, NewParseError(fmt.Sprintf("unknown streaming chunk %#v", c))
 		}
@@ -945,6 +951,7 @@ func runSmokeEdges(t *testing.T, ctx context.Context, r smokeEdgeRun) {
 		{"image", r.image},
 		{"speech", r.speech},
 		{"speech_stream", r.speechStream},
+		{"decisions", r.decisions},
 		{"error_unknown_model", r.errorUnknownModel},
 		{"error_bad_key", r.errorBadKey},
 	}
@@ -1046,7 +1053,7 @@ func (r smokeEdgeRun) sampling(t *testing.T, ctx context.Context) {
 	var usages []TokenUsage
 	var seen []string
 	for _, v := range variants {
-		preflight := v.name == "top_k" && r.vendor.topKPreflight
+		preflight := slices.Contains(r.vendor.samplingPreflight, v.name)
 		req := LlmRequest{
 			Model:     r.model,
 			Messages:  []Message{SystemMessage(smokeSystemPrompt), UserMessage(smokePongPrompt)},
@@ -1347,7 +1354,13 @@ func (r smokeEdgeRun) webSearch(t *testing.T, ctx context.Context) {
 		Tools:         []ToolDefinition{smokeWeatherTool()},
 		ProviderTools: []ProviderTool{WebSearchTool{}},
 	}
-	turn1, _, err := smokeStreamCollect(ctx, chatOf(t, r.direct), req)
+	first := req
+	if r.targetName == "gemini" {
+		first.ProviderTools = []ProviderTool{WebSearchTool{
+			TimeRange: &TimeRange{Start: "2026-10-01T00:00:00Z", End: "2026-12-01T00:00:00Z"},
+		}}
+	}
+	turn1, _, err := smokeStreamCollect(ctx, chatOf(t, r.direct), first)
 	if smokeRefusedByModel(err) {
 		logSmokeRefused(t, r.targetName, r.model, "web_search", err)
 		return
@@ -1846,6 +1859,148 @@ func (r smokeEdgeRun) speechStream(t *testing.T, ctx context.Context) {
 		smokeSpeakStream(t, ctx, r.recorded, r.targetName, r.vendor.speechModel, r.vendor.speechVoice))
 }
 
+// smokeDecisionText is the message the decisions check asks about.
+const smokeDecisionText = "My parcel arrived today and the screen is cracked. I want to send it back and get my money back."
+
+// smokeDecisionTeams are the options of the check's choice question.
+var smokeDecisionTeams = []string{"billing", "shipping", "returns"}
+
+// smokeDecisionRequest asks the three questions of the decisions check about a state, one of each kind. The yes/no
+// question carries no definitions: OpenAI refuses them.
+func smokeDecisionRequest(model string, state DecisionState) DecisionRequest {
+	options := make([]ChoiceOption, len(smokeDecisionTeams))
+	for i, name := range smokeDecisionTeams {
+		options[i] = ChoiceOption{Name: name}
+	}
+	return DecisionRequest{
+		Model: model,
+		State: state,
+		Questions: []Question{
+			YesNoQuestion{ID: "complaint", Instructions: "The customer is complaining."},
+			ChoiceQuestion{ID: "team", Instructions: "Which team should handle this message?", Options: options},
+			ScoreQuestion{ID: "urgency", Instructions: "How urgent is this message?", Levels: []string{"low", "medium", "high"}},
+		},
+	}
+}
+
+// smokeDecide is one call of the decisions check: the three questions about state, and what their answers must hold.
+// The confidence, and the probabilities of a choice, may be absent. It returns the usage, nil when the provider counts
+// no tokens.
+func smokeDecide(t *testing.T, ctx context.Context, provider Provider, targetName, decisionModel string, state DecisionState) *DecisionUsage {
+	t.Helper()
+	decider, ok := provider.Decider()
+	if !ok {
+		t.Fatalf("%s/decisions: the provider gives out no decider", targetName)
+	}
+	resp, err := decider.Decide(ctx, smokeDecisionRequest(decisionModel, state))
+	if err != nil {
+		t.Fatalf("%s/decisions: decide failed: %v", targetName, err)
+	}
+	if len(resp.Answers) != 3 {
+		t.Fatalf("%s/decisions: %d answers to 3 questions", targetName, len(resp.Answers))
+	}
+	complaint, isYesNo := resp.Answers[0].(YesNoAnswer)
+	team, isChoice := resp.Answers[1].(ChoiceAnswer)
+	urgency, isScore := resp.Answers[2].(ScoreAnswer)
+	if !isYesNo || !isChoice || !isScore {
+		t.Fatalf("%s/decisions: not a yes/no, a choice and a score, each answered: %#v", targetName, resp.Answers)
+	}
+	if complaint.ID != "complaint" || team.ID != "team" || urgency.ID != "urgency" {
+		t.Fatalf("%s/decisions: the answers are not in question order: %s, %s, %s", targetName, complaint.ID, team.ID, urgency.ID)
+	}
+	if complaint.Probability == nil {
+		t.Fatalf("%s/decisions: the yes/no answer has no probability", targetName)
+	}
+	if *complaint.Probability <= 0.5 {
+		t.Fatalf("%s/decisions: the complaint is not seen: yes %v", targetName, *complaint.Probability)
+	}
+	smokeCheckChoice(t, targetName, team)
+	if urgency.Score == nil {
+		t.Fatalf("%s/decisions: the score answer has no score", targetName)
+	}
+	if *urgency.Score < 0 || *urgency.Score > 2 {
+		t.Fatalf("%s/decisions: the score is not from 0 to 2: %v", targetName, *urgency.Score)
+	}
+	return resp.Usage
+}
+
+// smokeCheckChoice requires the pick to be one of the teams and, when probabilities came, the most probable one, with
+// the probabilities in option order.
+func smokeCheckChoice(t *testing.T, targetName string, team ChoiceAnswer) {
+	t.Helper()
+	if team.Choice == nil {
+		t.Fatalf("%s/decisions: the choice answer has no pick", targetName)
+	}
+	pick := slices.Index(smokeDecisionTeams, *team.Choice)
+	if pick < 0 {
+		t.Fatalf("%s/decisions: the pick is no option: %s", targetName, *team.Choice)
+	}
+	if team.Probabilities == nil {
+		return
+	}
+	if !slices.EqualFunc(team.Probabilities, smokeDecisionTeams, func(p ChoiceProbability, name string) bool { return p.Name == name }) {
+		t.Fatalf("%s/decisions: the probabilities are not in option order: %v", targetName, team.Probabilities)
+	}
+	for _, p := range team.Probabilities {
+		if p.Probability > team.Probabilities[pick].Probability {
+			t.Fatalf("%s/decisions: the pick %s is not the most probable: %v", targetName, *team.Choice, team.Probabilities)
+		}
+	}
+}
+
+// decisions: a yes/no, a choice and a score about one text, a model the vendor does not have refused, and on OpenAI the
+// same questions about a JSON object.
+func (r smokeEdgeRun) decisions(t *testing.T, ctx context.Context) {
+	if r.vendor.decisionModel == "" {
+		return
+	}
+	counted := func(state DecisionState) TokenUsage {
+		t.Helper()
+		usage := smokeDecide(t, ctx, r.recorded, r.targetName, r.vendor.decisionModel, state)
+		if usage == nil || usage.InputTokens == 0 {
+			t.Fatalf("%s/decisions: %s state: no token count", r.targetName, state.DecisionStateKind())
+		}
+		return smokeDecisionTokens(usage)
+	}
+	text := TextState{Text: smokeDecisionText}
+	usages := []TokenUsage{counted(text)}
+
+	decider, _ := r.recorded.Decider()
+	resp, err := decider.Decide(ctx, smokeDecisionRequest(r.vendor.unknownModel, text))
+	if pe := smokeProviderError(err); pe == nil || pe.Kind != ErrKindStatus {
+		t.Fatalf("%s/decisions: expected a status error for an unknown model, got %#v, %v", r.targetName, resp, err)
+	}
+
+	if r.vendor.kind == ProviderKindOpenAI {
+		usages = append(usages, counted(JSONState{
+			Value: map[string]any{"order": 4471, "channel": "email", "message": smokeDecisionText},
+		}))
+	}
+	logSmokeOK(t, r.targetName, r.model, "decisions", usages...)
+}
+
+// smokeDecisionTokens is the token count of a decision, zero where the provider sent none.
+func smokeDecisionTokens(usage *DecisionUsage) TokenUsage {
+	if usage == nil {
+		return TokenUsage{}
+	}
+	tokens := TokenUsage{InputTokens: usage.InputTokens}
+	if usage.OutputTokens != nil {
+		tokens.OutputTokens = *usage.OutputTokens
+	}
+	return tokens
+}
+
+// runSmokeSystemOne runs the decisions check of a System One server of one's own, its only check: it has no chat, and
+// may count no tokens.
+func runSmokeSystemOne(t *testing.T, ctx context.Context, provider Provider, targetName, model string) {
+	t.Helper()
+	t.Run("decisions", func(t *testing.T) {
+		usage := smokeDecide(t, ctx, provider, targetName, model, TextState{Text: smokeDecisionText})
+		logSmokeOK(t, targetName, model, "decisions", smokeDecisionTokens(usage))
+	})
+}
+
 // error_unknown_model and error_bad_key: vendor refusals surface as status errors.
 func (r smokeEdgeRun) errorUnknownModel(t *testing.T, ctx context.Context) {
 	req := LlmRequest{
@@ -2073,6 +2228,12 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 			kind:      ProviderKindOpenAICompatible,
 			model:     "llama3.3",
 		},
+		{
+			name:      "smoke/system_one",
+			profileID: "smoke-system-one",
+			kind:      ProviderKindSystemOne,
+			model:     "laya",
+		},
 	}
 
 	for _, sc := range cases {
@@ -2085,7 +2246,11 @@ func TestSmokeHarnessLoopbackSelfTest(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
 			edges := smokeEdgeVendorFor(sc.kind)
-			runSmokeTarget(t, ctx, provider, sc.name, sc.model, edges)
+			if sc.kind == ProviderKindSystemOne {
+				runSmokeSystemOne(t, ctx, provider, sc.name, sc.model)
+			} else {
+				runSmokeTarget(t, ctx, provider, sc.name, sc.model, edges)
+			}
 			if edges != nil && !t.Failed() {
 				badKey := newSmokeBadKeyProvider(t, edges, baseURL)
 				defer badKey.Close()
@@ -2410,11 +2575,24 @@ func configuredLiveSmokeTargets() []liveSmokeTarget {
 		})
 	}
 
+	systemOneBase := envTrimmed("SMOKE_SYSTEM_ONE_BASE_URL")
+	systemOneModel := envTrimmed("SMOKE_SYSTEM_ONE_MODEL")
+	if systemOneBase != "" && systemOneModel != "" {
+		targets = append(targets, liveSmokeTarget{
+			name:      "system_one",
+			profileID: "smoke-live-system-one",
+			kind:      ProviderKindSystemOne,
+			model:     systemOneModel,
+			apiKey:    envTrimmed("SMOKE_SYSTEM_ONE_API_KEY"),
+			baseURL:   systemOneBase,
+		})
+	}
+
 	return targets
 }
 
 // smokeLiveEdges are the edge checks of each live target that has them; azure and compat (both
-// openai_compatible) have none.
+// openai_compatible) and system_one have none.
 var smokeLiveEdges = map[string]*smokeEdgeVendor{
 	"anthropic":  &smokeAnthropicEdges,
 	"openai":     &smokeOpenAIEdges,
@@ -2432,6 +2610,7 @@ func logNoLiveSmokeTargets(t *testing.T) {
 	t.Log("  openrouter: OPENROUTER_API_KEY (optional: SMOKE_OPENROUTER_MODEL, SMOKE_OPENROUTER_BASE_URL)")
 	t.Log("  azure:      AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT (optional: SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL)")
 	t.Log("  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL (optional: SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL)")
+	t.Log("  system_one: SMOKE_SYSTEM_ONE_BASE_URL + SMOKE_SYSTEM_ONE_MODEL (optional: SMOKE_SYSTEM_ONE_API_KEY)")
 
 	reqAny := strings.ToLower(envTrimmed("SMOKE_REQUIRE_ANY"))
 	if reqAny == "1" || reqAny == "true" {
@@ -2458,6 +2637,15 @@ func TestLiveVendorSmoke(t *testing.T) {
 			recorder := NewRecordingProvider(provider)
 			// Closing the recorder closes the provider, which wipes its copy of the key.
 			defer recorder.Close()
+
+			if target.name == "system_one" {
+				// Decisions are not recorded, so this target leaves no cassette.
+				runSmokeSystemOne(t, t.Context(), provider, target.name, target.model)
+				if t.Failed() {
+					t.Logf("[smoke] FAIL %s: see the failure above", target.name)
+				}
+				return
+			}
 
 			edges := smokeLiveEdges[target.name]
 			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges)

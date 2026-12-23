@@ -17,6 +17,7 @@ import io.descoped.llm.client.UserLocation;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.internal.egress.SentSecret;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.schema.SchemaValidator;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -49,6 +51,7 @@ public final class AdapterSupport {
     private static final Set<String> OPENAI_QUOTA_CODES =
             Set.of(
                     "insufficient_quota",
+                    "billing_not_active",
                     "credit_balance_exhausted",
                     "project_spend_limit_exceeded",
                     "organization_spend_limit_exceeded",
@@ -66,6 +69,15 @@ public final class AdapterSupport {
          */
         void apply(HttpRequest.Builder builder);
 
+        /**
+         * A copy of the secret for one call to keep out of its errors ({@code spec/v0.3.md} §2.6),
+         * which the call closes; {@code null} when no secret is sent. Fails with {@code
+         * configuration} once the provider is closed.
+         *
+         * @return the copy
+         */
+        @Nullable SentSecret copySecret();
+
         /** Wipes and releases the provider-owned secret memory held by this applier. */
         @Override
         default void close() {}
@@ -75,6 +87,11 @@ public final class AdapterSupport {
                 new AuthHeaderApplier() {
                     @Override
                     public void apply(HttpRequest.Builder builder) {}
+
+                    @Override
+                    public @Nullable SentSecret copySecret() {
+                        return null;
+                    }
                 };
     }
 
@@ -118,9 +135,31 @@ public final class AdapterSupport {
     }
 
     /**
+     * Takes the token counts of {@code next}, the later of two {@code usage} objects of one stream,
+     * into {@code counts}: a count it leaves out, or that is no token count, keeps its earlier
+     * value (spec §7).
+     */
+    static void mergeCounts(Map<String, JsonValue> counts, JsonValue.JsonObject next) {
+        next.fields()
+                .forEach(
+                        (name, value) -> {
+                            if (value instanceof JsonValue.JsonObject nested) {
+                                Map<String, JsonValue> held = new LinkedHashMap<>();
+                                if (counts.get(name) instanceof JsonValue.JsonObject(var earlier)) {
+                                    held.putAll(earlier);
+                                }
+                                mergeCounts(held, nested);
+                                counts.put(name, new JsonValue.JsonObject(held));
+                            } else if (tokenCount(next, name).isPresent()) {
+                                counts.put(name, value);
+                            }
+                        });
+    }
+
+    /**
      * Reads a vendor token count: a non-negative integer up to {@link #MAX_TOKEN_COUNT}, or empty
      * when the value is negative, fractional, larger or not a number, which counts as unreported
-     * ({@code spec/v0.1.md} §7).
+     * ({@code spec/v0.3.md} §7).
      *
      * @param usage vendor usage object
      * @param key count field
@@ -141,7 +180,7 @@ public final class AdapterSupport {
     }
 
     /**
-     * Totals vendor token counts, at most {@link #MAX_TOKEN_COUNT} ({@code spec/v0.1.md} §7).
+     * Totals vendor token counts, at most {@link #MAX_TOKEN_COUNT} ({@code spec/v0.3.md} §7).
      *
      * @param counts counts read with {@link #tokenCount}
      * @return the total
@@ -274,13 +313,34 @@ public final class AdapterSupport {
      */
     public static void citeLastText(List<ContentBlock> content, Citation citation) {
         for (int i = content.size() - 1; i >= 0; i--) {
-            if (content.get(i) instanceof ContentBlock.Text(var text, var citations)) {
+            if (content.get(i) instanceof ContentBlock.Text(
+                    var text, var citations, var phase, var signature)) {
                 List<Citation> all = new ArrayList<>(citations);
                 all.add(citation);
-                content.set(i, new ContentBlock.Text(text, all));
+                content.set(i, new ContentBlock.Text(text, all, phase, signature));
                 return;
             }
         }
+    }
+
+    /**
+     * Tool arguments as a vendor sends them, JSON inside a string: {@code null} or nothing is
+     * empty, and anything else is {@code parse} (spec §7).
+     */
+    static String toolArguments(@Nullable JsonValue value) {
+        if (value == null || value.isNull()) {
+            return "";
+        }
+        if (value instanceof JsonValue.JsonString(var args)) {
+            return args;
+        }
+        throw new LlmProviderError.Parse("tool arguments must be a string").toException();
+    }
+
+    /** A piece of tool arguments for a call that has ended or never started (spec §7). */
+    static LlmProviderException noOpenCall() {
+        return new LlmProviderError.Parse("a piece of tool arguments for a call that is not open")
+                .toException();
     }
 
     /** A string field that is there and not empty. */
@@ -331,7 +391,7 @@ public final class AdapterSupport {
         putDomains(out, "allowed_domains", tool.allowedDomains());
         putDomains(out, blockedName, tool.blockedDomains());
         switch (tool) {
-            case ProviderTool.WebSearch(_, _, _, var location) -> putLocation(out, location);
+            case ProviderTool.WebSearch(_, _, _, var location, _) -> putLocation(out, location);
             case ProviderTool.WebFetch(_, _, _, var maxContentTokens) -> {
                 if (maxContentTokens != null) {
                     out.put("max_content_tokens", maxContentTokens.longValue());
@@ -359,7 +419,7 @@ public final class AdapterSupport {
     }
 
     /**
-     * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.1.md} §7).
+     * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.3.md} §7).
      *
      * @param messages conversation messages
      * @return optional concatenated system text
@@ -377,7 +437,7 @@ public final class AdapterSupport {
             StringBuilder buf = new StringBuilder();
             for (ContentBlock block : msg.content()) {
                 switch (block) {
-                    case ContentBlock.Text(var text, _) -> buf.append(text);
+                    case ContentBlock.Text(var text, _, _, _) -> buf.append(text);
                     case ContentBlock.Image _,
                             ContentBlock.Document _,
                             ContentBlock.ToolUse _,
@@ -414,6 +474,23 @@ public final class AdapterSupport {
             }
         }
         return true;
+    }
+
+    /**
+     * Parses JSON text that the model wrote: a tool call's arguments, or an answer read as JSON. A
+     * string or key that holds a lone surrogate is refused, since no UTF-8 text can carry it (spec
+     * §7, "Text in vendor JSON").
+     *
+     * @param json the text
+     * @return the parsed value
+     * @throws IllegalArgumentException if the text is not valid JSON or holds a lone surrogate
+     */
+    public static JsonValue parseModelJson(String json) {
+        // An escape of one is refused by the parser; the text itself may hold one too.
+        if (!isWellFormed(json)) {
+            throw new IllegalArgumentException("a JSON string holds a lone surrogate");
+        }
+        return JsonCodec.parse(json);
     }
 
     static String requireWellFormed(String text) {
@@ -490,8 +567,22 @@ public final class AdapterSupport {
     public record OpenAiErrorParse(LlmProviderError classified, String fallbackMessage) {}
 
     /**
+     * The status of a server-side failure an OpenAI-family error object names by its code or its type,
+     * {@code 0} for any other error ({@code spec/v0.3.md} §7).
+     */
+    static int openAiTransientStatus(String code, String type) {
+        if ("overloaded".equals(code) || "overloaded_error".equals(type)) {
+            return 529;
+        }
+        if ("server_is_overloaded".equals(code) || "service_unavailable_error".equals(type)) {
+            return 503;
+        }
+        return "server_error".equals(code) || "server_error".equals(type) || "api_error".equals(type) ? 500 : 0;
+    }
+
+    /**
      * Whether an OpenAI-family {@code error.code} says the account's credit or spend limit is
-     * reached ({@code spec/v0.1.md} §6.2.4).
+     * reached ({@code spec/v0.3.md} §6.2.4).
      */
     public static boolean isOpenAiQuotaCode(String code) {
         return OPENAI_QUOTA_CODES.contains(code);
@@ -502,13 +593,14 @@ public final class AdapterSupport {
                     "exceeds the available context size",
                     "maximum context length",
                     "maximum model length",
+                    "longer than the model's context length",
                     "context window",
                     "n_ctx");
 
     /**
      * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error
-     * event. {@code BadRequestError} is vLLM's type for every {@code 400}, so there the message
-     * decides.
+     * event. {@code BadRequestError} is vLLM's type for every {@code 400}, {@code
+     * invalid_request_error} older llama.cpp's, so there the message decides.
      *
      * @param code the error's code, {@code null} or empty when absent
      * @param type the error's type, {@code null} or empty when absent
@@ -522,7 +614,10 @@ public final class AdapterSupport {
         }
         boolean unnamed =
                 (code == null || code.isEmpty())
-                        && (type == null || type.isEmpty() || "BadRequestError".equals(type));
+                        && (type == null
+                                || type.isEmpty()
+                                || "BadRequestError".equals(type)
+                                || "invalid_request_error".equals(type));
         String lower = message.toLowerCase(Locale.ROOT);
         return unnamed && OPENAI_OVERFLOW_PHRASES.stream().anyMatch(lower::contains);
     }
@@ -560,7 +655,7 @@ public final class AdapterSupport {
                 .flatMap(error -> error.getString("message"))
                 .map(message -> message.toLowerCase(Locale.ROOT))
                 .filter(message -> phrases.stream().anyMatch(message::contains))
-                .map(_ -> LlmProviderError.ContextExceeded.of(model));
+                .map(_ -> new LlmProviderError.ContextExceeded(model));
     }
 
     /**
@@ -592,7 +687,7 @@ public final class AdapterSupport {
         String message = errObj.flatMap(o -> o.getString("message")).orElse(raw);
 
         if (status == 400 && isOpenAiContextOverflow(code, type, message)) {
-            return new OpenAiErrorParse(LlmProviderError.ContextExceeded.of(model), null);
+            return new OpenAiErrorParse(new LlmProviderError.ContextExceeded(model), null);
         }
 
         String formatted = (code != null && !code.isEmpty()) ? code + ": " + message : message;
@@ -601,7 +696,7 @@ public final class AdapterSupport {
 
     /**
      * Parses an OpenAI-family {@code { data: [{ id, ... }] }} models list response
-     * ({@code spec/v0.1.md} §7.1).
+     * ({@code spec/v0.3.md} §7.1).
      *
      * @param rawBody raw JSON response bytes
      * @param includeOpenRouterFields whether to read the facts OpenRouter publishes
@@ -646,7 +741,7 @@ public final class AdapterSupport {
         return List.copyOf(models);
     }
 
-    /** The facts OpenRouter publishes about a model ({@code spec/v0.1.md} §7.1). */
+    /** The facts OpenRouter publishes about a model ({@code spec/v0.3.md} §7.1). */
     private static ModelInfo openRouterModel(String id, JsonValue.JsonObject model) {
         Optional<JsonValue.JsonObject> architecture = model.getObject("architecture");
         Optional<List<String>> parameters =
@@ -725,8 +820,8 @@ public final class AdapterSupport {
     }
 
     /**
-     * Refuses an image's data whose media type is not an image type ({@code spec/v0.1.md} §2.5,
-     * step 9): the rule of an image in a chat and in the state of a decision.
+     * Refuses an image's data whose media type is not an image type ({@code spec/v0.3.md} §2.5,
+     * step 8): the rule of an image in a chat and in the state of a decision.
      *
      * @param source where the image comes from
      */
@@ -785,6 +880,32 @@ public final class AdapterSupport {
                 .orElseThrow(() -> malformed("the " + what + " answer is not a JSON object"));
     }
 
+    /** An SSE event's data as the JSON object it must be (spec §7). */
+    static JsonValue.JsonObject readEvent(String data, String what) {
+        return parseJson(data, what + " SSE")
+                .asObject()
+                .orElseThrow(() -> malformed("a " + what + " SSE event is not a JSON object"));
+    }
+
+    /** The error of a {@code 2xx} answer that lacks the field its content is in (spec §7). */
+    static LlmProviderException noAnswer(String what, String field) {
+        return malformed("the " + what + " answer has no " + field);
+    }
+
+    /** The error text of an error object after a {@code 2xx} head that has no message (spec §7). */
+    static final String NO_ERROR_MESSAGE = "upstream stream error";
+
+    /** An error object after a {@code 2xx} head as the body of an error response, with a message. */
+    static byte[] errorBody(JsonValue.JsonObject error) {
+        Map<String, JsonValue> fields = new LinkedHashMap<>(error.fields());
+        if (error.getString("message").isEmpty()) {
+            fields.put("message", JsonValue.of(NO_ERROR_MESSAGE));
+        }
+        JsonValue body =
+                JsonValue.objectBuilder().put("error", new JsonValue.JsonObject(fields)).build();
+        return JsonCodec.stringify(body).getBytes(StandardCharsets.UTF_8);
+    }
+
     /** The objects of a list; another entry is an empty object, so what it lacks is refused. */
     static List<JsonValue.JsonObject> entries(JsonValue.JsonObject object, String key) {
         return object.getArray(key).stream()
@@ -793,16 +914,35 @@ public final class AdapterSupport {
                 .toList();
     }
 
+    /** A candidate of Gemini, and whether it says that it is finished. */
+    record GeminiCandidate(JsonValue.JsonObject fields, boolean finished) {}
+
     /**
-     * The first candidate of a complete Gemini answer, or the error that says why there is none.
-     *
-     * @param what names the answer
-     * @param finishReason maps Gemini's reasons, {@code null} included ({@code spec/v0.1.md} §7)
+     * The first candidate of a complete Gemini answer; one without a {@code finishReason} is not
+     * finished ({@code spec/v0.3.md} §7).
      */
     static JsonValue.JsonObject finishedGeminiCandidate(
             JsonValue.JsonObject answer,
             String what,
-            Function<@Nullable String, FinishReason> finishReason) {
+            Function<String, FinishReason> finishReason) {
+        GeminiCandidate candidate = geminiCandidate(answer, what, finishReason);
+        if (!candidate.finished()) {
+            throw noAnswer(what, "finishReason");
+        }
+        return candidate.fields();
+    }
+
+    /**
+     * The first candidate of a Gemini answer or of a stream's event, or the error that says why
+     * there is none.
+     *
+     * @param what names the answer
+     * @param finishReason maps Gemini's reasons ({@code spec/v0.3.md} §7)
+     */
+    static GeminiCandidate geminiCandidate(
+            JsonValue.JsonObject answer,
+            String what,
+            Function<String, FinishReason> finishReason) {
         Optional<JsonValue.JsonObject> candidate =
                 entries(answer, "candidates").stream().findFirst();
         Optional<String> reason =
@@ -810,7 +950,7 @@ public final class AdapterSupport {
                         ? nonEmpty(candidate.get(), "finishReason")
                         : answer.getObject("promptFeedback")
                                 .flatMap(feedback -> nonEmpty(feedback, "blockReason"));
-        return switch (finishReason.apply(reason.orElse(null))) {
+        switch (reason.map(finishReason).orElse(null)) {
             case FinishReason.Filtered(var category) ->
                     throw new LlmProviderError.Filtered(category).toException();
             case FinishReason.MaxTokens _ ->
@@ -819,10 +959,11 @@ public final class AdapterSupport {
             case FinishReason.EndTurn _,
                     FinishReason.StopSequence _,
                     FinishReason.ToolUse _,
-                    FinishReason.Paused _ ->
-                    candidate.orElseThrow(
-                            () -> malformed("the " + what + " answer has no candidate"));
-        };
+                    FinishReason.Paused _ -> {}
+            case null -> {}
+        }
+        return new GeminiCandidate(
+                candidate.orElseThrow(() -> noAnswer(what, "candidate")), reason.isPresent());
     }
 
     /** The input tokens of a Gemini answer (spec §8), or {@code null} when it reports none. */

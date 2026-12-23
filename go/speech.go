@@ -148,6 +148,11 @@ const (
 	SpeechFormatMP3 SpeechFormat = "mp3"
 )
 
+// AllSpeechFormats returns every closed variant of SpeechFormat.
+func AllSpeechFormats() []SpeechFormat {
+	return []SpeechFormat{SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3}
+}
+
 func (f SpeechFormat) IsValid() bool {
 	switch f {
 	case SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3:
@@ -173,7 +178,9 @@ type SpeechRequest struct {
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
-func (r *SpeechRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *SpeechRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("SpeechRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys("model", "input", "format", "voice", "instructions", "speed",
 		"provider_options"))
 	if err != nil {
@@ -448,7 +455,7 @@ func readAudio(contentType string, raw []byte, req SpeechRequest, isOpenRouter b
 	if essence := mediaEssence(contentType); !strings.HasPrefix(essence, "audio/") {
 		if answer, err := readAnswer(raw, "speech"); err == nil {
 			if errObj, ok := jsonMap(answer, "error"); ok {
-				return nil, classifyChatStreamError(answer, errObj, req.Model, isOpenRouter)
+				return nil, classifyChatStreamError(errObj, req.Model, isOpenRouter)
 			}
 		}
 	}
@@ -513,8 +520,8 @@ func (d *audioDecoder) finish() ([]SpeechChunk, error) {
 }
 
 // parseGeminiSpeech reads an answer of Gemini.
-func parseGeminiSpeech(raw []byte) (*SpeechResponse, error) {
-	answer, err := readAnswer(raw, "speech")
+func parseGeminiSpeech(raw []byte, model string) (*SpeechResponse, error) {
+	answer, err := readGeminiAnswer(raw, "speech", model)
 	if err != nil {
 		return nil, err
 	}
@@ -574,13 +581,14 @@ func geminiSpeechUsage(answer map[string]any) *SpeechUsage {
 }
 
 // geminiSpeechDecoder reads Gemini's streamGenerateContent events: each inlineData part is a piece of the audio,
-// and the last modelVersion and usageMetadata of the stream are the end chunk's.
+// and the last modelVersion and the counts of all usageMetadata are the end chunk's.
 type geminiSpeechDecoder struct {
 	parser      *SSEParser
 	model       string
 	answerModel *string
-	usage       *SpeechUsage
+	usage       map[string]any
 	heard       bool
+	finished    bool
 }
 
 func newGeminiSpeechDecoder(_ string, req SpeechRequest) chunkDecoder[SpeechChunk] {
@@ -607,11 +615,15 @@ func (d *geminiSpeechDecoder) finish() ([]SpeechChunk, error) {
 	if !d.heard {
 		return out, NewParseError(errNoAudio)
 	}
-	return append(out, SpeechEndChunk{Model: d.answerModel, Usage: d.usage}), nil
+	if !d.finished {
+		return out, noAnswer("speech", "finishReason")
+	}
+	usage := geminiSpeechUsage(map[string]any{"usageMetadata": d.usage})
+	return append(out, SpeechEndChunk{Model: d.answerModel, Usage: usage}), nil
 }
 
 // events reads events as an answer of generate_speech is read; an event that the answer's rules refuse ends the
-// stream with that error, after the audio before it.
+// stream with that error, after the audio of the events before it.
 func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 	var out []SpeechChunk
 	for _, ev := range events {
@@ -624,31 +636,34 @@ func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 			return out, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
 		}
 		if errObj, ok := jsonMap(val, "error"); ok {
-			return out, geminiStreamError(errObj, data, d.model)
+			return out, geminiStreamError(errObj, d.model)
 		}
 		if model := nonEmptyString(val, "modelVersion"); model != nil {
 			d.answerModel = model
 		}
-		if _, ok := val["usageMetadata"]; ok {
-			d.usage = geminiSpeechUsage(val)
+		if usage, ok := jsonMap(val, "usageMetadata"); ok {
+			d.usage = mergeCounts(d.usage, usage)
 		}
 		_, hasCandidates := val["candidates"]
 		_, hasFeedback := val["promptFeedback"]
 		if !hasCandidates && !hasFeedback {
 			continue
 		}
-		candidate, err := finishedGeminiCandidate(val, "speech")
+		candidate, finished, err := readGeminiCandidate(val, "speech")
 		if err != nil {
 			return out, err
 		}
+		var pieces []SpeechChunk
 		for _, file := range geminiInlineData(candidate) {
 			mediaType, audio, err := readGeminiAudio(file)
 			if err != nil {
 				return out, err
 			}
-			d.heard = true
-			out = append(out, SpeechAudioChunk{Data: audio, MediaType: mediaType})
+			pieces = append(pieces, SpeechAudioChunk{Data: audio, MediaType: mediaType})
 		}
+		d.finished = d.finished || finished
+		d.heard = d.heard || len(pieces) > 0
+		out = append(out, pieces...)
 	}
 	return out, nil
 }

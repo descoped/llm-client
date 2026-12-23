@@ -93,7 +93,7 @@ func hasComputerUse(kind ProviderKind) bool {
 	return false
 }
 
-// checkComputerUse refuses computer use this provider cannot be sent (spec §2.5, step 12).
+// checkComputerUse refuses computer use this provider cannot be sent (spec §2.5, step 11).
 func checkComputerUse(kind ProviderKind, req LlmRequest) error {
 	if req.ComputerUse == nil {
 		return nil
@@ -117,7 +117,7 @@ func checkComputerUse(kind ProviderKind, req LlmRequest) error {
 }
 
 // checkResultData refuses a tool result whose own form this provider cannot be sent (spec §2.5,
-// step 12).
+// step 11).
 func checkResultData(kind ProviderKind, req LlmRequest) error {
 	toolsets := toolsetsByID(req.Messages)
 	for _, msg := range req.Messages {

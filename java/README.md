@@ -1,18 +1,18 @@
 # Descoped LLM Client — Java 25 (`io.descoped.llm:llm-client`)
 
-Direct, zero-framework Java 25 client library implementing the [`descoped/llm-client` v0.1 specification](../spec/v0.1.md) as a named JPMS module (`io.descoped.llm.client`).
+Direct, zero-framework Java 25 client library implementing the [`descoped/llm-client` v0.3 specification](../spec/v0.3.md) as a named JPMS module (`io.descoped.llm.client`).
 
 ## Requirements & Maven Coordinates
 
 - **Java:** JDK 25+ (also Kotlin-compatible on JVM 25+ via optional JSpecify `@NullMarked` / `@Nullable` annotations)
 - **JPMS module:** `io.descoped.llm.client` (`requires static org.jspecify;` — zero runtime dependency on JSpecify)
-- **Maven Central:** `io.descoped.llm:llm-client:0.2.0`
+- **Maven Central:** `io.descoped.llm:llm-client:0.3.2`
 
 ```xml
 <dependency>
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.2</version>
 </dependency>
 ```
 
@@ -20,7 +20,7 @@ For Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    implementation("io.descoped.llm:llm-client:0.2.0")
+    implementation("io.descoped.llm:llm-client:0.3.2")
 }
 ```
 
@@ -62,7 +62,7 @@ The snippets below are shortened from the scenarios that [ReadmeQuickstartTest.j
 
 ### 1. Unary Completion (Direct Vendor Factories)
 
-Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai` — each with `String` and auto-wiping `char[]` overloads) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the temporary credential immediately so only the returned `Provider` owns secret bytes. A `Provider` is the connection to the vendor; each kind of call goes through an interface it gives out — `chat()`, `embedder()`, `transcriber()`, `imageGenerator()` and `speechGenerator()` — as an `Optional` that is empty when the provider does not offer that call. Every built-in adapter has a chat; closing the provider ends everything it gave out:
+Direct factories (`LlmProviders.openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`, `systemOne` — each with `String` and auto-wiping `char[]` overloads) construct a validated `ProviderProfile` and `ProviderCredential` internally and close the temporary credential immediately so only the returned `Provider` owns secret bytes. A `Provider` is the connection to the vendor; each kind of call goes through an interface it gives out — `chat()`, `embedder()`, `transcriber()`, `imageGenerator()`, `speechGenerator()` and `decider()` — as an `Optional` that is empty when the provider does not offer that call. Every built-in adapter but `systemOne`'s has a chat; closing the provider ends everything it gave out:
 
 ```java
 import io.descoped.llm.client.*;
@@ -98,7 +98,7 @@ LlmResponse assembled =
         chat.dispatchStream(request, cancel)
                 .collect(
                         chunk -> {
-                            if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
+                            if (chunk instanceof StreamingChunk.TextDelta(var delta, _)) {
                                 System.out.print(delta);
                             }
                         });

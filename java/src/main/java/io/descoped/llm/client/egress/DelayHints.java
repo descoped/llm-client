@@ -5,30 +5,42 @@ import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoField;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
-/** The delay hint and rate-limit reason of a failed attempt ({@code spec/v0.1.md} §6.2.4). */
+/** The delay hint and rate-limit reason of a failed attempt ({@code spec/v0.3.md} §6.2.4). */
 final class DelayHints {
-    private static final DateTimeFormatter IMF_FIXDATE_FORMATTER =
-            DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
-                    .withZone(ZoneOffset.UTC);
-    private static final DateTimeFormatter ASCTIME_FORMATTER =
-            DateTimeFormatter.ofPattern("EEE MMM ppd HH:mm:ss yyyy", Locale.US)
-                    .withZone(ZoneOffset.UTC);
+    private static final List<String> MONTHS =
+            List.of("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec");
+
+    private static final String DAY_NAME = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
+    private static final String MONTH = "(?<month>" + String.join("|", MONTHS) + ")";
+    private static final String TIME = "(?<hour>[0-9]{2}):(?<minute>[0-9]{2}):(?<second>[0-9]{2})";
+
+    /** The three forms of an RFC 9110 HTTP-date (section 5.6.7): IMF-fixdate, RFC 850 and asctime. */
+    private static final List<Pattern> HTTP_DATE_FORMS =
+            List.of(
+                    Pattern.compile(
+                            DAY_NAME + ", (?<day>[0-9]{2}) " + MONTH + " (?<year>[0-9]{4}) " + TIME + " GMT"),
+                    Pattern.compile(
+                            "(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, (?<day>[0-9]{2})-"
+                                    + MONTH
+                                    + "-(?<year>[0-9]{2}) "
+                                    + TIME
+                                    + " GMT"),
+                    Pattern.compile(
+                            DAY_NAME + " " + MONTH + " (?<day>[ 0-9][0-9]) " + TIME + " (?<year>[0-9]{4})"));
 
     private static final String GEMINI_QUOTA_FAILURE = "type.googleapis.com/google.rpc.QuotaFailure";
     private static final String GEMINI_RETRY_INFO = "type.googleapis.com/google.rpc.RetryInfo";
@@ -140,7 +152,7 @@ final class DelayHints {
     /**
      * A Gemini {@code 429} is a quota when a {@code QuotaFailure} violation names the daily quota
      * ({@code quotaId} containing {@code PerDay}) or a quota of {@code "0"} for the model on the
-     * caller's tier ({@code spec/v0.1.md} §6.2.4). The message text is never matched.
+     * caller's tier ({@code spec/v0.3.md} §6.2.4). The message text is never matched.
      */
     private static boolean geminiQuota(JsonValue.JsonObject error) {
         return googleDetails(error, GEMINI_QUOTA_FAILURE)
@@ -248,24 +260,38 @@ final class DelayHints {
         }
     }
 
-    /** An RFC 9110 HTTP-date: IMF-fixdate, or the obsolete RFC 850 and asctime forms. */
+    /** An HTTP-date. The day name is not compared with the date ({@code spec/v0.3.md} §6.2.4). */
     private static Optional<Instant> parseHttpDate(String value, Instant now) {
-        DateTimeFormatter rfc850Formatter =
-                new DateTimeFormatterBuilder()
-                        .appendPattern("EEEE, dd-MMM-")
-                        .appendValueReduced(
-                                ChronoField.YEAR, 2, 2, now.atZone(ZoneOffset.UTC).getYear() - 49)
-                        .appendPattern(" HH:mm:ss 'GMT'")
-                        .toFormatter(Locale.US)
-                        .withZone(ZoneOffset.UTC);
-        for (DateTimeFormatter fmt :
-                List.of(IMF_FIXDATE_FORMATTER, rfc850Formatter, ASCTIME_FORMATTER)) {
-            try {
-                return Optional.of(ZonedDateTime.parse(value, fmt).toInstant());
-            } catch (DateTimeParseException _) {
-                // Try the next RFC 9110 form.
-            }
+        return HTTP_DATE_FORMS.stream()
+                .map(form -> form.matcher(value))
+                .filter(Matcher::matches)
+                .findFirst()
+                .flatMap(date -> toInstant(date, now));
+    }
+
+    private static Optional<Instant> toInstant(Matcher date, Instant now) {
+        int year = Integer.parseInt(date.group("year"));
+        if (date.group("year").length() == 2) {
+            int latest = now.atZone(ZoneOffset.UTC).getYear() + 50;
+            year = latest - (latest - year) % 100;
         }
-        return Optional.empty();
+        int second = Integer.parseInt(date.group("second"));
+        if (year < 1900 || second > 60) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(
+                    LocalDateTime.of(
+                                    year,
+                                    MONTHS.indexOf(date.group("month")) + 1,
+                                    Integer.parseInt(date.group("day").strip()),
+                                    Integer.parseInt(date.group("hour")),
+                                    Integer.parseInt(date.group("minute")))
+                            .plusSeconds(second)
+                            .toInstant(ZoneOffset.UTC));
+        } catch (DateTimeException _) {
+            // A day the month does not have, or a time the day does not have.
+            return Optional.empty();
+        }
     }
 }

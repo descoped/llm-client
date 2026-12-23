@@ -22,6 +22,8 @@ from descoped_llm_client import (
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
+    SpeechFormat,
+    SpeechRequest,
     credential_from_dict,
     openai_compatible,
 )
@@ -208,3 +210,27 @@ async def test_transport_failure_keeps_no_request_in_the_chain(
     assert err.__cause__ is None
     assert err.__context__ is None
     assert frame_locals_holding(err, CANARY, __file__) == []
+
+
+# The interpreter's own recursion limit decides the depth, so no shared case can state it.
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_a_speech_answer_nested_too_deep_for_the_parser_is_parse(streaming: bool) -> None:
+    async def nested(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await _read_request(reader)
+        body = b"[" * 200_000 + b"]" * 200_000
+        head = f"content-type: application/json\r\ncontent-length: {len(body)}\r\n\r\n"
+        writer.write(b"HTTP/1.1 200 OK\r\n" + head.encode() + body)
+        await writer.drain()
+        writer.close()
+
+    request = SpeechRequest("m", "Hello.", SpeechFormat.PCM)
+    async with _server(nested) as base_url, openai_compatible(base_url) as provider:
+        generator = provider.speech_generator()
+        assert generator is not None
+        with pytest.raises(LlmProviderError) as raised:
+            if streaming:
+                async for _ in await generator.generate_speech_stream(request):
+                    pass
+            else:
+                await generator.generate_speech(request)
+    assert raised.value.kind == "parse"

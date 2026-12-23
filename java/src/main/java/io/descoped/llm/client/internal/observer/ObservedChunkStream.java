@@ -37,10 +37,12 @@ final class ObservedChunkStream extends ObservedStream<StreamingChunk> implement
                     StreamingChunk.ToolUseStart _,
                     StreamingChunk.RedactedThinking _,
                     StreamingChunk.ProviderTool _ -> true;
-            case StreamingChunk.TextStop _,
+            case StreamingChunk.TextSignature _,
+                    StreamingChunk.TextStop _,
                     StreamingChunk.CitationChunk _,
                     StreamingChunk.ThinkingSignature _,
                     StreamingChunk.ThinkingEncrypted _,
+                    StreamingChunk.ThinkingStop _,
                     StreamingChunk.ToolUseDelta _,
                     StreamingChunk.ToolUseSignature _,
                     StreamingChunk.ToolUseStop _,

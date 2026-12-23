@@ -137,7 +137,7 @@ final class ReadmeQuickstartTest {
                 chat.dispatchStream(request, cancel)
                         .collect(
                                 chunk -> {
-                                    if (chunk instanceof StreamingChunk.TextDelta(var delta)) {
+                                    if (chunk instanceof StreamingChunk.TextDelta(var delta, _)) {
                                         printed.append(delta);
                                     }
                                 });
@@ -168,7 +168,7 @@ final class ReadmeQuickstartTest {
         LlmResponse scriptedTurn1 =
                 new LlmResponse(
                         List.of(
-                                new ContentBlock.Thinking("Need Oslo weather.", "sig-think-1", null),
+                                new ContentBlock.Thinking("Need Oslo weather.", "sig-think-1", null, ProviderKind.ANTHROPIC),
                                 new ContentBlock.ToolUse(
                                         "call_1",
                                         "get_weather",

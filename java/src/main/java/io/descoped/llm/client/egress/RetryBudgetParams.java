@@ -3,7 +3,7 @@ package io.descoped.llm.client.egress;
 import io.descoped.llm.client.error.LlmProviderError;
 
 /**
- * The parameters of {@link ResilientRetry}'s retry budget ({@code spec/v0.1.md} §6.2.3): a count of
+ * The parameters of {@link ResilientRetry}'s retry budget ({@code spec/v0.3.md} §6.2.3): a count of
  * tokens that each retry of {@code transient} or {@code http} spends and each success refills, so
  * that a vendor's outage makes calls fail at once instead of multiplying the load. Every parameter
  * is an integer {@code >= 0}; otherwise construction fails with {@link

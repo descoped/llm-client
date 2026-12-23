@@ -7,7 +7,7 @@ import type { Limiter } from "./limiter.js";
 import type { LlmObserver } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 import { RateLimitRetry, type RetryPolicy } from "./retry.js";
-import { SchemaDialectError, validateDialect } from "./schema.js";
+import { MAX_COUNT } from "./types.js";
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
@@ -50,19 +50,19 @@ export interface ClientOptions {
   readonly unaryDeadlineMs?: number;
   readonly awaitingResponseMs?: number;
   readonly streamIdleMs?: number;
-  /** Decides whether a failed attempt is retried (`spec/v0.1.md` §6.2); `new RateLimitRetry()` by default. */
+  /** Decides whether a failed attempt is retried (`spec/v0.3.md` §6.2); `new RateLimitRetry()` by default. */
   readonly retryPolicy?: RetryPolicy;
   /** Admits each attempt (§6.2.5); absent means no admission step and no overhead. */
   readonly limiter?: Limiter;
   /**
-   * Replaces the capabilities the adapter's `Chat` advertises (`spec/v0.1.md` §2.5, §6.1); an empty set is a chat
+   * Replaces the capabilities the adapter's `Chat` advertises (`spec/v0.3.md` §2.5, §6.1); an empty set is a chat
    * with none. It changes nothing else the provider gives out.
    */
   readonly chatCapabilitiesOverride?: ReadonlySet<ChatCapability>;
   readonly openrouterReferer?: string;
   readonly openrouterTitle?: string;
   readonly openrouterProviderPreferences?: JsonValue;
-  /** Receives attempt and call events (`spec/v0.1.md` §6.5); absent reports nothing. */
+  /** Receives attempt and call events (`spec/v0.3.md` §6.5); absent reports nothing. */
   readonly observer?: LlmObserver;
 }
 
@@ -128,6 +128,10 @@ function validatePrintableAsciiHeader(
   }
   if (value.trim().length === 0) {
     throw LlmClientError.configuration(`ClientOptions.${field} must not be blank`);
+  }
+  if (value.startsWith(" ") || value.endsWith(" ")) {
+    // A header value has none (RFC 9110 §5.5): it would not arrive as given.
+    throw LlmClientError.configuration(`ClientOptions.${field} must not start or end with a space`);
   }
   for (let i = 0; i < value.length; i++) {
     const code = value.codePointAt(i)!;
@@ -238,7 +242,7 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
 }
 
 /**
- * The connection to one provider instance: its profile, its credential and the egress (`spec/v0.1.md` §2.5).
+ * The connection to one provider instance: its profile, its credential and the egress (`spec/v0.3.md` §2.5).
  *
  * Apart from `listModels` it makes no call of its own. Each kind of call goes through a call interface it gives
  * out, which shares its credential, limiter, retry policy, timeouts and observer; a property left out means the
@@ -249,20 +253,20 @@ export interface Provider {
   name(): string;
   kind(): ProviderKind;
   authMode(): ProviderAuthMode;
-  /** Live model discovery (`spec/v0.1.md` §7.1). */
+  /** Live model discovery (`spec/v0.3.md` §7.1). */
   listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]>;
-  /** The provider's chat (`spec/v0.1.md` §2.5); absent when it has none. */
+  /** The provider's chat (`spec/v0.3.md` §2.5); absent when it has none. */
   readonly chat?: Chat;
-  /** The provider's embeddings (`spec/v0.1.md` §7.2); absent when it has none. */
+  /** The provider's embeddings (`spec/v0.3.md` §7.2); absent when it has none. */
   readonly embedder?: Embedder;
-  /** The provider's speech to text (`spec/v0.1.md` §7.3); absent when it has none. */
+  /** The provider's speech to text (`spec/v0.3.md` §7.3); absent when it has none. */
   readonly transcriber?: Transcriber;
-  /** The provider's image models (`spec/v0.1.md` §7.4); absent when it has none. */
+  /** The provider's image models (`spec/v0.3.md` §7.4); absent when it has none. */
   readonly imageGenerator?: ImageGenerator;
-  /** The provider's text to speech (`spec/v0.1.md` §7.5); absent when it has none. */
+  /** The provider's text to speech (`spec/v0.3.md` §7.5); absent when it has none. */
   readonly speechGenerator?: SpeechGenerator;
   /**
-   * The provider's decisions (`spec/v0.1.md` §7.6): given out by `system_one`, `openrouter` and `openai`; absent when
+   * The provider's decisions (`spec/v0.3.md` §7.6): given out by `system_one`, `openrouter` and `openai`; absent when
    * it has none.
    */
   readonly decider?: Decider;
@@ -272,7 +276,7 @@ export interface Provider {
 
 /**
  * Sends a conversation and returns the model's answer, with the provider's credential, limiter, retry policy and
- * observer (`spec/v0.1.md` §2.5). `Provider.chat` gives it out; closing the provider ends it.
+ * observer (`spec/v0.3.md` §2.5). `Provider.chat` gives it out; closing the provider ends it.
  */
 export interface Chat {
   /** What the adapter can send, the same for every model. */
@@ -285,7 +289,7 @@ export interface Chat {
 
 /**
  * Turns texts into vectors, with the provider's credential, limiter, retry policy and observer
- * (`spec/v0.1.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it.
+ * (`spec/v0.3.md` §7.2). `Provider.embedder` gives it out; closing the provider ends it.
  */
 export interface Embedder {
   /** One vector per text, in the order of `request.inputs`. */
@@ -294,7 +298,7 @@ export interface Embedder {
 
 /**
  * Turns a recording into text, with the provider's credential, limiter, retry policy and observer
- * (`spec/v0.1.md` §7.3). `Provider.transcriber` gives it out; closing the provider ends it.
+ * (`spec/v0.3.md` §7.3). `Provider.transcriber` gives it out; closing the provider ends it.
  */
 export interface Transcriber {
   transcribe(request: TranscriptionRequest, signal?: AbortSignal): Promise<TranscriptionResponse>;
@@ -302,7 +306,7 @@ export interface Transcriber {
 
 /**
  * Makes an image from a text, or from a text and images, with the provider's credential, limiter, retry
- * policy and observer (`spec/v0.1.md` §7.4). `Provider.imageGenerator` gives it out; closing the provider
+ * policy and observer (`spec/v0.3.md` §7.4). `Provider.imageGenerator` gives it out; closing the provider
  * ends it.
  */
 export interface ImageGenerator {
@@ -310,7 +314,7 @@ export interface ImageGenerator {
 }
 
 /**
- * Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.1.md` §7.5).
+ * Reads a text aloud, with the provider's credential, limiter, retry policy and observer (`spec/v0.3.md` §7.5).
  * `Provider.speechGenerator` gives it out; closing the provider ends it.
  */
 export interface SpeechGenerator {
@@ -321,7 +325,7 @@ export interface SpeechGenerator {
 
 /**
  * Answers typed questions about one state with probabilities, with the provider's credential, limiter, retry
- * policy and observer (`spec/v0.1.md` §7.6). `Provider.decider` gives it out; closing the provider ends it.
+ * policy and observer (`spec/v0.3.md` §7.6). `Provider.decider` gives it out; closing the provider ends it.
  */
 export interface Decider {
   /** What the provider's wire can send, the same for every model. */
@@ -346,7 +350,7 @@ export function isBlank(text: string): boolean {
 }
 
 /**
- * The first two pre-flight guards, in their order (`spec/v0.1.md` §2.5, §1.6): a call already cancelled fails as
+ * The first two pre-flight guards, in their order (`spec/v0.3.md` §2.5, §1.6): a call already cancelled fails as
  * `cancelled`, then a call on a closed provider fails as `configuration`.
  */
 export function refuseCancelledOrClosed(signal: AbortSignal | undefined, closed: boolean): void {
@@ -354,12 +358,17 @@ export function refuseCancelledOrClosed(signal: AbortSignal | undefined, closed:
     throw LlmClientError.cancelled();
   }
   if (closed) {
-    throw LlmClientError.configuration("provider has been closed");
+    throw providerClosed();
   }
 }
 
+/** The error of a call that a closed provider does not send (`spec/v0.3.md` §1.6, §1.7). */
+export function providerClosed(): LlmClientError {
+  return LlmClientError.configuration("provider has been closed");
+}
+
 /**
- * Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.1.md` §2.5), for a request to
+ * Normative pre-flight guards executed before any outbound HTTP call (`spec/v0.3.md` §2.5), for a request to
  * `chat`, which a provider of `kind` with a credential of `authMode` gave out.
  */
 export function preflightCheck(
@@ -385,17 +394,16 @@ export function preflightCheck(
       `request.max_tokens (${request.max_tokens}) is below min_output_tokens (${minOut})`,
     );
   }
+  checkCounts(request);
   checkToolDefinitions(request);
   checkCapabilities(chat.capabilities(), kind, request, streaming);
-  if (request.response_format.kind === "json_schema") {
-    checkSchemaDialect(request.response_format.schema);
-  }
   checkSampling(kind, request.sampling);
   if (kind === "gemini" && request.reasoning === "none") {
     throw LlmClientError.configuration(
       "reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off",
     );
   }
+  checkReasoningBlocks(request);
   for (const message of request.messages) {
     for (const block of message.content) {
       checkMedia(kind, authMode, message.role, block);
@@ -413,6 +421,53 @@ export function preflightCheck(
   }
   checkComputerUse(kind, request);
   checkResultData(kind, request);
+}
+
+/** Refuses a signed or encrypted `thinking` block that does not say who can read it (§2.5, step 7). */
+function checkReasoningBlocks(request: LlmRequest): void {
+  for (const block of request.messages.flatMap((message) => message.content)) {
+    if (
+      block.kind === "thinking" &&
+      block.provider === undefined &&
+      ((block.signature ?? "") !== "" || (block.encrypted ?? "") !== "")
+    ) {
+      throw LlmClientError.configuration(
+        "a thinking block with a signature or encrypted value needs its provider",
+      );
+    }
+  }
+}
+
+/** Refuses a count that is negative, no integer, or above the largest every language can hold (§2.5, step 3). */
+function checkCounts(request: LlmRequest): void {
+  const counts: Array<readonly [string, number | undefined]> = [
+    ["max_tokens", request.max_tokens],
+    ["sampling.top_k", request.sampling.top_k],
+  ];
+  for (const tool of request.provider_tools ?? []) {
+    switch (tool.kind) {
+      case "web_search":
+        counts.push(["max_uses", tool.max_uses]);
+        break;
+      case "web_fetch":
+        counts.push(["max_uses", tool.max_uses], ["max_content_tokens", tool.max_content_tokens]);
+        break;
+      case "file_search":
+        counts.push(["max_results", tool.max_results]);
+        break;
+      case "code_execution":
+      case "mcp":
+      case "tool_search":
+        break;
+      default:
+        assertNever(tool, "unhandled ProviderTool");
+    }
+  }
+  for (const [field, value] of counts) {
+    if (value !== undefined && !(Number.isInteger(value) && value >= 0 && value <= MAX_COUNT)) {
+      throw LlmClientError.configuration(`request ${field} must be an integer from 0 to ${MAX_COUNT}`);
+    }
+  }
 }
 
 /** Refuses a blank or repeated tool name, and a kind of provider tool given twice (§2.5, step 4). */
@@ -464,19 +519,7 @@ function checkCapabilities(
   }
 }
 
-/** Refuses a structured-output schema outside the portable dialect (§2.5, step 6). */
-function checkSchemaDialect(schema: JsonValue): void {
-  try {
-    validateDialect(schema);
-  } catch (err) {
-    if (err instanceof SchemaDialectError) {
-      throw LlmClientError.configuration(err.message);
-    }
-    throw err;
-  }
-}
-
-/** Refuses a non-finite temperature or top_p, and top_k where the wire has none (§2.5, step 7). */
+/** Refuses a non-finite temperature or top_p, and a sampling value the wire has no field for (§2.5, step 6). */
 function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): void {
   for (const field of ["temperature", "top_p"] as const) {
     const value = sampling[field];
@@ -486,16 +529,18 @@ function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): vo
   }
   switch (kind) {
     case "openai":
-    case "openai_compatible":
-    case "openrouter":
       if (sampling.top_k !== undefined) {
-        throw LlmClientError.configuration(
-          "sampling.top_k is not supported by OpenAI-family providers",
-        );
+        throw LlmClientError.configuration("sampling.top_k is not supported by OpenAI");
       }
       return;
-    case "gemini":
     case "anthropic":
+      if (Object.values(sampling).some((value) => value !== undefined)) {
+        throw LlmClientError.configuration("Anthropic's API has no temperature, top_p or top_k");
+      }
+      return;
+    case "openai_compatible":
+    case "openrouter":
+    case "gemini":
     case "system_one":
       return;
     default:
@@ -519,7 +564,7 @@ function hasComputerUse(kind: ProviderKind): boolean {
   }
 }
 
-/** Refuses computer use this provider cannot be sent (§2.5, step 12). */
+/** Refuses computer use this provider cannot be sent (§2.5, step 11). */
 function checkComputerUse(kind: ProviderKind, request: LlmRequest): void {
   const computerUse = request.computer_use;
   if (computerUse === undefined) {
@@ -554,7 +599,7 @@ function checkComputerUse(kind: ProviderKind, request: LlmRequest): void {
   }
 }
 
-/** Refuses a tool result whose own form this provider cannot be sent (§2.5, step 12). */
+/** Refuses a tool result whose own form this provider cannot be sent (§2.5, step 11). */
 function checkResultData(kind: ProviderKind, request: LlmRequest): void {
   const toolsets = toolsetsById(request.messages);
   const results = request.messages
@@ -685,7 +730,7 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
   }
 }
 
-/** Refuses a deferred tool or MCP server without a tool search to load it (§2.5, step 10). */
+/** Refuses a deferred tool or MCP server without a tool search to load it (§2.5, step 9). */
 function checkDeferred(request: LlmRequest, providerTools: readonly ProviderTool[]): void {
   const deferredTool = request.tools.some((tool) => tool.defer_loading === true);
   let deferredServer = false;
@@ -714,7 +759,7 @@ function checkDeferred(request: LlmRequest, providerTools: readonly ProviderTool
   }
 }
 
-/** Refuses a provider tool whose options this provider cannot be sent (§2.5, step 10). */
+/** Refuses a provider tool whose options this provider cannot be sent (§2.5, step 9). */
 function checkProviderTool(
   kind: ProviderKind,
   authMode: ProviderAuthMode,
@@ -729,7 +774,7 @@ function checkProviderTool(
   switch (tool.kind) {
     case "web_search":
     case "web_fetch":
-      checkWebTool(kind, request, tool);
+      checkWebTool(kind, authMode, request, tool);
       break;
     case "code_execution":
       checkCodeExecution(kind, tool);
@@ -808,7 +853,7 @@ function checkMcp(
 
 type McpServer = Extract<ProviderTool, { kind: "mcp" }>["servers"][number];
 
-/** An MCP server's `allowed_tools`: each tool once, at least one, and not on Gemini (§2.5, step 10). */
+/** An MCP server's `allowed_tools`: each tool once, at least one, and not on Gemini (§2.5, step 9). */
 function checkAllowedTools(kind: ProviderKind, server: McpServer): void {
   const allowed = server.allowed_tools;
   if (allowed === undefined) {
@@ -826,7 +871,7 @@ function checkAllowedTools(kind: ProviderKind, server: McpServer): void {
   }
 }
 
-/** An MCP server's `authorization`: an `oauth_bearer` credential still open (§2.5, step 10). */
+/** An MCP server's `authorization`: an `oauth_bearer` credential still open (§2.5, step 9). */
 function checkMcpAuthorization(server: McpServer): void {
   const credential = server.authorization;
   if (credential === undefined) {
@@ -847,7 +892,7 @@ function checkMcpAuthorization(server: McpServer): void {
 
 /**
  * `https://` (the scheme in any case) and a non-empty authority, which ends at the first `/`, `?`
- * or `#`, with no whitespace (Unicode White_Space) or control character anywhere (§2.5, step 10).
+ * or `#`, with no whitespace (Unicode White_Space) or control character anywhere (§2.5, step 9).
  */
 function isHttpsUrl(url: string): boolean {
   if (/[\p{White_Space}\p{Cc}]/u.test(url)) {
@@ -864,6 +909,7 @@ function isHttpsUrl(url: string): boolean {
 
 function checkWebTool(
   kind: ProviderKind,
+  authMode: ProviderAuthMode,
   request: LlmRequest,
   tool: Extract<ProviderTool, { kind: "web_search" | "web_fetch" }>,
 ): void {
@@ -876,7 +922,7 @@ function checkWebTool(
     throw LlmClientError.configuration("a provider tool's domain list must not be empty");
   }
   const options = Object.entries(tool).filter(
-    ([name, value]) => name !== "kind" && value !== undefined,
+    ([name, value]) => name !== "kind" && name !== "time_range" && value !== undefined,
   );
   if (
     tool.kind === "web_search" &&
@@ -885,10 +931,19 @@ function checkWebTool(
   ) {
     throw LlmClientError.configuration("user_location needs at least one field");
   }
+  if (
+    tool.kind === "web_search" &&
+    tool.time_range !== undefined &&
+    (kind !== "gemini" || authMode === "gcp_adc")
+  ) {
+    throw LlmClientError.configuration("only the Gemini API's web search takes a time_range");
+  }
   switch (kind) {
     case "gemini":
       if (options.length > 0) {
-        throw LlmClientError.configuration("Gemini's web search and fetch take no options");
+        throw LlmClientError.configuration(
+          "Gemini's web search takes only a time_range, and its web fetch no option",
+        );
       }
       break;
     case "openai":
@@ -908,7 +963,7 @@ function checkWebTool(
   }
 }
 
-/** Refuses media that a tool result cannot carry to a provider of this kind (§2.5, step 9). */
+/** Refuses media that a tool result cannot carry to a provider of this kind (§2.5, step 8). */
 function checkResultMedia(kind: ProviderKind, block: ContentBlock, isError: boolean): void {
   if (block.kind !== "image" && block.kind !== "document") {
     throw LlmClientError.configuration(
@@ -941,7 +996,7 @@ function checkResultMedia(kind: ProviderKind, block: ContentBlock, isError: bool
   }
 }
 
-/** Refuses an image or a document that no provider of this kind can be sent (§2.5, step 9). */
+/** Refuses an image or a document that no provider of this kind can be sent (§2.5, step 8). */
 function checkMedia(
   kind: ProviderKind,
   authMode: ProviderAuthMode,
@@ -974,7 +1029,7 @@ function checkMedia(
 }
 
 /**
- * Refuses an image's data whose media type is not an image type (§2.5, step 9): the rule every image a model reads
+ * Refuses an image's data whose media type is not an image type (§2.5, step 8): the rule every image a model reads
  * keeps, in a chat and in the state of a decision.
  */
 export function checkImageSource(source: MediaSource): void {
@@ -1028,7 +1083,7 @@ function checkMediaSource(
 
 /**
  * Drains a `ChunkStream` through the normative `StreamAggregator` and returns the final
- * `LlmResponse` (`spec/v0.1.md` §4.3).
+ * `LlmResponse` (`spec/v0.3.md` §4.3).
  *
  * Calls `StreamAggregator.push(chunk)` first and invokes `onChunk` only for chunks that
  * pushed cleanly. Always closes the async iterator, also when the stream, aggregator, or

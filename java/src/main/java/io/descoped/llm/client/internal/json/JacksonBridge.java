@@ -4,6 +4,7 @@ import io.descoped.llm.client.Decisions;
 import io.descoped.llm.client.json.JsonValue;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.CharacterCodingException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,6 +13,8 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.TokenStreamLocation;
+import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -24,8 +27,21 @@ import tools.jackson.databind.node.ObjectNode;
  * Never exported from module {@code io.descoped.llm.client}.
  */
 public final class JacksonBridge {
+    /**
+     * The egress bounds what it reads (spec §6.1): a string or a name of that text has no other limit,
+     * such as the base64 of a large image, which Jackson's own limit for a string would refuse.
+     */
     private static final JsonMapper MAPPER =
-            JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+            JsonMapper.builder(
+                            JsonFactory.builder()
+                                    .streamReadConstraints(
+                                            StreamReadConstraints.builder()
+                                                    .maxStringLength(Integer.MAX_VALUE)
+                                                    .maxNameLength(Integer.MAX_VALUE)
+                                                    .build())
+                                    .build())
+                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .build();
 
     /**
      * As {@link #MAPPER}, refusing an object that holds a key twice, at any depth, and an object or an
@@ -46,6 +62,82 @@ public final class JacksonBridge {
     private JacksonBridge() {}
 
     /**
+     * The text of JSON bytes: UTF-8, which Jackson does not insist on (it reads UTF-16 and UTF-32 too),
+     * and without a lone surrogate (spec §7, "Encoding of vendor JSON", "Text in vendor JSON").
+     */
+    private static String vendorText(byte[] bytes) {
+        String text;
+        try {
+            text = Utf8.decodeStrict(bytes);
+        } catch (CharacterCodingException ex) {
+            throw new IllegalArgumentException("Invalid JSON: the bytes are not UTF-8", ex);
+        }
+        if (text.startsWith("\uFEFF")) {
+            throw new IllegalArgumentException("Invalid JSON: it starts with a byte order mark");
+        }
+        requireNoLoneSurrogate(text);
+        return text;
+    }
+
+    /**
+     * Refuses JSON text that writes a lone surrogate as an escape: no UTF-8 text can hold the string,
+     * and Jackson reads it without a word.
+     */
+    private static void requireNoLoneSurrogate(String json) {
+        // Almost no text holds an escape of a surrogate, and this test is much cheaper than the scan.
+        if (!json.contains("\\ud") && !json.contains("\\uD")) {
+            return;
+        }
+        boolean high = false;
+        for (int i = 0; i < json.length(); i++) {
+            // What the escape at i is: a high surrogate is lone unless a low one follows it at once.
+            int unit = -1;
+            if (json.charAt(i) == '\\') {
+                unit = escapedUnit(json, i);
+                i += unit < 0 ? 1 : 5;
+            }
+            boolean low = unit >= Character.MIN_LOW_SURROGATE && unit <= Character.MAX_LOW_SURROGATE;
+            if (high != low) {
+                throw new IllegalArgumentException("Invalid JSON: a string holds a lone surrogate");
+            }
+            high = unit >= Character.MIN_HIGH_SURROGATE && unit <= Character.MAX_HIGH_SURROGATE;
+        }
+    }
+
+    /** The code unit that the escape {@code \\uXXXX} at {@code at} writes, or -1 for any other escape. */
+    private static int escapedUnit(String json, int at) {
+        if (at + 6 > json.length() || json.charAt(at + 1) != 'u') {
+            return -1;
+        }
+        int unit = 0;
+        for (int i = at + 2; i < at + 6; i++) {
+            int digit = Character.digit(json.charAt(i), 16);
+            if (digit < 0) {
+                return -1;
+            }
+            unit = unit * 16 + digit;
+        }
+        return unit;
+    }
+
+    /**
+     * What a text that Jackson refuses ends with: where it stopped, and nothing of the text. Jackson's
+     * own message, which the exception as a cause would carry too, quotes a piece of the text, and a
+     * piece of a key the vendor repeats is not found by a search for the key (spec §2.6).
+     */
+    private static IllegalArgumentException malformed(String what, JacksonException ex) {
+        String problem =
+                ex instanceof StreamConstraintsException
+                        ? "JSON over a limit (nesting depth, or the length of a number, name or string)"
+                        : what;
+        TokenStreamLocation at = ex.getLocation();
+        return new IllegalArgumentException(
+                at == null || at.getLineNr() < 1
+                        ? problem
+                        : problem + " at line " + at.getLineNr() + ", column " + at.getColumnNr());
+    }
+
+    /**
      * Parses a UTF-8 JSON string into a {@link JsonValue}.
      *
      * @param json JSON text
@@ -53,6 +145,7 @@ public final class JacksonBridge {
      * @throws IllegalArgumentException on malformed JSON
      */
     public static JsonValue parse(String json) {
+        requireNoLoneSurrogate(json);
         try {
             JsonNode node = MAPPER.readTree(json);
             if (node == null || node.isMissingNode()) {
@@ -60,7 +153,7 @@ public final class JacksonBridge {
             }
             return fromNode(node);
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+            throw malformed("Invalid JSON", ex);
         }
     }
 
@@ -72,14 +165,15 @@ public final class JacksonBridge {
      * @throws IllegalArgumentException on malformed JSON
      */
     public static JsonValue parse(byte[] bytes) {
+        String text = vendorText(bytes);
         try {
-            JsonNode node = MAPPER.readTree(bytes);
+            JsonNode node = MAPPER.readTree(text);
             if (node == null || node.isMissingNode()) {
                 throw new IllegalArgumentException("Empty JSON input");
             }
             return fromNode(node);
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+            throw malformed("Invalid JSON", ex);
         }
     }
 
@@ -94,14 +188,15 @@ public final class JacksonBridge {
      * @throws IllegalArgumentException on malformed JSON, a key given twice or nesting too deep
      */
     public static JsonValue parseDecisionBody(byte[] bytes) {
+        String text = vendorText(bytes);
         try {
-            JsonNode node = DECISION_BODY_MAPPER.readTree(bytes);
+            JsonNode node = DECISION_BODY_MAPPER.readTree(text);
             if (node == null || node.isMissingNode()) {
                 throw new IllegalArgumentException("Empty JSON input");
             }
             return fromNode(node);
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+            throw malformed("Invalid JSON or a key given twice", ex);
         }
     }
 
@@ -123,14 +218,15 @@ public final class JacksonBridge {
      * @throws IllegalArgumentException on malformed JSON or anything but an object
      */
     public static Apart parseApart(byte[] bytes, String key) {
+        String text = vendorText(bytes);
         try {
-            if (!(MAPPER.readTree(bytes) instanceof ObjectNode object)) {
+            if (!(MAPPER.readTree(text) instanceof ObjectNode object)) {
                 throw new IllegalArgumentException("not a JSON object");
             }
             JsonNode taken = object.remove(key);
             return new Apart(toObject(object), taken);
         } catch (JacksonException ex) {
-            throw new IllegalArgumentException("Invalid JSON: " + ex.getMessage(), ex);
+            throw malformed("Invalid JSON", ex);
         }
     }
 

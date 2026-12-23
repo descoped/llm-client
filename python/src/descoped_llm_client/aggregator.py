@@ -27,6 +27,7 @@ from descoped_llm_client.types import (
     LlmResponse,
     MessageDeltaChunk,
     ModelIdChunk,
+    ProviderKind,
     ProviderToolBlock,
     ProviderToolChunk,
     RedactedThinkingBlock,
@@ -34,11 +35,13 @@ from descoped_llm_client.types import (
     StreamingChunk,
     TextBlock,
     TextDeltaChunk,
+    TextSignatureChunk,
     TextStopChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    ThinkingStopChunk,
     TokenUsage,
     ToolUseBlock,
     ToolUseDeltaChunk,
@@ -108,15 +111,18 @@ def cite_last_text(content: list[ContentBlock], citation: Citation) -> None:
 
 
 class StreamAggregator:
-    """Normative StreamAggregator state machine (spec/v0.1.md §4.2)."""
+    """Normative StreamAggregator state machine (spec/v0.3.md §4.2)."""
 
     def __init__(self) -> None:
         self._content: list[ContentBlock] = []
         self._text_buf: list[str] | None = None
+        self._text_phase_buf: str | None = None
+        self._text_signature_buf: list[str] | None = None
         self._citations_buf: list[Citation] = []
         self._thinking_buf: list[str] | None = None
         self._thinking_signature_buf: list[str] | None = None
         self._thinking_encrypted_buf: list[str] | None = None
+        self._thinking_provider_buf: ProviderKind | None = None
         self._tool_use_buf: _ToolUseInFlight | None = None
         self._finish_reason: FinishReason | None = None
         self._usage: TokenUsage | None = None
@@ -126,9 +132,16 @@ class StreamAggregator:
 
     def push(self, chunk: StreamingChunk) -> None:
         match chunk:
-            case TextDeltaChunk(text=text):
+            case TextDeltaChunk(text=text, phase=phase):
                 self._flush_thinking()
+                # A signature closes the text before it.
+                if self._text_signature_buf is not None or phase != self._text_phase_buf:
+                    self._flush_text()
+                    self._text_phase_buf = phase
                 self._text_buf = _extended(self._text_buf, text)
+            case TextSignatureChunk(signature=signature):
+                self._flush_thinking()
+                self._text_signature_buf = _extended(self._text_signature_buf, signature)
             case TextStopChunk():
                 self._flush_text()
             case CitationChunk(citation=citation):
@@ -145,12 +158,16 @@ class StreamAggregator:
                 ):
                     self._flush_thinking()
                 self._thinking_buf = _extended(self._thinking_buf, text)
-            case ThinkingSignatureChunk(signature=signature):
+            case ThinkingSignatureChunk(provider=provider, signature=signature):
                 self._flush_text()
+                self._thinking_provider_buf = provider
                 self._thinking_signature_buf = _extended(self._thinking_signature_buf, signature)
-            case ThinkingEncryptedChunk(encrypted=encrypted):
+            case ThinkingEncryptedChunk(provider=provider, encrypted=encrypted):
                 self._flush_text()
+                self._thinking_provider_buf = provider
                 self._thinking_encrypted_buf = _extended(self._thinking_encrypted_buf, encrypted)
+            case ThinkingStopChunk():
+                self._flush_thinking()
             case RedactedThinkingChunk(data=data):
                 self._flush_text()
                 self._flush_thinking()
@@ -229,13 +246,18 @@ class StreamAggregator:
         )
 
     def _flush_text(self) -> None:
-        if self._text_buf is not None:
-            text = "".join(self._text_buf)
-            citations = tuple(self._citations_buf)
-            self._text_buf = None
-            self._citations_buf = []
-            if text:
-                self._content.append(TextBlock(text=text, citations=citations))
+        text = "" if self._text_buf is None else "".join(self._text_buf)
+        citations = tuple(self._citations_buf)
+        phase = self._text_phase_buf
+        signature = None if self._text_signature_buf is None else "".join(self._text_signature_buf)
+        self._text_buf = None
+        self._citations_buf = []
+        self._text_phase_buf = None
+        self._text_signature_buf = None
+        if text or signature is not None:
+            self._content.append(
+                TextBlock(text=text, citations=citations, phase=phase, signature=signature)
+            )
 
     def _flush_thinking(self) -> None:
         text = "" if self._thinking_buf is None else "".join(self._thinking_buf)
@@ -248,5 +270,11 @@ class StreamAggregator:
         self._thinking_buf = None
         self._thinking_signature_buf = None
         self._thinking_encrypted_buf = None
+        provider = self._thinking_provider_buf
+        self._thinking_provider_buf = None
         if text or signature is not None or encrypted is not None:
-            self._content.append(ThinkingBlock(text=text, signature=signature, encrypted=encrypted))
+            self._content.append(
+                ThinkingBlock(
+                    text=text, signature=signature, encrypted=encrypted, provider=provider
+                )
+            )

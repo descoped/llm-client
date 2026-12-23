@@ -7,7 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Routing aggregator metadata (e.g. OpenRouter settled cost and provider receipt)
- * ({@code spec/v0.1.md} §2.4).
+ * ({@code spec/v0.3.md} §2.4).
  *
  * @param settledCostUsd optional exact decimal string for vendor-reported settled USD cost
  * @param providerReceipt optional routed model or upstream receipt identifier

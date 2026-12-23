@@ -349,10 +349,10 @@ See [Reasoning](reasoning.md) for effort mapping and thinking-block replay acros
 
 `reasoning` accepts a `ReasoningEffort` string (`"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or
 `"max"`). Use `isReasoningEffort(value)` to narrow configuration strings and `ALL_REASONING_EFFORTS` to enumerate valid
-values. Reasoning returns as `thinking` blocks (`text`, optional `signature`, and `encrypted`) and `redacted_thinking`
-blocks (`data`); `responseThinking(response)` concatenates thinking text, and `toAssistantMessage(response)` preserves
-every block for replay. For `openai_compatible`, set `reasoning_field` in `ProviderProfile.create` and construct the
-provider with `createProvider`.
+values. Reasoning returns as `thinking` blocks (`text`, optional `signature`, `encrypted` and `provider`) and
+`redacted_thinking` blocks (`data`); `responseThinking(response)` concatenates thinking text, and
+`toAssistantMessage(response)` preserves every block for replay. For `openai_compatible`, set `reasoning_field` in
+`ProviderProfile.create` and construct the provider with `createProvider`.
 
 ```ts
 import { createRequest, gemini, systemMessage, userMessage } from "@descoped/llm-client";
@@ -393,11 +393,11 @@ text: Oslo
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, and tool coercion.
+See [Structured output](structured-output.md) for the schema dialect, strict parsing, and tool coercion.
 
-Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` validates a schema offline
-and throws `SchemaDialectError` (exposing `violation.path` and `violation.reason`); preflight validation surfaces the
-same error as `LlmClientError` (`configuration`). `responseParseJson(response)` returns a `JsonValue` or throws
+Set `response_format` to `{ kind: "json_schema", name, schema }`. `validateDialect(schema)` checks a schema meant for
+several providers and throws `SchemaDialectError` (exposing `violation.path` and `violation.reason`); no call runs it.
+`responseParseJson(response)` returns a `JsonValue` or throws
 `LlmClientError` (`parse`). For tool coercion, `coerceViaToolUse(name, description, schema)` returns
 `[ToolDefinition, ToolChoice]`, and `extractCoercedResponse(response, name)` returns the `JsonObject` or throws
 `ToolCoercionError` (`no_tool_use_block` or `tool_name_mismatch`).

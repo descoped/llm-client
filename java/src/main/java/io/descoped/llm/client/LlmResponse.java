@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.internal.adapters.AdapterSupport;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayList;
@@ -11,7 +12,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Immutable provider-agnostic LLM completion response ({@code spec/v0.1.md} §2.4).
+ * Immutable provider-agnostic LLM completion response ({@code spec/v0.3.md} §2.4).
  *
  * @param content ordered content blocks preserving wire arrival order
  * @param finishReason completion termination reason
@@ -40,7 +41,7 @@ public record LlmResponse(
 
     /**
      * Concatenates all {@link ContentBlock.Text} blocks in wire order ({@code ""} if none)
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @return concatenated text content
      */
@@ -48,7 +49,7 @@ public record LlmResponse(
         StringBuilder out = new StringBuilder();
         for (ContentBlock block : content) {
             switch (block) {
-                case ContentBlock.Text(var text, _) -> out.append(text);
+                case ContentBlock.Text(var text, _, _, _) -> out.append(text);
                 case ContentBlock.Image _,
                         ContentBlock.Document _,
                         ContentBlock.ToolUse _,
@@ -63,7 +64,7 @@ public record LlmResponse(
 
     /**
      * Concatenates all {@link ContentBlock.Thinking#text()} blocks in wire order ({@code ""} if
-     * none; excludes {@link ContentBlock.RedactedThinking}) ({@code spec/v0.1.md} §4.3).
+     * none; excludes {@link ContentBlock.RedactedThinking}) ({@code spec/v0.3.md} §4.3).
      *
      * @return concatenated thinking text
      */
@@ -71,7 +72,7 @@ public record LlmResponse(
         StringBuilder out = new StringBuilder();
         for (ContentBlock block : content) {
             switch (block) {
-                case ContentBlock.Thinking(var text, _, _) -> out.append(text);
+                case ContentBlock.Thinking(var text, _, _, _) -> out.append(text);
                 case ContentBlock.Text _,
                         ContentBlock.Image _,
                         ContentBlock.Document _,
@@ -86,7 +87,7 @@ public record LlmResponse(
 
     /**
      * Returns all {@link ContentBlock.ToolUse} blocks in wire order as an immutable list
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @return immutable list of tool-use blocks
      */
@@ -134,7 +135,7 @@ public record LlmResponse(
     /**
      * Wraps {@link #content()} verbatim as an assistant {@link Message}, preserving {@code
      * Thinking} signatures/encrypted payloads, {@code RedactedThinking}, and {@code
-     * ToolUse.signature} for multi-turn replay ({@code spec/v0.1.md} §4.3).
+     * ToolUse.signature} for multi-turn replay ({@code spec/v0.3.md} §4.3).
      *
      * @return assistant message preserving all content blocks verbatim
      */
@@ -143,22 +144,52 @@ public record LlmResponse(
     }
 
     /**
-     * Parses {@link #text()} strictly as JSON with no markdown-fence stripping, failing closed with
-     * {@link LlmProviderError.Parse} on empty, fenced, or malformed JSON ({@code spec/v0.1.md}
+     * The text of the final answer: without what a model wrote between the calls of a provider's
+     * tools before it ({@code spec/v0.3.md} §4.3).
+     */
+    private String finalText() {
+        StringBuilder out = new StringBuilder();
+        boolean afterTool = false;
+        for (ContentBlock block : content) {
+            switch (block) {
+                case ContentBlock.Text(var text, _, var phase, _) -> {
+                    if (!"commentary".equals(phase)) {
+                        if (afterTool) {
+                            out.setLength(0);
+                            afterTool = false;
+                        }
+                        out.append(text);
+                    }
+                }
+                case ContentBlock.ProviderTool _ -> afterTool = true;
+                case ContentBlock.Image _,
+                        ContentBlock.Document _,
+                        ContentBlock.ToolUse _,
+                        ContentBlock.ToolResult _,
+                        ContentBlock.Thinking _,
+                        ContentBlock.RedactedThinking _ -> {}
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * Parses the text of the final answer strictly as JSON with no markdown-fence stripping, failing closed with
+     * {@link LlmProviderError.Parse} on empty, fenced, or malformed JSON ({@code spec/v0.3.md}
      * §4.3).
      *
      * @return parsed JSON value
      * @throws io.descoped.llm.client.error.LlmProviderException with {@link LlmProviderError.Parse}
-     *     if {@link #text()} is empty or not valid JSON
+     *     if that text is empty or not valid JSON
      */
     public JsonValue parseJson() {
-        String raw = text();
+        String raw = finalText();
         if (raw.isBlank()) {
             throw new LlmProviderError.Parse("response text is not valid JSON: empty input")
                     .toException();
         }
         try {
-            return JsonCodec.parse(raw);
+            return AdapterSupport.parseModelJson(raw);
         } catch (IllegalArgumentException ex) {
             throw new LlmProviderError.Parse(
                             "response text is not valid JSON: " + ex.getMessage())

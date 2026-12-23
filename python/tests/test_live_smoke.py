@@ -25,6 +25,9 @@ from descoped_llm_client import (
     CallEndEvent,
     CancellationToken,
     Chat,
+    ChoiceAnswer,
+    ChoiceOption,
+    ChoiceQuestion,
     ChunkStream,
     ClientOptions,
     CodeExecution,
@@ -32,11 +35,14 @@ from descoped_llm_client import (
     ComputerUse,
     ConfigurationErrorDetail,
     ContextExceededErrorDetail,
+    DecisionRequest,
+    DecisionState,
     DocumentBlock,
     EmbeddingRequest,
     ImageBlock,
     ImageFormat,
     ImageRequest,
+    JsonState,
     LlmProviderError,
     LlmRequest,
     LlmResponse,
@@ -56,6 +62,8 @@ from descoped_llm_client import (
     RetrySource,
     Role,
     Sampling,
+    ScoreAnswer,
+    ScoreQuestion,
     SpeechAudioChunk,
     SpeechEndChunk,
     SpeechFormat,
@@ -65,10 +73,12 @@ from descoped_llm_client import (
     StreamAggregator,
     TextBlock,
     TextDeltaChunk,
+    TextState,
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    TimeRange,
     TokenUsage,
     ToolChoiceAuto,
     ToolChoiceNone,
@@ -84,12 +94,14 @@ from descoped_llm_client import (
     TranscriptionRequest,
     WebFetch,
     WebSearch,
+    YesNoAnswer,
+    YesNoQuestion,
     create_provider,
 )
 
 
 def _chat(provider: Provider) -> Chat:
-    """The provider's chat, which every adapter gives out."""
+    """The provider's chat, which every adapter but `system_one` gives out."""
     chat = provider.chat()
     assert chat is not None
     return chat
@@ -138,8 +150,8 @@ class _EdgeVendor:
     unknown_model: str
     # The adapter's min_output_tokens: the smallest max_tokens a request may carry.
     min_tokens: int
-    # top_k is refused before the network (the adapter has no such parameter), not sent.
-    top_k_preflight: bool
+    # The sampling values refused before the network (the API has no such parameter), not sent.
+    sampling_preflight: tuple[str, ...]
     # Reasoning `none` is refused before the network (Gemini: no level turns thinking off).
     none_preflight: bool
     # What proves that a reply's reasoning can be replayed.
@@ -171,6 +183,8 @@ class _EdgeVendor:
     image_model: str | None
     # The model and voice of the `speech` check (OpenAI and Anthropic have no text to speech).
     speech: tuple[str, str] | None = None
+    # The model of the `decisions` check (Anthropic and Gemini have no decisions).
+    decision_model: str | None = None
 
 
 _ANTHROPIC_EDGES = _EdgeVendor(
@@ -180,7 +194,7 @@ _ANTHROPIC_EDGES = _EdgeVendor(
     bad_key="sk-ant-api03-not-a-real-key",
     unknown_model="claude-no-such-model",
     min_tokens=1,
-    top_k_preflight=False,
+    sampling_preflight=("temperature", "top_p", "top_k"),
     none_preflight=False,
     thinking_proof=_ThinkingProof.SIGNATURE,
     bad_key_status=401,
@@ -202,7 +216,7 @@ _OPENAI_EDGES = _EdgeVendor(
     bad_key="sk-proj-not-a-real-key",
     unknown_model="gpt-no-such-model",
     min_tokens=16,
-    top_k_preflight=True,
+    sampling_preflight=("top_k",),
     none_preflight=False,
     thinking_proof=_ThinkingProof.ENCRYPTED,
     bad_key_status=401,
@@ -215,6 +229,7 @@ _OPENAI_EDGES = _EdgeVendor(
     embedding_model="text-embedding-3-small",
     transcription_model="gpt-transcribe",
     image_model="gpt-image-2.5-flare",
+    decision_model="gpt-6-luna",
 )
 
 _GEMINI_EDGES = _EdgeVendor(
@@ -224,7 +239,7 @@ _GEMINI_EDGES = _EdgeVendor(
     bad_key="AIza-not-a-real-key",
     unknown_model="gemini-no-such-model",
     min_tokens=1,
-    top_k_preflight=False,
+    sampling_preflight=(),
     none_preflight=True,
     thinking_proof=_ThinkingProof.TOOL_SIGNATURE,
     # Gemini answers a key it does not know with 400 INVALID_ARGUMENT, not 401.
@@ -248,7 +263,7 @@ _OPENROUTER_EDGES = _EdgeVendor(
     bad_key="sk-or-v1-not-a-real-key",
     unknown_model="openai/no-such-model",
     min_tokens=16,
-    top_k_preflight=True,
+    sampling_preflight=(),
     none_preflight=False,
     thinking_proof=_ThinkingProof.ENCRYPTED,
     bad_key_status=401,
@@ -263,6 +278,8 @@ _OPENROUTER_EDGES = _EdgeVendor(
     transcription_model="elevenlabs/scribe-v2",
     image_model="openai/gpt-image-2.5-flare",
     speech=("google/gemini-3.8-flash-lite-tts", "Kore"),
+    # OpenRouter's alias for the newest release of the family.
+    decision_model="~typesafe/jev-latest",
 )
 
 
@@ -453,6 +470,13 @@ _SELFTEST_SPECS: tuple[_SelftestSpec, ...] = (
         profile_id="smoke-compat",
         kind=ProviderKind.OPENAI_COMPATIBLE,
         model="llama3.3",
+        api_key=None,
+    ),
+    _SelftestSpec(
+        scenario_id="smoke/system_one",
+        profile_id="smoke-system-one",
+        kind=ProviderKind.SYSTEM_ONE,
+        model="laya",
         api_key=None,
     ),
 )
@@ -986,6 +1010,81 @@ def _spoken_tokens(usage: SpeechUsage | None) -> TokenUsage:
     )
 
 
+# The message the `decisions` check asks about.
+_DECISION_TEXT = (
+    "My parcel arrived today and the screen is cracked. "
+    "I want to send it back and get my money back."
+)
+_DECISION_TEAMS = ("billing", "shipping", "returns")
+
+
+def _decision_request(model: str, state: DecisionState) -> DecisionRequest:
+    """The three questions of the `decisions` check about a state, one of each kind.
+
+    The yes/no question carries no definitions: OpenAI refuses them.
+    """
+    return DecisionRequest(
+        model=model,
+        state=state,
+        questions=(
+            YesNoQuestion("complaint", "The customer is complaining."),
+            ChoiceQuestion(
+                "team",
+                "Which team should handle this message?",
+                [ChoiceOption(name) for name in _DECISION_TEAMS],
+            ),
+            ScoreQuestion("urgency", "How urgent is this message?", ("low", "medium", "high")),
+        ),
+    )
+
+
+async def _decide(
+    provider: Provider, decision_model: str, state: DecisionState
+) -> TokenUsage | None:
+    """One call of the `decisions` check: the three questions about `state`, and what their answers
+    must hold. The confidence, and the probabilities of a choice, may be absent.
+
+    Returns the tokens, None when the provider counts none.
+    """
+    decider = provider.decider()
+    if decider is None:
+        raise ValueError("the provider gives out no decider")
+    resp = await decider.decide(_decision_request(decision_model, state))
+    match resp.answers:
+        case (YesNoAnswer() as complaint, ChoiceAnswer() as team, ScoreAnswer() as urgency):
+            pass
+        case answers:
+            raise ValueError(f"not a yes/no, a choice and a score, each answered: {answers}")
+    ids = (complaint.id, team.id, urgency.id)
+    if ids != ("complaint", "team", "urgency"):
+        raise ValueError(f"the answers are not in question order: {ids}")
+    if complaint.probability is None or not complaint.probability > 0.5:
+        raise ValueError(f"the complaint is not seen: yes {complaint.probability}")
+    if team.choice not in _DECISION_TEAMS:
+        raise ValueError(f"the pick is no option: {team.choice}")
+    if team.probabilities is not None:
+        if tuple(p.name for p in team.probabilities) != _DECISION_TEAMS:
+            raise ValueError(f"the probabilities are not in option order: {team.probabilities}")
+        by_name = {p.name: p.probability for p in team.probabilities}
+        if by_name[team.choice] != max(by_name.values()):
+            raise ValueError(f"the pick {team.choice} is not the most probable: {by_name}")
+    if urgency.score is None or not 0 <= urgency.score <= 2:
+        raise ValueError(f"the score is not from 0 to 2: {urgency.score}")
+    return resp.usage.to_token_usage() if resp.usage is not None else None
+
+
+async def run_system_one(provider: Provider, target_name: str, model: str) -> None:
+    """The `decisions` check of a System One server of one's own, its only check.
+
+    It has no chat, and may count no tokens.
+    """
+    try:
+        usage = await _decide(provider, model, TextState(_DECISION_TEXT))
+    except (LlmProviderError, ValueError) as exc:
+        raise AssertionError(f"{target_name}: decisions {exc}") from exc
+    _report_ok(target_name, model, "decisions", *([usage] if usage is not None else []))
+
+
 async def run_edges(
     vendor: _EdgeVendor,
     recorded: Provider,
@@ -1074,7 +1173,7 @@ async def run_edges(
         ("top_p", Sampling(top_p=0.9)),
         ("top_k", Sampling(top_k=1)),
     ):
-        preflight = name == "top_k" and vendor.top_k_preflight
+        preflight = name in vendor.sampling_preflight
         req = LlmRequest(
             model=model,
             messages=(Message.system(_SYSTEM_PROMPT), Message.user(_PING_PROMPT)),
@@ -1351,7 +1450,11 @@ async def run_edges(
         provider_tools=(WebSearch(),),
     )
     try:
-        found, _ = await _stream_collect(direct, search, cancel)
+        first = search
+        if target_name == "gemini":
+            time_range = TimeRange(start="2026-10-01T00:00:00Z", end="2026-12-01T00:00:00Z")
+            first = replace(search, provider_tools=(WebSearch(time_range=time_range),))
+        found, _ = await _stream_collect(direct, first, cancel)
     except LlmProviderError as exc:
         if not _refused_by_model(exc):
             raise fail("web_search", f"turn 1 stream failed: {exc}") from exc
@@ -1825,6 +1928,39 @@ async def run_edges(
             raise fail("speech_stream", str(exc)) from exc
         _report_ok(target_name, model, "speech_stream", streamed)
 
+    # decisions: a yes/no, a choice and a score about one text, a model the vendor does not have
+    # refused, and on OpenAI the same questions about a JSON object.
+    if vendor.decision_model is not None:
+        decision_model = vendor.decision_model
+
+        async def counted(state: DecisionState) -> TokenUsage:
+            try:
+                usage = await _decide(recorded, decision_model, state)
+            except (LlmProviderError, ValueError) as exc:
+                raise fail("decisions", f"{type(state).__name__}: {exc}") from exc
+            if usage is None or usage.input_tokens == 0:
+                raise fail("decisions", f"{type(state).__name__}: no token count")
+            return usage
+
+        text_state = TextState(_DECISION_TEXT)
+        decision_usages = [await counted(text_state)]
+        decider = recorded.decider()
+        assert decider is not None
+        decision_refusal: object = "answers"
+        try:
+            await decider.decide(_decision_request(vendor.unknown_model, text_state), cancel)
+        except LlmProviderError as exc:
+            decision_refusal = exc.detail
+        if not isinstance(decision_refusal, StatusErrorDetail):
+            raise fail(
+                "decisions",
+                f"expected a status error for an unknown model, got {decision_refusal!r}",
+            )
+        if vendor.kind is ProviderKind.OPENAI:
+            message = {"order": 4471, "channel": "email", "message": _DECISION_TEXT}
+            decision_usages.append(await counted(JsonState(message)))
+        _report_ok(target_name, model, "decisions", *decision_usages)
+
     # error_unknown_model and error_bad_key: vendor refusals surface as status errors.
     req = LlmRequest(
         model=vendor.unknown_model,
@@ -1986,6 +2122,25 @@ def _build_live_targets() -> list[_LiveTarget]:
             )
         )
 
+    system_one_base_url = _env("SMOKE_SYSTEM_ONE_BASE_URL")
+    system_one_model = _env("SMOKE_SYSTEM_ONE_MODEL")
+    if system_one_base_url is not None and system_one_model is not None:
+        system_one_key = _env("SMOKE_SYSTEM_ONE_API_KEY")
+        targets.append(
+            _LiveTarget(
+                name="system_one",
+                model=system_one_model,
+                profile=ProviderProfile.create(
+                    ProviderProfileParams(
+                        id="live-system-one",
+                        kind=ProviderKind.SYSTEM_ONE,
+                        base_url=system_one_base_url,
+                    )
+                ),
+                credential=ApiKeyCredential(system_one_key) if system_one_key is not None else None,
+            )
+        )
+
     return targets
 
 
@@ -2023,7 +2178,10 @@ async def test_smoke_harness_loopback_selftest() -> None:
                         profile, credential, _smoke_options(spec.scenario_id)
                     ) as provider:
                         edges = _edge_vendor(spec.kind)
-                        await run_smoke_target(provider, spec.scenario_id, spec.model, edges)
+                        if spec.kind is ProviderKind.SYSTEM_ONE:
+                            await run_system_one(provider, spec.scenario_id, spec.model)
+                        else:
+                            await run_smoke_target(provider, spec.scenario_id, spec.model, edges)
                         if edges is not None:
                             async with _bad_key_provider(edges, base_url) as bad_key:
                                 await run_edges(
@@ -2066,7 +2224,9 @@ async def test_live_vendor_smoke() -> None:
             "AZURE_OPENAI_DEPLOYMENT [SMOKE_AZURE_API_VERSION, SMOKE_AZURE_MODEL]\n"
             "  compat:     SMOKE_COMPAT_BASE_URL + SMOKE_COMPAT_MODEL "
             "[SMOKE_COMPAT_API_KEY, SMOKE_COMPAT_EMBEDDING_MODEL, "
-            "SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL]"
+            "SMOKE_COMPAT_TRANSCRIPTION_MODEL, SMOKE_COMPAT_SPEECH_MODEL]\n"
+            "  system_one: SMOKE_SYSTEM_ONE_BASE_URL + SMOKE_SYSTEM_ONE_MODEL "
+            "[SMOKE_SYSTEM_ONE_API_KEY]"
         )
         require_any = (os.environ.get("SMOKE_REQUIRE_ANY") or "").strip().lower()
         if require_any in {"1", "true"}:
@@ -2087,6 +2247,10 @@ async def test_live_vendor_smoke() -> None:
                     target.profile, target.credential, _smoke_options(target.name)
                 )
                 async with RecordingProvider(direct) as recorder:
+                    if target.name == "system_one":
+                        # Decisions are not recorded, so this target leaves no cassette.
+                        await run_system_one(direct, target.name, target.model)
+                        continue
                     # azure and compat (both openai_compatible) have no edge checks.
                     edges = _LIVE_EDGES.get(target.name)
                     await run_smoke_target(recorder, target.name, target.model, edges)

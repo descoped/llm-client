@@ -1,10 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  ALL_AIMD_KEYS,
+  ALL_IMAGE_BACKGROUNDS,
+  ALL_IMAGE_FORMATS,
+  ALL_SPEECH_FORMATS,
   ALL_PROVIDER_AUTH_MODES,
   ALL_CHAT_CAPABILITIES,
   ALL_QUESTION_TYPES,
@@ -1212,7 +1217,7 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
       }
       decoded = true;
     } catch (err) {
-      if (!(err instanceof LlmClientError)) {
+      if (!(err instanceof LlmClientError) || err.kind !== "configuration") {
         throw err;
       }
       decoded = false;
@@ -1329,14 +1334,10 @@ async function runCassetteReplayCase(
       if (!(err instanceof LlmClientError) || exp === undefined) {
         throw new Error(`step ${i}: failed with ${inspect(err)}, expected ${JSON.stringify(step)}`);
       }
-      if (err.kind !== exp["kind"]) {
-        throw new Error(`step ${i}: error kind ${err.kind}, expected ${String(exp["kind"])}`);
-      }
-      const e: LlmProviderError = err.error;
-      if (e.kind === "capability_unsupported" && e.capability !== exp["capability"]) {
-        throw new Error(
-          `step ${i}: capability ${e.capability}, expected ${String(exp["capability"])}`,
-        );
+      try {
+        checkError(err, exp);
+      } catch (mismatch) {
+        throw new Error(`step ${i}: ${(mismatch as Error).message}`);
       }
       continue;
     }
@@ -1399,7 +1400,8 @@ function runDecisionCase(c: Record<string, unknown>, writtenBody: unknown): void
     if (!(err instanceof LlmClientError) || exp.ok) {
       throw err;
     }
-    if (err.kind !== exp.error?.["kind"]) {
+    const { kind, model } = exp.error ?? {};
+    if (err.kind !== kind || (model !== undefined && (err.error as { model?: string }).model !== model)) {
       throw new Error(`error ${JSON.stringify(err.error)}, expected ${JSON.stringify(exp.error)}`);
     }
     return;
@@ -1620,6 +1622,13 @@ function isSubset(expected: unknown, actual: unknown): boolean {
   return deepEqual(expected, actual);
 }
 
+/** Whether an event has one of `fields` that its case does not state: an unexpected one fails the case. */
+function hasUnstated(expected: unknown, actual: object, fields: readonly string[]): boolean {
+  const want = expected as Record<string, unknown>;
+  const got = actual as Record<string, unknown>;
+  return fields.some((f) => !(f in want) && got[f] !== undefined);
+}
+
 function checkObserver(
   recorder: Recorder,
   expected: Record<string, unknown>,
@@ -1643,7 +1652,7 @@ function checkObserver(
     const headersDiffer =
       "safe_headers" in want &&
       !deepEqual(want["safe_headers"], (got as unknown as Record<string, unknown>)["safe_headers"]);
-    if (headersDiffer || !isSubset(exp, got)) {
+    if (headersDiffer || hasUnstated(exp, got, ["http_status", "retry"]) || !isSubset(exp, got)) {
       throw new Error(
         `observer: attempt[${i}] mismatch\ngot: ${JSON.stringify(got)}\nexp: ${JSON.stringify(exp)}`,
       );
@@ -1663,7 +1672,10 @@ function checkObserver(
     has_usage: recorder.calls[0]!.usage !== undefined,
   };
   const expCall = obs["call_end"];
-  if (expCall !== undefined && !isSubset(expCall, call)) {
+  if (
+    expCall !== undefined &&
+    (hasUnstated(expCall, call, ["error_kind", "timeout_phase"]) || !isSubset(expCall, call))
+  ) {
     throw new Error(
       `observer: call_end mismatch\ngot: ${JSON.stringify(call)}\nexp: ${JSON.stringify(expCall)}`,
     );
@@ -1709,11 +1721,16 @@ class ScriptedPolicy implements RetryPolicy {
   }
 }
 
-/** A limiter that admits every attempt at once and records each acquire and release (spec §8.2). */
+/** A limiter that admits every attempt, after `waitMs`, and records each acquire and release (spec §8.2). */
 class RecordingLimiter implements Limiter {
   readonly events: unknown[] = [];
+  readonly #waitMs: number;
 
-  async acquire(info: CallInfo, _signal?: AbortSignal): Promise<Permit> {
+  constructor(waitMs = 0) {
+    this.#waitMs = waitMs;
+  }
+
+  async acquire(info: CallInfo, signal?: AbortSignal): Promise<Permit> {
     this.events.push({
       acquire: {
         operation: info.operation,
@@ -1722,6 +1739,11 @@ class RecordingLimiter implements Limiter {
         ...(info.model !== undefined ? { model: info.model } : {}),
       },
     });
+    if (this.#waitMs > 0) {
+      await sleep(this.#waitMs, undefined, signal !== undefined ? { signal } : {}).catch(() => {
+        throw LlmClientError.cancelled();
+      });
+    }
     return {
       release: (outcome: AttemptOutcome): void => {
         let error: Record<string, unknown> | undefined;
@@ -1790,6 +1812,147 @@ function checkRetryParts(
   }
 }
 
+/** The text form of RFC 9562 section 4. */
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `exp` with each received id in the place of the `{ minted: prefix }` that stands for it, when it is the prefix
+ * and a UUID, and those ids listed in `minted` (spec §8.2).
+ */
+function fillMinted(exp: unknown, got: unknown, minted: string[]): unknown {
+  if (Array.isArray(exp)) {
+    const items: unknown[] = Array.isArray(got) ? got : [];
+    return exp.map((item, i) => fillMinted(item, items[i], minted));
+  }
+  if (typeof exp !== "object" || exp === null) {
+    return exp;
+  }
+  const received = (typeof got === "object" && got !== null ? got : {}) as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(exp).map(([key, field]: [string, unknown]) => {
+      const id = received[key];
+      const prefix =
+        key === "id" && typeof field === "object" && field !== null && "minted" in field
+          ? field.minted
+          : undefined;
+      if (
+        typeof prefix === "string" &&
+        typeof id === "string" &&
+        id.startsWith(prefix) &&
+        UUID_TEXT.test(id.slice(prefix.length))
+      ) {
+        minted.push(id);
+        return [key, id];
+      }
+      return [key, fillMinted(field, id, minted)];
+    }),
+  );
+}
+
+/**
+ * A chat case's expectation with its minted ids filled in: all different, and the same in the chunks and the
+ * response of a stream.
+ */
+function withMintedIds(
+  exp: Record<string, unknown>,
+  chunks: readonly StreamingChunk[],
+  response: LlmResponse | undefined,
+): Record<string, unknown> {
+  const streamed: string[] = [];
+  const answered: string[] = [];
+  const filled = { ...exp };
+  if (exp["chunks"] !== undefined) {
+    filled["chunks"] = fillMinted(exp["chunks"], chunks, streamed);
+  }
+  if (exp["response"] !== undefined && response !== undefined) {
+    filled["response"] = fillMinted(exp["response"], response, answered);
+    if (chunks.length > 0 && !deepEqual(streamed, answered)) {
+      throw new Error(`minted ids of the chunks ${String(streamed)}, of the response ${String(answered)}`);
+    }
+  }
+  for (const ids of [streamed, answered]) {
+    if (new Set(ids).size !== ids.length) {
+      throw new Error(`a minted id twice: ${String(ids)}`);
+    }
+  }
+  return filled;
+}
+
+/** The kind of a refusal and every field the case states with it. */
+function checkError(caughtErr: LlmClientError, expErr: Record<string, unknown>): void {
+  const expKind = String(expErr["kind"]);
+  if (caughtErr.kind !== expKind) {
+    throw new Error(
+      `error kind mismatch: expected '${expKind}', got '${JSON.stringify(caughtErr.error)}'`,
+    );
+  }
+  const e: LlmProviderError = caughtErr.error;
+  switch (e.kind) {
+    case "capability_unsupported":
+      if (e.capability !== expErr["capability"]) {
+        throw new Error(
+          `capability mismatch: got ${e.capability}, exp ${String(expErr["capability"])}`,
+        );
+      }
+      break;
+    case "context_exceeded":
+      if (typeof expErr["model"] === "string" && e.model !== expErr["model"]) {
+        throw new Error(`model mismatch: got ${e.model}, exp ${expErr["model"]}`);
+      }
+      break;
+    case "transient":
+      if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
+        throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
+      }
+      if (typeof expErr["detail"] === "string" && e.detail !== expErr["detail"]) {
+        throw new Error(`detail mismatch: got ${JSON.stringify(e.detail)}, exp ${JSON.stringify(expErr["detail"])}`);
+      }
+      break;
+    case "upstream_timeout":
+      if (typeof expErr["phase"] === "string" && e.phase !== expErr["phase"]) {
+        throw new Error(`phase mismatch: got ${e.phase}, exp ${expErr["phase"]}`);
+      }
+      break;
+    case "filtered":
+      if (!deepEqual(e.reason, expErr["reason"])) {
+        throw new Error(
+          `reason mismatch: got ${JSON.stringify(e.reason)}, exp ${JSON.stringify(expErr["reason"])}`,
+        );
+      }
+      break;
+    case "rate_limited":
+      if (typeof expErr["reason"] === "string" && e.reason !== expErr["reason"]) {
+        throw new Error(`reason mismatch: got ${e.reason}, exp ${expErr["reason"]}`);
+      }
+      if (e.retry_after_seconds !== expErr["retry_after_seconds"]) {
+        throw new Error(
+          `retry_after_seconds mismatch: got ${String(e.retry_after_seconds)}, exp ${String(expErr["retry_after_seconds"])}`,
+        );
+      }
+      break;
+    case "status":
+      if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
+        throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
+      }
+      if (typeof expErr["message"] === "string" && e.message !== expErr["message"]) {
+        throw new Error(`message mismatch: got ${JSON.stringify(e.message)}, exp ${JSON.stringify(expErr["message"])}`);
+      }
+      break;
+    case "configuration":
+      if (typeof expErr["message"] === "string" && e.message !== expErr["message"]) {
+        throw new Error(`message mismatch: got ${JSON.stringify(e.message)}, exp ${JSON.stringify(expErr["message"])}`);
+      }
+      break;
+    case "cancelled":
+    case "parse":
+    case "http":
+    case "internal":
+      break;
+    default:
+      assertNever(e);
+  }
+}
+
 async function executeWireScenario(
   serverUrl: string,
   sc: Record<string, unknown>,
@@ -1854,7 +2017,7 @@ async function executeWireScenario(
   if (limiterV !== undefined) {
     switch (limiterV["kind"]) {
       case "recording":
-        recordingLimiter = new RecordingLimiter();
+        recordingLimiter = new RecordingLimiter(Number(limiterV["wait_ms"] ?? 0));
         limiter = recordingLimiter;
         break;
       case "aimd": {
@@ -1868,6 +2031,9 @@ async function executeWireScenario(
   }
   const opts: ClientOptions = {
     ...(chatCapabilitiesOverride !== undefined ? { chatCapabilitiesOverride } : {}),
+    ...(typeof co?.["connect_timeout_ms"] === "number"
+      ? { connectTimeoutMs: co["connect_timeout_ms"] }
+      : {}),
     ...(typeof co?.["unary_deadline_ms"] === "number"
       ? { unaryDeadlineMs: co["unary_deadline_ms"] }
       : {}),
@@ -1897,10 +2063,10 @@ async function executeWireScenario(
 
   const recorder = new Recorder();
   const expectedBlock = sc["expected"] as Record<string, unknown>;
-  const secret =
-    typeof (credRaw as Record<string, unknown> | null | undefined)?.["key"] === "string"
-      ? String((credRaw as Record<string, unknown>)["key"])
-      : undefined;
+  const credFields = (credRaw ?? {}) as Record<string, unknown>;
+  const secret = [credFields["key"], credFields["token"], credFields["access_token"]].find(
+    (v) => typeof v === "string",
+  );
   let observer: LlmObserver | undefined;
   if (sc["faulty_observer"] === true) {
     observer = FAULTY_OBSERVER;
@@ -1927,10 +2093,15 @@ async function executeWireScenario(
   // Taken before the provider is closed: closing must end it too.
   const { embedder, transcriber, imageGenerator, speechGenerator, decider } = provider;
   const closeAfterMs = co?.["close_after_ms"];
+  const close = (): void => {
+    for (let i = 0; i < Number(co?.["close_times"] ?? 1); i++) {
+      provider.close();
+    }
+  };
   if (closeAfterMs === 0) {
-    provider.close();
+    close();
   } else if (typeof closeAfterMs === "number") {
-    closeTimer = setTimeout(() => provider.close(), closeAfterMs);
+    closeTimer = setTimeout(close, closeAfterMs);
   }
 
   const mcpCloseTimers: ReturnType<typeof setTimeout>[] = [];
@@ -1945,42 +2116,32 @@ async function executeWireScenario(
   let decided: DecisionResponse | undefined;
   const heard: SpeechChunk[] = [];
   let caughtErr: LlmClientError | undefined;
+  // An absent part makes no call; what the scenario left behind is checked all the same.
+  const expectsAbsent = (sc["expected"] as Record<string, unknown>)["outcome"] === "absent";
 
   try {
     if (mode === "list_models") {
       models = await provider.listModels(ac.signal);
     } else if (mode === "embed") {
-      if ((embedder === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+      if ((embedder === undefined) !== expectsAbsent) {
         throw new Error(`embedder there: ${embedder !== undefined}`);
       }
-      if (embedder === undefined) {
-        return;
-      }
-      embedded = await embedder.embed(parseEmbeddingRequest(sc["request"]), ac.signal);
+      embedded = await embedder?.embed(parseEmbeddingRequest(sc["request"]), ac.signal);
     } else if (mode === "transcribe") {
-      if ((transcriber === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+      if ((transcriber === undefined) !== expectsAbsent) {
         throw new Error(`transcriber there: ${transcriber !== undefined}`);
       }
-      if (transcriber === undefined) {
-        return;
-      }
-      transcribed = await transcriber.transcribe(parseTranscriptionRequest(sc["request"]), ac.signal);
+      transcribed = await transcriber?.transcribe(parseTranscriptionRequest(sc["request"]), ac.signal);
     } else if (mode === "generate_image") {
-      if ((imageGenerator === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+      if ((imageGenerator === undefined) !== expectsAbsent) {
         throw new Error(`image generator there: ${imageGenerator !== undefined}`);
       }
-      if (imageGenerator === undefined) {
-        return;
-      }
-      drawn = await imageGenerator.generateImage(parseImageRequest(sc["request"]), ac.signal);
+      drawn = await imageGenerator?.generateImage(parseImageRequest(sc["request"]), ac.signal);
     } else if (mode === "generate_speech") {
-      if ((speechGenerator === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+      if ((speechGenerator === undefined) !== expectsAbsent) {
         throw new Error(`speech generator there: ${speechGenerator !== undefined}`);
       }
-      if (speechGenerator === undefined) {
-        return;
-      }
-      spoken = await speechGenerator.generateSpeech(parseSpeechRequest(sc["request"]), ac.signal);
+      spoken = await speechGenerator?.generateSpeech(parseSpeechRequest(sc["request"]), ac.signal);
     } else if (mode === "generate_speech_stream") {
       if (speechGenerator === undefined) {
         throw new Error("no speech generator");
@@ -2004,27 +2165,21 @@ async function executeWireScenario(
         heard.push(next.value);
       }
     } else if (mode === "decide") {
-      if ((decider === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+      if ((decider === undefined) !== expectsAbsent) {
         throw new Error(`decider there: ${decider !== undefined}`);
       }
-      if (decider === undefined) {
-        return;
-      }
-      decided = await decider.decide(parseDecisionRequest(sc["request"]), ac.signal);
+      decided = await decider?.decide(parseDecisionRequest(sc["request"]), ac.signal);
     } else if (mode === "unary") {
       const { chat } = provider;
-      if ((chat === undefined) !== ((sc["expected"] as Record<string, unknown>)["outcome"] === "absent")) {
+      if ((chat === undefined) !== expectsAbsent) {
         throw new Error(`chat there: ${chat !== undefined}`);
-      }
-      if (chat === undefined) {
-        return;
       }
       const request = withMcpAuthorization(
         parseLlmRequest(sc["request"]),
         sc["mcp_authorization"],
         mcpCloseTimers,
       );
-      response = await chat.dispatch(request, ac.signal);
+      response = await chat?.dispatch(request, ac.signal);
     } else if (mode === "stream") {
       const request = withMcpAuthorization(
         parseLlmRequest(sc["request"]),
@@ -2032,6 +2187,9 @@ async function executeWireScenario(
         mcpCloseTimers,
       );
       const stream = await provider.chat!.dispatchStream(request, ac.signal);
+      if (typeof sc["pause_before_first_chunk_ms"] === "number") {
+        await sleep(sc["pause_before_first_chunk_ms"]);
+      }
       if (typeof sc["abandon_after_chunks"] === "number") {
         const iterator = stream[Symbol.asyncIterator]();
         for (let i = 0; i < sc["abandon_after_chunks"]; i++) {
@@ -2082,7 +2240,7 @@ async function executeWireScenario(
     credential?.close();
   }
 
-  const exp = sc["expected"] as Record<string, unknown>;
+  const exp = withMintedIds(sc["expected"] as Record<string, unknown>, received, response);
   // Exactly the chunks the caller received, before an error too; a case without any says so by
   // leaving `expected.chunks` out.
   const expChunks = ((exp["chunks"] as unknown[] | undefined) ?? []).map(parseStreamingChunk);
@@ -2130,6 +2288,8 @@ async function executeWireScenario(
   }
   if (outcome === "abandoned") {
     // The stream was closed on purpose; there is no response to compare.
+  } else if (outcome === "absent") {
+    // The part of the provider the mode names is not there, checked above.
   } else if (outcome === "ok") {
     if (caughtErr !== undefined) {
       throw new Error(
@@ -2249,77 +2409,7 @@ async function executeWireScenario(
         `expected error, got ok result: ${JSON.stringify(models ?? embedded ?? transcribed ?? drawn ?? decided ?? response)}`,
       );
     }
-    const expErr = exp["error"] as Record<string, unknown>;
-    const expKind = String(expErr["kind"]);
-    if (caughtErr.kind !== expKind) {
-      throw new Error(
-        `error kind mismatch: expected '${expKind}', got '${JSON.stringify(caughtErr.error)}'`,
-      );
-    }
-    const e: LlmProviderError = caughtErr.error;
-    switch (e.kind) {
-      case "capability_unsupported":
-        if (e.capability !== expErr["capability"]) {
-          throw new Error(
-            `capability mismatch: got ${e.capability}, exp ${String(expErr["capability"])}`,
-          );
-        }
-        break;
-      case "context_exceeded":
-        if (typeof expErr["model"] === "string" && e.model !== expErr["model"]) {
-          throw new Error(`model mismatch: got ${e.model}, exp ${expErr["model"]}`);
-        }
-        break;
-      case "transient":
-        if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
-          throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
-        }
-        if (typeof expErr["detail"] === "string" && e.detail !== expErr["detail"]) {
-          throw new Error(`detail mismatch: got ${JSON.stringify(e.detail)}, exp ${JSON.stringify(expErr["detail"])}`);
-        }
-        break;
-      case "upstream_timeout":
-        if (typeof expErr["phase"] === "string" && e.phase !== expErr["phase"]) {
-          throw new Error(`phase mismatch: got ${e.phase}, exp ${expErr["phase"]}`);
-        }
-        break;
-      case "filtered":
-        if (!deepEqual(e.reason, expErr["reason"])) {
-          throw new Error(
-            `reason mismatch: got ${JSON.stringify(e.reason)}, exp ${JSON.stringify(expErr["reason"])}`,
-          );
-        }
-        break;
-      case "rate_limited":
-        if (typeof expErr["reason"] === "string" && e.reason !== expErr["reason"]) {
-          throw new Error(`reason mismatch: got ${e.reason}, exp ${expErr["reason"]}`);
-        }
-        if (
-          typeof expErr["retry_after_seconds"] === "number" &&
-          e.retry_after_seconds !== expErr["retry_after_seconds"]
-        ) {
-          throw new Error(
-            `retry_after_seconds mismatch: got ${String(e.retry_after_seconds)}, exp ${expErr["retry_after_seconds"]}`,
-          );
-        }
-        break;
-      case "status":
-        if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
-          throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
-        }
-        if (typeof expErr["message"] === "string" && e.message !== expErr["message"]) {
-          throw new Error(`message mismatch: got ${JSON.stringify(e.message)}, exp ${JSON.stringify(expErr["message"])}`);
-        }
-        break;
-      case "cancelled":
-      case "configuration":
-      case "parse":
-      case "http":
-      case "internal":
-        break;
-      default:
-        assertNever(e);
-    }
+    checkError(caughtErr, exp["error"] as Record<string, unknown>);
   } else {
     throw new Error(`unknown expected outcome ${outcome}`);
   }
@@ -2337,6 +2427,12 @@ async function executeWireScenario(
   }
 }
 
+/** How many of the scenarios that state a wait run side by side. */
+const WAITING_SCENARIOS_AT_ONCE = 8;
+
+/** A wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes. */
+const STATED_WAIT = /_ms":[1-9]/;
+
 async function runWireSuites(
   serverUrl: string,
   passed: string[],
@@ -2347,19 +2443,32 @@ async function runWireSuites(
     .filter((f) => f.endsWith(".json"))
     .sort();
 
-  for (const file of files) {
-    const doc = loadJson(join(wireDir, file)) as {
-      scenarios: Array<Record<string, unknown>>;
-    };
-    for (const sc of doc.scenarios) {
-      const id = String(sc["id"]);
+  const scenarios = files.flatMap(
+    (file) => (loadJson(join(wireDir, file)) as { scenarios: Array<Record<string, unknown>> }).scenarios,
+  );
+  const errors = new Map<string, unknown>();
+  const run = async (queue: Iterable<Record<string, unknown>>): Promise<void> => {
+    for (const sc of queue) {
       try {
         await executeWireScenario(serverUrl, sc);
-        passed.push(id);
       } catch (err) {
-        console.error(`FAIL ${id}:`, err instanceof Error ? err.message : String(err));
-        failed.push(id);
+        errors.set(String(sc["id"]), err);
       }
+    }
+  };
+  // The ones that wait run last, beside each other alone: a large body next to them would hold up their timers.
+  const waits = (sc: Record<string, unknown>): boolean => STATED_WAIT.test(JSON.stringify(sc));
+  await run(scenarios.filter((sc) => !waits(sc)));
+  const waiting = scenarios.filter(waits).values();
+  await Promise.all(Array.from({ length: WAITING_SCENARIOS_AT_ONCE }, () => run(waiting)));
+  for (const sc of scenarios) {
+    const id = String(sc["id"]);
+    if (errors.has(id)) {
+      const err = errors.get(id);
+      console.error(`FAIL ${id}:`, err instanceof Error ? err.message : String(err));
+      failed.push(id);
+    } else {
+      passed.push(id);
     }
   }
 }
@@ -2400,7 +2509,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
 
     const reportPath = join(REPO_ROOT, "tck-report-ts.json");
     const report = {
-      spec_version: "0.1",
+      spec_version: "0.3",
       language: "ts",
       passed,
       failed,
@@ -2897,6 +3006,44 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
           assertNever(a);
       }
     }
+    for (const key of ALL_AIMD_KEYS) {
+      switch (key) {
+        case "provider_model":
+        case "provider":
+          break;
+        default:
+          assertNever(key);
+      }
+    }
+    for (const background of ALL_IMAGE_BACKGROUNDS) {
+      switch (background) {
+        case "opaque":
+        case "transparent":
+          break;
+        default:
+          assertNever(background);
+      }
+    }
+    for (const format of ALL_IMAGE_FORMATS) {
+      switch (format) {
+        case "png":
+        case "jpeg":
+        case "webp":
+          break;
+        default:
+          assertNever(format);
+      }
+    }
+    for (const format of ALL_SPEECH_FORMATS) {
+      switch (format) {
+        case "wav":
+        case "pcm":
+        case "mp3":
+          break;
+        default:
+          assertNever(format);
+      }
+    }
     for (const e of ALL_REASONING_EFFORTS) {
       switch (e) {
         case "none":
@@ -2916,7 +3063,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "streaming":
         case "tool_use":
         case "structured_outputs":
-        case "multi_turn_reasoning":
         case "prompt_caching":
         case "web_search":
         case "web_fetch":

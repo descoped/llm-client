@@ -3,7 +3,7 @@
   "cases": [
     {
       "id": "vectors/safe-headers/allowlist-exact-and-prefix",
-      "description": "The four exact names and the two prefixes are captured, matched case-insensitively and reported lowercase",
+      "description": "Exact names and both prefixes are captured, matched case-insensitively and reported lowercase",
       "operation": "capture_safe_headers",
       "headers": [
         ["Retry-After", "7"],
@@ -20,6 +20,107 @@
         "anthropic-request-id": "req-3",
         "x-ratelimit-remaining-requests": "99",
         "anthropic-ratelimit-requests-remaining": "5"
+      }
+    },
+    {
+      "id": "vectors/safe-headers/retry-after-ms",
+      "description": "retry-after-ms is captured; the names around it that are not on the list are not",
+      "operation": "capture_safe_headers",
+      "headers": [
+        [
+          "retry-after-ms",
+          "1500"
+        ],
+        [
+          "Retry-After",
+          "2"
+        ],
+        [
+          "x-ms-region",
+          "Sweden Central"
+        ],
+        [
+          "apim-request-id",
+          "a1b2"
+        ]
+      ],
+      "expected": {
+        "retry-after-ms": "1500",
+        "retry-after": "2"
+      }
+    },
+    {
+      "id": "vectors/safe-headers/no-cap-on-the-number",
+      "description": "Every allowed header is captured: Anthropic's full set of rate-limit headers",
+      "operation": "capture_safe_headers",
+      "headers": [
+        [
+          "anthropic-ratelimit-requests-limit",
+          "4000"
+        ],
+        [
+          "anthropic-ratelimit-requests-remaining",
+          "3999"
+        ],
+        [
+          "anthropic-ratelimit-requests-reset",
+          "2026-12-18T10:00:00Z"
+        ],
+        [
+          "anthropic-ratelimit-tokens-limit",
+          "2000000"
+        ],
+        [
+          "anthropic-ratelimit-tokens-remaining",
+          "1999000"
+        ],
+        [
+          "anthropic-ratelimit-tokens-reset",
+          "2026-12-18T10:00:01Z"
+        ],
+        [
+          "anthropic-ratelimit-input-tokens-limit",
+          "1600000"
+        ],
+        [
+          "anthropic-ratelimit-input-tokens-remaining",
+          "1599000"
+        ],
+        [
+          "anthropic-ratelimit-input-tokens-reset",
+          "2026-12-18T10:00:02Z"
+        ],
+        [
+          "anthropic-ratelimit-output-tokens-limit",
+          "400000"
+        ],
+        [
+          "anthropic-ratelimit-output-tokens-remaining",
+          "400000"
+        ],
+        [
+          "anthropic-ratelimit-output-tokens-reset",
+          "2026-12-18T10:00:03Z"
+        ],
+        [
+          "request-id",
+          "req_1"
+        ]
+      ],
+      "expected": {
+        "anthropic-ratelimit-requests-limit": "4000",
+        "anthropic-ratelimit-requests-remaining": "3999",
+        "anthropic-ratelimit-requests-reset": "2026-12-18T10:00:00Z",
+        "anthropic-ratelimit-tokens-limit": "2000000",
+        "anthropic-ratelimit-tokens-remaining": "1999000",
+        "anthropic-ratelimit-tokens-reset": "2026-12-18T10:00:01Z",
+        "anthropic-ratelimit-input-tokens-limit": "1600000",
+        "anthropic-ratelimit-input-tokens-remaining": "1599000",
+        "anthropic-ratelimit-input-tokens-reset": "2026-12-18T10:00:02Z",
+        "anthropic-ratelimit-output-tokens-limit": "400000",
+        "anthropic-ratelimit-output-tokens-remaining": "400000",
+        "anthropic-ratelimit-output-tokens-reset": "2026-12-18T10:00:03Z",
+        "request-id": "req_1"
       }
     },
     {

@@ -1,4 +1,4 @@
-"""The limiter (spec/v0.1.md §6.2.5, §6.2.6): an optional, caller-replaceable part of the attempt
+"""The limiter (spec/v0.3.md §6.2.5, §6.2.6): an optional, caller-replaceable part of the attempt
 loop that admits each attempt and is told its outcome. `AimdCore` is the shipped limiter's pure
 state machine on a caller-given clock; `AimdLimiter` drives it with asyncio's timers."""
 
@@ -32,7 +32,7 @@ from descoped_llm_client.error import (
     UpstreamTimeoutErrorDetail,
 )
 from descoped_llm_client.observer import Operation
-from descoped_llm_client.types import ProviderKind, TokenUsage
+from descoped_llm_client.types import ProviderKind, TokenUsage, is_finite
 
 if TYPE_CHECKING:
     from descoped_llm_client.provider import CancellationToken
@@ -114,7 +114,7 @@ def _limit(name: str, value: object) -> int:
 def _seconds(name: str, value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise LlmProviderError.configuration(f"AimdParams.{name} must be a number")
-    if not (math.isfinite(value) and value >= 0):
+    if not (is_finite(value) and value >= 0):
         raise LlmProviderError.configuration(f"AimdParams.{name} must be finite and not negative")
 
 

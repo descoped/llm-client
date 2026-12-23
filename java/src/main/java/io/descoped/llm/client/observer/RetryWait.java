@@ -4,7 +4,7 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 
 /**
- * The wait the retry policy decided on after an attempt ({@code spec/v0.1.md} §6.2, §6.5).
+ * The wait the retry policy decided on after an attempt ({@code spec/v0.3.md} §6.2, §6.5).
  *
  * @param delayMs the wait in milliseconds, as the policy decided it
  * @param source whether the wait came from the delay hint or from the backoff

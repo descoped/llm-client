@@ -14,6 +14,8 @@ from descoped_llm_client.adapters._call_body import CallBody
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
+    NO_ERROR_MESSAGE,
+    StreamBlocks,
     as_nonneg_int,
     as_token_count,
     as_token_count_or_none,
@@ -25,11 +27,18 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
     media_url,
+    merge_counts,
+    no_answer,
+    no_open_call,
+    non_empty_str,
+    openai_transient_status,
     parse_openai_error,
     parse_openai_models_list,
     read_answer,
+    read_event,
     require_well_formed,
     set_options,
+    tool_arguments,
     tool_result_output,
     url_citation,
     wire_domains,
@@ -91,7 +100,13 @@ from descoped_llm_client.decision import (
     DecisionResponse,
     check_decision_request,
 )
-from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
+from descoped_llm_client.egress import (
+    CallSpec,
+    ChunkStream,
+    ErrorResponse,
+    HttpEgress,
+    ceil_seconds,
+)
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLimitReason
 from descoped_llm_client.observed import decision_call_usage
 from descoped_llm_client.profile import ProviderProfile
@@ -146,7 +161,6 @@ from descoped_llm_client.types import (
     SafetyCategorySafety,
     StreamingChunk,
     TextBlock,
-    TextDeltaChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
@@ -180,7 +194,6 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.STREAMING,
         ChatCapability.TOOL_USE,
         ChatCapability.STRUCTURED_OUTPUTS,
-        ChatCapability.MULTI_TURN_REASONING,
     }
 )
 _OPENROUTER_CAPABILITIES = _DEFAULT_CAPABILITIES | {
@@ -252,7 +265,7 @@ class OpenAiChatProvider(Provider):
                 else _DEFAULT_CAPABILITIES
             )
         try:
-            self._egress = HttpEgress(opts, profile)
+            self._egress = HttpEgress(opts, profile, api_key_cred)
         except BaseException:
             # The egress refuses an observer (spec §6.5); wipe the copy of the secret made above.
             if api_key_cred is not None:
@@ -407,7 +420,7 @@ class OpenAiChatProvider(Provider):
         body = resp.body
         if self._dialect is _ChatDialect.OPENROUTER:
             body = _with_provider_message(body)
-            or_err = _classify_openrouter_error(resp.status, body, model)
+            or_err = _classify_openrouter_error(resp, body, model)
             if or_err is not None:
                 return or_err
         classified = parse_openai_error(resp.status, body, model)
@@ -427,6 +440,11 @@ class OpenAiChatProvider(Provider):
     def chat(self) -> Chat:
         return self._chat
 
+    def _text_too_long(self, resp: ErrorResponse, model: str) -> LlmProviderError | None:
+        if self._dialect is _ChatDialect.OPENROUTER:
+            resp = replace(resp, body=_with_provider_message(resp.body))
+        return openai_text_too_long(resp, model)
+
     def embedder(self) -> Embedder:
         return HttpEmbedder(
             EmbeddingConnection(
@@ -436,7 +454,7 @@ class OpenAiChatProvider(Provider):
                 url=lambda _model: self._endpoint_url("embeddings"),
                 headers=lambda: self._headers(stream=False),
                 body=self._embedding_body,
-                text_too_long=openai_text_too_long,
+                text_too_long=self._text_too_long,
                 classify_error=self._classify_error,
                 read=lambda raw_body, request: parse_openai_embeddings(
                     raw_body, request, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
@@ -461,7 +479,7 @@ class OpenAiChatProvider(Provider):
         )
 
     def decider(self) -> Decider | None:
-        """OpenRouter's decision route (`spec/v0.1.md` §7.6, OpenRouter); Chat Completions has
+        """OpenRouter's decision route (`spec/v0.3.md` §7.6, OpenRouter); Chat Completions has
         none."""
         match self._dialect:
             case _ChatDialect.OPENROUTER:
@@ -511,7 +529,6 @@ class OpenAiChatProvider(Provider):
                     request.format,
                     lambda error: _classify_chat_error_object(
                         error,
-                        raw_body.decode("utf-8", errors="replace"),
                         model=request.model,
                         is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
                     ),
@@ -539,7 +556,7 @@ class OpenAiChatProvider(Provider):
         is_openrouter = self._dialect is _ChatDialect.OPENROUTER
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(model),
+            CallSpec.dispatch(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -563,7 +580,7 @@ class OpenAiChatProvider(Provider):
 
         head = await self._egress.stream(
             cancel,
-            CallSpec.dispatch_stream(req.model),
+            CallSpec.dispatch_stream(req),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -613,7 +630,7 @@ class OpenAiChatProvider(Provider):
 
 
 class _OpenRouterDecider(Decider):
-    """OpenRouter's decision route, which speaks the System One protocol (`spec/v0.1.md` §7.6,
+    """OpenRouter's decision route, which speaks the System One protocol (`spec/v0.3.md` §7.6,
     OpenRouter): ``POST {base}/decisions`` with the provider's key, headers and preferences."""
 
     def __init__(self, provider: OpenAiChatProvider) -> None:
@@ -684,28 +701,15 @@ def _error_message(body: bytes) -> str:
 
 def _read_chat_answer(raw_body: bytes, model: str, *, is_openrouter: bool) -> LlmResponse:
     """One Chat Completions answer, or the error it carries."""
-    try:
-        val = _loads_strict_json(raw_body)
-    except (ValueError, RecursionError) as exc:
-        raise LlmProviderError.parse(f"invalid Chat Completions JSON: {exc}") from exc
-    if not isinstance(val, dict):
-        raise LlmProviderError.parse("invalid Chat Completions JSON: root must be object")
+    val = read_answer(raw_body, "Chat Completions")
     err_obj = val.get("error")
-    raw_error = raw_body.decode("utf-8", errors="replace")
     if not isinstance(err_obj, dict) and is_openrouter:
         # A provider that failed after part of the answer: the error is on the choice.
         choices = val.get("choices")
         choice = choices[0] if isinstance(choices, list) and choices else None
         err_obj = choice.get("error") if isinstance(choice, dict) else None
-        # The detail of an error without a message: never the partial answer beside it.
-        raw_error = json.dumps({"error": err_obj})
     if isinstance(err_obj, dict):
-        raise _classify_chat_error_object(
-            err_obj,
-            raw_error,
-            model=model,
-            is_openrouter=is_openrouter,
-        )
+        raise _classify_chat_error_object(err_obj, model=model, is_openrouter=is_openrouter)
     return _parse_chat_body(val, model, is_openrouter=is_openrouter)
 
 
@@ -743,7 +747,9 @@ def _with_provider_message(body: bytes) -> bytes:
     return json.dumps({"error": {**err_obj, "message": message}}).encode()
 
 
-def _classify_openrouter_error(status: int, raw_body: bytes, model: str) -> LlmProviderError | None:
+def _classify_openrouter_error(
+    resp: ErrorResponse, raw_body: bytes, model: str
+) -> LlmProviderError | None:
     raw = raw_body.decode("utf-8", errors="replace")
     try:
         val = _loads_strict_json(raw)
@@ -751,11 +757,15 @@ def _classify_openrouter_error(status: int, raw_body: bytes, model: str) -> LlmP
         val = None
     err_obj = val.get("error") if isinstance(val, dict) else None
     err_dict = err_obj if isinstance(err_obj, dict) else {}
-    return _classify_openrouter_error_object(status, err_dict, raw, model)
+    return _classify_openrouter_error_object(resp.status, err_dict, raw, model, resp.retry_after_ms)
 
 
 def _classify_openrouter_error_object(
-    status: int, err_dict: dict[str, Any], raw: str, model: str
+    status: int | None,
+    err_dict: dict[str, Any],
+    raw: str,
+    model: str,
+    retry_after_ms: int | None = None,
 ) -> LlmProviderError | None:
     raw_msg = err_dict.get("message")
     msg = raw_msg if isinstance(raw_msg, str) else raw
@@ -765,6 +775,10 @@ def _classify_openrouter_error_object(
     if error_type == "context_length_exceeded":
         return LlmProviderError.context_exceeded(model=model)
 
+    if status == 402 and meta.get("limit_source") == "openrouter_in_flight_budget":
+        # The account's other calls hold its budget for now: the credit is not spent (spec §7).
+        seconds = None if retry_after_ms is None else ceil_seconds(retry_after_ms)
+        return LlmProviderError.rate_limited(RateLimitReason.RATE, seconds)
     if status == 402:
         return LlmProviderError.configuration(msg)
     if status == 403:
@@ -921,11 +935,11 @@ def _assistant_message(
                         "function": {"name": name, "arguments": json_in_string(inp)},
                     }
                 )
-            # Never into the visible `content`. A block with another vendor's signature
-            # or encrypted value means nothing to this one, so it is left out.
+            # Never into the visible `content`. What another provider signed or encrypted is left
+            # out.
             case ThinkingBlock(text=text, signature=None, encrypted=None):
                 reasoning_parts.append(text)
-            case ThinkingBlock(encrypted=str(encrypted)):
+            case ThinkingBlock(encrypted=str(encrypted), provider=ProviderKind.OPENROUTER):
                 reasoning_details.extend(_parse_reasoning_details(encrypted))
             case ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
                 # Another vendor's thinking, and a provider tool's block, which Chat Completions
@@ -1048,7 +1062,10 @@ def _build_chat_body(
             }
         case _:
             assert_never(rf)
-    body.update(set_options(temperature=request.sampling.temperature, top_p=request.sampling.top_p))
+    sampling = request.sampling
+    body.update(
+        set_options(temperature=sampling.temperature, top_p=sampling.top_p, top_k=sampling.top_k)
+    )
     if request.reasoning is not None:
         match dialect:
             case _ChatDialect.OPENROUTER:
@@ -1173,7 +1190,7 @@ def _parse_chat_usage(usage_val: Any) -> TokenUsage:
 
 def _format_decimal_cost(cost: Any) -> str | None:
     if isinstance(cost, str):
-        return cost
+        return cost or None
     if isinstance(cost, (int, float)) and not isinstance(cost, bool):
         if isinstance(cost, float) and not math.isfinite(cost):
             raise LlmProviderError.parse("OpenRouter usage.cost is not a finite number")
@@ -1206,7 +1223,7 @@ def _is_json_object(raw: str) -> bool:
 _ENDS_MID_CALL = ("length", "content_filter")
 
 
-def _map_chat_finish_reason(raw: Any) -> FinishReason:
+def _map_chat_finish_reason(raw: str | None) -> FinishReason:
     if raw is None or raw == "stop":
         return FinishReasonEndTurn()
     if raw == "length":
@@ -1215,9 +1232,7 @@ def _map_chat_finish_reason(raw: Any) -> FinishReason:
         return FinishReasonToolUse()
     if raw == "content_filter":
         return FinishReasonFiltered(reason=SafetyCategorySafety())
-    if isinstance(raw, str):
-        return FinishReasonFiltered(reason=SafetyCategoryOther(reason=raw))
-    return FinishReasonEndTurn()
+    return FinishReasonFiltered(reason=SafetyCategoryOther(reason=raw))
 
 
 def _first_choice(val: dict[str, Any]) -> dict[str, Any] | None:
@@ -1254,6 +1269,11 @@ def _tool_call_input(args_str: str, *, cut_off: bool) -> dict[str, Any] | None:
     return parsed
 
 
+def _minted_call_id() -> str:
+    """The id of a call the server gave none (spec §7)."""
+    return f"chat-call:{uuid.uuid4()}"
+
+
 def _tool_calls(tcs: Any, *, is_cut_off: bool) -> list[ContentBlock]:
     """The tool calls of a message; the last one is dropped when the answer cut it off."""
     if not isinstance(tcs, list):
@@ -1264,15 +1284,19 @@ def _tool_calls(tcs: Any, *, is_cut_off: bool) -> list[ContentBlock]:
             continue
         func = tc.get("function")
         func_dict = func if isinstance(func, dict) else {}
+        name = _str_or_empty(func_dict.get("name"))
+        args = tool_arguments(func_dict.get("arguments"))
+        if not name:
+            if args:
+                raise no_open_call()
+            continue
         # Only the last call can be cut off (spec §7).
-        inp = _tool_call_input(
-            _str_or_empty(func_dict.get("arguments")), cut_off=is_cut_off and i == len(tcs) - 1
-        )
+        inp = _tool_call_input(args, cut_off=is_cut_off and i == len(tcs) - 1)
         if inp is not None:
             blocks.append(
                 ToolUseBlock(
-                    id=_str_or_empty(tc.get("id")),
-                    name=_str_or_empty(func_dict.get("name")),
+                    id=non_empty_str(tc.get("id")) or _minted_call_id(),
+                    name=name,
                     input=inp,
                     signature=None,
                 )
@@ -1285,6 +1309,12 @@ def _refusal(msg: dict[str, Any]) -> str | None:
     return refusal if isinstance(refusal, str) and refusal else None
 
 
+def _is_named_call(tc: Any) -> bool:
+    """Whether an entry of ``tool_calls`` names a tool: one that does not is no call (spec §7)."""
+    func = tc.get("function") if isinstance(tc, dict) else None
+    return isinstance(func, dict) and non_empty_str(func.get("name")) is not None
+
+
 def _add_reasoning_details(content: list[ContentBlock], msg: dict[str, Any]) -> None:
     """OpenRouter's ``reasoning_details`` of a message, as the ``encrypted`` value of a thinking
     block."""
@@ -1294,19 +1324,21 @@ def _add_reasoning_details(content: list[ContentBlock], msg: dict[str, Any]) -> 
     # As the aggregator does: the value joins the thinking block it follows, and a
     # tool call ends that block even when it is dropped as truncated.
     tcs = msg.get("tool_calls")
-    called = isinstance(tcs, list) and bool(tcs)
+    called = isinstance(tcs, list) and any(_is_named_call(tc) for tc in tcs)
     last = content[-1] if content and not called else None
     if isinstance(last, ThinkingBlock):
-        content[-1] = replace(last, encrypted=encrypted)
+        content[-1] = replace(last, encrypted=encrypted, provider=ProviderKind.OPENROUTER)
     else:
-        content.append(ThinkingBlock(text="", encrypted=encrypted))
+        content.append(
+            ThinkingBlock(text="", encrypted=encrypted, provider=ProviderKind.OPENROUTER)
+        )
 
 
 def _message_content(
     msg: dict[str, Any], *, is_cut_off: bool, is_openrouter: bool
 ) -> list[ContentBlock]:
-    """The blocks of an answer's message: its reasoning, then its refusal, or else its text and
-    its tool calls."""
+    """The blocks of an answer's message: its reasoning, its refusal, its text and its tool
+    calls."""
     content: list[ContentBlock] = []
     reasoning = _reasoning_text(msg)
     if reasoning is not None:
@@ -1314,11 +1346,10 @@ def _message_content(
     refusal = _refusal(msg)
     if refusal is not None:
         content.append(TextBlock(text=refusal))
-    else:
-        text = msg.get("content")
-        if isinstance(text, str) and text:
-            content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
-        content.extend(_tool_calls(msg.get("tool_calls"), is_cut_off=is_cut_off))
+    text = msg.get("content")
+    if isinstance(text, str) and text:
+        content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
+    content.extend(_tool_calls(msg.get("tool_calls"), is_cut_off=is_cut_off))
     if is_openrouter:
         _add_reasoning_details(content, msg)
     return content
@@ -1330,8 +1361,10 @@ def _parse_chat_body(
     *,
     is_openrouter: bool,
 ) -> LlmResponse:
+    if not isinstance(val.get("choices"), list):
+        raise no_answer("Chat Completions", "choices")
     choice = _first_choice(val)
-    raw_fr = choice.get("finish_reason") if choice is not None else None
+    raw_fr = non_empty_str(choice.get("finish_reason")) if choice is not None else None
     msg = choice.get("message") if choice is not None else None
     content: list[ContentBlock] = []
     saw_refusal = False
@@ -1370,8 +1403,7 @@ def parse_openai_transcript(
     val = read_answer(raw_body, "transcription")
     error = val.get("error")
     if isinstance(error, dict):
-        raw = raw_body.decode("utf-8", errors="replace")
-        raise _classify_chat_error_object(error, raw, model=model, is_openrouter=is_openrouter)
+        raise _classify_chat_error_object(error, model=model, is_openrouter=is_openrouter)
     transcript = read_openai_transcript(val)
     route = _parse_openrouter_route(val) if is_openrouter else None
     return replace(transcript, upstream_route=route)
@@ -1382,9 +1414,8 @@ def parse_openai_images(raw_body: bytes, model: str, *, is_openrouter: bool) -> 
     val = read_answer(raw_body, "image")
     error = val.get("error")
     if isinstance(error, dict):
-        raw = raw_body.decode("utf-8", errors="replace")
         raise refused_prompt(raw_body) or _classify_chat_error_object(
-            error, raw, model=model, is_openrouter=is_openrouter
+            error, model=model, is_openrouter=is_openrouter
         )
     route = _parse_openrouter_route(val) if is_openrouter else None
     return replace(read_openai_images(val), upstream_route=route)
@@ -1397,10 +1428,7 @@ def parse_openai_embeddings(
     val = read_answer(raw_body, "embeddings")
     error = val.get("error")
     if isinstance(error, dict):
-        raw = raw_body.decode("utf-8", errors="replace")
-        raise _classify_chat_error_object(
-            error, raw, model=request.model, is_openrouter=is_openrouter
-        )
+        raise _classify_chat_error_object(error, model=request.model, is_openrouter=is_openrouter)
     model = val.get("model")
     return EmbeddingResponse(
         embeddings=vectors_in_order(val.get("data"), "embedding", request),
@@ -1415,23 +1443,24 @@ class _ErrorFields:
     """The fields of an ``error`` object, each kept only when it has the vendors' type."""
 
     code: str | None
-    #: A number in ``code`` is the HTTP status of the failure.
+    #: A number in ``code`` is the HTTP status of the failure, when it is an error status.
     status: int | None
     error_type: str | None
-    #: The raw body when the object has no message.
     message: str
 
     @classmethod
-    def read(cls, err_obj: dict[str, Any], raw: str) -> _ErrorFields:
+    def read(cls, err_obj: dict[str, Any]) -> _ErrorFields:
         raw_code = err_obj.get("code")
-        is_status = isinstance(raw_code, int) and not isinstance(raw_code, bool)
+        is_status = (
+            isinstance(raw_code, int) and not isinstance(raw_code, bool) and 400 <= raw_code <= 599
+        )
         raw_ty = err_obj.get("type")
         raw_msg = err_obj.get("message")
         return cls(
-            code=raw_code if isinstance(raw_code, str) else None,
+            code=non_empty_str(raw_code),
             status=raw_code if is_status else None,
-            error_type=raw_ty if isinstance(raw_ty, str) else None,
-            message=raw_msg if isinstance(raw_msg, str) else raw,
+            error_type=non_empty_str(raw_ty),
+            message=raw_msg if isinstance(raw_msg, str) else NO_ERROR_MESSAGE,
         )
 
 
@@ -1448,22 +1477,19 @@ def _rate_limit(fields: _ErrorFields, *, is_openrouter: bool) -> LlmProviderErro
     return None
 
 
-def _server_error(fields: _ErrorFields, formatted: str) -> LlmProviderError | None:
+def _server_error(fields: _ErrorFields) -> LlmProviderError | None:
     """A failure of the server, which is transient: by its status, or else by the vendor's type."""
-    # The vendor's type names the error; the status is a field of its own.
-    if fields.status is not None and 500 <= fields.status <= 599:
-        detail = f"{fields.error_type}: {formatted}" if fields.error_type else formatted
+    # The vendor's code (else type) names the error; the status is a field of its own.
+    name = fields.code or fields.error_type
+    detail = f"{name}: {fields.message}" if name else fields.message
+    if fields.status is not None and fields.status >= 500:
         return LlmProviderError.transient(status=fields.status, detail=detail)
-    if fields.error_type in ("server_error", "api_error", "overloaded_error"):
-        return LlmProviderError.transient(
-            status=529 if fields.error_type == "overloaded_error" else 500,
-            detail=f"{fields.error_type}: {formatted}",
-        )
-    return None
+    status = openai_transient_status(fields.code, fields.error_type)
+    return None if status is None else LlmProviderError.transient(status=status, detail=detail)
 
 
 def _classify_chat_error_object(
-    err_obj: dict[str, Any], raw: str, *, model: str, is_openrouter: bool
+    err_obj: dict[str, Any], *, model: str, is_openrouter: bool
 ) -> LlmProviderError:
     """Classify a top-level ``error`` object sent in place of a completion.
 
@@ -1471,11 +1497,13 @@ def _classify_chat_error_object(
     when the upstream provider fails after the headers went out). Both forms of one failure
     get one kind (spec §7, Chat Completions).
     """
+    if not isinstance(err_obj.get("message"), str):
+        err_obj = {**err_obj, "message": NO_ERROR_MESSAGE}
     if is_openrouter and (message := _provider_message(err_obj)) is not None:
         err_obj = {**err_obj, "message": message}
-    fields = _ErrorFields.read(err_obj, raw)
-    if is_openrouter and fields.status is not None:
-        or_err = _classify_openrouter_error_object(fields.status, err_obj, raw, model)
+    fields = _ErrorFields.read(err_obj)
+    if is_openrouter:
+        or_err = _classify_openrouter_error_object(fields.status, err_obj, fields.message, model)
         if or_err is not None:
             return or_err
     if (fields.status is None or fields.status == 400) and is_openai_context_overflow(
@@ -1485,13 +1513,12 @@ def _classify_chat_error_object(
     rate_limited = _rate_limit(fields, is_openrouter=is_openrouter)
     if rate_limited is not None:
         return rate_limited
-    formatted = f"{fields.code}: {fields.message}" if fields.code else fields.message
-    transient = _server_error(fields, formatted)
+    transient = _server_error(fields)
     if transient is not None:
         return transient
     return LlmProviderError.status_error(
         status=fields.status if fields.status is not None else 400,
-        message=formatted,
+        message=f"{fields.code}: {fields.message}" if fields.code else fields.message,
     )
 
 
@@ -1501,14 +1528,22 @@ class _ChatStreamTranslator:
         self._model = model
         self._open_tool: tuple[int, str] | None = None
         self._open_tool_args: list[str] = []
+        # The last id of each call that has no name yet, by index.
+        self._early_ids: dict[int, str] = {}
         self._saw_refusal: bool = False
         self._finish_emitted: bool = False
         self._reasoning_details = _ReasoningDetails()
+        # The refusal and the content of the message are a text block each.
+        self._blocks = StreamBlocks()
+        # The counts of `usage` so far.
+        self._usage: dict[str, Any] = {}
 
     def _take_reasoning_details(self) -> list[StreamingChunk]:
         """The collected ``reasoning_details``, sent once the answer's last block has ended."""
         encrypted = self._reasoning_details.take()
-        return [] if encrypted is None else [ThinkingEncryptedChunk(encrypted=encrypted)]
+        if encrypted is None:
+            return []
+        return [ThinkingEncryptedChunk(provider=ProviderKind.OPENROUTER, encrypted=encrypted)]
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -1516,17 +1551,12 @@ class _ChatStreamTranslator:
             return []
         if data == "[DONE]":
             return self._done()
-        try:
-            val = _loads_strict_json(data)
-        except (ValueError, RecursionError) as exc:
-            raise LlmProviderError.parse(f"invalid Chat SSE JSON: {exc}") from exc
-        if not isinstance(val, dict):
-            return []
+        val = read_event(data, "Chat")
 
         err_obj = val.get("error")
         if isinstance(err_obj, dict):
             raise _classify_chat_error_object(
-                err_obj, data, model=self._model, is_openrouter=self._is_openrouter
+                err_obj, model=self._model, is_openrouter=self._is_openrouter
             )
 
         chunks = self._names(val)
@@ -1535,13 +1565,15 @@ class _ChatStreamTranslator:
             delta = choice.get("delta")
             if isinstance(delta, dict):
                 chunks.extend(self._delta(delta))
-            raw_fr = choice.get("finish_reason")
-            if isinstance(raw_fr, str):
+            raw_fr = non_empty_str(choice.get("finish_reason"))
+            if raw_fr is not None:
                 chunks.extend(self._finish(raw_fr))
 
         usage_val = val.get("usage")
-        if usage_val is not None:
-            chunks.append(MessageDeltaChunk(finish_reason=None, usage=_parse_chat_usage(usage_val)))
+        if isinstance(usage_val, dict):
+            self._usage = merge_counts(self._usage, usage_val)
+            usage = _parse_chat_usage(self._usage)
+            chunks.append(MessageDeltaChunk(finish_reason=None, usage=usage))
         return chunks
 
     def _done(self) -> list[StreamingChunk]:
@@ -1583,34 +1615,38 @@ class _ChatStreamTranslator:
         refusal = _refusal(delta)
         if refusal is not None:
             self._saw_refusal = True
-            chunks.append(TextDeltaChunk(text=refusal))
+            self._blocks.push(chunks, "refusal", refusal)
         text = delta.get("content")
         if isinstance(text, str) and text:
-            chunks.append(TextDeltaChunk(text=text))
+            self._blocks.push(chunks, "content", text)
         chunks.extend(CitationChunk(citation=c) for c in _annotation_citations(delta))
         tcs = delta.get("tool_calls")
         if isinstance(tcs, list):
             for tc in tcs:
                 if isinstance(tc, dict):
                     chunks.extend(self._tool_call_delta(tc))
+        self._blocks.after(chunks, 0)
         return chunks
 
     def _tool_call_delta(self, tc: dict[str, Any]) -> list[StreamingChunk]:
-        """A piece of a tool call: its name starts it, its arguments continue the open call."""
+        """A piece of a tool call: its name starts it, with the last id its index had, and its
+        arguments continue the open call, which must have the same index."""
         chunks: list[StreamingChunk] = []
         idx = as_nonneg_int(tc.get("index"))
         func = tc.get("function")
         func_dict = func if isinstance(func, dict) else {}
         raw_name = func_dict.get("name")
+        explicit_id = non_empty_str(tc.get("id"))
         if isinstance(raw_name, str) and raw_name:
-            raw_id = tc.get("id")
-            explicit_id = raw_id if isinstance(raw_id, str) and raw_id else None
             chunks.extend(self._start_call(idx, explicit_id, raw_name))
-        if self._open_tool is not None and self._open_tool[0] == idx:
-            args = func_dict.get("arguments")
-            if isinstance(args, str) and args:
-                self._open_tool_args.append(args)
-                chunks.append(ToolUseDeltaChunk(partial_args=args))
+        elif explicit_id is not None and (self._open_tool is None or self._open_tool[0] != idx):
+            self._early_ids[idx] = explicit_id
+        args = tool_arguments(func_dict.get("arguments"))
+        if args:
+            if self._open_tool is None or self._open_tool[0] != idx:
+                raise no_open_call()
+            self._open_tool_args.append(args)
+            chunks.append(ToolUseDeltaChunk(partial_args=args))
         return chunks
 
     def _start_call(self, idx: int, explicit_id: str | None, name: str) -> list[StreamingChunk]:
@@ -1624,7 +1660,8 @@ class _ChatStreamTranslator:
         ):
             return []
         chunks: list[StreamingChunk] = [] if open_tool is None else [ToolUseStopChunk()]
-        tc_id = explicit_id if explicit_id is not None else f"chat-call:{uuid.uuid4()}"
+        early_id = self._early_ids.pop(idx, None)
+        tc_id = explicit_id or early_id or _minted_call_id()
         self._open_tool = (idx, tc_id)
         self._open_tool_args = []
         chunks.append(ToolUseStartChunk(id=tc_id, name=name))

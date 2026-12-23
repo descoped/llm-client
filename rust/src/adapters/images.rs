@@ -1,7 +1,7 @@
-//! `generate_image` for every adapter that has it (`spec/v0.1.md` §7.4): the pre-flight, the request bodies
+//! `generate_image` for every adapter that has it (`spec/v0.3.md` §7.4): the pre-flight, the request bodies
 //! and the answer.
 
-use crate::adapters::gemini::{finished_candidate, gemini_token_counts};
+use crate::adapters::gemini::{answer_object, finished_candidate, gemini_token_counts};
 use crate::adapters::multipart::{Body, FilePart, form};
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
 use crate::adapters::provider_options::{form_text, with_options};
@@ -264,9 +264,8 @@ pub(crate) fn parse_openai(
 ) -> Result<ImageResponse, LlmProviderError> {
     let answer = json_object(raw, "image")?;
     if answer.get("error").is_some_and(Value::is_object) {
-        return Err(refused_prompt(raw).unwrap_or_else(|| {
-            classify_chat_error_body(&answer, raw, &request.model, is_openrouter)
-        }));
+        return Err(refused_prompt(raw)
+            .unwrap_or_else(|| classify_chat_error_body(&answer, &request.model, is_openrouter)));
     }
     let format = answer.get("output_format").and_then(Value::as_str);
     let stated = format
@@ -308,8 +307,11 @@ pub(crate) fn parse_openai(
     )
 }
 
-pub(crate) fn parse_gemini(raw: &[u8]) -> Result<ImageResponse, LlmProviderError> {
-    let answer = json_object(raw, "image")?;
+pub(crate) fn parse_gemini(
+    raw: &[u8],
+    request: &ImageRequest,
+) -> Result<ImageResponse, LlmProviderError> {
+    let answer = answer_object(raw, "image", &request.model)?;
     let candidate = finished_candidate(&answer, "image")?;
     let parts = candidate
         .pointer("/content/parts")

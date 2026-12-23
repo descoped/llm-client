@@ -302,6 +302,7 @@ payload.
 | `allowed_domains` | `web_search`, `web_fetch` | Allowlist of domains the tool may access |
 | `blocked_domains` | `web_search`, `web_fetch` | Denylist of domains the tool must not access |
 | `user_location` | `web_search` | Geographic context: any of `city`, `region`, `country` (ISO 3166-1 alpha-2), or `timezone` (IANA identifier) |
+| `time_range` | `web_search` | Only pages of this time, from `start` on and before `end`; both are required RFC 3339 times such as `2026-12-01T00:00:00Z` |
 | `max_content_tokens` | `web_fetch` | Maximum tokens injected into context per fetched page |
 | `container` | `code_execution` | Existing container ID to reuse across turns |
 | `stores` | `file_search` | Provider store IDs or resource names to query |
@@ -320,7 +321,8 @@ Preflight rejects these configurations with `configuration`:
 - on `gemini`, setting `allowed_tools` or combining `mcp` with `gcp_adc` (Vertex AI)
 - on `openai`, setting `max_uses` alongside another provider tool (OpenAI enforces one shared invocation cap across all
   provider tools)
-- on `gemini`, setting any option on `web_search` or `web_fetch` (Gemini accepts no parameters for them)
+- setting `time_range` anywhere but on the Gemini API: no other provider has a field for it, and neither has Vertex AI
+- on `gemini`, setting any other option on `web_search`, or any option on `web_fetch`
 - on `gemini`, combining any provider tool with `tool_choice: none` (Gemini ignores `none` for server-side tools; omit
   the tool instead)
 
@@ -352,8 +354,8 @@ such as `web_search_call`, `code_interpreter_call`, or `mcp_call` on `openai`, a
 
 Continue multi-turn conversations by appending `response.to_assistant_message()`. Provider tool blocks and Anthropic
 citations replay to the same provider, excluding Gemini grounding metadata, Anthropic container blocks (non-message
-metadata), and Gemini MCP calls (rejected by Gemini on replay). When replaying to a different provider, only text blocks
-are forwarded so conversations can switch providers.
+metadata), and Gemini MCP calls (rejected by Gemini on replay). A conversation can also
+[continue with another provider](reasoning.md#continue-with-another-provider), which is not sent these blocks.
 
 `usage.web_search_requests` reports the search count when provided (`anthropic` and `openrouter`), and is otherwise
 absent. Fetched web content counts toward `input_tokens`.

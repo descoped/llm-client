@@ -12,6 +12,7 @@
    - `model-routing.json` — canonical/alias matching, explicit `serves` precedence, strict fail-closed ambiguity
    - `catalog-reconciliation.json` — a platform's listed models compared with the caller's catalog
    - `request-decoding.json` — the strict JSON form of `LlmRequest`, unknown keys refused
+   - `decisions.json` — the checks of a `DecisionRequest` and the reading of an answer's probabilities, picks and refusals
    - `safe-headers.json` — the response headers an event may carry, and how their values are cleaned
    - `sse-parser.json` — LF/CRLF framing, split chunks, multi-line `data:`, `:comment` keep-alives, EOF flush, `>32 MiB` line refusal (also unterminated), 32 MiB event cap
    - `stream-aggregator.json` — full `StreamAggregator` state machine and all 7 `AggregatorError` variants
@@ -34,11 +35,13 @@
    Every language runner emits a `tck-report-<lang>.json` conforming to `spec/schemas/tck-manifest.schema.json#/$defs/TckReport`:
    ```json
    {
-     "spec_version": "0.1",
+     "spec_version": "0.3",
      "language": "rust",
      "passed": ["..."],
      "failed": [],
      "not_applicable": []
    }
    ```
+   `tck/rules.json` maps every block of `spec/v0.3.md` to the cases or unit tests that hold its rules; the gate fails on a changed block, a rule nothing holds, and a case no rule asks for.
+
    `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .` checks that every `spec/schemas/*.schema.json` declares Draft 2020-12 and an `$id`, that the manifest and its files are consistent (ids, counts, no orphans), that vector suites are well-formed, that wire scenarios have the required structure (including `exchanges: []` zero-network pre-flight scenarios), and the cassette digests. Installing `jsonschema` (or passing `--require-jsonschema`, as CI does) additionally validates `tck/manifest.json` and every `tck/wire/*.json` file against their Draft 2020-12 schemas; without it that step is skipped. Passing `--reports <files...>` additionally enforces **100% scenario ID coverage with zero failures** across every reported language. A case a language cannot express (its types or HTTP library refuse the input) is listed with its reason under `not_applicable` in `tck/manifest.json`; the report must list exactly the same cases.

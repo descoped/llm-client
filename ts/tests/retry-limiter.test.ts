@@ -1,4 +1,4 @@
-// The retry policy and limiter paths the TCK does not reach (`spec/v0.1.md` §6.2): containment of a
+// The retry policy and limiter paths the TCK does not reach (`spec/v0.3.md` §6.2): containment of a
 // throwing policy or limiter, an invalid delay, transport-error retries, the permit of a stream closed
 // early, and `AimdLimiter`'s queue under Node's timers.
 
@@ -17,6 +17,7 @@ import {
   type Provider,
   openai,
   openaiCompatible,
+  parseDelayHint,
   ProviderCredential,
   ProviderProfile,
   rateLimitReason,
@@ -499,7 +500,7 @@ describe("rate limit reason", () => {
   });
 });
 
-// spec §2.5, step 13: `provider_options` that cannot be merged into the body are refused pre-flight,
+// spec §2.5, step 12: `provider_options` that cannot be merged into the body are refused pre-flight,
 // before any attempt is admitted, so a limiter that would refuse is never asked. An MCP server in the
 // request changes nothing.
 describe("a provider_options refusal comes before admission", () => {
@@ -555,5 +556,75 @@ describe("a provider_options refusal comes before admission", () => {
       await expect(streamed()).rejects.toMatchObject({ kind: "configuration" });
     }
     expect(acquired).toBe(0);
+  });
+});
+
+// What the shared cases leave out of the HTTP-date rule (spec §6.2.4), the same rows in every language.
+describe("a Retry-After date", () => {
+  const hint = (date: string): number | undefined => parseDelayHint({ "retry-after": date }, 784111770_000);
+
+  it.each([
+    "Mon, 06 Nov 1994 08:49:37 GMT",
+    "Sunday, 06-Nov-94 08:49:37 GMT",
+    "Sun Nov  6 08:49:37 1994",
+  ])("is read by its date: %s", (date) => {
+    expect(hint(date)).toBe(7_000);
+  });
+
+  it.each([
+    "Thu, 31 Nov 1994 08:49:37 GMT",
+    "Mon, 29 Feb 2100 08:49:37 GMT",
+    "Sun, 00 Nov 1994 08:49:37 GMT",
+    "Sun, 06 Nov 1994 24:00:00 GMT",
+    "Sun, 06 Nov 1994 08:60:37 GMT",
+    "Sun, 06 Nov 1994 08:49:61 GMT",
+    "Mon, 06 Nov 1899 08:49:37 GMT",
+    "sun, 06 Nov 1994 08:49:37 GMT",
+    "Sun, 06 nov 1994 08:49:37 GMT",
+    "Sun, 06 Nov 1994 08:49:37 gmt",
+    "Sun, 06 Nov 1994 08:49:37.5 GMT",
+    "Sunday, 06 Nov 1994 08:49:37 GMT",
+    "Sun, 06-Nov-94 08:49:37 GMT",
+    "Sun Nov 6 08:49:37 1994",
+  ])("is no hint: %s", (date) => {
+    expect(hint(date)).toBeUndefined();
+  });
+});
+
+describe("call ids", () => {
+  it("count the calls of one provider from 1 (spec §6.5)", async () => {
+    const ids: number[] = [];
+    const profile = ProviderProfile.create({
+      id: "loopback",
+      kind: "openai_compatible",
+      base_url: "http://127.0.0.1:1",
+    });
+    const observer = { onAttemptEnd: (e: AttemptEndEvent) => ids.push(e.call_id), onCallEnd: () => {} };
+    for (let i = 0; i < 2; i += 1) {
+      using provider = createProvider(profile, null, { observer });
+      await expect(provider.chat!.dispatch(REQUEST)).rejects.toThrow();
+      await expect(provider.chat!.dispatch(REQUEST)).rejects.toThrow();
+    }
+    expect(ids).toEqual([1, 2, 1, 2]);
+  });
+});
+
+describe("a cancelled retry", () => {
+  it("keeps the tokens it took from the budget (spec §6.2.3)", async () => {
+    const hour = 3_600_000;
+    const retryPolicy = new ResilientRetry({
+      backoffBaseMs: hour,
+      backoffCeilingMs: hour,
+      maxElapsedMs: 10 * hour,
+      budgetCapacity: 10,
+      budgetRetryCost: 4,
+    });
+    using provider = openaiCompatible("http://127.0.0.1:1", undefined, { retryPolicy, unaryDeadlineMs: 10 * hour });
+    const abort = new AbortController();
+    const call = provider.chat!.dispatch(REQUEST, abort.signal);
+    await vi.waitUntil(() => retryPolicy.budgetTokens !== 10, { interval: 5 });
+    abort.abort();
+    await expect(call).rejects.toMatchObject({ error: { kind: "cancelled" } });
+    expect(retryPolicy.budgetTokens).toBe(6);
   });
 });

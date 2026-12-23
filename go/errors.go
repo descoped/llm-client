@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -99,13 +100,11 @@ func AllLlmProviderErrorKinds() []LlmProviderErrorKind {
 // LlmProviderError is the closed 12-variant error type returned by the operations of a Provider and of the
 // call interfaces it gives out.
 type LlmProviderError struct {
-	Kind            LlmProviderErrorKind
-	Message         string
-	Capability      ChatCapability
-	Model           string
-	LimitTokens     *uint64
-	RequestedTokens *uint64
-	Reason          SafetyCategory
+	Kind       LlmProviderErrorKind
+	Message    string
+	Capability ChatCapability
+	Model      string
+	Reason     SafetyCategory
 	// RateLimitReason is set on rate_limited only (its spec field reason; Reason is filtered's).
 	RateLimitReason   RateLimitReason
 	RetryAfterSeconds *uint64
@@ -117,6 +116,13 @@ func NewCancelledError() *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindCancelled}
 }
 
+// refuseAsConfiguration turns the error of a strict decoder of what into configuration (spec §1.5).
+func refuseAsConfiguration(what string, err *error) {
+	if refused := new(LlmProviderError); *err != nil && !errors.As(*err, &refused) {
+		*err = NewConfigurationError(fmt.Sprintf("%s: %v", what, *err))
+	}
+}
+
 func NewConfigurationError(message string) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindConfiguration, Message: message}
 }
@@ -125,13 +131,8 @@ func NewCapabilityUnsupportedError(capability ChatCapability) *LlmProviderError 
 	return &LlmProviderError{Kind: ErrKindCapabilityUnsupported, Capability: capability}
 }
 
-func NewContextExceededError(model string, limitTokens, requestedTokens *uint64) *LlmProviderError {
-	return &LlmProviderError{
-		Kind:            ErrKindContextExceeded,
-		Model:           model,
-		LimitTokens:     limitTokens,
-		RequestedTokens: requestedTokens,
-	}
+func NewContextExceededError(model string) *LlmProviderError {
+	return &LlmProviderError{Kind: ErrKindContextExceeded, Model: model}
 }
 
 func NewFilteredError(reason SafetyCategory) *LlmProviderError {
@@ -188,7 +189,13 @@ func (e *LlmProviderError) Error() string {
 	case ErrKindContextExceeded:
 		return fmt.Sprintf("context window exceeded for model %s", e.Model)
 	case ErrKindFiltered:
-		return fmt.Sprintf("request filtered: %v", e.Reason)
+		if e.Reason == nil {
+			return "request filtered"
+		}
+		if other, ok := e.Reason.(SafetyCategoryOther); ok {
+			return fmt.Sprintf("request filtered: %s (%s)", other.SafetyCategoryKind(), other.Reason)
+		}
+		return fmt.Sprintf("request filtered: %s", e.Reason.SafetyCategoryKind())
 	case ErrKindRateLimited:
 		return fmt.Sprintf("rate limited (%s)", e.RateLimitReason)
 	case ErrKindTransient:
@@ -217,12 +224,6 @@ func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
 		m["capability"] = string(e.Capability)
 	case ErrKindContextExceeded:
 		m["model"] = e.Model
-		if e.LimitTokens != nil {
-			m["limit_tokens"] = *e.LimitTokens
-		}
-		if e.RequestedTokens != nil {
-			m["requested_tokens"] = *e.RequestedTokens
-		}
 	case ErrKindFiltered:
 		m["reason"] = e.Reason
 	case ErrKindRateLimited:
@@ -248,7 +249,7 @@ func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// ProfileErrorKind is the closed discriminator for ProfileError (9 variants).
+// ProfileErrorKind is the closed discriminator for ProfileError.
 type ProfileErrorKind string
 
 const (
@@ -261,7 +262,7 @@ const (
 	ProfileErrFieldNotHonoured   ProfileErrorKind = "field_not_honoured"
 )
 
-// AllProfileErrorKinds returns all 9 closed ProfileErrorKind variants.
+// AllProfileErrorKinds returns every closed ProfileErrorKind variant.
 func AllProfileErrorKinds() []ProfileErrorKind {
 	return []ProfileErrorKind{
 		ProfileErrUnknownField,

@@ -1,16 +1,16 @@
 import { inspect } from "node:util";
 import { LlmClientError } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 
 /** Secret-free projection of outbound credential kind, safe for health/status output and logs. */
 export type ProviderAuthMode = "unspecified" | "api_key" | "oauth_bearer" | "gcp_adc";
 
-export const ALL_PROVIDER_AUTH_MODES: readonly ProviderAuthMode[] = [
-  "unspecified",
-  "api_key",
-  "oauth_bearer",
-  "gcp_adc",
-] as const;
+export const ALL_PROVIDER_AUTH_MODES = allOf<ProviderAuthMode>({
+  unspecified: true,
+  api_key: true,
+  oauth_bearer: true,
+  gcp_adc: true,
+});
 
 export type ProviderCredentialKind = "api_key" | "oauth_bearer" | "gcp_adc";
 
@@ -56,6 +56,7 @@ export type ExposedCredential =
 interface CredentialInternals {
   readonly expose: () => ExposedCredential;
   readonly hasGcpAccessToken: () => boolean;
+  readonly copySecretBytes: () => Uint8Array | undefined;
   readonly clone: () => ProviderCredential;
 }
 
@@ -81,6 +82,18 @@ export function hasGcpAccessToken(cred: ProviderCredential): boolean {
     return false;
   }
   return entry.hasGcpAccessToken();
+}
+
+/**
+ * @internal Package-only copy of the secret bytes, which the caller wipes: `undefined` for a closed credential,
+ * and for a `gcp_adc` without an access token. Not re-exported from index.ts.
+ */
+export function copySecretBytes(cred: ProviderCredential): Uint8Array | undefined {
+  const entry = CREDENTIAL_INTERNALS.get(cred);
+  if (entry === undefined) {
+    throw LlmClientError.configuration("invalid ProviderCredential instance");
+  }
+  return entry.copySecretBytes();
 }
 
 /**
@@ -126,6 +139,7 @@ export class ProviderCredential {
       expose: () => this.#expose(),
       hasGcpAccessToken: () =>
         !this.#closed && this.#kind === "gcp_adc" && this.#secretBytes !== null,
+      copySecretBytes: () => (this.#secretBytes !== null ? new Uint8Array(this.#secretBytes) : undefined),
       clone: () => this.#clone(),
     });
   }

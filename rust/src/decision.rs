@@ -1,4 +1,4 @@
-//! Decisions (`spec/v0.1.md` §7.6): typed questions about one state, answered with probabilities. The request
+//! Decisions (`spec/v0.3.md` §7.6): typed questions about one state, answered with probabilities. The request
 //! and response types, the rules a request must keep, and [`parse_decision`], the answer a provider kind reads.
 
 use crate::error::LlmProviderError;
@@ -249,17 +249,11 @@ pub enum QuestionType {
     Score,
 }
 
-impl QuestionType {
-    pub const ALL: [QuestionType; 3] = [Self::YesNo, Self::Choice, Self::Score];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::YesNo => "yes_no",
-            Self::Choice => "choice",
-            Self::Score => "score",
-        }
-    }
-}
+closed_names!(QuestionType, "question type", {
+    YesNo => "yes_no",
+    Choice => "choice",
+    Score => "score",
+});
 
 /// What a provider's wire can send. The provider kind decides it, never a model name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,7 +399,7 @@ pub struct ChoiceProbability {
     pub probability: f64,
 }
 
-/// The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.1.md` §7.6): a break, or a
+/// The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.3.md` §7.6): a break, or a
 /// question or a state the `capabilities` cannot send, is `configuration`.
 pub fn check_decision_request(
     request: &DecisionRequest,
@@ -590,7 +584,7 @@ fn depth_exceeds(value: &Value, max: usize) -> bool {
     false
 }
 
-/// The answer a provider of `kind` reads for `request` from the body of a `2xx` answer (`spec/v0.1.md` §7.6).
+/// The answer a provider of `kind` reads for `request` from the body of a `2xx` answer (`spec/v0.3.md` §7.6).
 /// A body that breaks the rules is `parse`; a kind without a decider is `configuration`.
 pub fn parse_decision(
     kind: ProviderKind,

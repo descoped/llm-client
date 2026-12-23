@@ -33,6 +33,8 @@ tck-rust:
     cargo fmt --manifest-path rust/Cargo.toml --check
     cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
     cargo test --manifest-path rust/Cargo.toml --locked
+    # another crate of a caller's build can turn this feature on
+    cargo test --manifest-path rust/Cargo.toml --locked --lib --features serde_json/arbitrary_precision
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json
 
 # Typecheck, build, and run 100% TCK conformance on the TypeScript package.
@@ -132,6 +134,10 @@ site-build:
     pnpm --dir site install --frozen-lockfile
     pnpm --dir site build
     pnpm --dir site check-links
+
+# Say which packages the next release publishes: what changed in each since the version last published.
+release-changes:
+    .github/scripts/release-changes.sh
 
 # Check a release before release:prepare: every package at the version, and CHANGELOG.md names what it publishes.
 release-check version:

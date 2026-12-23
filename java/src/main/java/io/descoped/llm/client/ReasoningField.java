@@ -4,7 +4,7 @@ import java.util.Objects;
 
 /**
  * Closed vocabulary of the assistant message field in which an {@code openai_compatible} server
- * takes its reasoning text back ({@code spec/v0.1.md} §2.3). Servers differ, and some refuse a
+ * takes its reasoning text back ({@code spec/v0.3.md} §2.3). Servers differ, and some refuse a
  * field they do not know.
  */
 public enum ReasoningField {

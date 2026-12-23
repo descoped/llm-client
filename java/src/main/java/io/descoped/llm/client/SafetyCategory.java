@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Closed 11-variant safety/policy filter category sum type ({@code spec/v0.1.md} §2.4).
+ * Closed 11-variant safety/policy filter category sum type ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface SafetyCategory
         permits SafetyCategory.Safety,

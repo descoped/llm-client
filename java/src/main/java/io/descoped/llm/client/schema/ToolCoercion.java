@@ -9,7 +9,7 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 
 /**
- * Explicit opt-in tool-coercion structured output fallback ({@code spec/v0.1.md} §5.4).
+ * Explicit opt-in tool-coercion structured output fallback ({@code spec/v0.3.md} §5.4).
  */
 public final class ToolCoercion {
     private ToolCoercion() {}
@@ -29,8 +29,8 @@ public final class ToolCoercion {
     }
 
     /**
-     * Constructs a synthetic tool definition and forced {@link ToolChoice.Tool} without running
-     * {@link SchemaValidator#validateDialect(JsonValue)}.
+     * Constructs a synthetic tool definition and forced {@link ToolChoice.Tool}. It does not check
+     * the schema.
      *
      * @param name tool name
      * @param description tool description

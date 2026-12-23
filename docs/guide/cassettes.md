@@ -76,6 +76,10 @@ miss_kind=internal error=internal invariant error: cassette miss for request dig
 out. Only the chat is recorded: each successful unary `dispatch` appends a `CassetteEntry` containing the computed
 digest and a copy of the `LlmResponse`. Failed or cancelled `dispatch` calls are not recorded.
 
+A request without a digest (a number that is not finite, text that is not well-formed Unicode) is refused by every
+provider of the library. A `Chat` of your own that answers such a request does get the call, and the recorder then
+fails with `internal`.
+
 Calling `into_cassette(scenario)` (or `toCassette` in TypeScript and Java) snapshots the scenario label, the inner
 chat's `capabilities()`, and all recorded entries into an `LlmCassette`. Each cassette serializes to a JSON object
 with three fields (`scenario`, `capabilities`, and `entries`). Deserialization is strict: unknown fields, invalid
@@ -104,9 +108,9 @@ Every field of `LlmRequest` participates in the digest.
 - **Always included.** `model`, `messages`, `max_tokens`, `tools`, `response_format`, and `sampling`.
 - **Included only when set.** `tool_choice`, `reasoning`, `prompt_caching` (when true), `provider_tools` (when not
   empty), `computer_use`, `provider_options` (when not empty), `ToolDefinition.strict`, `sampling` fields
-  (`temperature`, `top_p`, `top_k`), and optional content block fields (`citations` on `text`, `signature` on `tool_use`
-  and `thinking`, `toolset` on `tool_use`, `media` and `data` on `tool_result`, `encrypted` on `thinking`, `filename` on
-  `document`).
+  (`temperature`, `top_p`, `top_k`), and optional content block fields (`citations` and `phase` on `text`, `signature`
+  on `text`, `tool_use` and `thinking`, `toolset` on `tool_use`, `media` and `data` on `tool_result`, `encrypted` and
+  `provider` on `thinking`, `filename` on `document`).
 
 Profile IDs, base URLs, credentials, `ClientOptions`, and `ProviderKind` are outside `LlmRequest` and do not affect the
 digest.

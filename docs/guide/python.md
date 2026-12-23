@@ -35,8 +35,11 @@ See [Providers](providers.md), [Credentials](credentials.md), [Secrets](secrets.
 Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, and `system_one`) take `base_url` and
 `options` as keyword arguments. `openai_compatible` takes `base_url` first and `azure_openai` takes `endpoint` first;
 both take `options` as a keyword argument. Close every provider with `async with` or `await provider.aclose()`. Closing
-releases the `httpx.AsyncClient` pool, wipes the provider's owned secret `bytearray`, and causes later calls to raise
-`LlmProviderError` (`kind == "configuration"`).
+wipes the provider's owned secret `bytearray`, causes later calls to raise `LlmProviderError` (`kind ==
+"configuration"`), and lets calls already sent finish; the `httpx.AsyncClient` closes with the last of them ([Closing a
+provider](providers.md#closing-a-provider)). A provider and its streams belong to the event loop of its first call, so
+create one provider in each `asyncio.run`: a call from another loop raises `LlmProviderError` (`kind ==
+"configuration"`), while `aclose()` works from any loop.
 
 For profile-driven construction, pass a `ProviderProfile` and a `ProviderCredential` (`ApiKeyCredential`,
 `OauthBearerCredential`, or `GcpAdcCredential`) to `create_provider`. Wrap credentials in `with` or call `cred.close()`
@@ -346,8 +349,8 @@ See [Reasoning](reasoning.md) for effort mapping, thinking blocks, multi-turn re
 
 `ReasoningEffort` is a `StrEnum` (`NONE`, `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`, `MAX`), so
 `ReasoningEffort("high")` parses a level from a string. Pass it via `LlmRequest(reasoning=...)`; the default `None`
-omits the field. Reasoning returns as `ThinkingBlock` (`text`, `signature`, `encrypted`) and `RedactedThinkingBlock`
-(`data`), and `response.thinking` concatenates all thinking text.
+omits the field. Reasoning returns as `ThinkingBlock` (`text`, `signature`, `encrypted`, `provider`) and
+`RedactedThinkingBlock` (`data`), and `response.thinking` concatenates all thinking text.
 
 An `openai_compatible` endpoint replays thinking text only when the profile specifies a `ReasoningField`. Because the
 direct factory has no `reasoning_field` parameter, construct the provider from a profile:
@@ -381,13 +384,12 @@ Against `tck/server` (`wire/openai-chat/reasoning-field-replayed`), this profile
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, tool coercion, and a
+See [Structured output](structured-output.md) for the schema dialect, strict parsing, tool coercion, and a
 complete Python example.
 
 `ResponseFormatJsonSchema(name=..., schema=...)` accepts the schema as a plain `dict`; `ResponseFormatAuto()` is the
 default. `response.parse_json()` returns the parsed JSON value (`Any`). `validate_dialect(schema)` returns `None` or
-raises `DialectViolationError` (exposing `violation.path` and `violation.reason`); preflight validation in `dispatch`
-surfaces the same violation as `LlmProviderError` (`kind == "configuration"`).
+raises `DialectViolationError` (exposing `violation.path` and `violation.reason`); no call runs it.
 
 `coerce_via_tool_use` returns `(ToolDefinition, ToolChoiceTool)`. `extract_coerced_response` returns the tool call's
 `input` dictionary or raises `CoercionError` (separate from `LlmProviderError`). Match exhaustively on `err.detail`:
@@ -446,8 +448,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The schema uses `minimum`, which the portable dialect rejects but tool coercion accepts. Against `tck/server`, a
-`report_weather` tool call prints the first line and a plain text response prints the second:
+The schema uses `minimum`, which Claude refuses in a `json_schema` response format and takes in a tool. Against
+`tck/server`, a `report_weather` tool call prints the first line and a plain text response prints the second:
 
 ```text
 {'city': 'Oslo', 'temp_c': 12}

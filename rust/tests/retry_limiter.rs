@@ -1,4 +1,4 @@
-//! The retry policy and limiter paths the TCK does not reach (`spec/v0.1.md` §6.2): containment of a
+//! The retry policy and limiter paths the TCK does not reach (`spec/v0.3.md` §6.2): containment of a
 //! panicking policy or limiter, an invalid delay, transport-error retries, and `AimdLimiter`'s
 //! queue under the runtime's timers.
 
@@ -7,12 +7,12 @@ use descoped_llm_client::{
     CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProviderError, LlmRequest, Message,
     Operation, Permit, Provider, ProviderKind, ProviderProfile, ProviderProfileParams,
     RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
-    RetryPolicy, RetrySource, collect_stream, create_provider,
+    RetryPolicy, RetrySource, collect_stream, create_provider, parse_delay_hint,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Debug, Default)]
 struct Attempts(Mutex<Vec<AttemptEndEvent>>);
@@ -626,4 +626,104 @@ async fn the_observer_sees_the_callers_context() {
     .await;
     server.join().unwrap();
     assert_eq!(*observer.0.lock().unwrap(), [Some("req-7"); 3]);
+}
+
+/// What the shared cases leave out of the HTTP-date rule (spec §6.2.4), the same rows in every language.
+#[test]
+fn an_http_date_is_read_by_its_date_and_strictly() {
+    let hint = |date: &str| {
+        let headers = [(reqwest::header::RETRY_AFTER, date.parse().unwrap())]
+            .into_iter()
+            .collect();
+        parse_delay_hint(&headers, UNIX_EPOCH + Duration::from_secs(784_111_770))
+    };
+    for date in [
+        "Mon, 06 Nov 1994 08:49:37 GMT",
+        "Sunday, 06-Nov-94 08:49:37 GMT",
+        "Sun Nov  6 08:49:37 1994",
+    ] {
+        assert_eq!(hint(date), Some(Duration::from_secs(7)), "{date}");
+    }
+    for date in [
+        "Thu, 31 Nov 1994 08:49:37 GMT",
+        "Mon, 29 Feb 2100 08:49:37 GMT",
+        "Sun, 00 Nov 1994 08:49:37 GMT",
+        "Sun, 06 Nov 1994 24:00:00 GMT",
+        "Sun, 06 Nov 1994 08:60:37 GMT",
+        "Sun, 06 Nov 1994 08:49:61 GMT",
+        "Mon, 06 Nov 1899 08:49:37 GMT",
+        "sun, 06 Nov 1994 08:49:37 GMT",
+        "Sun, 06 nov 1994 08:49:37 GMT",
+        "Sun, 06 Nov 1994 08:49:37 gmt",
+        "Sun, 06 Nov 1994 08:49:37.5 GMT",
+        "Sunday, 06 Nov 1994 08:49:37 GMT",
+        "Sun, 06-Nov-94 08:49:37 GMT",
+        "Sun Nov 6 08:49:37 1994",
+    ] {
+        assert_eq!(hint(date), None, "{date}");
+    }
+}
+
+/// `call_id` counts the calls of one provider from 1; a second provider on the same observer starts at 1 again
+/// (spec §6.5).
+#[tokio::test]
+async fn call_ids_count_from_one_for_each_provider() {
+    let observer = Arc::new(Attempts::default());
+    for _ in 0..2 {
+        let provider = unreachable_provider(ClientOptions {
+            observer: Some(observer.clone()),
+            ..ClientOptions::default()
+        });
+        let chat = provider.chat().unwrap();
+        for _ in 0..2 {
+            assert!(
+                chat.dispatch(request(), &CancellationToken::new())
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    let ids: Vec<u64> = observer
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e| e.call_id)
+        .collect();
+    assert_eq!(ids, [1, 2, 1, 2]);
+}
+
+/// The tokens of a retry that never runs, here because the call was cancelled in its wait, stay taken (spec §6.2.3).
+#[tokio::test]
+async fn a_cancelled_retry_keeps_the_tokens_it_took() {
+    let hour = Duration::from_secs(3600);
+    let params = RetryParams {
+        backoff_base: hour,
+        backoff_ceiling: hour,
+        ..RetryParams::default()
+    };
+    let budget = RetryBudgetParams {
+        capacity: 10,
+        retry_cost: 4,
+        ..RetryBudgetParams::default()
+    };
+    let policy = Arc::new(ResilientRetry::new(params, hour * 10, budget).unwrap());
+    let provider = unreachable_provider(ClientOptions {
+        retry_policy: policy.clone(),
+        unary_deadline: hour * 10,
+        ..ClientOptions::default()
+    });
+    let cancel = CancellationToken::new();
+    let chat = provider.chat().unwrap();
+    let (result, ()) = tokio::join!(chat.dispatch(request(), &cancel), async {
+        while policy.budget_tokens() == 10 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        cancel.cancel();
+    });
+    assert!(
+        matches!(result, Err(LlmProviderError::Cancelled)),
+        "{result:?}"
+    );
+    assert_eq!(policy.budget_tokens(), 6);
 }

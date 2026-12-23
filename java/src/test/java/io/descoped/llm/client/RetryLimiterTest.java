@@ -26,9 +26,11 @@ import io.descoped.llm.client.limiter.Limiter;
 import io.descoped.llm.client.limiter.Permit;
 import io.descoped.llm.client.observer.AttemptEndEvent;
 import io.descoped.llm.client.observer.CallEndEvent;
+import io.descoped.llm.client.observer.CallOutcome;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.observer.Operation;
 import io.descoped.llm.client.observer.RetrySource;
+import io.descoped.llm.client.streaming.ChunkStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -37,13 +39,19 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -97,6 +105,130 @@ final class RetryLimiterTest {
         while (limiter.snapshot(call("m")).waiting() != waiting) {
             assertTrue(System.nanoTime() < deadline, "the waiter never queued");
             Thread.sleep(5);
+        }
+    }
+
+    @Test
+    void closingAStreamEndsAWaitingReadAsCancelledAndTheCallAsAbandoned() throws Exception {
+        List<CallOutcome> outcomes = new CopyOnWriteArrayList<>();
+        LlmObserver observer =
+                new LlmObserver() {
+                    @Override
+                    public void onCallEnd(CallEndEvent event) {
+                        outcomes.add(event.outcome());
+                    }
+                };
+        String head =
+                """
+                HTTP/1.1 200 OK\r
+                content-type: text/event-stream\r
+                connection: close\r
+                \r
+                data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}
+
+                """;
+        try (ServerSocket listener = new ServerSocket(0, 2, InetAddress.getLoopbackAddress());
+                ExecutorService threads = Executors.newCachedThreadPool()) {
+            Future<?> served =
+                    threads.submit(
+                            () -> {
+                                try (Socket socket = listener.accept()) {
+                                    readRequest(socket.getInputStream());
+                                    socket.getOutputStream().write(head.getBytes(StandardCharsets.UTF_8));
+                                    // Silent until the client closes the connection.
+                                    return socket.getInputStream().read();
+                                }
+                            });
+            ProviderProfile profile =
+                    ProviderProfile.of(
+                            ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
+                                    .baseUrl("http://127.0.0.1:" + listener.getLocalPort())
+                                    .build());
+            LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+            try (Provider provider =
+                    LlmProviders.create(profile, null, ClientOptions.builder().observer(observer).build())) {
+                ChunkStream stream = provider.chat().orElseThrow().dispatchStream(request);
+                Future<?> reader =
+                        threads.submit(
+                                () -> {
+                                    while (stream.next().isPresent()) {
+                                        // Reads until the stream ends.
+                                    }
+                                });
+                Thread.sleep(200);
+                stream.close();
+                ExecutionException ex =
+                        assertThrows(ExecutionException.class, () -> reader.get(5, TimeUnit.SECONDS));
+                LlmProviderException failure =
+                        assertInstanceOf(LlmProviderException.class, ex.getCause());
+                assertEquals("cancelled", failure.error().kind());
+                assertTrue(stream.next().isEmpty());
+                assertEquals(List.of(CallOutcome.ABANDONED), outcomes);
+            }
+            served.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void aReadThatStartsWhileTheStreamClosesLeavesTheCallAbandoned() throws Exception {
+        List<CallOutcome> outcomes = new CopyOnWriteArrayList<>();
+        LlmObserver observer =
+                new LlmObserver() {
+                    @Override
+                    public void onCallEnd(CallEndEvent event) {
+                        outcomes.add(event.outcome());
+                    }
+                };
+        CountDownLatch closing = new CountDownLatch(1);
+        CountDownLatch read = new CountDownLatch(1);
+        // Holds the close open until the other thread has read.
+        Limiter limiter =
+                (info, cancel) ->
+                        outcome -> {
+                            closing.countDown();
+                            try {
+                                read.await(5, TimeUnit.SECONDS);
+                            } catch (InterruptedException _) {
+                                Thread.currentThread().interrupt();
+                            }
+                        };
+        String head =
+                """
+                HTTP/1.1 200 OK\r
+                content-type: text/event-stream\r
+                connection: close\r
+                \r
+                data: {"model":"m","choices":[{"index":0,"delta":{"content":"a"}}]}
+
+                """;
+        try (ServerSocket listener = new ServerSocket(0, 2, InetAddress.getLoopbackAddress());
+                ExecutorService threads = Executors.newCachedThreadPool()) {
+            Future<?> served =
+                    threads.submit(
+                            () -> {
+                                try (Socket socket = listener.accept()) {
+                                    readRequest(socket.getInputStream());
+                                    socket.getOutputStream().write(head.getBytes(StandardCharsets.UTF_8));
+                                    return socket.getInputStream().read();
+                                }
+                            });
+            ProviderProfile profile =
+                    ProviderProfile.of(
+                            ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
+                                    .baseUrl("http://127.0.0.1:" + listener.getLocalPort())
+                                    .build());
+            LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+            ClientOptions options = ClientOptions.builder().observer(observer).limiter(limiter).build();
+            try (Provider provider = LlmProviders.create(profile, null, options)) {
+                ChunkStream stream = provider.chat().orElseThrow().dispatchStream(request);
+                Future<?> closed = threads.submit(stream::close);
+                assertTrue(closing.await(5, TimeUnit.SECONDS));
+                assertTrue(stream.next().isEmpty());
+                read.countDown();
+                closed.get(5, TimeUnit.SECONDS);
+                assertEquals(List.of(CallOutcome.ABANDONED), outcomes);
+            }
+            served.get(5, TimeUnit.SECONDS);
         }
     }
 
@@ -359,23 +491,26 @@ final class RetryLimiterTest {
         answerRaw(listener, answer.toByteArray());
     }
 
+    private static void readRequest(InputStream in) throws Exception {
+        StringBuilder head = new StringBuilder();
+        while (head.indexOf("\r\n\r\n") < 0) {
+            int b = in.read();
+            assertTrue(b >= 0, "the request ended early");
+            head.append((char) b);
+        }
+        int length =
+                head.toString()
+                        .lines()
+                        .filter(l -> l.regionMatches(true, 0, "content-length:", 0, 15))
+                        .mapToInt(l -> Integer.parseInt(l.substring(15).trim()))
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals(length, in.readNBytes(length).length);
+    }
+
     private static void answerRaw(ServerSocket listener, byte[] answer) throws Exception {
         try (Socket conn = listener.accept()) {
-            InputStream in = conn.getInputStream();
-            StringBuilder head = new StringBuilder();
-            while (head.indexOf("\r\n\r\n") < 0) {
-                int b = in.read();
-                assertTrue(b >= 0, "the request ended early");
-                head.append((char) b);
-            }
-            int length =
-                    head.toString()
-                            .lines()
-                            .filter(l -> l.regionMatches(true, 0, "content-length:", 0, 15))
-                            .mapToInt(l -> Integer.parseInt(l.substring(15).trim()))
-                            .findFirst()
-                            .orElseThrow();
-            assertEquals(length, in.readNBytes(length).length);
+            readRequest(conn.getInputStream());
             OutputStream out = conn.getOutputStream();
             out.write(answer);
             out.flush();
@@ -553,5 +688,122 @@ final class RetryLimiterTest {
                 assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS));
         LlmProviderException cause = assertInstanceOf(LlmProviderException.class, ex.getCause());
         assertInstanceOf(LlmProviderError.Cancelled.class, cause.error());
+    }
+
+    /** What the shared cases leave out of the HTTP-date rule, the same rows in every language. */
+    @Test
+    void anHttpDateIsReadByItsDateAndStrictly() {
+        Instant now = Instant.ofEpochSecond(784111770);
+        for (String date :
+                List.of(
+                        "Mon, 06 Nov 1994 08:49:37 GMT",
+                        "Sunday, 06-Nov-94 08:49:37 GMT",
+                        "Sun Nov  6 08:49:37 1994")) {
+            assertEquals(
+                    Optional.of(Duration.ofSeconds(7)),
+                    RetryPolicy.parseDelayHint(Map.of("Retry-After", List.of(date)), now),
+                    date);
+        }
+        for (String date :
+                List.of(
+                        "Thu, 31 Nov 1994 08:49:37 GMT",
+                        "Mon, 29 Feb 2100 08:49:37 GMT",
+                        "Sun, 00 Nov 1994 08:49:37 GMT",
+                        "Sun, 06 Nov 1994 24:00:00 GMT",
+                        "Sun, 06 Nov 1994 08:60:37 GMT",
+                        "Sun, 06 Nov 1994 08:49:61 GMT",
+                        "Mon, 06 Nov 1899 08:49:37 GMT",
+                        "sun, 06 Nov 1994 08:49:37 GMT",
+                        "Sun, 06 nov 1994 08:49:37 GMT",
+                        "Sun, 06 Nov 1994 08:49:37 gmt",
+                        "Sun, 06 Nov 1994 08:49:37.5 GMT",
+                        "Sunday, 06 Nov 1994 08:49:37 GMT",
+                        "Sun, 06-Nov-94 08:49:37 GMT",
+                        "Sun Nov 6 08:49:37 1994")) {
+            assertEquals(
+                    Optional.empty(),
+                    RetryPolicy.parseDelayHint(Map.of("Retry-After", List.of(date)), now),
+                    date);
+        }
+    }
+
+    /** {@code call_id} counts the calls of one provider from 1; a second one starts at 1 again (spec §6.5). */
+    @Test
+    void callIdsCountFromOneForEachProvider() {
+        Attempts observer = new Attempts();
+        ClientOptions options = ClientOptions.builder().observer(observer).build();
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+        CancellationToken none = CancellationToken.none();
+        for (int i = 0; i < 2; i++) {
+            try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1", options)) {
+                Chat chat = provider.chat().orElseThrow();
+                assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
+                assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
+            }
+        }
+        assertEquals(List.of(1L, 2L, 1L, 2L), observer.events.stream().map(AttemptEndEvent::callId).toList());
+    }
+
+    /** The tokens of a retry that never runs, the call being cancelled in its wait, stay taken (spec §6.2.3). */
+    @Test
+    void aCancelledRetryKeepsTheTokensItTook() {
+        Duration hour = Duration.ofHours(1);
+        ResilientRetry policy =
+                new ResilientRetry(
+                        RetryParams.builder().backoffBase(hour).backoffCeiling(hour).build(),
+                        Duration.ofHours(10),
+                        new RetryBudgetParams(10, 4, 1));
+        ClientOptions options =
+                ClientOptions.builder().retryPolicy(policy).unaryDeadline(Duration.ofHours(10)).build();
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+        CancellationToken cancel = CancellationToken.create();
+        Thread.ofVirtual()
+                .start(
+                        () -> {
+                            while (policy.budgetTokens() == 10) {
+                                Thread.onSpinWait();
+                                Thread.yield();
+                            }
+                            cancel.cancel();
+                        });
+        try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1", options)) {
+            LlmProviderException ex =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> provider.chat().orElseThrow().dispatch(request, cancel));
+            assertInstanceOf(LlmProviderError.Cancelled.class, ex.error());
+        }
+        assertEquals(6, policy.budgetTokens());
+    }
+
+    /** A listener registered while another thread cancels runs once, whichever comes first: a wait ends on it. */
+    @Test
+    void aListenerRegisteredDuringACancelRunsOnce() throws Exception {
+        int rounds = 200_000;
+        CancellationToken[] tokens = new CancellationToken[rounds];
+        for (int i = 0; i < rounds; i++) {
+            tokens[i] = CancellationToken.create();
+        }
+        AtomicInteger round = new AtomicInteger(-1);
+        Thread canceller =
+                Thread.ofPlatform()
+                        .start(
+                                () -> {
+                                    for (int i = 0; i < rounds; i++) {
+                                        while (round.get() < i) {
+                                            Thread.onSpinWait();
+                                        }
+                                        tokens[i].cancel();
+                                    }
+                                });
+        AtomicInteger[] runs = new AtomicInteger[rounds];
+        for (int i = 0; i < rounds; i++) {
+            AtomicInteger ran = new AtomicInteger();
+            round.set(i);
+            tokens[i].onCancel(ran::incrementAndGet);
+            runs[i] = ran;
+        }
+        canceller.join();
+        assertEquals(0, Arrays.stream(runs).filter(ran -> ran.get() != 1).count());
     }
 }

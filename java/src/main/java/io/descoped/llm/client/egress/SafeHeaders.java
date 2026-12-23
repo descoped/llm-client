@@ -9,7 +9,7 @@ import java.util.Objects;
 import java.util.TreeMap;
 
 /**
- * Extracts only the safe diagnostic header allowlist ({@code spec/v0.1.md} §6.3), omitting
+ * Extracts only the safe diagnostic header allowlist ({@code spec/v0.3.md} §6.3), omitting
  * all credential and cookie headers.
  */
 public final class SafeHeaders {
@@ -51,7 +51,7 @@ public final class SafeHeaders {
                 || lowerName.startsWith("anthropic-ratelimit");
     }
 
-    /** Visible ASCII ({@code 0x20..0x7E}) and HTAB only: the rule of {@code spec/v0.1.md} §6.3. */
+    /** Visible ASCII ({@code 0x20..0x7E}) and HTAB only: the rule of {@code spec/v0.3.md} §6.3. */
     private static boolean isVisibleAscii(String s) {
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);

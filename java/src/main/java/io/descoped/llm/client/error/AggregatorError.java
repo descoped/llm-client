@@ -4,7 +4,7 @@ import java.util.Objects;
 
 /**
  * Closed 7-variant {@link io.descoped.llm.client.streaming.StreamAggregator} error sum type
- * ({@code spec/v0.1.md} §4.2). Every variant maps to {@link LlmProviderError.Parse}.
+ * ({@code spec/v0.3.md} §4.2). Every variant maps to {@link LlmProviderError.Parse}.
  */
 public sealed interface AggregatorError
         permits AggregatorError.OverlappingToolUseStart,

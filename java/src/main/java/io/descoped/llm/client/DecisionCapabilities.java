@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * What a {@link Decider}'s wire can send ({@code spec/v0.1.md} §7.6). The provider kind decides it,
+ * What a {@link Decider}'s wire can send ({@code spec/v0.3.md} §7.6). The provider kind decides it,
  * never a model name.
  *
  * @param questionTypes the kinds of question the wire has a form for

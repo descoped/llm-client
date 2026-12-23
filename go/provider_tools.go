@@ -3,6 +3,7 @@ package llmclient
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 )
 
 // ProviderTool is a tool the provider runs itself: a closed sum type (WebSearchTool, WebFetchTool,
@@ -21,6 +22,8 @@ type WebSearchTool struct {
 	BlockedDomains []string
 	// UserLocation is the place to search from.
 	UserLocation *UserLocation
+	// TimeRange limits the search to pages of this time. Only the Gemini API takes it.
+	TimeRange *TimeRange
 }
 
 // WebFetchTool lets the provider read pages by their address. A nil field is not sent.
@@ -158,7 +161,8 @@ func (t WebSearchTool) MarshalJSON() ([]byte, error) {
 		AllowedDomains []string      `json:"allowed_domains,omitzero"`
 		BlockedDomains []string      `json:"blocked_domains,omitzero"`
 		UserLocation   *UserLocation `json:"user_location,omitempty"`
-	}{"web_search", t.MaxUses, t.AllowedDomains, t.BlockedDomains, t.UserLocation})
+		TimeRange      *TimeRange    `json:"time_range,omitempty"`
+	}{"web_search", t.MaxUses, t.AllowedDomains, t.BlockedDomains, t.UserLocation, t.TimeRange})
 }
 
 func (t WebFetchTool) MarshalJSON() ([]byte, error) {
@@ -216,11 +220,11 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 	}
 	switch kind {
 	case "web_search":
-		if err := checkAllowedKeys(raw, allowedKeys("kind", "max_uses", "allowed_domains", "blocked_domains", "user_location")); err != nil {
+		if err := checkAllowedKeys(raw, allowedKeys("kind", "max_uses", "allowed_domains", "blocked_domains", "user_location", "time_range")); err != nil {
 			return nil, err
 		}
 		var t WebSearchTool
-		if t.MaxUses, err = decodeOptional[uint32](raw, "max_uses"); err != nil {
+		if t.MaxUses, err = decodeOptionalCount(raw, "max_uses"); err != nil {
 			return nil, err
 		}
 		if t.AllowedDomains, err = decodeOptionalStrings(raw, "allowed_domains"); err != nil {
@@ -232,13 +236,16 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 		if t.UserLocation, err = decodeOptional[UserLocation](raw, "user_location"); err != nil {
 			return nil, err
 		}
+		if t.TimeRange, err = decodeOptional[TimeRange](raw, "time_range"); err != nil {
+			return nil, err
+		}
 		return t, nil
 	case "web_fetch":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "max_uses", "allowed_domains", "blocked_domains", "max_content_tokens")); err != nil {
 			return nil, err
 		}
 		var t WebFetchTool
-		if t.MaxUses, err = decodeOptional[uint32](raw, "max_uses"); err != nil {
+		if t.MaxUses, err = decodeOptionalCount(raw, "max_uses"); err != nil {
 			return nil, err
 		}
 		if t.AllowedDomains, err = decodeOptionalStrings(raw, "allowed_domains"); err != nil {
@@ -247,7 +254,7 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 		if t.BlockedDomains, err = decodeOptionalStrings(raw, "blocked_domains"); err != nil {
 			return nil, err
 		}
-		if t.MaxContentTokens, err = decodeOptional[uint32](raw, "max_content_tokens"); err != nil {
+		if t.MaxContentTokens, err = decodeOptionalCount(raw, "max_content_tokens"); err != nil {
 			return nil, err
 		}
 		return t, nil
@@ -271,7 +278,7 @@ func UnmarshalProviderTool(data []byte) (ProviderTool, error) {
 		if t.Stores == nil {
 			return nil, fmt.Errorf("file_search missing required field \"stores\"")
 		}
-		if t.MaxResults, err = decodeOptional[uint32](raw, "max_results"); err != nil {
+		if t.MaxResults, err = decodeOptionalCount(raw, "max_results"); err != nil {
 			return nil, err
 		}
 		if t.Filter, err = decodeFileFilter(raw["filter"]); err != nil {
@@ -313,6 +320,35 @@ func decodeFileFilter(raw json.RawMessage) (FileFilter, error) {
 		return nil, fmt.Errorf("field \"filter\" must be a string or an object: %w", err)
 	}
 	return FileFilterObject(object), nil
+}
+
+// TimeRange is the time a web search is limited to: from Start on and before End, each an RFC 3339 date
+// and time with its offset, such as 2026-12-01T00:00:00Z.
+type TimeRange struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+func (r *TimeRange) UnmarshalJSON(data []byte) error {
+	raw, err := decodeStrictObject(data, allowedKeys("start", "end"))
+	if err != nil {
+		return err
+	}
+	var out TimeRange
+	for _, field := range []struct {
+		key string
+		to  *string
+	}{{"start", &out.Start}, {"end", &out.End}} {
+		val, ok := raw[field.key]
+		if !ok {
+			return fmt.Errorf("time range missing required field %q", field.key)
+		}
+		if *field.to, err = decodeExactString(val); err != nil {
+			return fmt.Errorf("field %q: %w", field.key, err)
+		}
+	}
+	*r = out
+	return nil
 }
 
 // UserLocation is the approximate place a search is made from. A nil field is not sent.
@@ -415,6 +451,18 @@ func decodeOptional[T any](raw map[string]json.RawMessage, key string) (*T, erro
 		return nil, fmt.Errorf("field %q: %w", key, err)
 	}
 	return &out, nil
+}
+
+// maxCount is the largest value of a count in an LlmRequest, the same in every language (spec §2.4).
+const maxCount = math.MaxInt32
+
+// decodeOptionalCount decodes a count of a request, at most maxCount, nil when it is absent or null.
+func decodeOptionalCount(raw map[string]json.RawMessage, key string) (*uint32, error) {
+	count, err := decodeOptional[uint32](raw, key)
+	if err == nil && count != nil && *count > maxCount {
+		return nil, fmt.Errorf("field %q must not be above %d", key, maxCount)
+	}
+	return count, err
 }
 
 // decodeOptionalString decodes a string, nil when it is absent or null.

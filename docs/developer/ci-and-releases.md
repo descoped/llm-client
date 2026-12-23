@@ -15,15 +15,16 @@ across every implementation, see [Changing behaviour](changing-behaviour.md).
 
 The main workflow in `.github/workflows/ci.yml` runs on manual dispatch and on pushes or pull requests targeting `main`
 that touch `spec/schemas/**`, `tck/**`, `rust/**`, `ts/**`, `python/**`, `java/**`, `go/**`, `otel/**`, or
-`.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `ts/README.md` and `python/README.md` (parsed
-directly by their quickstart tests). Changes limited to other Markdown files, `docs/**`, `site/**`,
-`.github/renovate.json`, or `justfile` skip `ci.yml` completely.
+`.github/workflows/ci.yml`, excluding Markdown files (`!**/*.md`) except `spec/v0.3.md` (mapped to its cases by
+`tck/rules.json`), `rust/README.md`, `ts/README.md`, and `python/README.md` (read directly by their quickstart tests).
+Changes limited to other Markdown files, `docs/**`, `site/**`, `.github/renovate.json`, or `justfile` skip `ci.yml`
+completely.
 
 The `changes` job inspects the diff and enables only affected targets. A single-language change (or an edit to
-`ts/README.md` or `python/README.md`) runs that language's matrix alone, while changes to `spec/schemas/**`, `tck/**`
-(except `*.md`), `.github/workflows/ci.yml`, or manual dispatch enable `tck` and every implementation. Each
-OpenTelemetry package under `otel/` has its own job triggered by changes to that package, its client, or
-`otel/vectors.json`.
+`rust/README.md`, `ts/README.md`, or `python/README.md`) runs that language's matrix alone, and a change to
+`spec/v0.3.md` runs `tck` alone. Changes to `spec/schemas/**`, `tck/**` (except `*.md`), `.github/workflows/ci.yml`, or
+manual dispatch enable `tck` and every implementation. Each OpenTelemetry package under `otel/` has its own job
+triggered by changes to that package, its client, or `otel/vectors.json`.
 
 Pull requests diff against their base branch. Pushes to `main` diff from the head commit of the last successful
 `ci.yml` run on `main`, re-testing commits from cancelled or failed runs; if no prior successful commit is found, every
@@ -43,9 +44,10 @@ plus conformance tests, and verifies its `tck-report-<lang>.json` against `tck/m
 | Go | `go/go.mod` floor (`1.26`) and `stable` (latest) | `gofmt -l go`, `go vet ./...`, `go test -race -count=1 ./...` |
 
 Every language suite includes a loopback smoke self-test that starts `tck/server` with
-`tck/smoke-selftest/smoke-scenarios.json`. The self-test runs the smoke checks against all six target shapes
-(`smoke/openai`, `smoke/gemini`, `smoke/anthropic`, `smoke/openrouter`, `smoke/azure`, and `smoke/compat`) and verifies
-captured wire traffic. `smoke/openrouter`, `smoke/azure`, and `smoke/compat` run only the core checks, not edge checks.
+`tck/smoke-selftest/smoke-scenarios.json`. The self-test runs the smoke checks against every target shape
+(`smoke/openai`, `smoke/gemini`, `smoke/anthropic`, `smoke/openrouter`, `smoke/azure`, `smoke/compat`, and
+`smoke/system_one`) and verifies captured wire traffic. `smoke/openrouter`, `smoke/azure`, and `smoke/compat` run only
+the core checks, not edge checks, and `smoke/system_one` runs only `decisions`.
 Like the live smoke tests, the self-test runs locally under `just check` and is skipped when `CI` is set.
 
 On pushes or manual runs on `main` where `java` is enabled, the `snapshot` job runs once all enabled checks succeed. It
@@ -159,8 +161,9 @@ is group- or world-readable, and skips unconfigured targets while printing the m
 | `openrouter` | `OPENROUTER_API_KEY` or `openrouter-api-key` | `SMOKE_OPENROUTER_MODEL` or `openrouter-model`, `SMOKE_OPENROUTER_BASE_URL` or `openrouter-base-url` |
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` (or `azure-openai-api-key`, `azure-openai-endpoint`, `azure-openai-deployment`) | `SMOKE_AZURE_MODEL` or `azure-model`, `SMOKE_AZURE_API_VERSION` or `azure-api-version` |
 | `compat` | `SMOKE_COMPAT_BASE_URL` or `compat-base-url`, `SMOKE_COMPAT_MODEL` or `compat-model` | `SMOKE_COMPAT_API_KEY` or `compat-api-key`, `SMOKE_COMPAT_EMBEDDING_MODEL` or `compat-embedding-model`, `SMOKE_COMPAT_TRANSCRIPTION_MODEL` or `compat-transcription-model`, `SMOKE_COMPAT_SPEECH_MODEL` or `compat-speech-model` |
+| `system_one` | `SMOKE_SYSTEM_ONE_BASE_URL` or `system-one-base-url`, `SMOKE_SYSTEM_ONE_MODEL` or `system-one-model` | `SMOKE_SYSTEM_ONE_API_KEY` or `system-one-api-key` |
 
-Each configured target runs these core checks in order:
+Each configured target except `system_one` runs these core checks in order:
 
 1. `unary_text`: unary dispatch verifying non-empty `model_id`, non-empty text, positive token counts, and a normal
    finish reason (`end_turn`, `max_tokens`, or `stop_sequence`).
@@ -185,6 +188,9 @@ corresponding model variable is set: semantically similar texts yield closer vec
 text synthesizes to WAV and streamed PCM. Token counts, oversized-input rejection, and word timestamps are skipped
 because local servers often omit them.
 
+`system_one` is a server of one's own that speaks the System One decision protocol, such as Ollama. It has no chat, so
+it runs only the first call of the `decisions` check, and token counts may be absent.
+
 `anthropic`, `openai`, `gemini`, and `openrouter` then run the edge checks covering each adapter-mapped feature
 (`openrouter` omits `prompt_cache`):
 
@@ -193,7 +199,7 @@ because local servers often omit them.
 | `unicode` | Multi-script text, emoji, quotes, and backslashes round-trip intact. |
 | `reasoning` | Each reasoning effort from `none` to `high` (one call each); `none` returns no thinking (`gemini` rejects it in preflight). |
 | `max_tokens` | Output capped at `min_output_tokens` (1, or 16 on `openai` and `openrouter`) ends with finish reason `max_tokens`. |
-| `sampling` | `temperature`, `top_p`, and `top_k` (one call each); `openai` and `openrouter` reject `top_k` in preflight. |
+| `sampling` | `temperature`, `top_p`, and `top_k` (one call each); preflight rejects `top_k` on `openai` and all three on `anthropic`. |
 | `structured_reasoning` | JSON Schema output combined with `low` reasoning effort. |
 | `tool_choice_required` | Tool choice `required` returns a tool call. |
 | `tool_choice_named` | Named tool choice forces the specified tool even when the prompt asks for another. |
@@ -215,10 +221,11 @@ because local servers often omit them.
 | `image` | Text-to-image generates a JPEG, and image editing modifies that image from a second prompt (not supported on `anthropic`). |
 | `speech` | Text sample (`tck/smoke-media.json`) synthesizes to WAV audio (not supported on `openai` or `anthropic`). |
 | `speech_stream` | Same text sample streams as raw PCM audio chunks followed by a final done chunk (where `speech` runs). |
+| `decisions` | A yes/no, a choice, and a score question about one text come back answered in question order: the complaint is more likely than not, the pick is the most probable option, the score is on its scale, and token usage is reported. An unknown model fails with `status`, and `openai` also answers about a JSON state (not supported on `anthropic` or `gemini`). |
 | `error_unknown_model`, `error_bad_key` | Vendor rejections surface as status `404` (`400` on `openrouter`) and `401` (`400` for invalid key on `gemini`). |
 
 Models may reject specific request features with HTTP `400` (Opus 5.5 and Fable 5.2 reject `reasoning: none`; those
-two and Sonnet 5.5 reject forced tool choice; current Claude models reject sampling parameters; OpenAI reasoning models
+two and Sonnet 5.5 reject forced tool choice; OpenAI reasoning models
 reject sampling parameters and some reasoning levels, while non-reasoning models reject all reasoning levels and
 `structured_reasoning`; Gemini Pro models reject `reasoning: minimal`), and OpenRouter returns `404` for image inputs
 on text-only models. Those checks record `refused_by_model` (or list the rejected parameter in `reasoning`/`sampling`
@@ -226,11 +233,10 @@ output) instead of failing, since the client followed the specification. Similar
 on `thinking_replay` turn 1 report `not_reasoned` and replay without it, uncached reads report `not_cached`, and
 uncited `web_search` replies report `not_cited`; all skipped or refused items appear in the final summary.
 
-Each core target makes at most five paid calls per language (46 for `gemini`, 45 for `openai`, 42 for `anthropic`, and
-40 for `openrouter` with edge checks). Refusals and error checks are unbilled, while provider search tools incur
-separate vendor fees. Targets halt on their first failure and are skipped in subsequent languages so a bad key or
-retired model costs only one call (pass `--keep-going` to run all languages regardless). The run ends with a
-per-language summary of targets, token usage, and cross-language cassette agreement.
+`--dry-run` prints the most paid calls a run can make; the edge checks make most of them. Refusals and error checks are
+unbilled, while provider search tools incur separate vendor fees. Targets halt on their first failure and are skipped in
+subsequent languages so a bad key or retired model costs only one call (pass `--keep-going` to run all languages
+regardless). The run ends with a per-language summary of targets, token usage, and cross-language cassette agreement.
 
 Every target runs with [`ResilientRetry`](../guide/retries-and-timeouts.md) and an observer printing one line per HTTP
 attempt and one per call:
@@ -244,14 +250,16 @@ An attempt's `status` is `none` when no response head arrives; `delay_ms` and `s
 The summary reports median and maximum call latencies, attempt status counts, retry counts, and total backoff time. A
 call that hits `unary_deadline` (600 s) appears with a ~600 s max latency and a `none` attempt status.
 
-Every passing target writes a cassette of its unary replies to `target/live-smoke/<language>-<target>.json` via
-`RecordingProvider` at zero extra call cost. Cassettes contain only request digests and `LlmResponse` values—no headers,
+Every passing target except `system_one` writes a cassette of its unary replies to
+`target/live-smoke/<language>-<target>.json` via `RecordingProvider` at zero extra call cost. A cassette does not record
+decisions. Cassettes contain only request digests and `LlmResponse` values—no headers,
 credentials, or hosts. The runner compares fixed-input request digests (every entry except tool turn 2, which embeds the
 vendor's call ID) across languages to verify identical canonical serialization.
 
 Default models (used when no override is set) match across all languages: `gpt-6-luna` (`openai`),
 `gemini-3.5-flash-lite` (`gemini`), `claude-haiku-5-5` (`anthropic`), `openai/gpt-6-luna` (`openrouter`), the deployment
-name (`azure`), and API version `2025-04-01-preview` (`azure`).
+name (`azure`), and API version `2025-04-01-preview` (`azure`). The `decisions` check uses `gpt-6-luna` on `openai` and
+`~typesafe/jev-latest` on `openrouter`.
 
 ## Live load probe
 
@@ -280,8 +288,10 @@ the probe prints total planned calls and the maximum HTTP attempts including ret
 ## Documentation site
 
 `.github/workflows/pages.yml` runs on pushes and pull requests to `main` touching `docs/**`, `site/**`, or
-`.github/workflows/pages.yml`. It installs `site/` with `pnpm` on Node 26 using full git history, builds the static
-output for `https://llmc.descoped.io`, and runs `pnpm run check-links` so broken links fail the job.
+`.github/workflows/pages.yml`, and on pull requests that touch another file the pages link to (`spec/**`, the Markdown
+of `otel/`, `tck/README.md`, `CHANGELOG.md`, `RELEASING.md`). It installs `site/` with `pnpm` on Node 26 using full git
+history, builds the static output for `https://llmc.descoped.io`, and runs `pnpm run check-links` so broken links fail
+the job.
 
 On non-pull-request runs on `main`, the `deploy` job publishes `site/out` to GitHub Pages when the repository variable
 `PAGES_PUBLISH` is `true`. Locally, run `just site-dev` for a development server or `just site-build` to build and check

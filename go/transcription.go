@@ -38,7 +38,9 @@ type TranscriptionRequest struct {
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
-func (r *TranscriptionRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *TranscriptionRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("TranscriptionRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys(
 		"model", "audio", "languages", "vocabulary", "prompt", "word_timestamps", "speakers",
 		"provider_options"))
@@ -386,7 +388,7 @@ func parseOpenAITranscript(raw []byte, model string, isOpenRouter bool) (*Transc
 		return nil, err
 	}
 	if errObj, ok := jsonMap(answer, "error"); ok {
-		return nil, classifyChatStreamError(answer, errObj, model, isOpenRouter)
+		return nil, classifyChatStreamError(errObj, model, isOpenRouter)
 	}
 	text, ok := jsonString(answer, "text")
 	if !ok {
@@ -435,8 +437,8 @@ func parseOpenAITranscript(raw []byte, model string, isOpenRouter bool) (*Transc
 	return resp, nil
 }
 
-func parseGeminiTranscript(raw []byte, _ string) (*TranscriptionResponse, error) {
-	answer, err := readAnswer(raw, "transcription")
+func parseGeminiTranscript(raw []byte, model string) (*TranscriptionResponse, error) {
+	answer, err := readGeminiAnswer(raw, "transcription", model)
 	if err != nil {
 		return nil, err
 	}

@@ -7,7 +7,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Single recorded request/response exchange in an {@link LlmCassette} ({@code spec/v0.1.md} §6.4).
+ * Single recorded request/response exchange in an {@link LlmCassette} ({@code spec/v0.3.md} §6.4).
  *
  * @param requestDigest lowercase hex SHA-256 digest of RFC 8785 JCS canonical request JSON
  * @param response recorded provider response

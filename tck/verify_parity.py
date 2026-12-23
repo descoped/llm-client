@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Validate descoped/llm-client spec schemas, TCK fixtures, and multi-language parity reports.
 
+Every rule of the spec is held by a case, or by a unit test in every language, or `tck/rules.json`
+says why it can have neither; every case is asked for by a rule.
+
 Runs with Python 3.11+ stdlib only; when the optional `jsonschema` package is installed (or
 required via `--require-jsonschema`, as in CI), also validates `tck/manifest.json` and every
 `tck/wire/*.json` suite against the Draft 2020-12 schemas under `spec/schemas/`.
@@ -13,6 +16,7 @@ import hashlib
 import json
 import math
 import pathlib
+import re
 import sys
 from typing import Any, NamedTuple
 
@@ -164,6 +168,14 @@ def validate_with_jsonschema(
     for err in manifest_validator.iter_errors(manifest_doc):
         errors.append(
             f"{manifest_path}: schema error at {'/'.join(map(str, err.path))}: {err.message}"
+        )
+
+    rules_validator = Draft202012Validator(
+        schemas_by_name["tck-rules.schema.json"], registry=registry
+    )
+    for err in rules_validator.iter_errors(load_json(manifest_path.parent / "rules.json")):
+        errors.append(
+            f"tck/rules.json: schema error at {'/'.join(map(str, err.path))}: {err.message}"
         )
 
     wire_validator = Draft202012Validator(
@@ -360,8 +372,8 @@ def validate_tck(
     except ValueError as exc:
         return set(), False, [*errors, str(exc)]
 
-    if manifest.get("spec_version") != "0.1":
-        errors.append(f"{manifest_path}: spec_version must be '0.1'")
+    if manifest.get("spec_version") != "0.3":
+        errors.append(f"{manifest_path}: spec_version must be '0.3'")
 
     tck_root = manifest_path.parent
     suites = manifest.get("suites")
@@ -386,6 +398,7 @@ def validate_tck(
             all_ids.add(cid)
 
     errors.extend(validate_not_applicable(manifest, all_ids))
+    errors.extend(validate_rules(repo_root, all_ids))
     errors.extend(_unregistered_suites(tck_root, manifest_path, listed_files))
 
     used_jsonschema, schema_errors = validate_with_jsonschema(
@@ -427,12 +440,22 @@ def validate_reports(
     manifest: dict[str, Any], manifest_ids: set[str], report_paths: list[pathlib.Path]
 ) -> list[str]:
     errors: list[str] = []
+    seen: dict[str, pathlib.Path] = {}
     for rp in report_paths:
         try:
             rep = load_json(rp)
         except ValueError as exc:
             errors.append(str(exc))
             continue
+        if not isinstance(rep, dict):
+            errors.append(f"{rp}: a report is a JSON object")
+            continue
+        lang = str(rep.get("language"))
+        if rp.name != f"tck-report-{lang}.json":
+            errors.append(f"{rp}: a report of {lang!r} must be named tck-report-{lang}.json")
+        if lang in seen:
+            errors.append(f"{rp}: {seen[lang]} is a report of {lang!r} too")
+        seen[lang] = rp
         errors.extend(_validate_report(manifest, manifest_ids, rp, rep))
     return errors
 
@@ -446,8 +469,8 @@ def _validate_report(
     if lang not in VALID_LANGUAGES:
         return [f"{rp}: invalid language {lang!r}"]
     errors: list[str] = []
-    if rep.get("spec_version") != "0.1":
-        errors.append(f"{rp}: spec_version must be '0.1'")
+    if rep.get("spec_version") != "0.3":
+        errors.append(f"{rp}: spec_version must be '0.3'")
     passed = set(rep.get("passed", []))
     failed = rep.get("failed", [])
     not_applicable = set(rep.get("not_applicable", []))
@@ -469,6 +492,156 @@ def _validate_report(
         errors.append(f"{rp} ({lang}): {len(missing)} missing case(s): {missing[:5]}")
     if extra:
         errors.append(f"{rp} ({lang}): {len(extra)} unknown case(s): {extra[:5]}")
+    return errors
+
+
+class Block(NamedTuple):
+    """A paragraph line, list item, table row or code block of the spec."""
+
+    line: int
+    section: str
+    text: str
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.text.strip().encode()).hexdigest()[:12]
+
+
+def spec_blocks(spec: str) -> list[Block]:
+    """The text of the spec in blocks, without headings, rulers and the line under a table's head.
+
+    Raises ValueError for a code block that never ends, which would hide the rest of the text.
+    """
+    blocks: list[Block] = []
+    section = ""
+    fence: list[str] | None = None
+    start = 0
+    for number, line in enumerate(spec.split("\n"), 1):
+        text = line.strip()
+        if text.startswith("```"):
+            if fence is None:
+                fence, start = [], number
+            else:
+                blocks.append(Block(start, section, "\n".join(fence)))
+                fence = None
+        elif fence is not None:
+            fence.append(line)
+        elif line.startswith("#"):
+            heading = re.match(r"#+ +(\d[\d.]*)", line)
+            section = heading[1].rstrip(".") if heading else section
+        elif text and text != "---" and not re.fullmatch(r"\|[-| :]+\|", text):
+            blocks.append(Block(number, section, line))
+    if fence is not None:
+        raise ValueError(f"the spec's code block that starts on line {start} never ends")
+    return blocks
+
+
+def validate_rules(repo_root: pathlib.Path, manifest_ids: set[str]) -> list[str]:
+    """`tck/rules.json` maps each block of the spec to its rules, and a rule to what holds it."""
+    path = repo_root / "tck" / "rules.json"
+    try:
+        doc = load_json(path)
+        spec = (repo_root / doc["spec"]).read_text(encoding="utf-8")
+        return _check_rules(repo_root, doc, spec_blocks(spec), manifest_ids)
+    except (ValueError, OSError) as exc:
+        return [f"tck/rules.json: {exc}"]
+    except (KeyError, TypeError, AttributeError) as exc:
+        return [f"tck/rules.json: not as tck-rules.schema.json says: {exc!r}"]
+
+
+def _check_rules(
+    repo_root: pathlib.Path, doc: dict[str, Any], blocks: list[Block], manifest_ids: set[str]
+) -> list[str]:
+    errors: list[str] = []
+    entries: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for entry in doc["blocks"]:
+        entries.setdefault((entry["section"], entry["digest"]), []).append(entry)
+    cases: set[str] = set()
+    groups: set[str] = set()
+    for block in blocks:
+        found = entries.get((block.section, block.digest))
+        if not found:
+            errors.append(
+                f"{doc['spec']}:{block.line}: new or changed text in §{block.section}; give each "
+                f"of its rules a case in tck/rules.json, under the digest {block.digest}"
+            )
+            continue
+        entry = found.pop()
+        for rule in entry.get("rules", []):
+            errors.extend(_check_rule(block, rule, manifest_ids, set(doc["tests"])))
+            cases.update(rule.get("cases", []))
+            groups.update(rule.get("tests", []))
+    for (section, digest), left in entries.items():
+        errors.extend(
+            f"tck/rules.json: §{section} of the spec has no text {digest} ({entry['text']!r})"
+            for entry in left
+        )
+    errors.extend(
+        f"tck/rules.json: no rule asks for the case '{cid}'" for cid in sorted(manifest_ids - cases)
+    )
+    errors.extend(
+        f"tck/rules.json: no rule names the tests '{name}'"
+        for name in sorted(set(doc["tests"]) - groups)
+    )
+    for name, group in doc["tests"].items():
+        errors.extend(_check_tests(repo_root, name, group))
+    return errors
+
+
+def _check_rule(
+    block: Block, rule: dict[str, Any], manifest_ids: set[str], groups: set[str]
+) -> list[str]:
+    where = f"tck/rules.json: §{block.section}, {rule.get('rule')!r}"
+    errors = []
+    if not rule.get("rule") or rule["rule"] not in block.text:
+        errors.append(f"{where}: is not in the text of its block")
+    if unknown := set(rule) - {"rule", "cases", "tests", "reason"}:
+        errors.append(f"{where}: unknown keys {sorted(unknown)}")
+    if not (rule.get("cases") or rule.get("tests") or str(rule.get("reason", "")).strip()):
+        errors.append(f"{where}: needs cases, tests, or the reason why it can have neither")
+    errors.extend(
+        f"{where}: '{cid}' is not in the manifest"
+        for cid in rule.get("cases", [])
+        if cid not in manifest_ids
+    )
+    errors.extend(
+        f"{where}: there are no tests '{name}'"
+        for name in rule.get("tests", [])
+        if name not in groups
+    )
+    return errors
+
+
+# How a test is written down in each language, not in a comment; TypeScript names it by its title.
+TEST_DEFINITIONS = {
+    "rust": r"^(?!\s*//).*\bfn {}\s*\(",
+    "ts": r"^(?!\s*//).*\(\s*([\"'`]){}\1\s*,",
+    "python": r"^(?!\s*#).*\bdef {}\s*\(",
+    "java": r"^(?!\s*//).*\bvoid {}\s*\(",
+    "go": r"^(?!\s*//).*\bfunc {}\s*\(",
+}
+
+
+def _check_tests(repo_root: pathlib.Path, name: str, group: dict[str, Any]) -> list[str]:
+    """Each test is where the map says, and every language has one unless the map says why not."""
+    where = f"tck/rules.json: tests '{name}'"
+    errors = []
+    languages = set()
+    for test in group["in"]:
+        file, _, title = test.partition("::")
+        language = file.split("/")[0]
+        if language not in VALID_LANGUAGES:
+            errors.append(f"{where}: {test} is in no language's folder")
+            continue
+        languages.add(language)
+        path = repo_root / file
+        definition = TEST_DEFINITIONS[language].format(re.escape(title))
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if not re.search(definition, text, re.MULTILINE):
+            errors.append(f"{where}: {test} is not there")
+    missing = VALID_LANGUAGES - languages
+    if missing and not str(group.get("why", "")).strip():
+        errors.append(f"{where}: none in {sorted(missing)}, and no 'why'")
     return errors
 
 

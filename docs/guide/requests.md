@@ -17,7 +17,7 @@ constructors in each language.
 |---|---|---|---|
 | `model` | Yes | None | Target model identifier sent to the adapter |
 | `messages` | Yes | None | Ordered conversation turns (`Message` list) |
-| `max_tokens` | Yes | None | Output token limit; must meet `min_output_tokens()` |
+| `max_tokens` | Yes | None | Output token limit, [reasoning included](reasoning.md#reasoning-is-paid-from-max_tokens); must meet `min_output_tokens()` and, like every count in a request, not exceed 2147483647 |
 | `tools` | No | Empty | Available `ToolDefinition` items; see [Tool use](tool-use.md) |
 | `tool_choice` | No | Absent | `ToolChoice` (`auto`, `none`, `required`, or `tool`); see [Tool use](tool-use.md) |
 | `response_format` | No | `auto` | `ResponseFormat` (`auto` or `json_schema`); see [Structured output](structured-output.md) |
@@ -38,12 +38,12 @@ values.
 
 | Block kind | Fields | Typical use |
 |---|---|---|
-| `text` | `text`, optional `citations` | Plain text in `system`, `user`, or `assistant` turns |
+| `text` | `text`, optional `citations`, optional [`phase`](responses.md#commentary-and-final-answer), optional `signature` | Plain text in `system`, `user`, or `assistant` turns |
 | `image` | `source` | Image input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
 | `document` | `source`, optional `filename` | PDF document input in `user` turns or tool results; see [Images and PDFs](#images-and-pdfs) |
 | `tool_use` | `id`, `name`, `input`, optional `toolset`, optional `signature` | Model tool call in `assistant` turns; see [Tool use](tool-use.md) |
 | `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media`, optional `data` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
-| `thinking` | `text`, optional `signature`, optional `encrypted` | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
+| `thinking` | `text`, optional `signature`, optional `encrypted`, `provider` when one of them is set | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
 | `provider_tool` | `provider`, `data` | Provider-executed tool output in `assistant` turns; see [Provider tools](provider-tools.md) |
 
@@ -136,16 +136,20 @@ Tokens consumed by images and PDFs are included in `input_tokens`.
 
 ## Sampling parameters
 
-`Sampling` provides optional `temperature`, `top_p`, and `top_k` fields. `temperature` and `top_p` map natively across
-all provider kinds; preflight rejects `NaN` or infinite values with `configuration` (Java's `Sampling` validates at
-construction). `top_k` is supported on `gemini` and `anthropic` and rejected by preflight with `configuration` on
-`openai`, `openai_compatible`, and `openrouter`.
+`Sampling` provides optional `temperature`, `top_p`, and `top_k` fields. Preflight rejects `NaN` or infinite values with
+`configuration` (Java's `Sampling` validates at construction), and a field the provider's API does not have:
+
+- `anthropic` has none of the three. Claude samples with its own defaults.
+- `openai` has no `top_k`.
+
+A server behind `openai_compatible` that has no `top_k`, such as Azure OpenAI, answers with its own error.
 
 ## Provider options
 
 Pass vendor-specific or local-server parameters not modeled on `LlmRequest` (such as `min_p`, `grammar`, or
 `service_tier`) via `provider_options`, a JSON object keyed by vendor wire names. `EmbeddingRequest`,
-`TranscriptionRequest`, and `ImageRequest` support `provider_options` with identical rules.
+`TranscriptionRequest`, `ImageRequest`, `SpeechRequest`, and `DecisionRequest` support `provider_options` with identical
+rules.
 
 ```python
 import asyncio
@@ -202,7 +206,7 @@ selection time.
 
 Before any HTTP request is sent, every chat executes local guards in a fixed order. Cancellation runs first,
 followed by the closed-provider check in TypeScript, Python, Java, and Go (Rust enforces lifetime via `Drop`).
-`preflight_check` then validates request fields, capabilities, schema dialect, `sampling`, `reasoning`, `image` and
+`preflight_check` then validates request fields, capabilities, `sampling`, `reasoning`, `image` and
 `document` blocks, `provider_tools` options, and `computer_use`. Finally, the adapter merges `provider_options` into the
 request body and rejects key collisions.
 
@@ -213,8 +217,7 @@ flowchart LR
     M --> MT["max_tokens >= min"]
     MT --> TN["Non-empty unique tool names; each provider tool once"]
     TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, provider tools, computer_use"]
-    CAP --> SD["Schema dialect (json_schema)"]
-    SD --> TK["Finite temperature/top_p; no top_k on OpenAI family"]
+    CAP --> TK["Finite temperature/top_p; only sampling fields the API has"]
     TK --> RN["No reasoning none on Gemini"]
     RN --> MD["Images and PDFs the provider can be sent"]
     MD --> PT["Provider tool options the provider can be sent"]
@@ -230,7 +233,7 @@ preflight failures return `configuration`. See [Preflight](../glossary.md#prefli
 features (`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`) before network calls; an empty set is a chat
 that advertises nothing. A plain completion needs no capability. `capabilities()` reflects wire-adapter support across
 all models; per-model metadata is available via [live model discovery](models-and-routing.md#live-model-discovery).
-Every adapter's chat advertises `streaming`, `tool_use`, `structured_outputs`, and `multi_turn_reasoning`;
+Every adapter's chat advertises `streaming`, `tool_use`, and `structured_outputs`;
 `prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses); `computer_use` is advertised by
 `anthropic`, `openai`, and `gemini`; provider tools are advertised per adapter as listed in
 [Provider tools](provider-tools.md).
@@ -295,7 +298,7 @@ Observed output from `uv --directory python run python`:
 
 ```text
 valid passed (min_output_tokens=16)
-top_k: configuration error: sampling.top_k is not supported by OpenAI-family providers
+top_k: configuration error: sampling.top_k is not supported by OpenAI
 max_tokens: configuration error: request.max_tokens (8) is below min_output_tokens (16)
 ```
 

@@ -2,7 +2,7 @@
 
 Direct, zero-framework, standalone LLM client library for Rust.
 
-Owns one clean boundary: **profile & credentials → wire request → typed `LlmResponse` or `ChunkStream`**, with 100% conformance to `spec/v0.1.md` across OpenAI Responses, OpenAI-compatible Chat Completions (Azure, Ollama, vLLM, LM Studio), Google Gemini / Vertex AI, Anthropic Messages, and OpenRouter.
+Owns one clean boundary: **profile & credentials → wire request → typed `LlmResponse` or `ChunkStream`**, with 100% conformance to `spec/v0.3.md` across OpenAI Responses, OpenAI-compatible Chat Completions (Azure, Ollama, vLLM, LM Studio), Google Gemini / Vertex AI, Anthropic Messages, and OpenRouter.
 
 ## Highlights
 
@@ -18,14 +18,14 @@ Owns one clean boundary: **profile & credentials → wire request → typed `Llm
 
 ```toml
 [dependencies]
-descoped-llm-client = "0.1"
+descoped-llm-client = "0.3"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
 ## Quickstart
 
-A provider is the connection to one provider instance. Each kind of call goes through a call interface it gives out: `provider.chat()` returns the `Chat` (`dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()`), and `embedder()`, `transcriber()`, `image_generator()` and `speech_generator()` return theirs, each `None` when the provider does not offer that kind of call. Every adapter has a chat; `list_models()` is on the provider itself.
+A provider is the connection to one provider instance. Each kind of call goes through a call interface it gives out: `provider.chat()` returns the `Chat` (`dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()`), and `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` return theirs, each `None` when the provider does not offer that kind of call. Every adapter but `system_one` has a chat; `list_models()` is on the provider itself.
 
 All snippets below are copied verbatim from [`tests/readme_quickstart.rs`](tests/readme_quickstart.rs), which is compile-checked in CI.
 
@@ -53,7 +53,7 @@ async fn quickstart_unary_and_streaming() -> Result<(), Box<dyn std::error::Erro
     // Streaming with live callback + full LlmResponse
     let stream = chat.dispatch_stream(req, &cancel).await?;
     let streamed = collect_stream(stream, |chunk| {
-        if let StreamingChunk::TextDelta { text } = chunk {
+        if let StreamingChunk::TextDelta { text, .. } = chunk {
             print!("{text}");
         }
     })
@@ -124,7 +124,7 @@ where
 
 ### Structured outputs (`parse_json`)
 
-`reply.parse_json()` parses `reply.text()` strictly as JSON (no markdown-fence stripping) and fails closed with `LlmProviderError::Parse` on invalid output.
+`reply.parse_json()` parses the text of the final answer strictly as JSON (no markdown-fence stripping) and fails closed with `LlmProviderError::Parse` on invalid output.
 
 ```rust
 use descoped_llm_client::{CancellationToken, Chat, LlmRequest, Message, ResponseFormat};
@@ -296,7 +296,7 @@ To keep the catalog in step with a platform, compare the output of `list_models(
 
 ### Observing calls (`ClientOptions.observer`)
 
-Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` receives one `CallEndEvent` per `dispatch`, `dispatch_stream` and `list_models` (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
+Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` receives one `CallEndEvent` per call of any kind, `list_models` included (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
 
 ### Deterministic cassette recording & replay
 

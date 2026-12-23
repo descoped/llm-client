@@ -86,8 +86,9 @@ Tool results can also carry `data`, a provider-specific JSON object required by 
 ## Wire and replay guarantees
 
 - **Verbatim signature replay.** `response.to_assistant_message()` wraps `response.content` unchanged with role
-  `assistant`. It preserves `thinking` signatures and encrypted blobs, `redacted_thinking` data, and `tool_use`
-  signatures across turns. See [Reasoning](reasoning.md) and [Reasoning signature](../glossary.md#reasoning-signature).
+  `assistant`. It preserves `thinking` signatures and encrypted blobs, `redacted_thinking` data, and `tool_use` and
+  `text` signatures across turns. See [Reasoning](reasoning.md) and [Reasoning
+  signature](../glossary.md#reasoning-signature).
 - **Strict tools.** `ToolDefinition.strict` controls strict schema adherence for tool arguments. Explicit values pass
   through verbatim on `openai`, `openai_compatible`, `openrouter`, and `anthropic`; upstream rejection returns HTTP
   `400` (`status`). `gemini` has no strictness flag and rejects `strict: true` with `configuration` during preflight.
@@ -97,6 +98,9 @@ Tool results can also carry `data`, a provider-specific JSON object required by 
 - **Deferred tools.** `ToolDefinition.defer_loading: true` excludes a tool from initial model context until discovered
   by the provider's `tool_search` tool in the same request; see [Provider tools](provider-tools.md#tool-search). On
   `openai`, calls to deferred tools carry a `namespace` field that `to_assistant_message()` preserves for replay.
+- **Calls without an id.** Every `tool_use` has an id to answer, in `dispatch` and on a stream alike. When the server
+  sends none, as llama.cpp does, the adapter mints `chat-call:<uuid>` on Chat Completions and `openai-call:<uuid>` on
+  Responses.
 - **Gemini minted IDs and tool-name lookup.** When Gemini omits `functionCall.id`, the adapter mints
   `gemini:<name>:<uuid>` locally for result correlation and strips minted IDs on replay, including when the tool name
   contains a colon (`ns:get_weather`). It recovers each `functionResponse.name` from prior `tool_use` blocks and fails

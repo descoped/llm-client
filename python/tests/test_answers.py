@@ -1,0 +1,1833 @@
+"""What a 2xx answer is read as (spec §7) where no provider documents the input.
+
+The TCK has cases for the inputs that a provider documents.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable
+
+import pytest
+
+from descoped_llm_client import (
+    ApiKeyCredential,
+    LlmProviderError,
+    LlmRequest,
+    LlmResponse,
+    Message,
+    MessageDeltaChunk,
+    Provider,
+    ProviderKind,
+    ProviderProfile,
+    ProviderProfileParams,
+    SpeechChunk,
+    StreamingChunk,
+    ThinkingBlock,
+    ToolUseBlock,
+    collect_stream,
+    create_provider,
+)
+from descoped_llm_client.adapters._common import merge_counts
+from descoped_llm_client.error import ParseErrorDetail, StatusErrorDetail, TransientErrorDetail
+
+# Name, kind, whether it is a stream, the body or one event a line, and what the call gives.
+CASES: list[tuple[str, str, bool, str, str]] = [
+    ("a body that is null", "openai_compatible", False, "null", "parse"),
+    (
+        "an event that is null",
+        "openai_compatible",
+        True,
+        'null\n{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}\n[DONE]',
+        "parse",
+    ),
+    ("a body that is a list", "openai_compatible", False, "[]", "parse"),
+    (
+        "an event that is a list",
+        "openai_compatible",
+        True,
+        '[]\n{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}\n[DONE]',
+        "parse",
+    ),
+    ("a body that is a string", "openai_compatible", False, '"x"', "parse"),
+    (
+        "an event that is a string",
+        "openai_compatible",
+        True,
+        '"x"\n{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}\n[DONE]',
+        "parse",
+    ),
+    ("a body without an answer", "openai_compatible", False, '{"id":"x"}', "parse"),
+    ("a body that is null", "openrouter", False, "null", "parse"),
+    (
+        "an event that is null",
+        "openrouter",
+        True,
+        'null\n{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}\n[DONE]',
+        "parse",
+    ),
+    ("a body that is a list", "openrouter", False, "[]", "parse"),
+    (
+        "an event that is a list",
+        "openrouter",
+        True,
+        '[]\n{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}\n[DONE]',
+        "parse",
+    ),
+    ("a body that is a string", "openrouter", False, '"x"', "parse"),
+    (
+        "an event that is a string",
+        "openrouter",
+        True,
+        '"x"\n{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}\n[DONE]',
+        "parse",
+    ),
+    ("a body without an answer", "openrouter", False, '{"id":"x"}', "parse"),
+    ("a body that is null", "openai", False, "null", "parse"),
+    (
+        "an event that is null",
+        "openai",
+        True,
+        'null\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    ("a body that is a list", "openai", False, "[]", "parse"),
+    (
+        "an event that is a list",
+        "openai",
+        True,
+        '[]\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    ("a body that is a string", "openai", False, '"x"', "parse"),
+    (
+        "an event that is a string",
+        "openai",
+        True,
+        '"x"\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    ("a body without an answer", "openai", False, '{"id":"x"}', "parse"),
+    ("a body that is null", "gemini", False, "null", "parse"),
+    (
+        "an event that is null",
+        "gemini",
+        True,
+        'null\n{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"STOP"}]}',
+        "parse",
+    ),
+    ("a body that is a list", "gemini", False, "[]", "parse"),
+    (
+        "an event that is a list",
+        "gemini",
+        True,
+        '[]\n{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"STOP"}]}',
+        "parse",
+    ),
+    ("a body that is a string", "gemini", False, '"x"', "parse"),
+    (
+        "an event that is a string",
+        "gemini",
+        True,
+        '"x"\n{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"STOP"}]}',
+        "parse",
+    ),
+    ("a body without an answer", "gemini", False, '{"id":"x"}', "parse"),
+    ("a body that is null", "anthropic", False, "null", "parse"),
+    (
+        "an event that is null",
+        "anthropic",
+        True,
+        'null\n{"type":"message_start","message":{"model":"m"}}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    ("a body that is a list", "anthropic", False, "[]", "parse"),
+    (
+        "an event that is a list",
+        "anthropic",
+        True,
+        '[]\n{"type":"message_start","message":{"model":"m"}}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    ("a body that is a string", "anthropic", False, '"x"', "parse"),
+    (
+        "an event that is a string",
+        "anthropic",
+        True,
+        '"x"\n{"type":"message_start","message":{"model":"m"}}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    ("a body without an answer", "anthropic", False, '{"id":"x"}', "parse"),
+    (
+        "an error object without a message",
+        "openai_compatible",
+        False,
+        '{"error":{"type":"server_error"}}',
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openai_compatible",
+        True,
+        '{"error":{"type":"server_error"}}',
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "openrouter",
+        False,
+        '{"error":{"code":502}}',
+        "transient 502 upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openrouter",
+        True,
+        '{"error":{"code":502}}',
+        "transient 502 upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "openai",
+        False,
+        '{"type":"error","error":{"type":"server_error"}}',
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "openai",
+        True,
+        '{"type":"error","error":{"type":"server_error"}}',
+        "transient 500 server_error: upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "gemini",
+        False,
+        '{"error":{"code":503}}',
+        "transient 503 upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "gemini",
+        True,
+        '{"error":{"code":503}}',
+        "transient 503 upstream stream error",
+    ),
+    (
+        "an error object without a message",
+        "anthropic",
+        False,
+        '{"type":"error","error":{"type":"api_error"}}',
+        "transient 500 api_error: upstream stream error",
+    ),
+    (
+        "an error event without a message",
+        "anthropic",
+        True,
+        '{"type":"error","error":{"type":"api_error"}}',
+        "transient 500 api_error: upstream stream error",
+    ),
+    (
+        "an error code that is no error status",
+        "openai_compatible",
+        False,
+        '{"error":{"code":1234,"message":"boom"}}',
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status, in a stream",
+        "openai_compatible",
+        True,
+        '{"error":{"code":1234,"message":"boom"}}',
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status",
+        "openrouter",
+        False,
+        '{"error":{"code":1234,"message":"boom"}}',
+        "status 400 boom",
+    ),
+    (
+        "an error code that is no error status, in a stream",
+        "openrouter",
+        True,
+        '{"error":{"code":1234,"message":"boom"}}',
+        "status 400 boom",
+    ),
+    (
+        "context_length_exceeded without a code",
+        "openrouter",
+        False,
+        '{"error":{"message":"too long","metadata":{"error_type":"context_length_exceeded"}}}',
+        "context_exceeded",
+    ),
+    (
+        "context_length_exceeded without a code, in a stream",
+        "openrouter",
+        True,
+        '{"error":{"message":"too long","metadata":{"error_type":"context_length_exceeded"}}}',
+        "context_exceeded",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        False,
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "anthropic",
+        False,
+        '{"type":"error","error":{"type":"overloaded_error","message":"busy"}}',
+        "transient 529 overloaded_error: busy",
+    ),
+    (
+        "an error object in a body",
+        "openai",
+        False,
+        '{"error":{"code":"server_error","message":"busy"}}',
+        "transient 500 server_error: busy",
+    ),
+    (
+        "an empty list of choices",
+        "openai_compatible",
+        False,
+        '{"choices":[]}',
+        "ok end_turn 0/0 []",
+    ),
+    ("an empty output", "openai", False, '{"output":[]}', "ok end_turn 0/0 []"),
+    (
+        "an empty content",
+        "anthropic",
+        False,
+        '{"content":[],"stop_reason":"end_turn"}',
+        "ok end_turn 0/0 []",
+    ),
+    ("a prompt feedback without candidates", "gemini", False, '{"promptFeedback":{}}', "parse"),
+    (
+        "a null usageMetadata after a count",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]}}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2}}\n{"candidates":[{"content":{"parts":[{"text":"b"}]},"finishReason":"STOP"}],"usageMetadata":null}',
+        "ok end_turn 5/2 [text]",
+    ),
+    (
+        "a message_delta with null usage",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":null}\n{"type":"message_stop"}',
+        "ok end_turn 7/1 []",
+    ),
+    (
+        "a message_delta with no usage",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n{"type":"message_stop"}',
+        "ok end_turn 7/1 []",
+    ),
+    (
+        "a call without any id",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"{}","status":"completed"}]}',
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call without any id, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call with only an item id",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"function_call","name":"f","arguments":"{}","status":"completed","id":"fc_1"}]}',
+        "ok tool_use 0/0 [tool_use fc_1]",
+    ),
+    (
+        "a call with only an item id, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed","id":"fc_1"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed","id":"fc_1"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use fc_1]",
+    ),
+    (
+        "a call of the computer with only an item id",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}]}',
+        "ok tool_use 0/0 [tool_use cu_1]",
+    ),
+    (
+        "a call of the computer with only an item id, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use cu_1]",
+    ),
+    (
+        "a call of the computer without any id",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"computer_call","status":"completed","actions":[]}]}',
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a call of the computer without any id, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"computer_call","status":"completed","actions":[]}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"computer_call","status":"completed","actions":[]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use openai-call:*]",
+    ),
+    (
+        "a provider tool item that was never added",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"web_search_call","id":"ws_1","status":"completed"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [provider_tool]",
+    ),
+    (
+        "an id before the name is not another call's",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a"}]}}]}\n{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"g","arguments":"{}"}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok tool_use 0/0 [tool_use chat-call:*]",
+    ),
+    (
+        "an id and no name is no call",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a"}]}}]}\n{"choices":[{"delta":{},"finish_reason":"stop"}]}\n[DONE]',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "adjacent thinking blocks without signatures",
+        "anthropic",
+        False,
+        '{"content":[{"type":"thinking","thinking":"a","signature":""},{"type":"thinking","thinking":"b","signature":""}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":2}}',
+        "ok end_turn 7/2 [thinking, thinking]",
+    ),
+    (
+        "adjacent thinking blocks without signatures, in a stream",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}\n{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"a"}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"","signature":""}}\n{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"b"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "ok end_turn 7/2 [thinking, thinking]",
+    ),
+    (
+        "adjacent thinking blocks with only signatures",
+        "anthropic",
+        False,
+        '{"content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"thinking","thinking":"","signature":"t"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":2}}',
+        "ok end_turn 7/2 [thinking, thinking]",
+    ),
+    (
+        "adjacent thinking blocks with only signatures, in a stream",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}\n{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"s"}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"","signature":""}}\n{"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"t"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "ok end_turn 7/2 [thinking, thinking]",
+    ),
+    (
+        "a thinking block with nothing in it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"thinking","thinking":"","signature":""}],"stop_reason":"end_turn"}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a thinking block with nothing in it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "ok end_turn 7/2 []",
+    ),
+    (
+        "arguments that are an object (tool_calls)",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"name":"f","arguments":{"x":1}}}]},"finish_reason":"tool_calls"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are an object, in a stream (tool_calls)",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":{"x":1}}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "arguments that are an object (length)",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"name":"f","arguments":{"x":1}}}]},"finish_reason":"length"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are an object, in a stream (length)",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":{"x":1}}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"length"}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "arguments that are an object (completed)",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"function_call","name":"f","arguments":{"x":1},"status":"completed","call_id":"c"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are an object, in a stream (completed)",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"completed","call_id":"c"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":{"x":1},"status":"completed","call_id":"c"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "arguments that are an object (incomplete)",
+        "openai",
+        False,
+        '{"status":"incomplete","output":[{"type":"function_call","name":"f","arguments":{"x":1},"status":"incomplete","call_id":"c"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are an object, in a stream (incomplete)",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"incomplete","call_id":"c"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":{"x":1},"status":"incomplete","call_id":"c"}}\n{"type":"response.incomplete","response":{"status":"incomplete"}}',
+        "parse",
+    ),
+    (
+        "an arguments delta that is an object",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"completed"}}\n{"type":"response.function_call_arguments.delta","output_index":0,"delta":{"x":1}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "arguments that are a number (tool_calls)",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"name":"f","arguments":1}}]},"finish_reason":"tool_calls"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are a number, in a stream (tool_calls)",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":1}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "arguments that are a number (length)",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"name":"f","arguments":1}}]},"finish_reason":"length"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are a number, in a stream (length)",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":1}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"length"}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "arguments that are a number (completed)",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"function_call","name":"f","arguments":1,"status":"completed","call_id":"c"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are a number, in a stream (completed)",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"completed","call_id":"c"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":1,"status":"completed","call_id":"c"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "arguments that are a number (incomplete)",
+        "openai",
+        False,
+        '{"status":"incomplete","output":[{"type":"function_call","name":"f","arguments":1,"status":"incomplete","call_id":"c"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are a number, in a stream (incomplete)",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"incomplete","call_id":"c"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":1,"status":"incomplete","call_id":"c"}}\n{"type":"response.incomplete","response":{"status":"incomplete"}}',
+        "parse",
+    ),
+    (
+        "an arguments delta that is a number",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"completed"}}\n{"type":"response.function_call_arguments.delta","output_index":0,"delta":1}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "arguments that are a list (tool_calls)",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"name":"f","arguments":[]}}]},"finish_reason":"tool_calls"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are a list, in a stream (tool_calls)",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":[]}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "arguments that are a list (length)",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"name":"f","arguments":[]}}]},"finish_reason":"length"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are a list, in a stream (length)",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":[]}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"length"}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "arguments that are a list (completed)",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"function_call","name":"f","arguments":[],"status":"completed","call_id":"c"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are a list, in a stream (completed)",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"completed","call_id":"c"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":[],"status":"completed","call_id":"c"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "arguments that are a list (incomplete)",
+        "openai",
+        False,
+        '{"status":"incomplete","output":[{"type":"function_call","name":"f","arguments":[],"status":"incomplete","call_id":"c"}]}',
+        "parse",
+    ),
+    (
+        "arguments that are a list, in a stream (incomplete)",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"incomplete","call_id":"c"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":[],"status":"incomplete","call_id":"c"}}\n{"type":"response.incomplete","response":{"status":"incomplete"}}',
+        "parse",
+    ),
+    (
+        "an arguments delta that is a list",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"completed"}}\n{"type":"response.function_call_arguments.delta","output_index":0,"delta":[]}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "a partial_json that is an object",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    (
+        "a partial_json that is a number",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":1}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    (
+        "an input that is a list, at the start of its block",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":[]}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    (
+        "a null partial_json and a null input",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":null}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":null}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "ok tool_use 7/2 [tool_use t]",
+    ),
+    (
+        "null arguments",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"name":"f","arguments":null}}]},"finish_reason":"tool_calls"}]}',
+        "ok tool_use 0/0 [tool_use c]",
+    ),
+    (
+        "null arguments, in a stream",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":null}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok tool_use 0/0 [tool_use c]",
+    ),
+    (
+        "a piece for a call that has ended",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}]}}]}\n{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"d","function":{"name":"f","arguments":"{}"}}]}}]}\n{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "a piece after the finish",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "a piece for a call that never started",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "parse",
+    ),
+    (
+        "an empty piece for a call that has ended",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":"{}"}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":""}}]}}]}\n[DONE]',
+        "ok tool_use 0/0 [tool_use c]",
+    ),
+    (
+        "a call without a name that has arguments",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","function":{"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}',
+        "parse",
+    ),
+    (
+        "a call without a name and arguments",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c"}]},"finish_reason":"stop"}]}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a delta for a call that has ended",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed"}}\n{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "a delta for a call that never started",
+        "openai",
+        True,
+        '{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "arguments that come only in the item",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"completed","call_id":"c"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{\\"x\\":1}","status":"completed","call_id":"c"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use c]",
+    ),
+    (
+        "arguments cut off that come only in the item",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"completed","call_id":"c"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{\\"x","status":"completed","call_id":"c"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "parse",
+    ),
+    (
+        "a call that was never added",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{\\"x\\":1}","status":"completed","call_id":"c"}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use c]",
+    ),
+    (
+        "a computer call that was never added",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"computer_call","id":"cu_1","status":"completed","actions":[]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok tool_use 0/0 [tool_use cu_1]",
+    ),
+    (
+        "a refusal that comes only in the item",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"refusal","refusal":"No."}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok filtered 0/0 [text]",
+    ),
+    (
+        "a refusal item",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"refusal","refusal":"No."}]}',
+        "ok filtered 0/0 [text]",
+    ),
+    (
+        "a refusal item, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"refusal","refusal":"No."}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok filtered 0/0 [text]",
+    ),
+    (
+        "reasoning and text that come only in their items",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"T"}],"encrypted_content":"e"}}\n{"type":"response.output_item.done","output_index":1,"item":{"type":"message","content":[{"type":"output_text","text":"a"},{"type":"output_text","text":"b"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking, text, text]",
+    ),
+    (
+        "text that came in deltas is not sent again",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"message","content":[{"type":"output_text","text":"a"},{"type":"output_text","text":"b"}]}}\n{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"a"}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"output_text","text":"a"},{"type":"output_text","text":"b"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [text]",
+    ),
+    (
+        "text and thinking at the start of their blocks",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"t","signature":"s"}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"a"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "ok end_turn 7/2 [thinking, text]",
+    ),
+    (
+        "no finishReason",
+        "gemini",
+        False,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}',
+        "parse",
+    ),
+    (
+        "no finishReason, in a stream",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}',
+        "parse",
+    ),
+    ("no stop_reason", "anthropic", False, '{"content":[]}', "parse"),
+    (
+        "no stop_reason, in a stream",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"message_delta","delta":{},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    (
+        "no finish_reason",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":"a"}}]}',
+        "ok end_turn 0/0 [text]",
+    ),
+    (
+        "no finish_reason, in a stream",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n[DONE]',
+        "ok end_turn 0/0 [text]",
+    ),
+    (
+        "a null finishReason",
+        "gemini",
+        False,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":null}]}',
+        "parse",
+    ),
+    (
+        "a null finishReason, in a stream",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":null}]}',
+        "parse",
+    ),
+    ("a null stop_reason", "anthropic", False, '{"content":[],"stop_reason":null}', "parse"),
+    (
+        "a null stop_reason, in a stream",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    (
+        "a null finish_reason",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":"a"},"finish_reason":null}]}',
+        "ok end_turn 0/0 [text]",
+    ),
+    (
+        "a null finish_reason, in a stream",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"content":"a"},"finish_reason":null}]}\n[DONE]',
+        "ok end_turn 0/0 [text]",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        False,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":""}]}',
+        "parse",
+    ),
+    (
+        "an empty finishReason, in a stream",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":""}]}',
+        "parse",
+    ),
+    ("an empty stop_reason", "anthropic", False, '{"content":[],"stop_reason":""}', "parse"),
+    (
+        "an empty stop_reason, in a stream",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"message_delta","delta":{"stop_reason":""},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "parse",
+    ),
+    (
+        "an empty finish_reason",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"content":"a"},"finish_reason":""}]}',
+        "ok end_turn 0/0 [text]",
+    ),
+    (
+        "an empty finish_reason, in a stream",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"content":"a"},"finish_reason":""}]}\n[DONE]',
+        "ok end_turn 0/0 [text]",
+    ),
+    (
+        "no candidate and no blockReason",
+        "gemini",
+        False,
+        '{"promptFeedback":{},"candidates":[],"usageMetadata":{"promptTokenCount":3}}',
+        "parse",
+    ),
+    (
+        "no candidate and no blockReason, in a stream",
+        "gemini",
+        True,
+        '{"promptFeedback":{},"candidates":[],"usageMetadata":{"promptTokenCount":3}}',
+        "parse",
+    ),
+    (
+        "no candidate and an empty blockReason",
+        "gemini",
+        False,
+        '{"promptFeedback":{"blockReason":""},"candidates":[],"usageMetadata":{"promptTokenCount":3}}',
+        "parse",
+    ),
+    (
+        "no candidate and an empty blockReason, in a stream",
+        "gemini",
+        True,
+        '{"promptFeedback":{"blockReason":""},"candidates":[],"usageMetadata":{"promptTokenCount":3}}',
+        "parse",
+    ),
+    (
+        "a response whose status is None",
+        "openai",
+        False,
+        '{"status":null,"output":[]}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a response whose status is None, in a stream",
+        "openai",
+        True,
+        '{"type":"response.completed","response":{"status":null,"output":[]}}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a response whose status is ",
+        "openai",
+        False,
+        '{"status":"","output":[]}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a response whose status is , in a stream",
+        "openai",
+        True,
+        '{"type":"response.completed","response":{"status":"","output":[]}}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a response whose status is completed",
+        "openai",
+        False,
+        '{"status":"completed","output":[]}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a response whose status is completed, in a stream",
+        "openai",
+        True,
+        '{"type":"response.completed","response":{"status":"completed","output":[]}}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a response whose status is incomplete",
+        "openai",
+        False,
+        '{"status":"incomplete","output":[]}',
+        "ok max_tokens 0/0 []",
+    ),
+    (
+        "a response whose status is incomplete, in a stream",
+        "openai",
+        True,
+        '{"type":"response.completed","response":{"status":"incomplete","output":[]}}',
+        "ok max_tokens 0/0 []",
+    ),
+    (
+        "a response whose status is queued",
+        "openai",
+        False,
+        '{"status":"queued","output":[]}',
+        "parse",
+    ),
+    (
+        "a response whose status is queued, in a stream",
+        "openai",
+        True,
+        '{"type":"response.completed","response":{"status":"queued","output":[]}}',
+        "parse",
+    ),
+    (
+        "a response whose status is in_progress",
+        "openai",
+        False,
+        '{"status":"in_progress","output":[]}',
+        "parse",
+    ),
+    (
+        "a response whose status is in_progress, in a stream",
+        "openai",
+        True,
+        '{"type":"response.completed","response":{"status":"in_progress","output":[]}}',
+        "parse",
+    ),
+    (
+        "a response whose status is cancelled",
+        "openai",
+        False,
+        '{"status":"cancelled","output":[]}',
+        "parse",
+    ),
+    (
+        "a response whose status is cancelled, in a stream",
+        "openai",
+        True,
+        '{"type":"response.completed","response":{"status":"cancelled","output":[]}}',
+        "parse",
+    ),
+    (
+        "a response whose status is other",
+        "openai",
+        False,
+        '{"status":"other","output":[]}',
+        "parse",
+    ),
+    (
+        "a response whose status is other, in a stream",
+        "openai",
+        True,
+        '{"type":"response.completed","response":{"status":"other","output":[]}}',
+        "parse",
+    ),
+    (
+        "a refusal beside content and a call",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":{"refusal":"No.","content":"a","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"},"index":0}]},"finish_reason":"stop"}]}',
+        "ok filtered 0/0 [text, text, tool_use c]",
+    ),
+    (
+        "a refusal beside content and a call, in a stream",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"refusal":"No.","content":"a","tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"},"index":0}]}}]}\n{"choices":[{"delta":{},"finish_reason":"stop"}]}\n[DONE]',
+        "ok filtered 0/0 [text, text, tool_use c]",
+    ),
+    (
+        "a count that a later usage leaves out",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"completion_tokens":2}}\n[DONE]',
+        "ok end_turn 5/2 []",
+    ),
+    (
+        "a count that a later usage gives as no count",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":-1,"completion_tokens":2.5}}\n[DONE]',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a usage that is no object",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{},"finish_reason":null}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":"x"}\n[DONE]',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a count that a later usageMetadata leaves out",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]}}],"usageMetadata":{"promptTokenCount":5,"thoughtsTokenCount":3}}\n{"candidates":[{"content":{"parts":[{"text":"b"}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":2}}',
+        "ok end_turn 5/5 [text]",
+    ),
+    (
+        "a cost of '0.01'",
+        "openrouter",
+        False,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":"0.01"}}',
+        "ok end_turn 5/1 [] cost 0.01",
+    ),
+    (
+        "a cost of '0.01', in a stream",
+        "openrouter",
+        True,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":"0.01"}}\n[DONE]',
+        "ok end_turn 5/1 [] cost 0.01",
+    ),
+    (
+        "a cost of 0.5",
+        "openrouter",
+        False,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.5}}',
+        "ok end_turn 5/1 [] cost 0.5",
+    ),
+    (
+        "a cost of 0.5, in a stream",
+        "openrouter",
+        True,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.5}}\n[DONE]',
+        "ok end_turn 5/1 [] cost 0.5",
+    ),
+    (
+        "a cost of ''",
+        "openrouter",
+        False,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":""}}',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of '', in a stream",
+        "openrouter",
+        True,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":""}}\n[DONE]',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of None",
+        "openrouter",
+        False,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a cost of None, in a stream",
+        "openrouter",
+        True,
+        '{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}\n[DONE]',
+        "ok end_turn 5/1 []",
+    ),
+    (
+        "a call in an answer that ends as end_turn",
+        "anthropic",
+        False,
+        '{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}}],"stop_reason":"end_turn"}',
+        "ok tool_use 0/0 [tool_use t]",
+    ),
+    (
+        "a call in an answer that ends as end_turn, in a stream",
+        "anthropic",
+        True,
+        '{"type":"message_start","message":{"model":"m","usage":{"input_tokens":7,"output_tokens":1}}}\n{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n{"type":"message_stop"}',
+        "ok tool_use 7/2 [tool_use t]",
+    ),
+    (
+        "reasoning and content in one chunk, then a refusal",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"reasoning_content":"t","content":"a"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [thinking, text, text]",
+    ),
+    (
+        "content, then reasoning and a refusal in one chunk",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning_content":"t","refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [text, thinking, text]",
+    ),
+    (
+        "content, then reasoning, then a refusal",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning_content":"t"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [text, thinking, text]",
+    ),
+    (
+        "reasoning and content in one chunk, then a refusal",
+        "openrouter",
+        True,
+        '{"choices":[{"delta":{"reasoning":"t","content":"a"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [thinking, text, text]",
+    ),
+    (
+        "content, then reasoning and a refusal in one chunk",
+        "openrouter",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning":"t","refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [text, thinking, text]",
+    ),
+    (
+        "content, then reasoning, then a refusal",
+        "openrouter",
+        True,
+        '{"choices":[{"delta":{"content":"a"}}]}\n{"choices":[{"delta":{"reasoning":"t"}}]}\n{"choices":[{"delta":{"refusal":"No."}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok filtered 0/0 [text, thinking, text]",
+    ),
+    (
+        "a summary of two parts",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}]}',
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"a"}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"b"}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts without deltas",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}]}',
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary of two parts without deltas, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":"b"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking a|b]",
+    ),
+    (
+        "a summary whose first part is empty",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":""},{"type":"summary_text","text":"b"}]}]}',
+        "ok end_turn 0/0 [thinking |b]",
+    ),
+    (
+        "a summary whose first part is empty, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"b"}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":""},{"type":"summary_text","text":"b"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking |b]",
+    ),
+    (
+        "a summary whose last part is empty",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":""}]}]}',
+        "ok end_turn 0/0 [thinking a|]",
+    ),
+    (
+        "a summary whose last part is empty, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","summary":[]}}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0}\n{"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"a"}\n{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","summary":[{"type":"summary_text","text":"a"},{"type":"summary_text","text":""}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn 0/0 [thinking a|]",
+    ),
+    (
+        "a piece for a call that has ended, while another is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"u","name":"f","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "parse",
+    ),
+    (
+        "a piece for a call that never started, while one is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "parse",
+    ),
+    (
+        "a piece for a call that has ended, while a server tool's is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "parse",
+    ),
+    (
+        "a piece for a call that never started, while a server tool's is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "parse",
+    ),
+    (
+        "a piece when no call is open",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "parse",
+    ),
+    (
+        "an empty piece for a call that has ended",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":""}}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "ok tool_use 0/0 [tool_use t]",
+    ),
+    (
+        "a server tool's call and a call, open at once",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":1}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "ok tool_use 0/0 [tool_use t, provider_tool]",
+    ),
+    (
+        "two server tools' calls, open at once",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"u","name":"web_search","input":{}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "ok end_turn 0/0 [provider_tool, provider_tool]",
+    ),
+    (
+        "a call before an empty text, cut off after it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"text","text":""}],"stop_reason":"max_tokens"}',
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before an empty text, cut off after it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before a block of an unknown kind, cut off after it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}',
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a call before a block of an unknown kind, cut off after it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"other"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 [tool_use t]",
+    ),
+    (
+        "a server tool's call before an empty text, cut off after it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"text","text":""}],"stop_reason":"max_tokens"}',
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before an empty text, cut off after it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before a block of an unknown kind, cut off after it",
+        "anthropic",
+        False,
+        '{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}',
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a server tool's call before a block of an unknown kind, cut off after it, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"other"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 [provider_tool]",
+    ),
+    (
+        "a response.incomplete without a status, in a stream",
+        "openai",
+        True,
+        '{"type":"response.incomplete","response":{"output":[],"incomplete_details":{"reason":"max_output_tokens"}}}',
+        "ok max_tokens 0/0 []",
+    ),
+]
+
+_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def _describe_error(error: LlmProviderError) -> str:
+    match error.detail:
+        case StatusErrorDetail(status=status, message=text):
+            return f"status {status} {text}"
+        case TransientErrorDetail(status=status, detail=text):
+            return f"transient {status} {text}"
+        case detail:
+            return detail.kind
+
+
+_LF = chr(10)
+
+
+def _describe(response: LlmResponse) -> str:
+    """The answer in short; a thinking text of several lines is shown, with ``|`` for each break."""
+    usage = response.usage
+    blocks = [
+        f"tool_use {_UUID.sub('*', block.id)}"
+        if isinstance(block, ToolUseBlock)
+        else f"thinking {block.text.replace(_LF, '|')}"
+        if isinstance(block, ThinkingBlock) and _LF in block.text
+        else block.kind
+        for block in response.content
+    ]
+    finish = response.finish_reason.kind
+    route = response.upstream_route
+    cost = f" cost {route.settled_cost_usd}" if route and route.settled_cost_usd is not None else ""
+    return f"ok {finish} {usage.input_tokens}/{usage.output_tokens} [{', '.join(blocks)}]{cost}"
+
+
+async def _answered(
+    kind: str, stream: bool, body: str, call: Callable[[Provider], Awaitable[str]]
+) -> str:
+    """Runs ``call`` on a provider whose server answers with the body, or with the events, one a
+    line."""
+    if stream:
+        body = "".join(f"data: {event}\n\n" for event in body.split("\n"))
+    content_type = "text/event-stream" if stream else "application/json"
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        length = re.search(rb"content-length: (\d+)", head.lower())
+        await reader.readexactly(int(length[1]) if length else 0)
+        writer.write(
+            f"HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\nconnection: close\r\n"
+            f"content-length: {len(body)}\r\n\r\n{body}".encode()
+        )
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    try:
+        base_url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        params = ProviderProfileParams(id="loopback", kind=ProviderKind(kind), base_url=base_url)
+        async with create_provider(
+            ProviderProfile.create(params), ApiKeyCredential("k")
+        ) as provider:
+            return await call(provider)
+    finally:
+        server.close()
+
+
+_REQUEST = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
+
+
+@pytest.mark.parametrize(
+    ("kind", "stream", "body", "expected"),
+    [pytest.param(*case[1:], id=f"{case[1]}: {case[0]}") for case in CASES],
+)
+async def test_answer(kind: str, stream: bool, body: str, expected: str) -> None:
+    async def call(provider: Provider) -> str:
+        chat = provider.chat()
+        assert chat is not None
+        try:
+            if stream:
+                return _describe(await collect_stream(await chat.dispatch_stream(_REQUEST)))
+            return _describe(await chat.dispatch(_REQUEST))
+        except LlmProviderError as error:
+            return _describe_error(error)
+
+    assert await _answered(kind, stream, body, call) == expected
+
+
+# Such inputs too: what the reader of a chat stream or of a speech stream gets, chunk by chunk, and
+# what the other operations give.
+CALLS: list[tuple[str, str, str, str, str]] = [
+    (
+        "a call whose args are no object, after a text in its event",
+        "gemini",
+        "chunks",
+        '{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}\n{"candidates":[{"content":{"parts":[{"text":"b"},{"functionCall":{"name":"f","args":[1]}}]},"finishReason":"STOP"}]}',
+        "model_id text_delta parse",
+    ),
+    (
+        "a piece when no call is open",
+        "anthropic",
+        "chunks",
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "model_id tool_use_start tool_use_stop parse",
+    ),
+    (
+        "the citations of a text, when a server tool's call ends beside it",
+        "anthropic",
+        "chunks",
+        '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{}}}\n{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n{"type":"content_block_delta","index":1,"delta":{"type":"citations_delta","citation":{"type":"web_search_result_location","url":"https://example.com","title":"t","cited_text":"c","encrypted_index":"e"}}}\n{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"a"}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "model_id text_delta citation provider_tool message_delta",
+    ),
+    (
+        "the citations of a text, when a call starts beside it",
+        "anthropic",
+        "chunks",
+        '{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"web_search_result_location","url":"https://example.com","title":"t","cited_text":"c","encrypted_index":"e"}}}\n{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a"}}\n{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}',
+        "model_id text_delta citation tool_use_start tool_use_stop message_delta",
+    ),
+    (
+        "a usage of []",
+        "openai",
+        "chunks",
+        '{"type":"response.completed","response":{"status":"completed","usage":[]}}',
+        "model_id message_delta",
+    ),
+    (
+        'a usage of "x"',
+        "openai",
+        "chunks",
+        '{"type":"response.completed","response":{"status":"completed","usage":"x"}}',
+        "model_id message_delta",
+    ),
+    (
+        "a usage of 3",
+        "openai",
+        "chunks",
+        '{"type":"response.completed","response":{"status":"completed","usage":3}}',
+        "model_id message_delta",
+    ),
+    (
+        "a usage of {}",
+        "openai",
+        "chunks",
+        '{"type":"response.completed","response":{"status":"completed","usage":{}}}',
+        "model_id message_delta+usage",
+    ),
+    (
+        "a usage of []",
+        "openai_compatible",
+        "chunks",
+        '{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":[]}\n[DONE]',
+        "model_id message_delta",
+    ),
+    (
+        "a usage of []",
+        "anthropic",
+        "chunks",
+        '{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":[]}',
+        "model_id message_delta",
+    ),
+    (
+        "a usageMetadata of []",
+        "gemini",
+        "chunks",
+        '{"candidates":[{"finishReason":"STOP"}],"usageMetadata":[]}',
+        "model_id message_delta",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "embed",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "transcribe",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "generate_image",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an error object in a body",
+        "gemini",
+        "generate_speech",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"}}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "transcribe",
+        '{"candidates":[{"content":{"parts":[{"audioTranscription":{"text":"a"}}]},"finishReason":""}]}',
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "transcribe",
+        '{"candidates":[{"content":{"parts":[{"audioTranscription":{"text":"a"}}]},"finishReason":"STOP"}]}',
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_image",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":""}]}',
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_image",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_speech",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":""}]}',
+        "parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_speech",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "ok",
+    ),
+    (
+        "an empty finishReason",
+        "gemini",
+        "generate_speech_stream",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":""}]}',
+        "audio parse",
+    ),
+    (
+        "a finishReason of STOP",
+        "gemini",
+        "generate_speech_stream",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "audio end",
+    ),
+    (
+        "two parts with audio in one event, the second not base64",
+        "gemini",
+        "generate_speech_stream",
+        '{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]}}]}\n{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}},{"inlineData":{"mimeType":"audio/mpeg","data":"A!"}}]},"finishReason":"STOP"}]}',
+        "audio parse",
+    ),
+    (
+        "an error object in a body that is not JSON",
+        "openai_compatible",
+        "generate_speech",
+        '{"error":{"type":"server_error","message":"m"},"x":NaN}',
+        "parse",
+    ),
+    (
+        "an error object in a body",
+        "openai_compatible",
+        "generate_speech",
+        '{"error":{"type":"server_error","message":"m"}}',
+        "transient 500 server_error: m",
+    ),
+    (
+        "more vectors than inputs",
+        "openai",
+        "embed",
+        '{"model":"m","data":[{"index":0,"embedding":[1]},{"index":1,"embedding":[1]}]}',
+        "parse",
+    ),
+    (
+        "a number over the range of a vector's type",
+        "openai",
+        "embed",
+        '{"model":"m","data":[{"index":0,"embedding":[1e39]}]}',
+        "parse",
+    ),
+    (
+        "a base64 vector that holds no number",
+        "openai",
+        "embed",
+        '{"model":"m","data":[{"index":0,"embedding":"AADAfw=="}]}',
+        "parse",
+    ),
+    (
+        "a word that starts before the recording",
+        "openai_compatible",
+        "transcribe",
+        '{"text":"a","words":[{"word":"a","start":-1,"end":1}]}',
+        "parse",
+    ),
+    (
+        "a word whose time is a string",
+        "openai_compatible",
+        "transcribe",
+        '{"text":"a","words":[{"word":"a","start":"0","end":1}]}',
+        "parse",
+    ),
+    (
+        "an entry without an id",
+        "openai",
+        "list_models",
+        '{"data":[{"id":"a"},{"object":"model"}]}',
+        "parse",
+    ),
+    (
+        "an entry without an id",
+        "openai_compatible",
+        "list_models",
+        '{"data":[{"id":"a"},{"object":"model"}]}',
+        "parse",
+    ),
+    (
+        "an entry without an id",
+        "openrouter",
+        "list_models",
+        '{"data":[{"id":"a"},{"name":"b"}]}',
+        "parse",
+    ),
+    (
+        "an entry without an id",
+        "anthropic",
+        "list_models",
+        '{"data":[{"id":"a"},{"display_name":"b"}],"has_more":false}',
+        "parse",
+    ),
+    (
+        "an entry without an id",
+        "gemini",
+        "list_models",
+        '{"models":[{"name":"models/a"},{"displayName":"b"}]}',
+        "parse",
+    ),
+    (
+        "an entry without an id",
+        "system_one",
+        "list_models",
+        '{"models":[{"name":"a"},{"description":"b"}]}',
+        "parse",
+    ),
+    ("an entry whose id is empty", "openai", "list_models", '{"data":[{"id":""}]}', "parse"),
+    (
+        "a fact of another type",
+        "anthropic",
+        "list_models",
+        '{"data":[{"id":"a","display_name":3,"max_input_tokens":"many"}],"has_more":false}',
+        "ok a:-",
+    ),
+    (
+        "one of the two booleans of the input",
+        "anthropic",
+        "list_models",
+        '{"data":[{"id":"a","capabilities":{"image_input":{"supported":true}}}],"has_more":false}',
+        "ok a:-",
+    ),
+    (
+        "a further page without a place to start",
+        "anthropic",
+        "list_models",
+        '{"data":[{"id":"a"}],"has_more":true,"last_id":""}',
+        "parse",
+    ),
+    (
+        "a kind of data with a name of its own",
+        "openrouter",
+        "list_models",
+        '{"data":[{"id":"a","architecture":{"input_modalities":["text","file","smell"]}}]}',
+        "ok a:text+document+smell",
+    ),
+]
+
+
+async def _describe_chunks(stream: Awaitable[AsyncIterator[StreamingChunk | SpeechChunk]]) -> str:
+    """The kinds of a stream's chunks, then its error; a message_delta with counts says so."""
+    kinds: list[str] = []
+    try:
+        async for chunk in await stream:
+            counted = isinstance(chunk, MessageDeltaChunk) and chunk.usage is not None
+            kinds.append(f"{chunk.kind}+usage" if counted else chunk.kind)
+    except LlmProviderError as error:
+        kinds.append(_describe_error(error))
+    return " ".join(kinds)
+
+
+async def _run(provider: Provider, call: str) -> str:
+    chat, embedder = provider.chat(), provider.embedder()
+    transcriber, images = provider.transcriber(), provider.image_generator()
+    speaker = provider.speech_generator()
+    speech = {"model": "m", "input": "a", "format": "mp3"}
+    audio = {"kind": "base64", "media_type": "audio/wav", "data": "AAAA"}
+    try:
+        match call:
+            case "chunks":
+                assert chat
+                return await _describe_chunks(chat.dispatch_stream(_REQUEST))
+            case "generate_speech_stream":
+                assert speaker
+                return await _describe_chunks(speaker.generate_speech_stream(speech))
+            case "list_models":
+                models = await provider.list_models()
+                return " ".join(
+                    ["ok", *(f"{m.id}:{'+'.join(m.input_modalities or '-')}" for m in models)]
+                )
+            case "embed":
+                assert embedder
+                await embedder.embed({"model": "m", "inputs": ["a"]})
+            case "transcribe":
+                assert transcriber
+                await transcriber.transcribe({"model": "m", "audio": audio})
+            case "generate_image":
+                assert images
+                await images.generate_image({"model": "m", "prompt": "a"})
+            case "generate_speech":
+                assert speaker
+                await speaker.generate_speech(speech)
+            case _:
+                raise AssertionError(call)
+    except LlmProviderError as error:
+        return _describe_error(error)
+    return "ok"
+
+
+@pytest.mark.parametrize(
+    ("kind", "call", "body", "expected"),
+    [pytest.param(*case[1:], id=f"{case[1]} {case[2]}: {case[0]}") for case in CALLS],
+)
+async def test_call(kind: str, call: str, body: str, expected: str) -> None:
+    stream = call in ("chunks", "generate_speech_stream")
+    outcome = await _answered(kind, stream, body, lambda provider: _run(provider, call))
+    assert outcome == expected
+
+
+def test_usage_nested_too_deeply_is_a_parse_error() -> None:
+    usage: dict[str, object] = {}
+    for _ in range(100_000):
+        usage = {"a": usage}
+    with pytest.raises(LlmProviderError) as raised:
+        merge_counts({}, usage)
+    assert isinstance(raised.value.detail, ParseErrorDetail)

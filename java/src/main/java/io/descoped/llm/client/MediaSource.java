@@ -7,7 +7,7 @@ import java.util.Set;
 
 /**
  * Where the bytes of a {@link ContentBlock.Image}, a {@link ContentBlock.Document} or a {@link
- * StatePart.Image} come from ({@code spec/v0.1.md} §2.4).
+ * StatePart.Image} come from ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface MediaSource permits MediaSource.Base64, MediaSource.Url {
 

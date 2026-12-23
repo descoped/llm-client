@@ -9,6 +9,7 @@ import io.descoped.llm.client.internal.adapters.GeminiProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiChatProvider;
 import io.descoped.llm.client.internal.adapters.OpenAiResponsesProvider;
 import io.descoped.llm.client.internal.adapters.SystemOneProvider;
+import io.descoped.llm.client.internal.egress.SentSecret;
 import io.descoped.llm.client.internal.observer.ObservedProvider;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
@@ -20,14 +21,14 @@ import org.jspecify.annotations.Nullable;
 /**
  * Factory creating concrete {@link Provider} adapters from a validated {@link ProviderProfile},
  * optional {@link ProviderCredential}, and {@link ClientOptions}, failing closed on incompatible
- * or closed credentials ({@code spec/v0.1.md} §1.5, §7).
+ * or closed credentials ({@code spec/v0.3.md} §1.5, §7).
  *
  * <p>Each constructed provider copies secret bytes into its own provider-owned secret box using
  * the credential's {@link SecretStorage} backend so the caller may safely close its
  * {@link ProviderCredential} immediately after construction; calling {@link Provider#close()}
  * wipes the provider-owned secret memory. A chat call goes through the provider's {@link
  * Provider#chat()}, and a decision through the {@link Provider#decider()} of a {@code
- * system_one}, {@code openrouter} or {@code openai} provider ({@code spec/v0.1.md} §2.5).
+ * system_one}, {@code openrouter} or {@code openai} provider ({@code spec/v0.3.md} §2.5).
  */
 public final class LlmProviders {
     private static final String CREDENTIAL_CLOSED = "credential has been closed";
@@ -90,7 +91,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for vendor OpenAI (Responses API) using default options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey OpenAI API key
      * @return concrete OpenAI provider owning its own secret copy
@@ -112,7 +113,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for vendor OpenAI (Responses API) with optional base URL override and client
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey OpenAI API key
      * @param baseUrl optional base URL override (null uses vendor default)
@@ -161,7 +162,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini (Developer API) using default options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey Gemini API key
      * @return concrete Gemini provider owning its own secret copy
@@ -183,7 +184,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini (Developer API) with optional base URL override and client
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey Gemini API key
      * @param baseUrl optional base URL override (null uses vendor default)
@@ -232,7 +233,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) using default options
-     * ({@code spec/v0.1.md} §4.3). Requires a non-empty {@code accessToken} eagerly.
+     * ({@code spec/v0.3.md} §4.3). Requires a non-empty {@code accessToken} eagerly.
      *
      * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
      * @param location GCP location identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
@@ -259,7 +260,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) with optional base URL
-     * override and client options ({@code spec/v0.1.md} §4.3). Requires a non-empty
+     * override and client options ({@code spec/v0.3.md} §4.3). Requires a non-empty
      * {@code accessToken} eagerly.
      *
      * @param project GCP project identifier matching {@code ^[a-z0-9][a-z0-9-]{0,62}$}
@@ -291,7 +292,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Google Gemini on Vertex AI ({@code gcp_adc}) from a char array with
-     * optional base URL override and client options ({@code spec/v0.1.md} §4.3). Requires a
+     * optional base URL override and client options ({@code spec/v0.3.md} §4.3). Requires a
      * non-empty {@code accessToken} eagerly; wipes {@code accessToken} in-place before returning,
      * including on error.
      *
@@ -332,7 +333,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Anthropic (Messages API) using default options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey Anthropic API key
      * @return concrete Anthropic provider owning its own secret copy
@@ -354,7 +355,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Anthropic (Messages API) with optional base URL override and client
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey Anthropic API key
      * @param baseUrl optional base URL override (null uses vendor default)
@@ -402,7 +403,7 @@ public final class LlmProviders {
     }
 
     /**
-     * Direct factory for OpenRouter using default options ({@code spec/v0.1.md} §4.3).
+     * Direct factory for OpenRouter using default options ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey OpenRouter API key
      * @return concrete OpenRouter provider owning its own secret copy
@@ -424,7 +425,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for OpenRouter with optional base URL override and client options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param apiKey OpenRouter API key
      * @param baseUrl optional base URL override (null uses vendor default)
@@ -473,7 +474,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for keyless local loopback OpenAI-compatible servers (e.g. Ollama, vLLM, LM
-     * Studio) using default options ({@code spec/v0.1.md} §4.3). Non-loopback endpoints fail
+     * Studio) using default options ({@code spec/v0.3.md} §4.3). Non-loopback endpoints fail
      * closed requiring an API key.
      *
      * @param baseUrl server base URL without {@code /v1} suffix
@@ -485,7 +486,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for keyless local loopback OpenAI-compatible servers with custom client
-     * options ({@code spec/v0.1.md} §4.3). Non-loopback endpoints fail closed requiring an API
+     * options ({@code spec/v0.3.md} §4.3). Non-loopback endpoints fail closed requiring an API
      * key.
      *
      * @param baseUrl server base URL without {@code /v1} suffix
@@ -499,7 +500,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for OpenAI-compatible servers with an optional API key and default options
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param baseUrl server base URL without {@code /v1} suffix
      * @param apiKey optional API key (null allowed only for loopback endpoints)
@@ -527,7 +528,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for OpenAI-compatible servers with an optional API key and custom client
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param baseUrl server base URL without {@code /v1} suffix
      * @param apiKey optional API key (null allowed only for loopback endpoints)
@@ -585,7 +586,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for Azure OpenAI (Chat Completions and {@code /openai/models}) using default
-     * options ({@code spec/v0.1.md} §4.3).
+     * options ({@code spec/v0.3.md} §4.3).
      *
      * @param endpoint Azure OpenAI endpoint URL
      * @param deployment Azure deployment name
@@ -614,7 +615,7 @@ public final class LlmProviders {
     }
 
     /**
-     * Direct factory for Azure OpenAI with custom client options ({@code spec/v0.1.md} §4.3).
+     * Direct factory for Azure OpenAI with custom client options ({@code spec/v0.3.md} §4.3).
      *
      * @param endpoint Azure OpenAI endpoint URL
      * @param deployment Azure deployment name
@@ -680,7 +681,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for TypeSafe's System One decisions at {@code https://api.typesafe.ai} using
-     * default options ({@code spec/v0.1.md} §7.6). The provider gives out a {@link Decider} and no
+     * default options ({@code spec/v0.3.md} §7.6). The provider gives out a {@link Decider} and no
      * chat.
      *
      * @param apiKey TypeSafe API key
@@ -703,7 +704,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for a keyless System One server, such as a local decision server ({@code
-     * spec/v0.1.md} §7.6). Without a key the base URL must be an exact loopback address; any other
+     * spec/v0.3.md} §7.6). Without a key the base URL must be an exact loopback address; any other
      * fails closed with {@link LlmProviderError.Configuration}.
      *
      * @param baseUrl server base URL without {@code /v1}, an exact loopback address
@@ -718,7 +719,7 @@ public final class LlmProviders {
 
     /**
      * Direct factory for a System One server: TypeSafe's without a base URL, or one that speaks
-     * its protocol, such as a local decision server ({@code spec/v0.1.md} §7.6). Without an API
+     * its protocol, such as a local decision server ({@code spec/v0.3.md} §7.6). Without an API
      * key the base URL must be an exact loopback address; {@link #systemOne(String, ClientOptions)}
      * builds a keyless one. An OAuth bearer token goes through {@link #create}, as for the other kinds that
      * take one.
@@ -811,7 +812,7 @@ public final class LlmProviders {
                     .toException();
         }
         AdapterSupport.AuthHeaderApplier applier =
-                OwnedSecretHeaderApplier.bearer(copyOwnedSecret(apiKey));
+                OwnedSecretHeaderApplier.bearer(apiKey);
         try {
             return new OpenAiResponsesProvider(profile, apiKey.authMode(), applier, opts);
         } catch (RuntimeException ex) {
@@ -846,9 +847,9 @@ public final class LlmProviders {
         AdapterSupport.AuthHeaderApplier applier =
                 switch (dialect) {
                     case AZURE ->
-                            new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "api-key", "");
+                            new OwnedSecretHeaderApplier(apiKey, "api-key", "");
                     case GENERIC_COMPAT, OPENROUTER ->
-                            OwnedSecretHeaderApplier.bearer(copyOwnedSecret(apiKey));
+                            OwnedSecretHeaderApplier.bearer(apiKey);
                 };
         try {
             return new OpenAiChatProvider(profile, apiKey.authMode(), applier, dialect, opts);
@@ -871,7 +872,7 @@ public final class LlmProviders {
                     .toException();
         }
         AdapterSupport.AuthHeaderApplier applier =
-                OwnedSecretHeaderApplier.bearer(copyOwnedSecret(apiKey));
+                OwnedSecretHeaderApplier.bearer(apiKey);
         try {
             return new OpenAiChatProvider(
                     profile,
@@ -895,7 +896,7 @@ public final class LlmProviders {
             case ProviderCredential.ApiKey apiKey -> {
                 AdapterSupport.AuthHeaderApplier applier =
                         new OwnedSecretHeaderApplier(
-                                copyOwnedSecret(apiKey), "x-goog-api-key", "");
+                                apiKey, "x-goog-api-key", "");
                 try {
                     yield new GeminiProvider(profile, apiKey.authMode(), applier, null, opts);
                 } catch (RuntimeException ex) {
@@ -905,7 +906,7 @@ public final class LlmProviders {
             }
             case ProviderCredential.OauthBearer oauth -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        OwnedSecretHeaderApplier.bearer(copyOwnedSecret(oauth));
+                        OwnedSecretHeaderApplier.bearer(oauth);
                 try {
                     yield new GeminiProvider(profile, oauth.authMode(), applier, null, opts);
                 } catch (RuntimeException ex) {
@@ -920,7 +921,7 @@ public final class LlmProviders {
                             .toException();
                 }
                 AdapterSupport.AuthHeaderApplier applier =
-                        OwnedSecretHeaderApplier.bearer(copyOwnedSecret(adc));
+                        OwnedSecretHeaderApplier.bearer(adc);
                 try {
                     yield new GeminiProvider(
                             profile,
@@ -945,7 +946,7 @@ public final class LlmProviders {
         return switch (credential) {
             case ProviderCredential.ApiKey apiKey -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        new OwnedSecretHeaderApplier(copyOwnedSecret(apiKey), "x-api-key", "");
+                        new OwnedSecretHeaderApplier(apiKey, "x-api-key", "");
                 try {
                     yield new AnthropicProvider(profile, apiKey.authMode(), applier, false, opts);
                 } catch (RuntimeException ex) {
@@ -955,7 +956,7 @@ public final class LlmProviders {
             }
             case ProviderCredential.OauthBearer oauth -> {
                 AdapterSupport.AuthHeaderApplier applier =
-                        OwnedSecretHeaderApplier.bearer(copyOwnedSecret(oauth));
+                        OwnedSecretHeaderApplier.bearer(oauth);
                 try {
                     yield new AnthropicProvider(profile, oauth.authMode(), applier, true, opts);
                 } catch (RuntimeException ex) {
@@ -986,9 +987,9 @@ public final class LlmProviders {
         AdapterSupport.AuthHeaderApplier applier =
                 switch (credential) {
                     case ProviderCredential.ApiKey apiKey ->
-                            OwnedSecretHeaderApplier.bearer(copyOwnedSecret(apiKey));
+                            OwnedSecretHeaderApplier.bearer(apiKey);
                     case ProviderCredential.OauthBearer oauth ->
-                            OwnedSecretHeaderApplier.bearer(copyOwnedSecret(oauth));
+                            OwnedSecretHeaderApplier.bearer(oauth);
                     case ProviderCredential.GcpAdc adc ->
                             throw new LlmProviderError.Configuration(
                                             "system_one requires an api_key or oauth_bearer credential, got "
@@ -1003,56 +1004,30 @@ public final class LlmProviders {
         }
     }
 
-    private static SecretBox copyOwnedSecret(ProviderCredential credential) {
-        if (credential.isClosed()) {
-            throw new LlmProviderError.Configuration(CREDENTIAL_CLOSED).toException();
-        }
-        SecretStorage storage = credential.secretStorage();
-        try {
-            return switch (credential) {
-                case ProviderCredential.ApiKey apiKey ->
-                        apiKey.withSecretBytes(bytes -> cloneToOwnedSecret(bytes, storage));
-                case ProviderCredential.OauthBearer oauth ->
-                        oauth.withSecretBytes(bytes -> cloneToOwnedSecret(bytes, storage));
-                case ProviderCredential.GcpAdc adc ->
-                        adc.withAccessTokenBytes(bytes -> cloneToOwnedSecret(bytes, storage));
-            };
-        } catch (IllegalStateException _) {
-            throw new LlmProviderError.Configuration(CREDENTIAL_CLOSED).toException();
-        }
-    }
-
-    private static SecretBox cloneToOwnedSecret(byte[] bytes, SecretStorage storage) {
-        byte[] copy = Arrays.copyOf(bytes, bytes.length);
-        try {
-            return SecretHolder.allocate(copy, storage);
-        } finally {
-            Arrays.fill(copy, (byte) 0);
-        }
-    }
-
     private static final class OwnedSecretHeaderApplier
             implements AdapterSupport.AuthHeaderApplier {
-        private final SecretBox ownedSecret;
+        private final CredentialCopy ownedSecret;
         private final String headerName;
         private final String valuePrefix;
         private final AtomicBoolean closed = new AtomicBoolean(false);
 
-        OwnedSecretHeaderApplier(SecretBox ownedSecret, String headerName, String valuePrefix) {
-            this.ownedSecret = Objects.requireNonNull(ownedSecret, "ownedSecret");
+        /** Copies the secret of {@code credential}, which stays its owner's to close. */
+        OwnedSecretHeaderApplier(
+                ProviderCredential credential, String headerName, String valuePrefix) {
             this.headerName = Objects.requireNonNull(headerName, "headerName");
             this.valuePrefix = Objects.requireNonNull(valuePrefix, "valuePrefix");
+            this.ownedSecret = CredentialCopy.of(credential, CREDENTIAL_CLOSED);
         }
 
         /** Sends the secret as {@code Authorization: Bearer <secret>} (RFC 6750). */
-        static OwnedSecretHeaderApplier bearer(SecretBox ownedSecret) {
-            return new OwnedSecretHeaderApplier(ownedSecret, "authorization", "Bearer ");
+        static OwnedSecretHeaderApplier bearer(ProviderCredential credential) {
+            return new OwnedSecretHeaderApplier(credential, "authorization", "Bearer ");
         }
 
         @Override
         public void apply(HttpRequest.Builder builder) {
             if (closed.get()) {
-                throw new LlmProviderError.Configuration("provider has been closed").toException();
+                throw providerClosed();
             }
             try {
                 ownedSecret.withBytes(
@@ -1069,8 +1044,21 @@ public final class LlmProviders {
                             return null;
                         });
             } catch (IllegalStateException _) {
-                throw new LlmProviderError.Configuration("provider has been closed").toException();
+                throw providerClosed();
             }
+        }
+
+        @Override
+        public SentSecret copySecret() {
+            try {
+                return ownedSecret.copy();
+            } catch (IllegalStateException _) {
+                throw providerClosed();
+            }
+        }
+
+        private static LlmProviderException providerClosed() {
+            return new LlmProviderError.Configuration("provider has been closed").toException();
         }
 
         @Override

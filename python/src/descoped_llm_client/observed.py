@@ -1,4 +1,4 @@
-"""The provider wrapper that reports calls to a `ClientOptions.observer` (`spec/v0.1.md` §6.5)."""
+"""The provider wrapper that reports calls to a `ClientOptions.observer` (`spec/v0.3.md` §6.5)."""
 
 from __future__ import annotations
 
@@ -44,10 +44,12 @@ from descoped_llm_client.types import (
     SpeechResponse,
     StreamingChunk,
     TextDeltaChunk,
+    TextSignatureChunk,
     TextStopChunk,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    ThinkingStopChunk,
     TokenUsage,
     ToolUseDeltaChunk,
     ToolUseSignatureChunk,
@@ -108,10 +110,12 @@ def _is_output(chunk: StreamingChunk) -> bool:
         ):
             return True
         case (
-            TextStopChunk()
+            TextSignatureChunk()
+            | TextStopChunk()
             | CitationChunk()
             | ThinkingSignatureChunk()
             | ThinkingEncryptedChunk()
+            | ThinkingStopChunk()
             | ToolUseDeltaChunk()
             | ToolUseSignatureChunk()
             | ToolUseStopChunk()
@@ -187,6 +191,7 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
         self._call = call
         self._items = items
         self._ttft: float | None = None
+        self._closing = False
         #: The latest usage a chunk stated.
         self._usage = items.no_usage
 
@@ -197,10 +202,14 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
         try:
             chunk = await self._inner.__anext__()
         except StopAsyncIteration:
-            self._call.finish(CallOutcome.OK, ttft=self._ttft, usage=self._usage)
+            # The end a read finds because the stream is being closed is not the answer's.
+            if not self._closing:
+                self._call.finish(CallOutcome.OK, ttft=self._ttft, usage=self._usage)
             raise
         except BaseException as exc:
-            self._call.finish(CallOutcome.ERROR, exc, self._ttft)
+            # A read that ends because another task closed the stream does not report an error.
+            if not self._closing:
+                self._call.finish(CallOutcome.ERROR, exc, self._ttft)
             raise
         if self._ttft is None and self._items.is_output(chunk):
             self._ttft = time.monotonic() - self._call.started
@@ -210,6 +219,7 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
         return chunk
 
     async def aclose(self) -> None:
+        self._closing = True
         try:
             closed: Any = getattr(self._inner, "aclose", None)
             if callable(closed):

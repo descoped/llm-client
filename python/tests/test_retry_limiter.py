@@ -1,4 +1,4 @@
-"""The retry policy and limiter paths the TCK does not reach (spec/v0.1.md §6.2): containment of a
+"""The retry policy and limiter paths the TCK does not reach (spec/v0.3.md §6.2): containment of a
 raising policy or limiter, an invalid decision, transport-error retries, deadlines and cancellation
 around admission, permit release on a closed stream, and `AimdLimiter`'s queue under asyncio's
 timers."""
@@ -50,6 +50,7 @@ from descoped_llm_client import (
     gemini,
     openai,
     openai_compatible,
+    parse_delay_hint,
 )
 from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead
 
@@ -353,9 +354,10 @@ async def test_a_stream_closed_before_it_ended_releases_as_cancelled_with_its_st
     guard.head(200, httpx.Headers({"x-request-id": "r-1", "authorization": "secret"}))
     resp = httpx.Response(status_code=200, content=b'data: {"ok":true}\n\n')
     profile = ProviderProfile.create(ProviderProfileParams(id="p", kind=ProviderKind.OPENAI))
-    egress = HttpEgress(ClientOptions(), profile)
+    egress = HttpEgress(ClientOptions(), profile, None)
     try:
-        stream = egress.iter_sse_stream(StreamHead(resp, guard), [], None, lambda _ev: [])
+        head = StreamHead(resp, guard, egress._enter(None))
+        stream = egress.iter_sse_stream(head, [], None, lambda _ev: [])
         await stream.aclose()
         await stream.aclose()
     finally:
@@ -606,7 +608,7 @@ async def test_a_waiting_attempt_is_admitted_when_a_pause_set_while_it_waits_end
     assert 0.19 <= time.monotonic() - started < 1.5
 
 
-# spec §2.5, step 13: ``provider_options`` that cannot be merged into the body are refused
+# spec §2.5, step 12: ``provider_options`` that cannot be merged into the body are refused
 # pre-flight, before any attempt is admitted, so a limiter that would refuse is never asked. An MCP
 # server in the request changes nothing.
 
@@ -659,3 +661,63 @@ async def test_a_provider_options_refusal_comes_before_admission(kind: str, fiel
                     pass
             assert streamed.value.kind == "configuration"
     assert limiter.acquired == 0
+
+
+@pytest.mark.parametrize(
+    ("date", "expected_ms"),
+    [
+        ("Mon, 06 Nov 1994 08:49:37 GMT", 7000),
+        ("Sunday, 06-Nov-94 08:49:37 GMT", 7000),
+        ("Sun Nov  6 08:49:37 1994", 7000),
+        ("Thu, 31 Nov 1994 08:49:37 GMT", None),
+        ("Mon, 29 Feb 2100 08:49:37 GMT", None),
+        ("Sun, 00 Nov 1994 08:49:37 GMT", None),
+        ("Sun, 06 Nov 1994 24:00:00 GMT", None),
+        ("Sun, 06 Nov 1994 08:60:37 GMT", None),
+        ("Sun, 06 Nov 1994 08:49:61 GMT", None),
+        ("Mon, 06 Nov 1899 08:49:37 GMT", None),
+        ("sun, 06 Nov 1994 08:49:37 GMT", None),
+        ("Sun, 06 nov 1994 08:49:37 GMT", None),
+        ("Sun, 06 Nov 1994 08:49:37 gmt", None),
+        ("Sun, 06 Nov 1994 08:49:37.5 GMT", None),
+        ("Sunday, 06 Nov 1994 08:49:37 GMT", None),
+        ("Sun, 06-Nov-94 08:49:37 GMT", None),
+        ("Sun Nov 6 08:49:37 1994", None),
+    ],
+)
+def test_an_http_date_is_read_by_its_date_and_strictly(date: str, expected_ms: int | None) -> None:
+    """What the shared cases leave out of the HTTP-date rule, the same rows in every language."""
+    assert parse_delay_hint({"retry-after": date}, 784111770.0) == expected_ms
+
+
+async def test_call_ids_count_from_one_for_each_provider() -> None:
+    """Spec §6.5: a second provider on the same observer starts at 1 again."""
+    observer = _Attempts()
+    for _ in range(2):
+        async with _unreachable_provider(ClientOptions(observer=observer)) as provider:
+            for _ in range(2):
+                with pytest.raises(LlmProviderError):
+                    await _chat(provider).dispatch(_request())
+    assert [event.call_id for event in observer.events] == [1, 2, 1, 2]
+
+
+async def test_a_cancelled_retry_keeps_the_tokens_it_took() -> None:
+    """Spec §6.2.3: the retry never runs, because the call is cancelled in its wait."""
+    policy = ResilientRetry(
+        backoff_base=3600,
+        backoff_ceiling=3600,
+        max_elapsed=36000,
+        budget_capacity=10,
+        budget_retry_cost=4,
+    )
+    options = ClientOptions(retry_policy=policy, unary_deadline=36000)
+    async with _unreachable_provider(options) as provider:
+        cancel = CancellationToken()
+        call = asyncio.create_task(_chat(provider).dispatch(_request(), cancel))
+        while policy.budget_tokens == 10:
+            await asyncio.sleep(0.005)
+        cancel.cancel()
+        with pytest.raises(LlmProviderError) as info:
+            await call
+    assert info.value.kind == "cancelled"
+    assert policy.budget_tokens == 6

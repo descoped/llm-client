@@ -25,8 +25,9 @@ import (
 
 const SystemOneDefaultBaseURL = "https://api.typesafe.ai"
 
-// decisionSumTolerance is how far the probabilities of one answer may add up away from 1.
-const decisionSumTolerance = 1e-6
+// decisionSumTolerance is how far the probabilities of one answer may add up away from 1: servers round each of
+// them.
+const decisionSumTolerance = 0.02
 
 // overContextPhrases holds the phrases of an error that says the state does not fit the model: TypeSafe's code,
 // llama.cpp's 500, Ollama's 400 and DeepInfra's 400 for a decision model, which reads a prompt in one step. They
@@ -76,7 +77,7 @@ func NewSystemOneProvider(
 		}
 		p.authMode, p.authHeader, p.hasAuth = cred.AuthMode(), newSecretBytes(header), true
 	}
-	p.egress = newHTTPEgress(options, profile)
+	p.egress = newHTTPEgress(options, profile, cred)
 	return p, nil
 }
 
@@ -208,7 +209,7 @@ func parseSystemOneModels(raw []byte) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, ok := jsonSlice(page.val, "models")
+	entries, ok := jsonSlice(page, "models")
 	if !ok {
 		return nil, NewParseError("models list response missing 'models' array")
 	}
@@ -262,7 +263,7 @@ func (d systemOneDecider) Decide(ctx context.Context, req DecisionRequest) (*Dec
 		attemptPost{
 			request: req,
 			url:     func() (string, error) { return p.url("/v1/systemone"), nil },
-			encode:  func() ([]byte, error) { return body, nil },
+			encode:  func() ([]byte, error) { return attemptBody(body, "System One request") },
 			headers: func(r *http.Request) error {
 				if err := p.applyAuth(r); err != nil {
 					return err
@@ -280,7 +281,7 @@ func (d systemOneDecider) Decide(ctx context.Context, req DecisionRequest) (*Dec
 // systemOneBody is the body of POST /v1/systemone (spec §7.6), with the members of questions and of a choice's
 // criteria in the order given, and any that ProviderOptions adds after them. provider, when not nil, is
 // OpenRouter's preferences object. The request has been checked.
-func systemOneBody(req DecisionRequest, provider any) ([]byte, error) {
+func systemOneBody(req DecisionRequest, provider any) (map[string]any, error) {
 	questions := make(map[string]any, len(req.Questions))
 	ids := make([]string, 0, len(req.Questions))
 	for _, question := range req.Questions {
@@ -326,7 +327,7 @@ func systemOneBody(req DecisionRequest, provider any) ([]byte, error) {
 		}
 		body["questions"] = orderedObject{first: ids, members: merged}
 	}
-	return attemptBody(body, "System One request")
+	return body, nil
 }
 
 // wireState is the state as the wire takes it: the text, or the JSON value. A state of parts was refused with the
@@ -446,7 +447,7 @@ func readSystemOneBody(raw []byte) (map[string]any, error) {
 // field names is left in it as the response's Vendor.
 func readSystemOneDecision(req DecisionRequest, body map[string]any) (*DecisionResponse, error) {
 	if truncated, _ := body["truncated"].(bool); truncated {
-		return nil, NewContextExceededError(req.Model, nil, nil)
+		return nil, NewContextExceededError(req.Model)
 	}
 	resp := &DecisionResponse{Model: nonEmptyString(body, "model"), Usage: decisionUsage(body)}
 	answers, ok := body["answers"].(map[string]any)
@@ -750,7 +751,7 @@ func numberOf(value any) (float64, bool) {
 // well-formed Unicode, numbers keep their digits and must fit a double, and nothing may follow the value.
 func decodeUniqueKeys(raw []byte) (any, error) {
 	if !rawJSONWellFormed(raw) {
-		return nil, errors.New("the body is not well-formed Unicode")
+		return nil, errIllFormedJSON
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -790,7 +791,7 @@ func decodeUniqueValue(dec *json.Decoder, levelsLeft int) (any, error) {
 			}
 			name, _ := key.(string)
 			if _, seen := object[name]; seen {
-				return nil, fmt.Errorf("the key %q is given twice", name)
+				return nil, errors.New("an object holds a key twice")
 			}
 			if object[name], err = decodeUniqueValue(dec, levelsLeft-1); err != nil {
 				return nil, err
@@ -832,7 +833,7 @@ func overContext(status int, text, model string) *LlmProviderError {
 	lower := strings.ToLower(text)
 	for _, phrase := range overContextPhrases {
 		if strings.Contains(lower, phrase) {
-			return NewContextExceededError(model, nil, nil)
+			return NewContextExceededError(model)
 		}
 	}
 	return nil

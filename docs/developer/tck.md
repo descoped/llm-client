@@ -29,7 +29,7 @@ Files under `tck/vectors/` hold deterministic test cases executed in-process by 
 | `limiter-aimd.json` | `AimdParams` validation and deterministic `AimdCore` sequences on a fixed clock: admission, queueing, additive growth on success, one cut per overload epoch, hinted pauses, queue-wait refusals, withdrawal, and key ordering. |
 | `retry-policy.json` | Built-in policy construction and `decide` (budgets, equal-jitter backoff with a fixed `random`, long hints, `max_elapsed`), `retry-after-ms` and `Retry-After` delay hints, and per-provider `429` reason classification. |
 | `safe-headers.json` | `capture_safe_headers` allowlist matching, secret omission, duplicate value joining, and `<non-ascii>` rendering. |
-| `schema-dialect.json` | `validate_dialect` (every rejected keyword, format, `$ref` rule, and limit at its JSON pointer), OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
+| `schema-dialect.json` | `validate_dialect` (what each kind of schema node may hold, and the JSON pointer of each violation), OpenAI `is_strict_conformant`, and `coerce_via_tool_use` / `extract_coerced_response` round-trips. |
 | `sse-parser.json` | LF and CRLF framing, split chunks and UTF-8 characters, multi-line `data:`, comments, BOM handling, EOF flush, `>32 MiB` line refusal (including unterminated lines), and the 32 MiB event cap. |
 | `stream-aggregator.json` | `StreamAggregator` state machine, split deltas, signed thinking, tool-use promotion, and `AggregatorError` variants. |
 
@@ -50,7 +50,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against the standalon
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |
 | `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, built-in and scripted retry policies, quota `429`s, recording and AIMD limiters, timeouts, keep-alives, cancellation, broken connections, `302` refusal, observer events, and stream abandonment. |
 | `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
-| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, schema dialect, `top_k` on each OpenAI-family kind, reasoning `none` and `strict` tools on Gemini, images and documents, provider tools, computer use, closed providers, capabilities, and validation order. |
+| `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, sampling fields the API does not have, reasoning `none` and `strict` tools on Gemini, images and documents, provider tools, computer use, closed providers, capabilities, and validation order. |
 
 Each language runner starts `llm-client-tck-server --wire-dir tck/wire --port 0`, reads `TCK_SERVER_URL` from stdout,
 and runs every scenario in an isolated HTTP session:
@@ -66,7 +66,7 @@ and runs every scenario in an isolated HTTP session:
    scenario with zero request mismatches.
 4. The runner checks client-side assertions on the typed response, model list, error variant, and observer `attempts`
    and `call_end` events. Streams must emit the exact sequence in `expected.chunks`, including chunks delivered before a
-   terminal error.
+   terminal error. `"id": { "minted": "<prefix>" }` stands for an id the client mints: the prefix and a UUID.
 
 ## Behaviours tested per language
 
@@ -89,7 +89,7 @@ completes, it writes `tck-report-<lang>.json` at the repository root in the `Tck
 
 `tck/verify_parity.py` validates `spec/schemas/*.schema.json`, verifies that every file under `tck/vectors/` and
 `tck/wire/` is registered with matching IDs, and recomputes all JCS cassette digests. When `jsonschema` is installed,
-it also validates `tck/manifest.json` and every `tck/wire/*.json` file against Draft 2020-12 schemas;
+it also validates `tck/manifest.json`, `tck/rules.json` and every `tck/wire/*.json` file against Draft 2020-12 schemas;
 `--require-jsonschema` makes a missing package an error. Invoked with `--reports`, any failed, missing, or unknown case
 ID exits non-zero.
 
@@ -97,6 +97,24 @@ Cases that cannot be expressed in a language (for example, Rust lacks an explici
 rejects line breaks at construction) are listed under `not_applicable` in `tck/manifest.json` with the affected
 languages and reason. Runners report those cases under `not_applicable` rather than `passed`, and the parity gate fails
 on any mismatch.
+
+## Rules and their cases
+
+`tck/rules.json` ties the specification to the tests in both directions. It lists every block of `spec/v0.3.md` (a
+paragraph line, a list item, a table row or a code block) with a digest of its text, and under it the rules the block
+states. Each rule quotes the specification and names what holds it:
+
+| Field | Meaning |
+| --- | --- |
+| `cases` | Case IDs of `tck/manifest.json`. |
+| `tests` | Groups of unit tests, for a rule whose input no fixture can carry. A group has a test in every language, or `why` says which language needs none. |
+| `reason` | Why neither can hold the rule, such as a statement about scope. |
+
+A block without `rules` explains or defines something and states no rule of its own.
+
+`tck/verify_parity.py` fails when the text of a block changes, and prints the line and the new digest. Read the changed
+text, give each new rule a case, and then update the block's entry. The verifier also fails when a case or a test the
+map names is gone, and when no rule asks for a case: such a case enforces something the specification does not say.
 
 ## Running the suite
 
@@ -124,7 +142,7 @@ go -C go test -race -count=1 -run TestTCKConformance100Percent ./...
 Follow the cross-language workflow in [Changing behaviour](changing-behaviour.md) whenever adding or editing fixtures. A
 case belongs in the TCK when all four criteria hold; otherwise it belongs in a language's own tests:
 
-- It tests an explicit rule in `spec/v0.1.md` (add the spec rule first if missing).
+- It tests an explicit rule in `spec/v0.3.md` (add the spec rule first if missing).
 - Its input reflects vendor documentation, a captured response, or a relevant standard.
 - It asserts wire output or public return values, not internal implementation details.
 - It is deterministic and runnable by every language.
@@ -132,7 +150,7 @@ case belongs in the TCK when all four criteria hold; otherwise it belongs in a l
 To add a case:
 
 1. Add the case to the matching suite in `tck/vectors/*.json` or `tck/wire/*.json` with a unique case ID.
-2. Register the case ID in the same suite entry in `tck/manifest.json`.
+2. Register the case ID in the same suite entry in `tck/manifest.json`, and under its rule in `tck/rules.json`.
 3. Run `python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --require-jsonschema` to check manifest
    alignment and Draft 2020-12 schema conformance.
 4. Implement the behaviour and runner support in Rust first, then TypeScript, Python, Java, and Go. Run `just check` to

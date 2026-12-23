@@ -51,6 +51,11 @@ const (
 	ImageBackgroundTransparent ImageBackground = "transparent"
 )
 
+// AllImageBackgrounds returns every closed variant of ImageBackground.
+func AllImageBackgrounds() []ImageBackground {
+	return []ImageBackground{ImageBackgroundOpaque, ImageBackgroundTransparent}
+}
+
 func (b ImageBackground) IsValid() bool {
 	switch b {
 	case ImageBackgroundOpaque, ImageBackgroundTransparent:
@@ -67,6 +72,11 @@ const (
 	ImageFormatJPEG ImageFormat = "jpeg"
 	ImageFormatWebP ImageFormat = "webp"
 )
+
+// AllImageFormats returns every closed variant of ImageFormat.
+func AllImageFormats() []ImageFormat {
+	return []ImageFormat{ImageFormatPNG, ImageFormatJPEG, ImageFormatWebP}
+}
 
 func (f ImageFormat) IsValid() bool {
 	switch f {
@@ -101,7 +111,9 @@ type ImageRequest struct {
 	ProviderOptions map[string]any `json:"provider_options,omitempty"`
 }
 
-func (r *ImageRequest) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *ImageRequest) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ImageRequest", &err)
 	raw, err := decodeStrictObject(data, allowedKeys("model", "prompt", "images", "size", "aspect_ratio",
 		"resolution", "quality", "background", "output_format", "count", "seed", "provider_options"))
 	if err != nil {
@@ -535,7 +547,7 @@ func parseOpenAIImages(raw []byte, model string, isOpenRouter bool) (*ImageRespo
 		if refused := refusedPrompt(answer); refused != nil {
 			return nil, refused
 		}
-		return nil, classifyChatStreamError(answer, errObj, model, isOpenRouter)
+		return nil, classifyChatStreamError(errObj, model, isOpenRouter)
 	}
 	var stated *string
 	if format, _ := jsonString(answer, "output_format"); ImageFormat(format).IsValid() {
@@ -574,8 +586,8 @@ func parseOpenAIImages(raw []byte, model string, isOpenRouter bool) (*ImageRespo
 	return resp, nil
 }
 
-func parseGeminiImages(raw []byte, _ string) (*ImageResponse, error) {
-	answer, err := readAnswer(raw, "image")
+func parseGeminiImages(raw []byte, model string) (*ImageResponse, error) {
+	answer, err := readGeminiAnswer(raw, "image", model)
 	if err != nil {
 		return nil, err
 	}

@@ -58,6 +58,18 @@ default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
 | Auth mode projection | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` |
 | Secret storage backend | `Drop` zeroization | `Uint8Array` zeroed on `close` | `bytearray` zeroed on `close` | `SecretStorage` (`HEAP`, `SAFE_BUFFERS`) | `[]byte` cleared on `Close` |
 
+## Closed vocabularies by name
+
+Every closed vocabulary has a name for each value, the same in configuration, in JSON and in every language. The table
+shows `ReasoningEffort`. Every vocabulary that a caller sets a value from, such as `ProviderKind` and `ImageFormat`, has
+the same in Rust, Python, Java and Go. In TypeScript they are string unions with an `ALL_` list each.
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Read a name | `"high".parse::<ReasoningEffort>()` | `parseReasoningEffort("high")` | `ReasoningEffort("high")` | `ReasoningEffort.fromWireValue("high")` | `ReasoningEffort("high")`, then `IsValid()` |
+| Name of a value | `effort.as_str()` | The value itself | `effort.value` | `effort.wireValue()` | `string(effort)` |
+| List of values | `ReasoningEffort::ALL` | `ALL_REASONING_EFFORTS` | `list(ReasoningEffort)` | `ReasoningEffort.values()` | `AllReasoningEfforts()` |
+
 ## Core call interface
 
 Rust releases HTTP pools and zeroizes secrets automatically on `Drop`. TypeScript, Python, Java, and Go expose explicit
@@ -120,6 +132,7 @@ closing methods and scoped resource syntax.
 | Provider tool search | `ProviderTool::tool_search`, `ToolSearch` | `{ kind: "tool_search" }` | `ToolSearch` | `ProviderTool.toolSearch`, `ProviderTool.ToolSearch` | `ToolSearchTool` |
 | Deferred tool or server | `defer_loading` | `defer_loading` | `defer_loading` | `withDeferLoading`, `deferLoading()` | `DeferLoading` |
 | Search user location | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
+| Search time range | `TimeRange` | `TimeRange` | `TimeRange` | `TimeRange` | `TimeRange` |
 | Computer use | `ComputerUse`, `with_computer_use` | `computer_use: { ... }` | `ComputerUse` | `ComputerUse`, `computerUse(...)` | `ComputerUse` |
 | Computer environment | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` |
 | Provider tool block | `ContentBlock::ProviderTool` | `{ kind: "provider_tool", ... }` | `ProviderToolBlock` | `ContentBlock.ProviderTool` | `ProviderToolBlock` |
@@ -278,7 +291,7 @@ Java schema helpers live in `io.descoped.llm.client.schema`.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
-| Validate strict dialect | `validate_dialect` | `validateDialect` | `validate_dialect` | `SchemaValidator.validateDialect` | `ValidateDialect` |
+| Check a schema for several providers | `validate_dialect` | `validateDialect` | `validate_dialect` | `SchemaValidator.validateDialect` | `ValidateDialect` |
 | Dialect violation value | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` |
 | OpenAI strict predicate | `is_strict_conformant` | `isStrictConformant` | `is_strict_conformant` | `SchemaValidator.isStrictConformant` | `IsStrictConformant` |
 | Build tool coercion | `coerce_via_tool_use` | `coerceViaToolUse` | `coerce_via_tool_use` | `ToolCoercion.coerceViaToolUse` | `CoerceViaToolUse` |

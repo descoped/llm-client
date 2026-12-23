@@ -2,9 +2,13 @@ package llmclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -201,5 +205,171 @@ func TestCyclicToolSchemaIsAnError(t *testing.T) {
 		if _, err := chatOf(t, p).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindInternal {
 			t.Errorf("%s: want internal, got %v", name, err)
 		}
+	}
+}
+
+// The integers of a request are bounded alike in every language (spec §2.4), also when code sets them; the shared
+// cases read them from JSON.
+func TestPreflightRefusesACountAboveTheBound(t *testing.T) {
+	above := uint32(maxCount + 1)
+	must := mustProvider(t)
+	anthropic := must(Anthropic("sk-test", WithBaseURL(closedPort)))
+	openrouter := must(OpenRouter("sk-test", WithBaseURL(closedPort)))
+	for name, set := range map[string]func(*LlmRequest){
+		"max_tokens":         func(r *LlmRequest) { r.MaxTokens = above },
+		"top_k":              func(r *LlmRequest) { r.Sampling.TopK = &above },
+		"search max_uses":    func(r *LlmRequest) { r.ProviderTools = []ProviderTool{WebSearchTool{MaxUses: &above}} },
+		"fetch max_uses":     func(r *LlmRequest) { r.ProviderTools = []ProviderTool{WebFetchTool{MaxUses: &above}} },
+		"max_content_tokens": func(r *LlmRequest) { r.ProviderTools = []ProviderTool{WebFetchTool{MaxContentTokens: &above}} },
+	} {
+		req := wellFormedRequest("m", UserMessage("hi"))
+		set(&req)
+		provider := anthropic
+		if name == "top_k" { // Anthropic has none
+			provider = openrouter
+		}
+		if _, err := chatOf(t, provider).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindConfiguration {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+// Arguments nested too deep are an error, never an overflow of the stack (spec §4.2).
+func TestDeeplyNestedToolArgsAreInvalid(t *testing.T) {
+	const depth = 1_000_000
+	args := `{"a":` + strings.Repeat("[", depth) + strings.Repeat("]", depth) + `}`
+	var refused *AggregatorError
+	if _, err := decodeStreamedToolInput(args); !errors.As(err, &refused) || refused.Kind != AggErrInvalidToolArgs {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A json.RawMessage is JSON text, which encoding/json copies into the body as it is: what is not well-formed in it is
+// refused like any other text, and OpenRouter's preferences like the text of the request.
+func TestWellFormedTextCoversRawJSONAndPreferences(t *testing.T) {
+	ctx := context.Background()
+	for name, raw := range map[string]string{
+		"lone surrogate escape": `{"type":"object","title":"a\ud800b"}`,
+		"invalid UTF-8":         "{\"type\":\"object\",\"title\":\"a\xffb\"}",
+	} {
+		req := wellFormedRequest("m", UserMessage("hi"))
+		req.Tools = []ToolDefinition{{Name: "t", InputSchema: json.RawMessage(raw)}}
+		if _, err := chatOf(t, mustProvider(t)(OpenAICompatible(closedPort, ""))).Dispatch(ctx, req); errorKind(t, err) != ErrKindConfiguration {
+			t.Errorf("schema with %s: got %v", name, err)
+		}
+	}
+
+	for name, preferences := range map[string]any{
+		"a map":           map[string]any{"order": []any{"a\xffb"}},
+		"raw JSON":        json.RawMessage(`{"order":["a\ud800b"]}`),
+		"a caller's type": struct{ Order []string }{[]string{"a\xffb"}},
+	} {
+		opts := DefaultClientOptions()
+		opts.OpenRouterProviderPreferences = preferences
+		provider := mustProvider(t)(OpenRouter("sk-test", WithBaseURL(closedPort), WithClientOptions(opts)))
+		embedder, _ := provider.Embedder()
+		transcriber, _ := provider.Transcriber()
+		generator, _ := provider.ImageGenerator()
+		speaker, _ := provider.SpeechGenerator()
+		decider, _ := provider.Decider()
+		for operation, call := range map[string]func() error{
+			"dispatch": func() error {
+				_, err := chatOf(t, provider).Dispatch(ctx, wellFormedRequest("m", UserMessage("hi")))
+				return err
+			},
+			"dispatch_stream": func() error {
+				_, err := chatOf(t, provider).DispatchStream(ctx, wellFormedRequest("m", UserMessage("hi")))
+				return err
+			},
+			"embed": func() error {
+				_, err := embedder.Embed(ctx, EmbeddingRequest{Model: "m", Inputs: []string{"ok"}})
+				return err
+			},
+			"transcribe": func() error {
+				_, err := transcriber.Transcribe(ctx, TranscriptionRequest{Model: "m", Audio: Base64Source{MediaType: "audio/wav", Data: "UklGRg=="}})
+				return err
+			},
+			"generate_image": func() error {
+				_, err := generator.GenerateImage(ctx, ImageRequest{Model: "m", Prompt: "a cat"})
+				return err
+			},
+			"generate_speech": func() error {
+				_, err := speaker.GenerateSpeech(ctx, SpeechRequest{Model: "m", Input: "hi", Format: SpeechFormatMP3})
+				return err
+			},
+			"decide": func() error {
+				_, err := decider.Decide(ctx, textDecision(YesNoQuestion{ID: "q", Instructions: "is it?"}))
+				return err
+			},
+		} {
+			if err := call(); errorKind(t, err) != ErrKindConfiguration || !strings.Contains(err.Error(), errNotWellFormed) {
+				t.Errorf("preferences as %s, %s: got %v", name, operation, err)
+			}
+		}
+	}
+}
+
+// encoding/json reads a lone surrogate escape, or a byte that is not UTF-8, as U+FFFD: a request in JSON that holds one
+// is refused, never read as other text than it was given.
+func TestARequestInJSONIsRefusedWhenItsTextIsNotWellFormed(t *testing.T) {
+	for _, text := range []string{`a\ud800b`, "a\xffb"} {
+		for name, target := range map[string]struct {
+			json string
+			into any
+		}{
+			"chat":          {`{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"kind":"text","text":"%"}]}]}`, &LlmRequest{}},
+			"embedding":     {`{"model":"m","inputs":["%"]}`, &EmbeddingRequest{}},
+			"transcription": {`{"model":"m","audio":{"kind":"base64","media_type":"audio/wav","data":"UklGRg=="},"prompt":"%"}`, &TranscriptionRequest{}},
+			"image":         {`{"model":"m","prompt":"%"}`, &ImageRequest{}},
+			"speech":        {`{"model":"m","input":"%","format":"mp3"}`, &SpeechRequest{}},
+		} {
+			err := json.Unmarshal([]byte(strings.ReplaceAll(target.json, "%", text)), target.into)
+			if err == nil || errorKind(t, err) != ErrKindConfiguration || !strings.Contains(err.Error(), "well-formed") {
+				t.Errorf("%s: got %v", name, err)
+			}
+		}
+	}
+}
+
+// The digest of a request JSON cannot carry cannot be written: the recorder leaves the refusal to the provider it
+// wraps.
+func TestARecorderRefusesWithTheErrorOfItsProvider(t *testing.T) {
+	recorder := NewRecordingProvider(mustProvider(t)(OpenAICompatible(closedPort, "")))
+	notANumber := math.NaN()
+	hot := wellFormedRequest("m", UserMessage("hi"))
+	hot.Sampling.Temperature = &notANumber
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, req := range map[string]LlmRequest{"NaN": hot, "ill-formed text": wellFormedRequest("m", UserMessage("a\xffb"))} {
+		if _, err := chatOf(t, recorder).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindConfiguration {
+			t.Errorf("%s: got %v", name, err)
+		}
+		if digest, err := RequestDigest(req); errorKind(t, err) != ErrKindInternal {
+			t.Errorf("%s: a digest %q, got %v", name, digest, err)
+		}
+		if _, err := chatOf(t, recorder).Dispatch(cancelled, req); errorKind(t, err) != ErrKindCancelled {
+			t.Errorf("%s, cancelled: got %v", name, err)
+		}
+	}
+}
+
+func TestARecorderDigestsTheRequestAsItWasWhenTheCallBegan(t *testing.T) {
+	req := wellFormedRequest("m", UserMessage("hi"))
+	digest, err := RequestDigest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		req.Messages[0] = UserMessage("the next question")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"m","choices":[{"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}]}`)
+	}))
+	defer server.Close()
+	recorder := NewRecordingProvider(mustProvider(t)(OpenAICompatible(server.URL, "")))
+	if _, err := chatOf(t, recorder).Dispatch(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if entries := recorder.IntoCassette("s").Entries; len(entries) != 1 || entries[0].RequestDigest != digest {
+		t.Errorf("recorded %+v, want the digest %s", entries, digest)
 	}
 }

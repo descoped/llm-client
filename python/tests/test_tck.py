@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import copy
 import dataclasses
 import json
 import pathlib
 import pickle
+import re
 import subprocess
 import sys
 import threading
 from collections import deque
+from collections.abc import Iterator
 from typing import Any, assert_never, cast
 
 import httpx
@@ -46,6 +49,7 @@ from descoped_llm_client import (
     ClientOptions,
     CodeExecution,
     CoercionError,
+    ConfigurationErrorDetail,
     ContentBlock,
     ContextExceededErrorDetail,
     DecisionCapabilities,
@@ -1002,7 +1006,9 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
                 case other:
                     raise AssertionError(f"{cid}: unknown type {other!r}")
             decoded = True
-        except LlmProviderError:
+        except LlmProviderError as err:
+            if err.kind != "configuration":
+                raise
             decoded = False
         if decoded == case["expected"]["ok"]:
             passed.append(cid)
@@ -1178,6 +1184,10 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
             if "message" in exp_err:
                 want = exp_err["message"]
                 assert message == want, f"message mismatch: got {message!r}, exp {want!r}"
+        case ConfigurationErrorDetail(message=message):
+            if "message" in exp_err:
+                want = exp_err["message"]
+                assert message == want, f"message mismatch: got {message!r}, exp {want!r}"
         case UpstreamTimeoutErrorDetail(phase=ph):
             if "phase" in exp_err:
                 assert ph.value == exp_err["phase"]
@@ -1188,9 +1198,8 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
                 assert reason.value == exp_err["reason"], (
                     f"reason mismatch: got {reason.value!r}, exp {exp_err['reason']!r}"
                 )
-            if "retry_after_seconds" in exp_err:
-                exp_ras = exp_err["retry_after_seconds"]
-                assert ras == exp_ras, f"retry_after_seconds: got {ras!r}, exp {exp_ras!r}"
+            exp_ras = exp_err.get("retry_after_seconds")
+            assert ras == exp_ras, f"retry_after_seconds: got {ras!r}, exp {exp_ras!r}"
         case _:
             pass
 
@@ -1258,14 +1267,20 @@ class _RecordingPermit:
 
 
 class _RecordingLimiter:
-    """A limiter that admits every attempt at once and records each acquire and release."""
+    """A limiter that admits every attempt, after ``wait_ms``, and records each acquire and
+    release."""
 
-    def __init__(self) -> None:
+    def __init__(self, wait_ms: int = 0) -> None:
         self.events: list[dict[str, Any]] = []
+        self._wait_ms = wait_ms
 
     async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
-        del cancel
         self.events.append({"acquire": _call_info_projection(info)})
+        if self._wait_ms:
+            assert cancel is not None
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(cancel.wait(), self._wait_ms / 1000)
+                raise LlmProviderError.cancelled()
         return _RecordingPermit(self.events)
 
 
@@ -1379,6 +1394,11 @@ def _is_subset(expected: Any, actual: Any) -> bool:
     return bool(expected == actual)
 
 
+def _unstated(expected: dict[str, Any], actual: dict[str, Any], *fields: str) -> list[str]:
+    """The fields an event has and its case does not state: an unexpected one fails the case."""
+    return [f for f in fields if f not in expected and actual.get(f) is not None]
+
+
 def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str | None) -> None:
     obs = expected.get("observer")
     if obs is None:
@@ -1392,6 +1412,7 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
         mismatch = f"observer: attempt[{i}] mismatch\ngot: {got}\nexp: {exp}"
         headers_differ = "safe_headers" in exp and exp["safe_headers"] != got.get("safe_headers")
         assert not headers_differ, mismatch
+        assert not _unstated(exp, got, "http_status", "retry"), mismatch
         assert _is_subset(exp, got), mismatch
     assert len(recorder.calls) == 1, f"observer: expected one call event, got {recorder.calls}"
     call = {
@@ -1403,9 +1424,9 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
         assert attempt["call_id"] == call["call_id"], f"observer: attempt[{i}] call_id differs"
     exp_call = obs.get("call_end")
     if exp_call is not None:
-        assert _is_subset(exp_call, call), (
-            f"observer: call_end mismatch\ngot: {call}\nexp: {exp_call}"
-        )
+        mismatch = f"observer: call_end mismatch\ngot: {call}\nexp: {exp_call}"
+        assert not _unstated(exp_call, call, "error_kind", "timeout_phase"), mismatch
+        assert _is_subset(exp_call, call), mismatch
     if secret is not None:
         assert secret not in json.dumps([recorder.attempts, recorder.calls]), (
             "observer: an event carries the credential"
@@ -1454,6 +1475,61 @@ def _with_mcp_authorization(
     return dataclasses.replace(request, provider_tools=tools)
 
 
+#: A UUID in the text form of RFC 9562 section 4.
+_UUID_TEXT = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE | re.ASCII
+)
+
+
+def _fill_minted(exp: Any, got: Any, minted: list[str]) -> Any:
+    """``exp`` with each received id in the place of the ``{"minted": prefix}`` that stands for
+    it, when it is the prefix and a UUID; lists those ids in ``minted`` (spec §8.2)."""
+    if isinstance(exp, list):
+        items = got if isinstance(got, list) else []
+        return [
+            _fill_minted(item, items[i] if i < len(items) else None, minted)
+            for i, item in enumerate(exp)
+        ]
+    if not isinstance(exp, dict):
+        return exp
+    filled: dict[str, Any] = {}
+    for key, field in exp.items():
+        value = got.get(key) if isinstance(got, dict) else None
+        prefix = field.get("minted") if key == "id" and isinstance(field, dict) else None
+        if (
+            isinstance(prefix, str)
+            and isinstance(value, str)
+            and value.startswith(prefix)
+            and _UUID_TEXT.fullmatch(value.removeprefix(prefix))
+        ):
+            minted.append(value)
+            filled[key] = value
+        else:
+            filled[key] = _fill_minted(field, value, minted)
+    return filled
+
+
+def _with_minted_ids(
+    exp: dict[str, Any], chunks: list[StreamingChunk], response: LlmResponse | None
+) -> dict[str, Any]:
+    """A chat case's expectation with its minted ids filled in: all different, and the same in the
+    chunks and the response of a stream."""
+    streamed: list[str] = []
+    answered: list[str] = []
+    filled = dict(exp)
+    if "chunks" in exp:
+        ids = [{"id": getattr(chunk, "id", None)} for chunk in chunks]
+        filled["chunks"] = _fill_minted(exp["chunks"], ids, streamed)
+    if "response" in exp and response is not None:
+        filled["response"] = _fill_minted(exp["response"], response.to_dict(), answered)
+        assert not chunks or streamed == answered, (
+            f"minted ids of the chunks {streamed}, of the response {answered}"
+        )
+    for ids_seen in (streamed, answered):
+        assert len(set(ids_seen)) == len(ids_seen), f"a minted id twice: {ids_seen}"
+    return filled
+
+
 async def _execute_wire_scenario(
     http: httpx.AsyncClient,
     server_url: str,
@@ -1490,6 +1566,11 @@ async def _execute_wire_scenario(
     co = sc.get("client_options") or {}
     cancel_after_ms: int | None = co.get("cancel_after_ms")
     opts = ClientOptions(
+        connect_timeout=(
+            co["connect_timeout_ms"] / 1000.0
+            if "connect_timeout_ms" in co
+            else ClientOptions().connect_timeout
+        ),
         unary_deadline=(
             co["unary_deadline_ms"] / 1000.0
             if "unary_deadline_ms" in co
@@ -1522,7 +1603,7 @@ async def _execute_wire_scenario(
         limiter_v = co["limiter"]
         limiter: Limiter
         if limiter_v["kind"] == "recording":
-            recording_limiter = _RecordingLimiter()
+            recording_limiter = _RecordingLimiter(limiter_v.get("wait_ms", 0))
             limiter = recording_limiter
         elif limiter_v["kind"] == "aimd":
             limiter = AimdLimiter(_aimd_params_from(limiter_v))
@@ -1538,7 +1619,11 @@ async def _execute_wire_scenario(
         observer = recorder
     if observer is not None:
         opts = dataclasses.replace(opts, observer=observer)
-    secret: str | None = (raw_cred or {}).get("key")
+    secret: str | None = (
+        next((raw_cred[f] for f in ("key", "token", "access_token") if f in raw_cred), None)
+        if raw_cred
+        else None
+    )
 
     provider = create_provider(profile, credential, opts)
 
@@ -1563,13 +1648,16 @@ async def _execute_wire_scenario(
     generator = provider.image_generator()
     speaker = provider.speech_generator()
     decider = provider.decider()
+    close_times: int = co.get("close_times", 1)
     if close_after_ms == 0:
-        await provider.aclose()
+        for _ in range(close_times):
+            await provider.aclose()
     elif close_after_ms is not None:
 
         async def _delayed_close(ms: int = close_after_ms) -> None:
             await asyncio.sleep(ms / 1000.0)
-            await provider.aclose()
+            for _ in range(close_times):
+                await provider.aclose()
 
         close_task = asyncio.create_task(_delayed_close())
 
@@ -1708,15 +1796,14 @@ async def _execute_wire_scenario(
     if mode in media_calls:
         field_name, given, invoke = media_calls[mode]
         assert (given is None) == (exp["outcome"] == "absent"), f"{mode}: {given!r}"
-        if given is None:
-            await provider.aclose()
-            return
         answer: Any = None
         answer_err: LlmProviderError | None = None
         try:
             async with provider:
                 try:
-                    answer = await invoke(sc["request"], cancel=cancel)
+                    # An absent part makes no call; what the scenario left is checked all the same.
+                    if given is not None:
+                        answer = await invoke(sc["request"], cancel=cancel)
                 except LlmProviderError as err:
                     answer_err = err
         finally:
@@ -1733,6 +1820,8 @@ async def _execute_wire_scenario(
         elif exp["outcome"] == "error":
             assert answer_err is not None, f"expected error, got {answer!r}"
             _verify_expected_error(answer_err, exp["error"])
+        elif exp["outcome"] == "absent":
+            pass
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)
@@ -1743,10 +1832,7 @@ async def _execute_wire_scenario(
         assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
         return
 
-    if exp["outcome"] == "absent":
-        assert provider.chat() is None, f"{mode}: the provider gives out a chat"
-        await provider.aclose()
-        return
+    assert (provider.chat() is None) == (exp["outcome"] == "absent"), f"{mode}: {provider.chat()!r}"
 
     mcp_close_timers: list[asyncio.TimerHandle] = []
     request = _with_mcp_authorization(
@@ -1764,7 +1850,9 @@ async def _execute_wire_scenario(
 
     try:
         async with provider:
-            if mode == "unary":
+            if exp["outcome"] == "absent":
+                pass
+            elif mode == "unary":
                 try:
                     async with asyncio.timeout(drop_after):
                         call_resp = await _chat(provider).dispatch(request, cancel=cancel)
@@ -1779,6 +1867,8 @@ async def _execute_wire_scenario(
                             stream = await _chat(provider).dispatch_stream(request, cancel=cancel)
                     except TimeoutError:
                         raise LlmProviderError.cancelled() from None
+                    if "pause_before_first_chunk_ms" in sc:
+                        await asyncio.sleep(sc["pause_before_first_chunk_ms"] / 1000)
                     abandon_after: int | None = sc.get("abandon_after_chunks")
                     if abandon_after is not None:
                         for _ in range(abandon_after):
@@ -1804,12 +1894,13 @@ async def _execute_wire_scenario(
         for timer in mcp_close_timers:
             timer.cancel()
 
+    exp = _with_minted_ids(exp, received, call_resp)
     # Exactly the chunks the caller received, before an error too; a case without any says so by
     # leaving `expected.chunks` out.
     exp_chunks = [streaming_chunk_from_dict(c) for c in exp.get("chunks", [])]
     assert received == exp_chunks, f"chunks mismatch\ngot: {received}\nexp: {exp_chunks}"
     assert abandoned == (exp["outcome"] == "abandoned"), f"abandoned: {abandoned}, expected {exp}"
-    if abandoned:
+    if abandoned or exp["outcome"] == "absent":
         pass
     elif exp["outcome"] == "ok":
         assert call_err is None, f"expected ok, got error: {call_err!r}"
@@ -1831,6 +1922,12 @@ async def _execute_wire_scenario(
     assert verify.get("ok") is True, f"tck/server wire verification failed: {verify}"
 
 
+#: How many of the scenarios that state a wait run side by side.
+_WAITING_SCENARIOS_AT_ONCE = 8
+#: A wait a scenario states: a delay of the server, a cancellation, a close, a limit that passes.
+_STATED_WAIT = re.compile(r'_ms": [1-9]')
+
+
 async def _run_wire_suites(
     root: pathlib.Path,
     server_url: str,
@@ -1838,17 +1935,30 @@ async def _run_wire_suites(
     failed: list[str],
 ) -> None:
     wire_files = sorted((root / "tck" / "wire").glob("*.json"))
+    scenarios = [sc for wf in wire_files for sc in _load_json(wf)["scenarios"]]
+    errors: dict[str, Exception] = {}
+
+    async def run(queue: Iterator[dict[str, Any]]) -> None:
+        for sc in queue:
+            try:
+                await _execute_wire_scenario(http, server_url, sc)
+            except Exception as exc:
+                errors[sc["id"]] = exc
+
+    # The ones that wait run last, beside each other alone: a large body next to them would hold up
+    # their timers.
+    waiting = [sc for sc in scenarios if _STATED_WAIT.search(json.dumps(sc))]
     async with httpx.AsyncClient() as http:
-        for wf in wire_files:
-            doc = _load_json(wf)
-            for sc in doc["scenarios"]:
-                sid: str = sc["id"]
-                try:
-                    await _execute_wire_scenario(http, server_url, sc)
-                    passed.append(sid)
-                except Exception as exc:
-                    print(f"FAIL {sid}: {exc}", file=sys.stderr)
-                    failed.append(sid)
+        await run(sc for sc in scenarios if sc not in waiting)
+        queue = iter(waiting)
+        await asyncio.gather(*(run(queue) for _ in range(_WAITING_SCENARIOS_AT_ONCE)))
+    for sc in scenarios:
+        sid: str = sc["id"]
+        if sid in errors:
+            print(f"FAIL {sid}: {errors[sid]}", file=sys.stderr)
+            failed.append(sid)
+        else:
+            passed.append(sid)
 
 
 async def test_tck_conformance_100_percent() -> None:
@@ -1876,7 +1986,7 @@ async def test_tck_conformance_100_percent() -> None:
         await _run_wire_suites(root, server.base_url, passed, failed)
 
     report = {
-        "spec_version": "0.1",
+        "spec_version": "0.3",
         "language": "python",
         "passed": passed,
         "failed": failed,
@@ -2605,9 +2715,9 @@ async def test_uniterated_chunk_stream_aclose_closes_response() -> None:
 
     resp = httpx.Response(status_code=200, stream=_TrackingStream())
     profile = ProviderProfile.create(ProviderProfileParams(id="tck", kind=ProviderKind.OPENAI))
-    egress = HttpEgress(ClientOptions(), profile)
+    egress = HttpEgress(ClientOptions(), profile, None)
     try:
-        head = StreamHead(resp, PermitGuard(None))
+        head = StreamHead(resp, PermitGuard(None), egress._enter(None))
         stream: ChunkStream = egress.iter_sse_stream(head, [], None, lambda _ev: [])
         assert not closed
         await stream.aclose()

@@ -1,4 +1,4 @@
-//! The limiter (`spec/v0.1.md` §6.2.5, §6.2.6): an optional, caller-replaceable part of the attempt
+//! The limiter (`spec/v0.3.md` §6.2.5, §6.2.6): an optional, caller-replaceable part of the attempt
 //! loop that admits each attempt and is told its outcome. `AimdCore` is the shipped limiter's pure
 //! state machine on a caller-given clock; `AimdLimiter` drives it with the runtime's timers.
 
@@ -76,6 +76,11 @@ pub enum AimdKey {
     /// The profile id.
     Provider,
 }
+
+closed_names!(AimdKey, "limiter key", {
+    ProviderModel => "provider_model",
+    Provider => "provider",
+});
 
 /// The parameters of `AimdCore` and `AimdLimiter` (§6.2.6).
 #[derive(Debug, Clone, PartialEq)]

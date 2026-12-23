@@ -8,7 +8,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The answers to a {@link DecisionRequest}, one per question in the order asked ({@code
- * spec/v0.1.md} §7.6).
+ * spec/v0.3.md} §7.6).
  *
  * @param model the model the provider names in its answer, or {@code null} when it names none; it
  *     may be a version of the model asked for

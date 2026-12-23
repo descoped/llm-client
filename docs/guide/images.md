@@ -109,6 +109,7 @@ async def main() -> None:
     size = ImageSize(512, 512)
     async with openai_compatible("http://127.0.0.1:1234") as provider:
         generator = provider.image_generator()
+        assert generator is not None
         request = ImageRequest("flux-2-klein-4b", "A red paper boat on calm blue water", size=size)
         boat = (await generator.generate_image(request)).images[0]
 

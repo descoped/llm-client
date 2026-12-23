@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -90,8 +92,9 @@ func (o ClientOptions) validate() *LlmProviderError {
 		if h.value == nil {
 			continue
 		}
-		if strings.TrimSpace(*h.value) == "" || !isPrintableASCIILine(*h.value) {
-			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII")
+		// A header value has no space at either end (RFC 9110 §5.5).
+		if v := *h.value; v == "" || v != strings.TrimSpace(v) || !isPrintableASCIILine(v) {
+			return NewConfigurationError("ClientOptions." + h.name + " must be non-blank single-line printable ASCII with no space at either end")
 		}
 	}
 	return nil
@@ -109,6 +112,7 @@ func isPrintableASCIILine(v string) bool {
 }
 
 func (o ClientOptions) withDefaults() ClientOptions {
+	o.OpenRouterReferer, o.OpenRouterTitle = copyOf(o.OpenRouterReferer), copyOf(o.OpenRouterTitle)
 	if o.ConnectTimeout <= 0 {
 		o.ConnectTimeout = DefaultConnectTimeout
 	}
@@ -164,11 +168,15 @@ var chatChunks = chunkKind[StreamingChunk]{
 type chunkReader[C any] struct {
 	ctx       context.Context // the caller's: once done, nothing but cancelled is delivered
 	done      bool            // the stream ended (EOF, an error or cancelled)
+	closed    atomic.Bool     // Close was called, by any goroutine
 	ch        <-chan chunkItem[C]
 	closeOnce sync.Once
 	closeFn   func()
 	kind      chunkKind[C]
-	watch     *streamWatch // set only by an observed provider
+	// settle is told what the consumer read last, before it gets it: the error, or nil for the end. Nil for a caller's
+	// own sequence.
+	settle func(error)
+	watch  *streamWatch // set only by an observed provider
 }
 
 func newChunkReader[C any](ctx context.Context, ch <-chan chunkItem[C], closeFn func(), kind chunkKind[C]) *chunkReader[C] {
@@ -248,10 +256,20 @@ func (s *chunkReader[C]) observe(call *observedCall) {
 
 // receive takes the next item, biased towards the caller's cancellation: once the caller's context is done, it
 // returns cancelled instead of a chunk already buffered or another error (spec §1.7). After the end it stays ended.
+// A close while it waits cuts the answer off, which is not its end: that is cancelled too.
 func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
-	if s.done {
+	if s.done || s.closed.Load() {
 		return chunkItem[C]{}, false
 	}
+	item, ok := s.take()
+	if s.done && s.settle != nil {
+		s.settle(item.err)
+	}
+	return item, ok
+}
+
+// take is receive for a stream that has not ended; it sets done at what ends it.
+func (s *chunkReader[C]) take() (chunkItem[C], bool) {
 	cancelled := chunkItem[C]{err: NewCancelledError()}
 	if s.ctx.Err() != nil {
 		s.done = true
@@ -264,7 +282,7 @@ func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
 			panic(item.panicked)
 		}
 		s.done = !ok || item.err != nil
-		if s.ctx.Err() != nil {
+		if s.ctx.Err() != nil || s.closed.Load() {
 			s.done = true
 			return cancelled, true
 		}
@@ -298,9 +316,9 @@ func (s *chunkReader[C]) sawChunk(chunk C) {
 }
 
 // ended reports the end of an observed stream's call; the first report wins, so a Close() after the
-// stream ended does not turn it into an abandoned one.
+// stream ended does not turn it into an abandoned one. Once closed, only close reports.
 func (s *chunkReader[C]) ended(outcome CallOutcome, err error) {
-	if s.watch != nil {
+	if s.watch != nil && (outcome == CallOutcomeAbandoned || !s.closed.Load()) {
 		s.watch.finish(outcome, err)
 	}
 }
@@ -330,6 +348,7 @@ func (s *chunkReader[C]) all() iter.Seq2[C, error] {
 
 func (s *chunkReader[C]) close() error {
 	s.closeOnce.Do(func() {
+		s.closed.Store(true)
 		if s.closeFn != nil {
 			s.closeFn()
 		}
@@ -474,10 +493,10 @@ func PreflightCheck(ctx context.Context, chat Chat, kind ProviderKind, authMode 
 	if err := preflightCapabilities(chat, kind, req, streaming); err != nil {
 		return err
 	}
-	if err := preflightSchemaDialect(req); err != nil {
+	if err := preflightSamplingAndReasoning(kind, req); err != nil {
 		return err
 	}
-	if err := preflightSamplingAndReasoning(kind, req); err != nil {
+	if err := preflightReasoningBlocks(req); err != nil {
 		return err
 	}
 	if err := preflightMedia(kind, authMode, req); err != nil {
@@ -510,6 +529,32 @@ func preflightModelAndBudget(chat Chat, req LlmRequest) error {
 			"request.max_tokens (%d) is below min_output_tokens (%d)",
 			req.MaxTokens, minOut,
 		))
+	}
+	return preflightCounts(req)
+}
+
+// preflightCounts refuses a count above the largest every language can hold (spec §2.5, step 3).
+func preflightCounts(req LlmRequest) error {
+	type count struct {
+		field string
+		value *uint32
+	}
+	counts := []count{{"max_tokens", &req.MaxTokens}, {"sampling.top_k", req.Sampling.TopK}}
+	for _, tool := range req.ProviderTools {
+		switch t := tool.(type) {
+		case WebSearchTool:
+			counts = append(counts, count{"max_uses", t.MaxUses})
+		case WebFetchTool:
+			counts = append(counts, count{"max_uses", t.MaxUses}, count{"max_content_tokens", t.MaxContentTokens})
+		case FileSearchTool:
+			counts = append(counts, count{"max_results", t.MaxResults})
+		case CodeExecutionTool, MCPTool, ToolSearchTool:
+		}
+	}
+	for _, c := range counts {
+		if c.value != nil && *c.value > maxCount {
+			return NewConfigurationError(fmt.Sprintf("request %s must not be above %d", c.field, maxCount))
+		}
 	}
 	return nil
 }
@@ -569,24 +614,8 @@ func preflightCapabilities(chat Chat, kind ProviderKind, req LlmRequest, streami
 	return nil
 }
 
-// preflightSchemaDialect refuses a json_schema response format whose schema is outside the common
-// dialect (spec §2.5, step 6).
-func preflightSchemaDialect(req LlmRequest) error {
-	js, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema)
-	if !isSchema {
-		return nil
-	}
-	if v := ValidateDialect(js.Schema); v != nil {
-		return NewConfigurationError(fmt.Sprintf(
-			"response_format schema violation at %q: %s",
-			v.Path, v.Reason,
-		))
-	}
-	return nil
-}
-
-// preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on the OpenAI
-// family and reasoning none on Gemini (spec §2.5, steps 7 and 8).
+// preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on OpenAI, any
+// sampling value on Anthropic and reasoning none on Gemini (spec §2.5, steps 6 and 7).
 func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 	if v := req.Sampling.Temperature; v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 		return NewConfigurationError("sampling.temperature must be a finite number")
@@ -595,21 +624,42 @@ func preflightSamplingAndReasoning(kind ProviderKind, req LlmRequest) error {
 		return NewConfigurationError("sampling.top_p must be a finite number")
 	}
 	switch kind {
-	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter:
+	case ProviderKindOpenAI:
 		if req.Sampling.TopK != nil {
-			return NewConfigurationError("sampling.top_k is not supported by OpenAI-family providers")
+			return NewConfigurationError("sampling.top_k is not supported by OpenAI")
 		}
 	case ProviderKindGemini:
 		if req.Reasoning != nil && *req.Reasoning == ReasoningNone {
 			return NewConfigurationError("reasoning none is not supported by Gemini: thinkingLevel cannot turn thinking off")
 		}
-	case ProviderKindAnthropic, ProviderKindSystemOne:
+	case ProviderKindAnthropic:
+		if req.Sampling != (Sampling{}) {
+			return NewConfigurationError("Anthropic's API has no temperature, top_p or top_k")
+		}
+	case ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindSystemOne:
+	}
+	return nil
+}
+
+// preflightReasoningBlocks refuses a signed or encrypted thinking block that does not say who can read it
+// (spec §2.5, step 7).
+func preflightReasoningBlocks(req LlmRequest) error {
+	for _, msg := range req.Messages {
+		for _, block := range msg.Content {
+			b, ok := block.(ThinkingBlock)
+			if !ok || b.Provider != "" {
+				continue
+			}
+			if (b.Signature != nil && *b.Signature != "") || (b.Encrypted != nil && *b.Encrypted != "") {
+				return NewConfigurationError("a thinking block with a signature or encrypted value needs its provider")
+			}
+		}
 	}
 	return nil
 }
 
 // preflightMedia refuses an image or a document of any message that the provider cannot be sent
-// (spec §2.5, step 9).
+// (spec §2.5, step 8).
 func preflightMedia(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest) error {
 	for _, msg := range req.Messages {
 		for _, block := range msg.Content {
@@ -622,7 +672,7 @@ func preflightMedia(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest
 }
 
 // preflightProviderTools refuses a provider tool whose options the provider cannot be sent, and a
-// deferred tool that nothing could load (spec §2.5, step 10).
+// deferred tool that nothing could load (spec §2.5, step 9).
 func preflightProviderTools(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest) error {
 	for _, tool := range req.ProviderTools {
 		if err := checkProviderTool(kind, authMode, req, tool); err != nil {
@@ -632,7 +682,7 @@ func preflightProviderTools(kind ProviderKind, authMode ProviderAuthMode, req Ll
 	return checkDeferred(req)
 }
 
-// preflightStrictTools refuses a strict tool on Gemini, which has no such field (spec §2.5, step 11).
+// preflightStrictTools refuses a strict tool on Gemini, which has no such field (spec §2.5, step 10).
 func preflightStrictTools(kind ProviderKind, req LlmRequest) error {
 	if kind != ProviderKindGemini {
 		return nil
@@ -715,13 +765,16 @@ func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
 }
 
 // checkProviderTool refuses a provider tool whose options this provider cannot be sent (spec §2.5,
-// step 10).
+// step 9).
 func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest, tool ProviderTool) error {
 	if _, none := req.ToolChoice.(ToolChoiceNone); none && kind == ProviderKindGemini {
 		return NewConfigurationError("Gemini uses a provider tool even when tool_choice is none; leave the tool out")
 	}
 	switch t := tool.(type) {
 	case WebSearchTool:
+		if t.TimeRange != nil && (kind != ProviderKindGemini || authMode == AuthModeGCPADC) {
+			return NewConfigurationError("only the Gemini API's web search takes a time_range")
+		}
 		if kind == ProviderKindOpenAI && t.MaxUses != nil && len(req.ProviderTools) > 1 {
 			return NewConfigurationError("OpenAI counts the calls of all its tools together; leave max_uses out beside another provider tool")
 		}
@@ -745,7 +798,7 @@ func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequ
 }
 
 // checkDeferred refuses a deferred tool or MCP server without a tool search to load it (spec §2.5,
-// step 10).
+// step 9).
 func checkDeferred(req LlmRequest) error {
 	deferred := false
 	for _, tool := range req.Tools {
@@ -798,7 +851,7 @@ func checkMCP(kind ProviderKind, authMode ProviderAuthMode, tool MCPTool) error 
 }
 
 // checkMCPServerAccess refuses an MCP server's url, allowed_tools or authorization that the provider
-// cannot be sent (spec §2.5, step 10).
+// cannot be sent (spec §2.5, step 9).
 func checkMCPServerAccess(kind ProviderKind, server MCPServer) error {
 	if !isHTTPSURL(server.URL) {
 		return NewConfigurationError(fmt.Sprintf("MCP server %q needs an https:// URL with a host", server.Name))
@@ -833,7 +886,7 @@ func namesEachOnce(names []string) bool {
 
 // isHTTPSURL reports whether url is https:// (the scheme in any ASCII case) and a non-empty
 // authority, which ends at the first /, ? or #, with no whitespace or control character anywhere
-// (spec §2.5, step 10).
+// (spec §2.5, step 9).
 func isHTTPSURL(url string) bool {
 	if strings.IndexFunc(url, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return false
@@ -891,7 +944,7 @@ func checkWebTool(kind ProviderKind, allowed, blocked []string, location *UserLo
 	switch kind {
 	case ProviderKindGemini:
 		if hasLimit || location != nil || allowed != nil || blocked != nil {
-			return NewConfigurationError("Gemini's web search and fetch take no options")
+			return NewConfigurationError("Gemini's web search takes only a time_range, and its web fetch no option")
 		}
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic,
 		ProviderKindSystemOne:
@@ -903,7 +956,7 @@ func checkWebTool(kind ProviderKind, allowed, blocked []string, location *UserLo
 var imageMediaType = regexp.MustCompile(`^image/[A-Za-z0-9!#$&^_.+-]+$`)
 
 // checkMedia refuses an image or a document that no provider of this kind can be sent (spec §2.5,
-// step 9).
+// step 8).
 func checkMedia(kind ProviderKind, authMode ProviderAuthMode, role Role, block ContentBlock) error {
 	switch b := block.(type) {
 	case ImageBlock:
@@ -924,7 +977,7 @@ func checkMedia(kind ProviderKind, authMode ProviderAuthMode, role Role, block C
 	return nil
 }
 
-// checkImageType refuses the media type of an image's data that is not an image type (spec §2.5, step 9): the rule
+// checkImageType refuses the media type of an image's data that is not an image type (spec §2.5, step 8): the rule
 // every image keeps, in a chat, an image request and the state of a decision.
 func checkImageType(mediaType string) error {
 	if !imageMediaType.MatchString(mediaType) {
@@ -934,7 +987,7 @@ func checkImageType(mediaType string) error {
 }
 
 // checkMediaImage refuses an image outside a user message, of a media type that is not an image,
-// or by URL through Agent Platform (spec §2.5, step 9).
+// or by URL through Agent Platform (spec §2.5, step 8).
 func checkMediaImage(authMode ProviderAuthMode, role Role, image ImageBlock) error {
 	if role != RoleUser {
 		return errMediaOutsideUser()
@@ -951,7 +1004,7 @@ func checkMediaImage(authMode ProviderAuthMode, role Role, image ImageBlock) err
 }
 
 // checkMediaDocument refuses a document outside a user message, that is not a PDF, or by URL to Chat
-// Completions (spec §2.5, step 9).
+// Completions (spec §2.5, step 8).
 func checkMediaDocument(kind ProviderKind, role Role, document DocumentBlock) error {
 	if role != RoleUser {
 		return errMediaOutsideUser()
@@ -970,7 +1023,7 @@ func checkMediaDocument(kind ProviderKind, role Role, document DocumentBlock) er
 }
 
 // checkResultMedia refuses media that a tool result cannot carry to a provider of this kind (spec
-// §2.5, step 9).
+// §2.5, step 8).
 func checkResultMedia(kind ProviderKind, media MediaBlock, isError bool) error {
 	switch kind {
 	case ProviderKindOpenAICompatible:
@@ -1002,6 +1055,9 @@ type visit struct {
 // credentialPointer is the type wellFormedText does not enter.
 var credentialPointer = reflect.TypeFor[*ProviderCredential]()
 
+// rawJSON is the byte slice wellFormedText reads as JSON text.
+var rawJSON = reflect.TypeFor[json.RawMessage]()
+
 // errProviderClosed is the configuration error for any operation on a closed provider (spec §2.5, step 2).
 const errProviderClosed = "provider has been closed"
 
@@ -1011,7 +1067,7 @@ const errNotWellFormed = "request is not encodable: a string is not well-formed 
 // wellFormedText reports whether every string reachable from v is valid UTF-8 (spec §7,
 // "Well-formed text"): encoding/json would send each invalid byte as U+FFFD without a word. Every
 // string of a request goes through here, in one pass as the request is built for an attempt; byte slices are
-// opaque values, not text. It reads values only, never through Interface, so unexported fields
+// opaque values, not text, but for json.RawMessage, which is JSON text. It reads values only, never through Interface, so unexported fields
 // are read too. seen holds the maps, slices and pointers already entered, so that a value that
 // contains itself ends the walk; encoding/json then reports the cycle. A credential, such as an MCP
 // server's authorization, is not entered: it holds a secret, not text of the request, its token is
@@ -1066,8 +1122,11 @@ func skipsWellFormedWalk(v reflect.Value, seen map[visit]bool) bool {
 }
 
 // wellFormedElements reports whether every element of the slice or array v is well-formed text; a
-// byte slice is an opaque value, not text.
+// byte slice is an opaque value, not text, and a json.RawMessage is JSON text.
 func wellFormedElements(v reflect.Value, seen map[visit]bool) bool {
+	if v.Type() == rawJSON {
+		return rawJSONWellFormed(v.Bytes())
+	}
 	if v.Type().Elem().Kind() == reflect.Uint8 {
 		return true
 	}

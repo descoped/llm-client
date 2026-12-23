@@ -44,7 +44,7 @@ public final class LlmProviderException extends RuntimeException {
             case LlmProviderError.Configuration(var msg) -> "configuration error: " + msg;
             case LlmProviderError.CapabilityUnsupported(var cap) ->
                     "capability unsupported: " + cap.wireValue();
-            case LlmProviderError.ContextExceeded(var model, _, _) ->
+            case LlmProviderError.ContextExceeded(var model) ->
                     "context window exceeded for model " + model;
             case LlmProviderError.Filtered(var reason) -> "request filtered: " + reason;
             case LlmProviderError.RateLimited(var reason, _) ->

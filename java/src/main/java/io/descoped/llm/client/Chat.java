@@ -6,7 +6,7 @@ import java.util.Set;
 
 /**
  * Sends a conversation and returns the model's answer, with the provider's credential, limiter,
- * retry policy and observer ({@code spec/v0.1.md} §2.5). {@link Provider#chat()} gives it out;
+ * retry policy and observer ({@code spec/v0.3.md} §2.5). {@link Provider#chat()} gives it out;
  * closing the provider ends it.
  */
 public interface Chat {
@@ -30,7 +30,7 @@ public interface Chat {
 
     /**
      * Executes a unary completion request with {@link CancellationToken#none()}
-     * ({@code spec/v0.1.md} §4.3).
+     * ({@code spec/v0.3.md} §4.3).
      *
      * @param request completion request
      * @return typed completion response
@@ -54,7 +54,7 @@ public interface Chat {
 
     /**
      * Executes a streaming completion request with {@link CancellationToken#none()} returning a
-     * closeable {@link ChunkStream} ({@code spec/v0.1.md} §4.3).
+     * closeable {@link ChunkStream} ({@code spec/v0.3.md} §4.3).
      *
      * @param request completion request
      * @return chunk stream

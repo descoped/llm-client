@@ -1,6 +1,6 @@
 {
   "suite": "message-helpers",
-  "spec_version": "0.1",
+  "spec_version": "0.3",
   "cases": [
     {
       "id": "vectors/message-helpers/tool-result-from-id",
@@ -78,6 +78,71 @@
               "tool_use_id": "call_b",
               "output": "err-b",
               "is_error": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vectors/message-helpers/tool-results-with-media-and-data",
+      "description": "tool_results(blocks) keeps the media and data of each block",
+      "op": "tool_results",
+      "blocks": [
+        {
+          "kind": "tool_result",
+          "tool_use_id": "call_a",
+          "output": "Front",
+          "is_error": false,
+          "media": [
+            {
+              "kind": "image",
+              "source": {
+                "kind": "url",
+                "url": "https://example.com/photo.jpg"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "tool_result",
+          "tool_use_id": "call_b",
+          "output": "",
+          "is_error": false,
+          "data": {
+            "type": "browser_state",
+            "tabs": []
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "kind": "tool_result",
+              "tool_use_id": "call_a",
+              "output": "Front",
+              "is_error": false,
+              "media": [
+                {
+                  "kind": "image",
+                  "source": {
+                    "kind": "url",
+                    "url": "https://example.com/photo.jpg"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "tool_result",
+              "tool_use_id": "call_b",
+              "output": "",
+              "is_error": false,
+              "data": {
+                "type": "browser_state",
+                "tabs": []
+              }
             }
           ]
         }

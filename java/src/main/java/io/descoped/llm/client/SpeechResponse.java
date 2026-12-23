@@ -5,7 +5,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The audio of a {@link SpeechRequest} ({@code spec/v0.1.md} §7.5).
+ * The audio of a {@link SpeechRequest} ({@code spec/v0.3.md} §7.5).
  *
  * @param audio the audio, never empty; the array is not copied
  * @param mediaType as the provider states it, with its parameters, such as {@code

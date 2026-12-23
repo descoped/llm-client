@@ -21,7 +21,7 @@ All six languages expose the same `LlmProviderError` kinds and fields. `upstream
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
 | `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, or failed [preflight](../glossary.md#preflight) |
 | `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md) or [computer use](computer-use.md), and the provider does not advertise it or cannot send it |
-| `context_exceeded` | `model`, optional `limit_tokens`, optional `requested_tokens` | Deterministic refusal | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state does not fit the model |
+| `context_exceeded` | `model` | Deterministic refusal | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state does not fit the model |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds |
 | `rate_limited` | `reason` (`RateLimitReason`), optional `retry_after_seconds` | Vendor transient | `rate` and `limiter` after waiting; `quota` no | HTTP `429` not retried by policy, mid-stream rate limit, or limiter refusal |
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408` |
@@ -31,11 +31,15 @@ All six languages expose the same `LlmProviderError` kinds and fields. `upstream
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
 | `internal` | `detail` | Caller/invariant | No | Invariant violation such as unknown `tool_use_id`, multiple `system` messages, or cassette miss |
 
-A `2xx` Chat Completions response (`openai_compatible`, `openrouter`) containing an `error` object instead of a
-completion maps to the same typed error as a stream error chunk. OpenRouter emits this shape when an upstream provider
-fails after headers are sent; `error.code` follows OpenRouter's status mapping (`502` -> `transient`, `402` ->
-`configuration`). When an upstream failure occurs mid-generation, OpenRouter attaches the error to the choice alongside
-partial text, and `dispatch` fails with that error; use streaming to receive partial output.
+A `2xx` JSON response containing an `error` object instead of an answer maps to the same typed error as that object on a
+chat stream: in chat on every provider, and in embeddings, transcription, images and speech. A `2xx` body with neither
+an error nor an answer is `parse`, and so is an answer that is not finished: one from Anthropic without a `stop_reason`,
+from Gemini without a `finishReason` (a transcript, an image or speech too), or from OpenAI Responses with a `status`
+such as `queued` or `in_progress`. OpenRouter emits an `error` object when an upstream provider fails
+after headers are sent; `error.code` follows OpenRouter's status mapping (`502` -> `transient`, `402` ->
+`configuration`). A `402` that says the account's running calls fill its in-flight budget is `rate_limited`. When an
+upstream failure occurs mid-generation, OpenRouter attaches the error to the choice alongside partial text, and
+`dispatch` fails with that error; use streaming to receive partial output.
 
 When an upstream provider behind OpenRouter rejects a request, OpenRouter's generic `Provider returned error` message is
 enriched with the upstream detail: `Provider returned error: tool_choice: type "tool" and "any" are not supported for
@@ -63,13 +67,18 @@ when invoked inside a provider call.
 | `AggregatorError` | 7 (`overlapping_tool_use_start`, `unstarted_tool_use_delta`, `unstarted_tool_use_signature`, `unstarted_tool_use_stop`, `invalid_tool_args`, `missing_finish_reason`, `unterminated_tool_use`) | Stream folding (maps to `parse`); see [Streaming](streaming.md) |
 | `CoercionError` | 2 (`no_tool_use_block`, `tool_name_mismatch`) | Tool-coercion extraction; see [Structured output](structured-output.md) |
 | `SseParseError` | 2 (`line_too_long` over 32 MiB, `event_too_large` over 32 MiB per event) | Bounded SSE framing (maps to `parse`); see [Streaming](streaming.md) |
-| `DialectViolation` | `path`, `reason` | Strict schema validation (maps to `configuration` in preflight); see [Structured output](structured-output.md) |
+| `DialectViolation` | `path`, `reason` | What `validate_dialect` finds in a schema; see [Structured output](structured-output.md) |
 
 ## Error hygiene
 
 Error values never expose credential bytes or rejected header values; see [Secrets](secrets.md). Validation errors omit
 credentials, malformed or userinfo-bearing `base_url` values, and invalid profile IDs. `insecure_base_url` includes the
 rejected URL, and `unknown_field` names the unexpected key.
+
+A server can repeat the key it was sent in its own error text, as some gateways do. Every exact occurrence of a
+credential the call sent, an MCP server's token included, is replaced with its redacted form, such as
+`<redacted:api_key>`. A placeholder key that is an ordinary word, such as `ollama` for a local server, is replaced too
+wherever that word stands in the error; leave the key out when the server needs none.
 
 `http` transport errors strip request URLs so endpoint paths and `list_models` pagination cursors do not leak into logs.
 In Python, `httpx.LocalProtocolError` maps to a fixed message so rejected header values cannot escape the HTTP parser.

@@ -1,4 +1,4 @@
-//! The retry policy (`spec/v0.1.md` §6.2.2, §6.2.3): a caller-replaceable part of the attempt loop
+//! The retry policy (`spec/v0.3.md` §6.2.2, §6.2.3): a caller-replaceable part of the attempt loop
 //! that decides whether a failed attempt is tried again and after how long. It sees only typed,
 //! vendor-neutral data: the adapter has already read the vendor's error and delay hint.
 
@@ -60,6 +60,11 @@ pub enum RetrySource {
     RetryAfter,
     Backoff,
 }
+
+closed_names!(RetrySource, "retry source", {
+    RetryAfter => "retry_after",
+    Backoff => "backoff",
+});
 
 /// A policy's answer. A `Retry` delay that is not a whole number of milliseconds ends the call
 /// with `LlmProviderError::Internal` (spec §6.2.2).

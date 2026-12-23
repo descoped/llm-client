@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://descoped.io/schemas/llm-client/v0.1/streaming-chunk.schema.json",
+  "$id": "https://descoped.io/schemas/llm-client/v0.3/streaming-chunk.schema.json",
   "title": "StreamingChunk",
-  "description": "Closed discriminated union of streaming chunks consumed by StreamAggregator in v0.1.",
+  "description": "Closed discriminated union of streaming chunks consumed by StreamAggregator in v0.3.",
   "oneOf": [
     {
       "type": "object",
@@ -10,7 +10,8 @@
       "required": ["kind", "text"],
       "properties": {
         "kind": { "const": "text_delta" },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "phase": { "type": "string" }
       }
     },
     {
@@ -19,6 +20,14 @@
       "required": ["kind"],
       "properties": {
         "kind": { "const": "text_stop" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "thinking_stop" }
       }
     },
     {
@@ -33,6 +42,15 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["kind", "signature"],
+      "properties": {
+        "kind": { "const": "text_signature" },
+        "signature": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": ["kind", "text"],
       "properties": {
         "kind": { "const": "thinking_delta" },
@@ -42,18 +60,20 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "signature"],
+      "required": ["kind", "provider", "signature"],
       "properties": {
         "kind": { "const": "thinking_signature" },
+        "provider": { "enum": ["openai", "openai_compatible", "gemini", "anthropic", "openrouter", "system_one"] },
         "signature": { "type": "string" }
       }
     },
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "encrypted"],
+      "required": ["kind", "provider", "encrypted"],
       "properties": {
         "kind": { "const": "thinking_encrypted" },
+        "provider": { "enum": ["openai", "openai_compatible", "gemini", "anthropic", "openrouter", "system_one"] },
         "encrypted": { "type": "string" }
       }
     },

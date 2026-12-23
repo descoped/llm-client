@@ -23,7 +23,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
-/** The request bodies and the answers of the transcribers ({@code spec/v0.1.md} §7.3). */
+/** The request bodies and the answers of the transcribers ({@code spec/v0.3.md} §7.3). */
 final class Transcriptions {
     private static final String MODEL = "model";
 
@@ -239,8 +239,7 @@ final class Transcriptions {
      * @param finishReason maps Gemini's reasons, {@code null} included
      */
     static TranscriptionResponse readGemini(
-            byte[] body, Function<@Nullable String, FinishReason> finishReason) {
-        JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "transcription");
+            JsonValue.JsonObject answer, Function<String, FinishReason> finishReason) {
         JsonValue.JsonObject candidate =
                 AdapterSupport.finishedGeminiCandidate(answer, "transcription", finishReason);
         List<TranscriptSegment> segments = new ArrayList<>();

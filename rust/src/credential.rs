@@ -13,16 +13,12 @@ pub enum ProviderAuthMode {
     GcpAdc,
 }
 
-impl ProviderAuthMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Unspecified => "unspecified",
-            Self::ApiKey => "api_key",
-            Self::OauthBearer => "oauth_bearer",
-            Self::GcpAdc => "gcp_adc",
-        }
-    }
-}
+closed_names!(ProviderAuthMode, "auth mode", {
+    Unspecified => "unspecified",
+    ApiKey => "api_key",
+    OauthBearer => "oauth_bearer",
+    GcpAdc => "gcp_adc",
+});
 
 fn is_valid_gcp_label(s: &str) -> bool {
     let bytes = s.as_bytes();
@@ -156,6 +152,17 @@ impl ProviderCredential {
             ProviderCredentialInner::GcpAdc { location, .. } => Some(location.as_str()),
             ProviderCredentialInner::ApiKey { .. }
             | ProviderCredentialInner::OauthBearer { .. } => None,
+        }
+    }
+
+    /// The secret itself, whatever its kind; `None` for a `gcp_adc` without an access token.
+    pub(crate) fn expose_secret(&self) -> Option<&str> {
+        match &self.inner {
+            ProviderCredentialInner::ApiKey { key } => Some(key.as_str()),
+            ProviderCredentialInner::OauthBearer { token } => Some(token.as_str()),
+            ProviderCredentialInner::GcpAdc { access_token, .. } => {
+                access_token.as_deref().map(String::as_str)
+            }
         }
     }
 

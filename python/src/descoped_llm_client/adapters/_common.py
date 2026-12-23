@@ -40,11 +40,13 @@ from descoped_llm_client.types import (
     StreamingChunk,
     TextBlock,
     TextDeltaChunk,
+    TextSignatureChunk,
     TextStopChunk,
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
+    ThinkingStopChunk,
     ToolResultBlock,
     ToolUseBlock,
     ToolUseDeltaChunk,
@@ -132,7 +134,7 @@ def json_body(body: Mapping[str, Any]) -> bytes:
 
 
 def extract_single_system_text(messages: Sequence[Message]) -> str | None:
-    """Extract at most one text-only Role.SYSTEM message (spec/v0.1.md §7)."""
+    """Extract at most one text-only Role.SYSTEM message (spec/v0.3.md §7)."""
     found: str | None = None
     for msg in messages:
         if msg.role is not Role.SYSTEM:
@@ -252,20 +254,40 @@ def sum_token_counts(*counts: int) -> int:
     return min(sum(counts), MAX_TOKEN_COUNT)
 
 
+def merge_counts(held: Mapping[str, Any], later: Mapping[str, Any]) -> dict[str, Any]:
+    """The token counts of two ``usage`` objects of one stream.
+
+    A count that the later one leaves out, or that is no token count, keeps its earlier value
+    (spec §7).
+    """
+    counts = dict(held)
+    for name, value in later.items():
+        if isinstance(value, dict):
+            nested = counts.get(name)
+            try:
+                counts[name] = merge_counts(nested if isinstance(nested, dict) else {}, value)
+            except RecursionError as exc:
+                raise LlmProviderError.parse("usage is nested too deeply") from exc
+        elif as_token_count_or_none(value) is not None:
+            counts[name] = value
+    return counts
+
+
 def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -> bool:
     """The spec §7 OpenAI context-overflow rule, shared by error bodies and mid-stream
-    Responses error events. ``BadRequestError`` is vLLM's type for every ``400``, so there the
-    message decides."""
+    Responses error events. ``BadRequestError`` is vLLM's type for every ``400``,
+    ``invalid_request_error`` older llama.cpp's, so there the message decides."""
     if code == "context_length_exceeded" or ty == "exceed_context_size_error":
         return True
     # An empty code or type counts as absent.
-    if code or ty not in (None, "", "BadRequestError"):
+    if code or ty not in (None, "", "BadRequestError", "invalid_request_error"):
         return False
     lower = message.lower()
     return (
         "exceeds the available context size" in lower
         or "maximum context length" in lower
         or "maximum model length" in lower
+        or "longer than the model's context length" in lower
         or "context window" in lower
         or "n_ctx" in lower
     )
@@ -274,6 +296,7 @@ def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -
 _OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
     {
         "insufficient_quota",
+        "billing_not_active",
         "credit_balance_exhausted",
         "project_spend_limit_exceeded",
         "organization_spend_limit_exceeded",
@@ -281,6 +304,18 @@ _OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
         "organization_usage_limit_exceeded",
     }
 )
+
+
+def openai_transient_status(code: str | None, error_type: str | None) -> int | None:
+    """The status of a server-side failure an OpenAI-family error object names by its code or its
+    type, None for any other error (spec §7)."""
+    if code == "overloaded" or error_type == "overloaded_error":
+        return 529
+    if code == "server_is_overloaded" or error_type == "service_unavailable_error":
+        return 503
+    if code == "server_error" or error_type in ("server_error", "api_error"):
+        return 500
+    return None
 
 
 def is_openai_quota_code(code: object) -> bool:
@@ -303,7 +338,7 @@ def _json_path(body: bytes, *path: str) -> object:
 
 
 def rate_limit_reason(kind: ProviderKind, body: bytes) -> RateLimitReason:
-    """The ``reason`` of a ``429`` (spec/v0.1.md §6.2.4): ``quota`` when the error body says the
+    """The ``reason`` of a ``429`` (spec/v0.3.md §6.2.4): ``quota`` when the error body says the
     account's credit, spend or billing limit is reached, else ``rate``. A body that is not JSON, or
     lacks the vendor's field, gives ``rate``; the message text is never matched."""
     match kind:
@@ -370,7 +405,7 @@ def parse_openai_models_list(
     *,
     include_openrouter_fields: bool,
 ) -> list[ModelInfo]:
-    """Parse an OpenAI-family `{ data: [{ id, ... }] }` model listing body (spec/v0.1.md §7.1)."""
+    """Parse an OpenAI-family `{ data: [{ id, ... }] }` model listing body (spec/v0.3.md §7.1)."""
     try:
         val = _loads_strict_json(raw_body)
     except (ValueError, RecursionError) as exc:
@@ -396,7 +431,7 @@ def parse_openai_models_list(
 
 
 def _openrouter_model(model_id: str, item: Mapping[str, Any]) -> ModelInfo:
-    """The facts OpenRouter publishes about a model (spec/v0.1.md §7.1)."""
+    """The facts OpenRouter publishes about a model (spec/v0.3.md §7.1)."""
 
     def part(key: str) -> dict[str, Any]:
         value = item.get(key)
@@ -481,6 +516,21 @@ def non_empty_str(val: Any) -> str | None:
     return val if isinstance(val, str) and val else None
 
 
+def tool_arguments(val: Any) -> str:
+    """Tool arguments as a vendor sends them, JSON inside a string: ``null`` or nothing is empty,
+    and anything else is ``parse`` (spec §7)."""
+    if val is None:
+        return ""
+    if not isinstance(val, str):
+        raise LlmProviderError.parse("tool arguments must be a string")
+    return val
+
+
+def no_open_call() -> LlmProviderError:
+    """A piece of tool arguments for a call that has ended or never started (spec §7)."""
+    return LlmProviderError.parse("a piece of tool arguments for a call that is not open")
+
+
 def citation_span(obj: Mapping[str, Any]) -> tuple[int, int] | tuple[None, None]:
     """The part of the text an OpenAI annotation is about, when it names one (spec §7)."""
     start = as_token_count_or_none(obj.get("start_index"))
@@ -515,29 +565,38 @@ def citations_in(
     return tuple(citation for citation in found if citation is not None)
 
 
-class TextBlocks:
-    """Keeps apart the text blocks of a stream that follow each other directly.
+class StreamBlocks:
+    """Keeps apart the text blocks of a stream that follow each other directly, and its thinking
+    blocks.
 
-    It knows which block the last text came from, until a block of another kind ends it (spec §7).
+    It knows which block the last text or thinking came from, until another kind ends it (spec §7).
     """
 
     def __init__(self) -> None:
-        self._open: object = None
+        self._text: object = None
+        self._thinking: int | None = None
 
-    def push(self, chunks: list[StreamingChunk], key: object, text: str) -> None:
-        """Add text of the block ``key``, after a ``text_stop`` when another one is still open."""
-        if self._open is not None and self._open != key:
+    def push(
+        self, chunks: list[StreamingChunk], key: object, text: str, phase: str | None = None
+    ) -> None:
+        """Add text of the block ``key``, with its ``phase``, after a ``text_stop`` when another
+        one is still open."""
+        self._close_text(chunks)
+        if self._text is not None and self._text != key:
             chunks.append(TextStopChunk())
-        self._open = key
-        chunks.append(TextDeltaChunk(text=text))
+        self._text = key
+        chunks.append(TextDeltaChunk(text=text, phase=phase))
 
     def is_open(self, key: object) -> bool:
-        return self._open == key
+        return self._text == key
 
-    def after(self, chunks: Sequence[StreamingChunk]) -> None:
-        """Look at the chunks of one event: one that closes the text leaves no block open."""
-        for chunk in chunks:
+    def _close_text(self, chunks: list[StreamingChunk]) -> None:
+        """Leave no text open when a chunk of another kind follows the last text among the event's
+        ``chunks``."""
+        for chunk in reversed(chunks):
             match chunk:
+                case TextDeltaChunk():
+                    return
                 case (
                     ThinkingDeltaChunk()
                     | ThinkingSignatureChunk()
@@ -546,10 +605,12 @@ class TextBlocks:
                     | ProviderToolChunk()
                     | ToolUseStartChunk()
                 ):
-                    self._open = None
+                    self._text = None
+                    return
                 case (
-                    TextDeltaChunk()
+                    TextSignatureChunk()
                     | TextStopChunk()
+                    | ThinkingStopChunk()
                     | CitationChunk()
                     | ToolUseDeltaChunk()
                     | ToolUseSignatureChunk()
@@ -558,11 +619,48 @@ class TextBlocks:
                     | ModelIdChunk()
                     | UpstreamRouteChunk()
                 ):
-                    # Text, its citations, the rest of a started tool call and what the answer
-                    # says of itself leave the open text block as it is.
                     pass
                 case _:
                     assert_never(chunk)
+
+    def after(self, chunks: list[StreamingChunk], thinking: int) -> None:
+        """Look at the chunks of one event, whose thinking is of the block ``thinking``.
+
+        A ``thinking_stop`` goes before it when another thinking block is still open, and a chunk of
+        another kind leaves no block open.
+        """
+        self._close_text(chunks)
+        stop_at: int | None = None
+        for at, chunk in enumerate(chunks):
+            match chunk:
+                case ThinkingDeltaChunk() | ThinkingSignatureChunk() | ThinkingEncryptedChunk():
+                    if self._thinking is not None and self._thinking != thinking:
+                        stop_at = at
+                    self._thinking = thinking
+                case (
+                    RedactedThinkingChunk()
+                    | ProviderToolChunk()
+                    | ToolUseStartChunk()
+                    | TextDeltaChunk()
+                ):
+                    self._thinking = None
+                case (
+                    TextSignatureChunk()
+                    | TextStopChunk()
+                    | ThinkingStopChunk()
+                    | CitationChunk()
+                    | ToolUseDeltaChunk()
+                    | ToolUseSignatureChunk()
+                    | ToolUseStopChunk()
+                    | MessageDeltaChunk()
+                    | ModelIdChunk()
+                    | UpstreamRouteChunk()
+                ):
+                    pass
+                case _:
+                    assert_never(chunk)
+        if stop_at is not None:
+            chunks.insert(stop_at, ThinkingStopChunk())
 
 
 def read_answer(raw_body: bytes, what: str) -> dict[str, Any]:
@@ -574,6 +672,26 @@ def read_answer(raw_body: bytes, what: str) -> dict[str, Any]:
     if not isinstance(val, dict):
         raise LlmProviderError.parse(f"the {what} answer is not a JSON object")
     return val
+
+
+#: The error text of an error object after a ``2xx`` head that has no message (spec §7).
+NO_ERROR_MESSAGE = "upstream stream error"
+
+
+def read_event(data: str, what: str) -> dict[str, Any]:
+    """An SSE event's data as the JSON object it must be (spec §7)."""
+    try:
+        val = _loads_strict_json(data)
+    except (ValueError, RecursionError) as exc:
+        raise LlmProviderError.parse(f"invalid {what} SSE JSON: {exc}") from exc
+    if not isinstance(val, dict):
+        raise LlmProviderError.parse(f"a {what} SSE event is not a JSON object")
+    return val
+
+
+def no_answer(what: str, field: str) -> LlmProviderError:
+    """The error of a ``2xx`` answer that lacks the field its content is in (spec §7)."""
+    return LlmProviderError.parse(f"the {what} answer has no {field}")
 
 
 def entries(value: Any) -> list[dict[str, Any]]:
@@ -611,23 +729,35 @@ def gemini_token_counts(val: Mapping[str, Any]) -> tuple[int | None, int | None]
     )
 
 
-def finished_gemini_candidate(
-    val: Mapping[str, Any], what: str, finish_reason: Callable[[Any], FinishReason]
-) -> dict[str, Any]:
-    """The first candidate of a complete Gemini answer, or the error that says why there is none.
+def read_gemini_candidate(
+    val: Mapping[str, Any], what: str, finish_reason: Callable[[str], FinishReason]
+) -> tuple[dict[str, Any], bool]:
+    """The first candidate of a Gemini answer or of a stream's event, and whether it says that it is
+    finished; or the error that says why there is none.
 
     ``what`` names the answer; ``finish_reason`` maps Gemini's reasons (spec §7)."""
     candidates = entries(val.get("candidates"))
     feedback = val.get("promptFeedback")
     if candidates:
-        reason = candidates[0].get("finishReason")
+        reason = non_empty_str(candidates[0].get("finishReason"))
     else:
         reason = non_empty_str(feedback.get("blockReason")) if isinstance(feedback, dict) else None
-    finish = finish_reason(reason)
+    finish = None if reason is None else finish_reason(reason)
     if isinstance(finish, FinishReasonFiltered):
         raise LlmProviderError.filtered(finish.reason)
     if isinstance(finish, FinishReasonMaxTokens):
         raise LlmProviderError.parse(f"the {what} answer is cut off at the model's output limit")
     if not candidates:
-        raise LlmProviderError.parse(f"the {what} answer has no candidate")
-    return candidates[0]
+        raise no_answer(what, "candidate")
+    return candidates[0], finish is not None
+
+
+def finished_gemini_candidate(
+    val: Mapping[str, Any], what: str, finish_reason: Callable[[str], FinishReason]
+) -> dict[str, Any]:
+    """The first candidate of a complete Gemini answer; one without a ``finishReason`` is not
+    finished (spec §7)."""
+    candidate, finished = read_gemini_candidate(val, what, finish_reason)
+    if not finished:
+        raise no_answer(what, "finishReason")
+    return candidate

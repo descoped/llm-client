@@ -190,8 +190,8 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 		Messages:  []Message{UserMessage("hi")},
 		MaxTokens: 32,
 	})
-	if !errors.As(err, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != TimeoutPhaseAwaitingResponse {
-		t.Fatalf("expected UpstreamTimeout(awaiting_response), got %v", err)
+	if !errors.As(err, &pe) || pe.Kind != ErrKindStatus || pe.Status != http.StatusBadRequest {
+		t.Fatalf("expected status 400 once awaiting_response ended the read of its body, got %v", err)
 	}
 }
 
@@ -342,7 +342,7 @@ func TestOpenRouterUnaryReasoningDetailsAreNotJoined(t *testing.T) {
 		t.Fatal(err)
 	}
 	encrypted := items
-	if want := []ContentBlock{ThinkingBlock{Encrypted: &encrypted}}; !reflect.DeepEqual(resp.Content, want) {
+	if want := []ContentBlock{ThinkingBlock{Encrypted: &encrypted, Provider: ProviderKindOpenRouter}}; !reflect.DeepEqual(resp.Content, want) {
 		t.Fatalf("got %#v, want the items %s", resp.Content, items)
 	}
 }
@@ -420,23 +420,9 @@ func TestGeminiVertexAndMintedIDHandling(t *testing.T) {
 }
 
 func TestAnthropicValidationAndErrorClassification(t *testing.T) {
-	// Missing signature on replayed thinking block fails closed as configuration.
-	_, err := buildAnthropicBody(LlmRequest{
-		Model: "claude-sonnet-4-5",
-		Messages: []Message{
-			UserMessage("Hi"),
-			{Role: RoleAssistant, Content: []ContentBlock{ThinkingBlock{Text: "unsigned"}}},
-			UserMessage("Continue"),
-		},
-		MaxTokens: 64,
-	}, false)
 	var pe *LlmProviderError
-	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
-		t.Fatalf("expected Configuration error for unsigned thinking, got %v", err)
-	}
-
 	// Conversation ending on assistant turn fails closed as internal.
-	_, err = buildAnthropicBody(LlmRequest{
+	_, err := buildAnthropicBody(LlmRequest{
 		Model: "claude-sonnet-4-5",
 		Messages: []Message{
 			UserMessage("Hi"),
@@ -488,7 +474,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProviderProfile: %v", err)
 	}
-	egress := newHTTPEgress(DefaultClientOptions(), profile)
+	egress := newHTTPEgress(DefaultClientOptions(), profile, nil)
 	defer egress.Close()
 
 	// Supply 4 immediate chunks so the reader goroutine fills rawCh (cap 1) and blocks
@@ -512,7 +498,8 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 	defer cancelReq()
 
 	translator := &chatStreamTranslator{model: "test-model"}
-	stream := egress.spawnSSEStream(callerCtx, &streamHead{resp: resp, cancelReq: cancelReq}, nil, translator.translate)
+	head := &streamHead{resp: resp, cancelReq: cancelReq, secrets: newSentSecrets(nil), end: func() {}}
+	stream := egress.spawnSSEStream(callerCtx, head, nil, translator.translate)
 
 	done := make(chan error, 1)
 	go func() {
@@ -870,12 +857,12 @@ func TestSchemaJudgedByWireForm(t *testing.T) {
 		return v.Path
 	}
 
-	typedPattern := map[string]any{
+	typedMinimum := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"required":             []string{"a"},
 		"properties": map[string]map[string]any{
-			"a": {"type": "string", "pattern": "^x$"},
+			"a": {"type": "integer", "minimum": 1},
 		},
 	}
 	typedOpenObject := map[string]any{
@@ -899,7 +886,7 @@ func TestSchemaJudgedByWireForm(t *testing.T) {
 	rawRoot := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["a"],"properties":{"a":{"type":"string"}}}`)
 
 	for name, schema := range map[string]any{
-		"typed properties with pattern":     typedPattern,
+		"typed properties with a minimum":   typedMinimum,
 		"typed properties with open object": typedOpenObject,
 		"typed properties, none required":   typedOptional,
 		"typed $defs":                       typedDefs,
@@ -914,8 +901,8 @@ func TestSchemaJudgedByWireForm(t *testing.T) {
 		}
 	}
 
-	if v := ValidateDialect(typedPattern); v == nil || v.Path != "/properties/a" {
-		t.Fatalf("typed properties with pattern: got %v, want a violation at /properties/a", v)
+	if v := ValidateDialect(typedMinimum); v == nil || v.Path != "/properties/a" {
+		t.Fatalf("typed properties with a minimum: got %v, want a violation at /properties/a", v)
 	}
 	if IsStrictConformant(typedOptional) {
 		t.Fatal("typed properties with an optional field must not be strict")
@@ -1748,7 +1735,7 @@ func TestOneCredentialBuildsManyProviders(t *testing.T) {
 // would be silently ignored (&ToolChoiceNone{} would not forbid tools). Requests that carry one, or a
 // nil content block, fail closed before any network call; a stream that carries one is a parse error,
 // not a panic.
-// A non-finite sampling value is refused pre-flight (spec §2.5 step 7): JSON cannot carry it, and
+// A non-finite sampling value is refused pre-flight (spec §2.5 step 6): JSON cannot carry it, and
 // json.Marshal would otherwise fail when the request is sent.
 func TestNonFiniteSamplingFailsPreflight(t *testing.T) {
 	prov, err := OpenAICompatible("http://127.0.0.1:1", "")
@@ -2051,4 +2038,22 @@ func chatOf(t testing.TB, provider Provider) Chat {
 		t.Fatalf("%s has no chat", provider.Name())
 	}
 	return chat
+}
+
+// The reason is all a filtered error knows, so its text names it.
+func TestFilteredErrorTextNamesTheReason(t *testing.T) {
+	for _, tc := range []struct {
+		reason SafetyCategory
+		want   string
+	}{
+		{SafetyCategorySafety{}, "request filtered: safety"},
+		{SafetyCategoryRecitation{}, "request filtered: recitation"},
+		{SafetyCategorySensitivePII{}, "request filtered: sensitive_pii"},
+		{SafetyCategoryOther{Reason: "NO_IMAGE"}, "request filtered: other (NO_IMAGE)"},
+		{nil, "request filtered"},
+	} {
+		if got := NewFilteredError(tc.reason).Error(); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
 }

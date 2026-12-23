@@ -19,6 +19,7 @@ import {
   type Citation,
   type ComputerUse,
   type ContentBlock,
+  hasLoneSurrogate,
   isPlainObject,
   type JsonObject,
   type JsonValue,
@@ -112,6 +113,7 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         ...(block.citations !== undefined && block.citations.length > 0
           ? { citations: block.citations.map(serializeCitation) }
           : {}),
+        ...defined("phase", block.phase),
       };
     case "image":
       return { kind: "image", source: serializeMediaSource(block.source) };
@@ -222,6 +224,9 @@ function serializeWebTool(
               },
             }
           : {}),
+        ...(tool.time_range !== undefined
+          ? { time_range: { start: tool.time_range.start, end: tool.time_range.end } }
+          : {}),
       };
     }
     case "web_fetch":
@@ -301,6 +306,10 @@ export function requestToJson(request: LlmRequest): JsonObject {
 /** Computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest. */
 export function requestDigest(request: LlmRequest): string {
   const canonical = jcsCanonicalize(requestToJson(request));
+  // RFC 8785 takes I-JSON, whose text is well-formed.
+  if (hasLoneSurrogate(canonical)) {
+    throw LlmClientError.internal("request text is not well-formed Unicode");
+  }
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
@@ -317,7 +326,7 @@ export interface LlmCassette {
 
 /**
  * Wraps a provider and records the successful unary `dispatch` responses of its chat as cassette entries
- * (`spec/v0.1.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
+ * (`spec/v0.3.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.
  */
 export class RecordingProvider implements Provider {
   readonly #inner: Provider;
@@ -412,8 +421,18 @@ class RecordingChat implements Chat {
   }
 
   async dispatch(request: LlmRequest, signal?: AbortSignal): Promise<LlmResponse> {
-    const digest = requestDigest(request);
+    // Of the request as it is now. Its error waits, so that a request the provider refuses fails with the provider's.
+    let digest: string | undefined;
+    let noDigest: unknown;
+    try {
+      digest = requestDigest(request);
+    } catch (err) {
+      noDigest = err;
+    }
     const resp = await this.#inner.dispatch(request, signal);
+    if (digest === undefined) {
+      throw noDigest;
+    }
     this.#entries.push({
       request_digest: digest,
       response: structuredClone(resp),
@@ -430,7 +449,7 @@ const CASSETTE_KEYS: ReadonlySet<string> = new Set(["scenario", "capabilities", 
 const CASSETTE_ENTRY_KEYS: ReadonlySet<string> = new Set(["request_digest", "response"]);
 
 /**
- * Serves a cassette's entries with no network access (`spec/v0.1.md` §6.4). Its chat replays them; it gives out
+ * Serves a cassette's entries with no network access (`spec/v0.3.md` §6.4). Its chat replays them; it gives out
  * no other call interface.
  */
 export class ReplayProvider implements Provider {

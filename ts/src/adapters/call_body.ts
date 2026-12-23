@@ -1,4 +1,4 @@
-// The body of a call that may upload files (`spec/v0.1.md` §7.3, §7.4): JSON, or `multipart/form-data`.
+// The body of a call that may upload files (`spec/v0.3.md` §7.3, §7.4): JSON, or `multipart/form-data`.
 
 import { randomBytes } from "node:crypto";
 import type { JsonObject } from "../types.js";
@@ -6,7 +6,7 @@ import { optionParts, withOptions } from "./provider_options.js";
 import { jsonBody, requireWellFormed } from "./shared.js";
 
 /**
- * A body made and checked before the first attempt, `provider_options` merged in (spec §2.5, step 13). `encode`
+ * A body made and checked before the first attempt, `provider_options` merged in (spec §2.5, step 12). `encode`
  * writes its bytes at each attempt, once the attempt is admitted (spec §6.2.1, step 2); text in it that is not
  * well-formed fails there as `configuration`. Every attempt of a call sends the same bytes.
  */

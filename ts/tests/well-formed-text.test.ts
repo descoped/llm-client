@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   anthropic,
   azureOpenai,
+  collectStream,
   type AttemptOutcome,
   type ClientOptions,
   createRequest,
@@ -14,6 +15,8 @@ import {
   type Message,
   openai,
   openaiCompatible,
+  openrouter,
+  parseLlmRequest,
   userMessage,
 } from "../src/index.js";
 
@@ -88,6 +91,39 @@ describe("well-formed request text", () => {
     expect(await kindOf(() => azure.listModels())).toBe("configuration");
   });
 
+  it("refuses a lone surrogate in OpenRouter's preferences on every operation", async () => {
+    const provider = openrouter("sk-test", {
+      base_url: CLOSED,
+      openrouterProviderPreferences: { order: [LONE] },
+    });
+    const audio = { kind: "base64", media_type: "audio/wav", data: "UklGRg==" } as const;
+    const chat = request("m", [userMessage("hi")]);
+    for (const [operation, call] of Object.entries({
+      dispatch: () => provider.chat!.dispatch(chat),
+      dispatch_stream: () => provider.chat!.dispatchStream(chat),
+      embed: () => provider.embedder!.embed({ model: "m", inputs: ["ok"] }),
+      transcribe: () => provider.transcriber!.transcribe({ model: "m", audio }),
+      generate_image: () => provider.imageGenerator!.generateImage({ model: "m", prompt: "a cat" }),
+      generate_speech: () =>
+        provider.speechGenerator!.generateSpeech({ model: "m", input: "hi", format: "mp3" }),
+      decide: () =>
+        provider.decider!.decide({
+          model: "m",
+          state: { kind: "text", text: "s" },
+          questions: [{ kind: "yes_no", id: "q", instructions: "x" }],
+        }),
+    })) {
+      expect(await kindOf(call), operation).toBe("configuration");
+    }
+  });
+
+  it("refuses a request read from JSON that writes a lone surrogate as an escape", async () => {
+    const chat = parseLlmRequest(
+      JSON.parse('{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"kind":"text","text":"a\\ud800b"}]}]}'),
+    );
+    expect(await kindOf(() => openaiCompatible(CLOSED).chat!.dispatch(chat))).toBe("configuration");
+  });
+
   it("sends well-formed text that only looks like an escape", async () => {
     const provider = openaiCompatible(CLOSED);
     for (const text of ["back\\ud800slash", "\\\\ud800", "pair 😀 😀"]) {
@@ -140,6 +176,21 @@ describe("well-formed pagination cursors", () => {
     last = '{"data":[{"id":"claude-n","type":"model"}],"has_more":false}';
     answered = false;
     expect(await listKind(anthropic("sk-ant-test", { base_url: base }))).toBe("parse");
+  });
+
+  it.each([
+    ["openai_compatible", () => openaiCompatible(base)],
+    ["openai", () => openai("k", { base_url: base })],
+    ["openrouter", () => openrouter("k", { base_url: base })],
+  ])("fails a models page that is not UTF-8 as parse on %s", async (_kind, make) => {
+    first = Buffer.concat([
+      Buffer.from('{"data":[{"id":"m'),
+      Buffer.from([0xff]),
+      Buffer.from('"}]}'),
+    ]);
+    last = "";
+    answered = false;
+    expect(await listKind(make())).toBe("parse");
   });
 
   it("fails a Gemini nextPageToken that is not well-formed as parse", async () => {
@@ -232,9 +283,8 @@ describe("well-formed text is checked once an attempt is admitted", () => {
   });
 });
 
-// A vendor's answer may hold a lone surrogate written as an escape in a tool call's arguments. It
-// reaches the caller as it is, as in Python and Java: only a request refuses text that is not
-// well-formed (spec §7).
+// A vendor's answer may hold a lone surrogate written as an escape in a tool call's input, which no
+// UTF-8 text can carry: the answer is refused, never changed (spec §7).
 describe("lone surrogates in a vendor's answer", () => {
   let server: Server;
   let base: string;
@@ -253,17 +303,16 @@ describe("lone surrogates in a vendor's answer", () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  async function streamedArgs(provider: Provider): Promise<string> {
-    let args = "";
-    for await (const chunk of await provider.chat!.dispatchStream(request("m", [userMessage("hi")]))) {
-      if (chunk.kind === "tool_use_delta") {
-        args += chunk.partial_args;
-      }
+  async function streamError(provider: Provider): Promise<string | undefined> {
+    try {
+      await collectStream(await provider.chat!.dispatchStream(request("m", [userMessage("hi")])));
+      return undefined;
+    } catch (err) {
+      return err instanceof LlmClientError ? err.kind : String(err);
     }
-    return args;
   }
 
-  it("passes a Gemini function call's arguments on as they are", async () => {
+  it("refuses a Gemini function call's arguments", async () => {
     const answer = {
       candidates: [
         {
@@ -274,10 +323,10 @@ describe("lone surrogates in a vendor's answer", () => {
       usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
     };
     events = `data: ${JSON.stringify(answer).replace("x\\\\ud800", "x\\ud800")}\n\n`;
-    expect(await streamedArgs(gemini("key", { base_url: base }))).toBe('{"k":"x\ud800"}');
+    expect(await streamError(gemini("key", { base_url: base }))).toBe("parse");
   });
 
-  it("passes an OpenAI computer call's actions on as they are", async () => {
+  it("refuses an OpenAI computer call's actions", async () => {
     const item = { id: "cu_1", type: "computer_call", call_id: "call_1" };
     const done = { ...item, status: "completed", actions: [{ type: "type", text: "x\\ud800" }] };
     const event = (type: string, body: Record<string, unknown>) =>
@@ -294,8 +343,6 @@ describe("lone surrogates in a vendor's answer", () => {
           usage: { input_tokens: 1, output_tokens: 1 },
         },
       });
-    expect(await streamedArgs(openai("sk-test", { base_url: base }))).toBe(
-      '{"actions":[{"text":"x\ud800","type":"type"}]}',
-    );
+    expect(await streamError(openai("sk-test", { base_url: base }))).toBe("parse");
   });
 });

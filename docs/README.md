@@ -34,8 +34,8 @@ and coding assistants.
   servers, and tool search, with citations and paused turns.
 - [Computer use](guide/computer-use.md): provider-driven screen actions, screenshot tool results, and safety checks.
 - [Reasoning](guide/reasoning.md): reasoning effort per dialect and verbatim thinking round trips.
-- [Structured output](guide/structured-output.md): strict JSON Schema dialect validation, `parse_json`, and opt-in
-  tool coercion.
+- [Structured output](guide/structured-output.md): JSON that conforms to a schema, `validate_dialect`, `parse_json`, and
+  opt-in tool coercion.
 - [Streaming](guide/streaming.md): `dispatch_stream`, chunk kinds, `StreamAggregator`, `collect_stream`, and SSE bounds.
 - [Models and routing](guide/models-and-routing.md): shared credentials across models, `list_models()`, fail-closed
   routing, and `reconcile_catalog`.
@@ -73,7 +73,7 @@ and coding assistants.
 ## Working on llm-client
 
 - [Architecture](developer/architecture.md): internal layers, per-language module layouts, and runtime dependencies.
-- [Specification](developer/specification.md): structure and validation of `spec/v0.1.md` and `spec/schemas/`.
+- [Specification](developer/specification.md): structure and validation of `spec/v0.3.md` and `spec/schemas/`.
 - [Conformance suite](developer/tck.md): Layer 1 vectors, Layer 2 wire scenarios, loopback server, and parity gate.
 - [Wire adapters](developer/wire-adapters.md): adapter translation rules and every closed union touched by a new
   provider kind.

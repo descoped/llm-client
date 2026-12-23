@@ -1,9 +1,10 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, TextBlocks, citation_span, embeddings, extract_single_system_text,
-    images, is_openai_context_overflow, is_openai_quota_code, media_url, non_empty,
-    openai_decisions, parse_openai_error, parse_openai_models_list, put, tool_result_output,
-    transcription, url_citation, wire_location,
+    DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, citation_span,
+    embeddings, event_object, extract_single_system_text, images, is_openai_context_overflow,
+    is_openai_quota_code, json_object, media_url, no_answer, no_open_call, non_empty,
+    openai_decisions, openai_transient_status, parse_openai_error, parse_openai_models_list, put,
+    tool_arguments, tool_result_output, transcription, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
@@ -71,7 +72,6 @@ impl OpenAiResponsesProvider {
                     ChatCapability::Streaming,
                     ChatCapability::ToolUse,
                     ChatCapability::StructuredOutputs,
-                    ChatCapability::MultiTurnReasoning,
                     ChatCapability::PromptCaching,
                     ChatCapability::WebSearch,
                     ChatCapability::CodeExecution,
@@ -81,7 +81,7 @@ impl OpenAiResponsesProvider {
                     ChatCapability::FileSearch,
                 ])
             });
-        let egress = HttpEgress::new(options, &profile)?;
+        let egress = HttpEgress::new(options, &profile, Some(&cred))?;
         Ok(Self {
             connection: Arc::new(Connection {
                 profile,
@@ -232,13 +232,11 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model),
+                &CallSpec::dispatch(model).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_openai_error(resp, model),
                 |raw_body| {
-                    let val: Value = serde_json::from_slice(raw_body).map_err(|e| {
-                        LlmProviderError::parse(format!("invalid Responses JSON: {e}"))
-                    })?;
+                    let val = json_object(raw_body, "Responses")?;
                     parse_responses_body(&val, model)
                 },
                 |response| Some(response.usage),
@@ -266,7 +264,7 @@ impl Chat for Connection {
             .egress
             .stream(
                 cancel,
-                &CallSpec::dispatch_stream(&request.model),
+                &CallSpec::dispatch_stream(&request.model).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
                 |resp| classify_openai_error(resp, &request.model),
             )
@@ -391,7 +389,7 @@ impl Embedder for Connection {
     }
 }
 
-/// OpenAI's decision route (`spec/v0.1.md` §7.6, OpenAI).
+/// OpenAI's decision route (`spec/v0.3.md` §7.6, OpenAI).
 #[async_trait::async_trait]
 impl Decider for Connection {
     fn capabilities(&self) -> DecisionCapabilities {
@@ -571,18 +569,33 @@ fn message_items(
         Role::Assistant => ("assistant", "output_text"),
     };
     let mut pending_parts: Vec<Value> = Vec::new();
-    let flush_parts = |parts: &mut Vec<Value>, items: &mut Vec<Value>| {
+    let mut pending_phase: Option<&str> = None;
+    let flush_parts = |parts: &mut Vec<Value>, phase: Option<&str>, items: &mut Vec<Value>| {
         if !parts.is_empty() {
-            items.push(json!({
+            let mut item = json!({
                 "type": "message",
                 "role": role_str,
                 "content": std::mem::take(parts),
-            }));
+            });
+            if let Some(phase) = phase {
+                item["phase"] = json!(phase);
+            }
+            items.push(item);
         }
     };
     for block in &msg.content {
         match block {
-            ContentBlock::Text { text, .. } => {
+            // Only Gemini reads a signature, and without a text nothing else is there.
+            ContentBlock::Text {
+                text, signature, ..
+            } if text.is_empty() && signature.is_some() => {}
+            ContentBlock::Text { text, phase, .. } => {
+                // OpenAI asks for the phase of every assistant message back (spec §7).
+                let phase = phase.as_deref().filter(|_| msg.role == Role::Assistant);
+                if phase != pending_phase {
+                    flush_parts(&mut pending_parts, pending_phase, input_items);
+                    pending_phase = phase;
+                }
                 pending_parts.push(json!({ "type": text_part_type, "text": text }));
             }
             ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
@@ -591,7 +604,7 @@ fn message_items(
             ContentBlock::ToolUse {
                 id, input, toolset, ..
             } if toolset.as_deref() == Some(OPENAI_COMPUTER_CALL) => {
-                flush_parts(&mut pending_parts, input_items);
+                flush_parts(&mut pending_parts, pending_phase, input_items);
                 let mut item = input.clone();
                 item.insert("type".into(), json!(OPENAI_COMPUTER_CALL));
                 item.insert("call_id".into(), json!(id));
@@ -604,9 +617,8 @@ fn message_items(
                 namespace,
                 ..
             } => {
-                flush_parts(&mut pending_parts, input_items);
-                let args = serde_json::to_string(input)
-                    .map_err(|e| LlmProviderError::internal(format!("serialize tool args: {e}")))?;
+                flush_parts(&mut pending_parts, pending_phase, input_items);
+                let args = canonical_json(input.clone());
                 let mut item = json!({
                     "type": "function_call",
                     "call_id": id,
@@ -626,7 +638,7 @@ fn message_items(
                 media,
                 data,
             } => {
-                flush_parts(&mut pending_parts, input_items);
+                flush_parts(&mut pending_parts, pending_phase, input_items);
                 let mut item = data.clone().unwrap_or_default();
                 item.insert("call_id".into(), json!(tool_use_id));
                 if toolsets.get(tool_use_id.as_str()) == Some(&OPENAI_COMPUTER_CALL) {
@@ -645,9 +657,12 @@ fn message_items(
                 input_items.push(Value::Object(item));
             }
             ContentBlock::Thinking {
-                text, encrypted, ..
+                text,
+                encrypted,
+                provider: None | Some(ProviderKind::Openai),
+                ..
             } => {
-                flush_parts(&mut pending_parts, input_items);
+                flush_parts(&mut pending_parts, pending_phase, input_items);
                 if text.is_empty() && encrypted.is_none() {
                     continue;
                 }
@@ -664,16 +679,16 @@ fn message_items(
                 put(&mut item, "encrypted_content", encrypted.as_ref());
                 input_items.push(Value::Object(item));
             }
-            ContentBlock::RedactedThinking { .. } => {}
+            ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {}
             ContentBlock::ProviderTool { provider, data } => {
                 if *provider == ProviderKind::Openai {
-                    flush_parts(&mut pending_parts, input_items);
+                    flush_parts(&mut pending_parts, pending_phase, input_items);
                     input_items.push(Value::Object(data.clone()));
                 }
             }
         }
     }
-    flush_parts(&mut pending_parts, input_items);
+    flush_parts(&mut pending_parts, pending_phase, input_items);
     Ok(())
 }
 
@@ -837,11 +852,18 @@ fn is_provider_tool_item(kind: &str) -> bool {
     )
 }
 
+/// The id of a call's item: its `call_id`, else its `id`, else a minted one (spec §7).
+fn call_id(item: &Value) -> String {
+    non_empty(item, "call_id")
+        .or_else(|| non_empty(item, "id"))
+        .unwrap_or_else(|| format!("openai-call:{}", uuid::Uuid::now_v7()))
+}
+
 /// The call of a `computer_call` item: its id and its actions, or `None` when it was cut off.
 fn computer_call(item: &Value) -> (String, Option<Map<String, Value>>) {
-    let id = item.get("call_id").and_then(Value::as_str).unwrap_or("");
+    let id = call_id(item);
     if item.get("status").and_then(Value::as_str) == Some("incomplete") {
-        return (id.to_owned(), None);
+        return (id, None);
     }
     let mut input = Map::new();
     let set = |key| item.get(key).filter(|v: &&Value| !v.is_null());
@@ -855,7 +877,7 @@ fn computer_call(item: &Value) -> (String, Option<Map<String, Value>>) {
         "pending_safety_checks",
         set("pending_safety_checks"),
     );
-    (id.to_owned(), Some(input))
+    (id, Some(input))
 }
 
 /// The name of a computer call, which has none on the wire.
@@ -865,6 +887,7 @@ const COMPUTER: &str = "computer";
 /// refusal.
 fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
     let mut refusal = false;
+    let phase = non_empty(item, "phase");
     if let Some(parts) = item.get("content").and_then(Value::as_array) {
         for p in parts {
             match p.get("type").and_then(Value::as_str) {
@@ -880,6 +903,8 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
                         content.push(ContentBlock::Text {
                             text: t.to_string(),
                             citations,
+                            phase: phase.clone(),
+                            signature: None,
                         });
                     }
                 }
@@ -888,7 +913,12 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
                     if let Some(t) = p.get("refusal").and_then(Value::as_str)
                         && !t.is_empty()
                     {
-                        content.push(ContentBlock::text(t));
+                        content.push(ContentBlock::Text {
+                            text: t.to_string(),
+                            citations: Vec::new(),
+                            phase: phase.clone(),
+                            signature: None,
+                        });
                     }
                 }
                 _ => {}
@@ -896,6 +926,43 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
         }
     }
     refusal
+}
+
+/// The parts of a `reasoning` item's summary, joined with a line break.
+fn summary_text(item: &Value) -> String {
+    let parts = item.get("summary").and_then(Value::as_array);
+    parts
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A `refusal` item's text, when it has one.
+fn refusal_item(item: &Value) -> Option<ContentBlock> {
+    non_empty(item, "refusal").map(ContentBlock::text)
+}
+
+/// The start of a `function_call` item's tool call.
+fn function_call_start(item: &Value) -> StreamingChunk {
+    StreamingChunk::ToolUseStart {
+        id: call_id(item),
+        name: non_empty(item, "name").unwrap_or_default(),
+        toolset: None,
+        namespace: non_empty(item, "namespace"),
+    }
+}
+
+/// Refuses a response that has not ended, such as a queued or a cancelled one; one without a status
+/// has (spec §7).
+fn check_ended(response: &Value) -> Result<(), LlmProviderError> {
+    match response.get("status").and_then(Value::as_str) {
+        None | Some("" | "completed" | "incomplete" | "failed") => Ok(()),
+        Some(status) => Err(LlmProviderError::parse(format!(
+            "the Responses answer is not final: its status is {status}"
+        ))),
+    }
 }
 
 /// The finish reason of a whole answer, unary or streamed (spec §7): a refusal is filtered, an
@@ -937,35 +1004,26 @@ fn parse_responses_body(
     if response_status == Some("failed") {
         return Err(failed_response_error(val, fallback_model));
     }
+    if let Some(error) = val.get("error").filter(|e| e.is_object()) {
+        return Err(classify_error_object(error, fallback_model));
+    }
+    check_ended(val)?;
     let is_incomplete = response_status == Some("incomplete");
 
     for item in val
         .get("output")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .ok_or_else(|| no_answer("Responses", "output"))?
     {
         let ty = item.get("type").and_then(Value::as_str).unwrap_or("");
         match ty {
             "message" => saw_refusal |= message_content(item, &mut content),
             "reasoning" => {
-                let summary_text = item
-                    .get("summary")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|s| s.get("text").and_then(Value::as_str))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })
-                    .unwrap_or_default();
-                let encrypted = item
-                    .get("encrypted_content")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned);
+                let summary_text = summary_text(item);
+                let encrypted = non_empty(item, "encrypted_content");
                 if !summary_text.is_empty() || encrypted.is_some() {
                     content.push(ContentBlock::Thinking {
+                        provider: encrypted.is_some().then_some(ProviderKind::Openai),
                         text: summary_text,
                         signature: None,
                         encrypted,
@@ -980,18 +1038,13 @@ fn parse_responses_body(
                         "OpenAI function_call item after a cut-off function_call",
                     ));
                 }
-                let id = item
-                    .get("call_id")
-                    .or_else(|| item.get("id"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
+                let id = call_id(item);
                 let name = item
                     .get("name")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                let args_str = item.get("arguments").and_then(Value::as_str).unwrap_or("");
+                let args_str = tool_arguments(item.get("arguments"))?;
                 let cut_off = item.get("status").and_then(Value::as_str) == Some("incomplete");
                 let Some(input) = tool_args_object(args_str).filter(|_| !cut_off) else {
                     saw_cut_call = true;
@@ -1037,11 +1090,7 @@ fn parse_responses_body(
             }
             "refusal" => {
                 saw_refusal = true;
-                if let Some(t) = item.get("refusal").and_then(Value::as_str)
-                    && !t.is_empty()
-                {
-                    content.push(ContentBlock::text(t));
-                }
+                content.extend(refusal_item(item));
             }
             _ => {}
         }
@@ -1095,12 +1144,10 @@ fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
     let msg = error
         .get("message")
         .and_then(Value::as_str)
-        .unwrap_or("upstream stream error");
+        .unwrap_or(NO_ERROR_MESSAGE);
     if is_openai_context_overflow(code, ty, msg) {
         return LlmProviderError::ContextExceeded {
             model: model.to_string(),
-            limit_tokens: None,
-            requested_tokens: None,
         };
     }
     let quota = code.is_some_and(is_openai_quota_code);
@@ -1114,14 +1161,7 @@ fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
             retry_after_seconds: None,
         };
     }
-    if matches!(ty, Some("server_error" | "api_error" | "overloaded_error"))
-        || matches!(code, Some("server_error" | "overloaded"))
-    {
-        let status = if ty == Some("overloaded_error") || code == Some("overloaded") {
-            529
-        } else {
-            500
-        };
+    if let Some(status) = openai_transient_status(code, ty) {
         let detail = match code.or(ty) {
             Some(name) if !name.is_empty() => format!("{name}: {msg}"),
             _ => msg.to_string(),
@@ -1163,22 +1203,42 @@ fn map_incomplete_reason(reason: Option<&str>) -> FinishReason {
     }
 }
 
+/// The line breaks before the next part of a reasoning summary.
+fn push_breaks(chunks: &mut Vec<StreamingChunk>, breaks: usize) {
+    chunks.extend((0..breaks).map(|_| StreamingChunk::ThinkingDelta { text: "\n".into() }));
+}
+
 #[derive(Default)]
 struct ResponsesStreamTranslator {
     model: String,
     open_items: BTreeMap<u64, String>,
+    /// The `phase` of each open `message`, by output index.
+    phases: BTreeMap<u64, String>,
     /// The joined argument deltas of each open `function_call`, by output index.
     call_args: BTreeMap<u64, String>,
+    /// The output indexes of the open items whose text or summary came in deltas.
+    streamed: BTreeSet<u64>,
+    /// How many line breaks between the parts of a summary are held back, by output index: they go
+    /// before the next delta of the item, and are dropped when no delta came (spec §7).
+    held_breaks: BTreeMap<u64, usize>,
     saw_refusal: bool,
     saw_tool_call: bool,
-    /// The open text part, by output and content index.
-    text: TextBlocks<(u64, u64)>,
+    /// The open text part, by output and content index, and the open reasoning item.
+    blocks: StreamBlocks<(u64, u64)>,
+}
+
+/// The index of the output item an event is about.
+fn output_index(event: &Value) -> u64 {
+    event
+        .get("output_index")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
 }
 
 /// The output and content index of the part an event is about.
 fn part_key(event: &Value) -> (u64, u64) {
-    let index = |name| event.get(name).and_then(Value::as_u64).unwrap_or(0);
-    (index("output_index"), index("content_index"))
+    let content = event.get("content_index").and_then(Value::as_u64);
+    (output_index(event), content.unwrap_or(0))
 }
 
 /// Tool arguments parsed as the aggregator parses them: empty or `null` is an empty object, and
@@ -1196,54 +1256,49 @@ fn tool_args_object(args: &str) -> Option<Map<String, Value>> {
 
 impl ResponsesStreamTranslator {
     /// `response.output_item.added`: an output item opens; a function call starts here.
-    fn item_added(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
-        let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+    fn item_added(
+        &mut self,
+        val: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
         if let Some(item) = val.get("item") {
             let ty = item.get("type").and_then(Value::as_str).unwrap_or("");
-            self.open_items.insert(idx, ty.to_string());
+            self.open_items.insert(output_index(val), ty.to_string());
+            if let Some(phase) = non_empty(item, "phase") {
+                self.phases.insert(output_index(val), phase);
+            }
             if ty == "function_call" {
-                let id = item
-                    .get("call_id")
-                    .or_else(|| item.get("id"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned)
-                    .unwrap_or_else(|| format!("openai-call:{}", uuid::Uuid::now_v7()));
-                let name = item
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                self.call_args.insert(idx, String::new());
-                chunks.push(StreamingChunk::ToolUseStart {
-                    id,
-                    name,
-                    toolset: None,
-                    namespace: non_empty(item, "namespace"),
-                });
+                tool_arguments(item.get("arguments"))?;
+                self.call_args.insert(output_index(val), String::new());
+                chunks.push(function_call_start(item));
             }
         }
+        Ok(())
     }
 
-    /// `response.output_item.done`: an output item ends, whole, by its type.
-    fn item_done(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
-        let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
-        if let Some(ty) = self.open_items.remove(&idx) {
-            if ty == "function_call" {
-                let item_status = val
-                    .get("item")
-                    .and_then(|i| i.get("status"))
-                    .and_then(Value::as_str);
-                let args = self.call_args.remove(&idx).unwrap_or_default();
-                // An incomplete or cut-off call stays open: the aggregator discards it
-                // under max_tokens or filtered and fails closed otherwise (spec §7).
-                if item_status != Some("incomplete") && tool_args_object(&args).is_some() {
-                    self.saw_tool_call = true;
-                    chunks.push(StreamingChunk::ToolUseStop);
-                }
-            } else if ty == OPENAI_COMPUTER_CALL
-                && let Some(item) = val.get("item")
-            {
+    /// `response.output_item.done`: an output item ends, whole, by its type. What no delta brought is
+    /// read from it, also when no `added` came before it (spec §7).
+    fn item_done(
+        &mut self,
+        val: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
+        let idx = output_index(val);
+        let opened = self.open_items.remove(&idx).filter(|ty| !ty.is_empty());
+        let is_streamed = self.streamed.remove(&idx);
+        self.phases.remove(&idx);
+        let breaks = self.held_breaks.remove(&idx).unwrap_or(0);
+        if is_streamed {
+            push_breaks(chunks, breaks);
+        }
+        let item = val.get("item").unwrap_or(&Value::Null);
+        let ty = opened
+            .as_deref()
+            .or_else(|| item.get("type").and_then(Value::as_str))
+            .unwrap_or("");
+        match ty {
+            "function_call" => self.function_call_done(idx, item, chunks)?,
+            OPENAI_COMPUTER_CALL if item.is_object() => {
                 let (id, input) = computer_call(item);
                 chunks.push(StreamingChunk::ToolUseStart {
                     id,
@@ -1254,29 +1309,147 @@ impl ResponsesStreamTranslator {
                 if let Some(input) = input {
                     self.saw_tool_call = true;
                     chunks.push(StreamingChunk::ToolUseDelta {
-                        partial_args: Value::Object(input).to_string(),
+                        partial_args: canonical_json(input),
                     });
                     chunks.push(StreamingChunk::ToolUseStop);
                 }
-            } else if ty == "reasoning"
-                && let Some(enc) = val
-                    .get("item")
-                    .and_then(|i| i.get("encrypted_content"))
-                    .and_then(Value::as_str)
-                && !enc.is_empty()
+            }
+            "reasoning" => {
+                let text = summary_text(item);
+                if !is_streamed && !text.is_empty() {
+                    chunks.push(StreamingChunk::ThinkingDelta { text });
+                }
+                if let Some(encrypted) = non_empty(item, "encrypted_content") {
+                    chunks.push(StreamingChunk::ThinkingEncrypted {
+                        provider: ProviderKind::Openai,
+                        encrypted,
+                    });
+                }
+            }
+            "message" | "refusal" => {
+                let mut content = Vec::new();
+                if ty == "refusal" {
+                    self.saw_refusal = true;
+                    content.extend(refusal_item(item));
+                } else {
+                    self.saw_refusal |= message_content(item, &mut content);
+                }
+                if !is_streamed {
+                    self.whole_text(idx, content, chunks);
+                }
+            }
+            ty if is_provider_tool_item(ty) => {
+                if let Some(data) = item.as_object() {
+                    chunks.push(StreamingChunk::ProviderTool {
+                        provider: ProviderKind::Openai,
+                        data: data.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// A `function_call` item ends: with the arguments of the item when no delta brought any. An
+    /// incomplete or cut-off call stays open: the aggregator discards it under `max_tokens` or
+    /// `filtered` and fails closed otherwise (spec §7).
+    fn function_call_done(
+        &mut self,
+        idx: u64,
+        item: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
+        let whole = tool_arguments(item.get("arguments"))?;
+        let mut args = self.call_args.remove(&idx).unwrap_or_else(|| {
+            chunks.push(function_call_start(item));
+            String::new()
+        });
+        if args.is_empty() && !whole.is_empty() {
+            whole.clone_into(&mut args);
+            chunks.push(StreamingChunk::ToolUseDelta {
+                partial_args: args.clone(),
+            });
+        }
+        if item.get("status").and_then(Value::as_str) != Some("incomplete")
+            && tool_args_object(&args).is_some()
+        {
+            self.saw_tool_call = true;
+            chunks.push(StreamingChunk::ToolUseStop);
+        }
+        Ok(())
+    }
+
+    /// The text blocks of an item for which no delta came, with their citations.
+    fn whole_text(
+        &mut self,
+        idx: u64,
+        content: Vec<ContentBlock>,
+        chunks: &mut Vec<StreamingChunk>,
+    ) {
+        for (part, block) in (0..).zip(content) {
+            if let ContentBlock::Text {
+                text,
+                citations,
+                phase,
+                ..
+            } = block
             {
-                chunks.push(StreamingChunk::ThinkingEncrypted {
-                    encrypted: enc.to_string(),
-                });
-            } else if is_provider_tool_item(&ty)
-                && let Some(data) = val.get("item").and_then(Value::as_object)
-            {
-                chunks.push(StreamingChunk::ProviderTool {
-                    provider: ProviderKind::Openai,
-                    data: data.clone(),
+                self.blocks.push_in_phase(chunks, (idx, part), &text, phase);
+                chunks.extend(
+                    citations
+                        .into_iter()
+                        .map(|citation| StreamingChunk::Citation { citation }),
+                );
+            }
+        }
+    }
+
+    /// A piece of output text or of a refusal, into the text block of its part.
+    fn text_delta(&mut self, val: &Value, chunks: &mut Vec<StreamingChunk>) {
+        if let Some(delta) = non_empty(val, "delta") {
+            self.streamed.insert(output_index(val));
+            let phase = self.phases.get(&output_index(val)).cloned();
+            self.blocks
+                .push_in_phase(chunks, part_key(val), &delta, phase);
+        }
+    }
+
+    /// A piece of a function call's arguments.
+    fn arguments_delta(
+        &mut self,
+        val: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
+        let delta = tool_arguments(val.get("delta"))?;
+        if !delta.is_empty() {
+            let args = self.call_args.get_mut(&output_index(val));
+            args.ok_or_else(no_open_call)?.push_str(delta);
+            chunks.push(StreamingChunk::ToolUseDelta {
+                partial_args: delta.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// `response.function_call_arguments.done`: the whole arguments, sent when no delta was.
+    fn arguments_done(
+        &mut self,
+        val: &Value,
+        chunks: &mut Vec<StreamingChunk>,
+    ) -> Result<(), LlmProviderError> {
+        let whole = tool_arguments(val.get("arguments"))?;
+        if !whole.is_empty() {
+            let args = self.call_args.get_mut(&output_index(val));
+            let args = args.ok_or_else(no_open_call)?;
+            if args.is_empty() {
+                args.push_str(whole);
+                chunks.push(StreamingChunk::ToolUseDelta {
+                    partial_args: whole.to_string(),
                 });
             }
         }
+        Ok(())
     }
 
     /// `response.completed`, `response.incomplete` or `response.failed`: the answer ends, with its
@@ -1292,6 +1465,7 @@ impl ResponsesStreamTranslator {
         if status == "failed" || event_name == "response.failed" {
             return Err(failed_response_error(resp, &self.model));
         }
+        check_ended(resp)?;
         if let Some(m) = resp.get("model").and_then(Value::as_str)
             && !m.is_empty()
         {
@@ -1301,7 +1475,10 @@ impl ResponsesStreamTranslator {
         }
         let incomplete = status == "incomplete" || event_name == "response.incomplete";
         let finish_reason = answer_finish(resp, incomplete, self.saw_refusal, self.saw_tool_call);
-        let usage = resp.get("usage").map(|u| parse_responses_usage(Some(u)));
+        let usage = resp
+            .get("usage")
+            .filter(|u| u.is_object())
+            .map(|u| parse_responses_usage(Some(u)));
         chunks.push(StreamingChunk::MessageDelta {
             finish_reason: Some(finish_reason),
             usage,
@@ -1311,11 +1488,11 @@ impl ResponsesStreamTranslator {
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
-        if data.is_empty() {
+        // OpenRouter ends a stream with `[DONE]`, after the event that ends the answer (spec §7).
+        if data.is_empty() || data == "[DONE]" {
             return Ok(Vec::new());
         }
-        let val: Value = serde_json::from_str(data)
-            .map_err(|e| LlmProviderError::parse(format!("invalid Responses SSE JSON: {e}")))?;
+        let val = event_object(data, "Responses")?;
         let Some(event_name) = ev
             .event
             .as_deref()
@@ -1338,17 +1515,11 @@ impl ResponsesStreamTranslator {
                     });
                 }
             }
-            "response.output_item.added" => self.item_added(&val, &mut chunks),
-            "response.output_item.done" => self.item_done(&val, &mut chunks),
-            "response.output_text.delta" => {
-                if let Some(delta) = val.get("delta").and_then(Value::as_str)
-                    && !delta.is_empty()
-                {
-                    self.text.push(&mut chunks, part_key(&val), delta);
-                }
-            }
+            "response.output_item.added" => self.item_added(&val, &mut chunks)?,
+            "response.output_item.done" => self.item_done(&val, &mut chunks)?,
+            "response.output_text.delta" => self.text_delta(&val, &mut chunks),
             "response.output_text.annotation.added" => {
-                if self.text.is_open(&part_key(&val))
+                if self.blocks.is_open(&part_key(&val))
                     && let Some(citation) = val.get("annotation").and_then(parse_annotation)
                 {
                     chunks.push(StreamingChunk::Citation { citation });
@@ -1356,24 +1527,13 @@ impl ResponsesStreamTranslator {
             }
             "response.refusal.delta" => {
                 self.saw_refusal = true;
-                if let Some(delta) = val.get("delta").and_then(Value::as_str)
-                    && !delta.is_empty()
-                {
-                    self.text.push(&mut chunks, part_key(&val), delta);
-                }
+                self.text_delta(&val, &mut chunks);
             }
             "response.function_call_arguments.delta" => {
-                if let Some(delta) = val.get("delta").and_then(Value::as_str)
-                    && !delta.is_empty()
-                {
-                    let idx = val.get("output_index").and_then(Value::as_u64).unwrap_or(0);
-                    if let Some(args) = self.call_args.get_mut(&idx) {
-                        args.push_str(delta);
-                    }
-                    chunks.push(StreamingChunk::ToolUseDelta {
-                        partial_args: delta.to_string(),
-                    });
-                }
+                self.arguments_delta(&val, &mut chunks)?;
+            }
+            "response.function_call_arguments.done" => {
+                self.arguments_done(&val, &mut chunks)?;
             }
             // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
             "response.reasoning_summary_part.added" => {
@@ -1383,13 +1543,16 @@ impl ResponsesStreamTranslator {
                     .unwrap_or(0)
                     > 0
                 {
-                    chunks.push(StreamingChunk::ThinkingDelta { text: "\n".into() });
+                    *self.held_breaks.entry(output_index(&val)).or_default() += 1;
                 }
             }
             "response.reasoning_summary_text.delta" => {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
+                    let idx = output_index(&val);
+                    self.streamed.insert(idx);
+                    push_breaks(&mut chunks, self.held_breaks.remove(&idx).unwrap_or(0));
                     chunks.push(StreamingChunk::ThinkingDelta {
                         text: delta.to_string(),
                     });
@@ -1404,7 +1567,7 @@ impl ResponsesStreamTranslator {
             }
             _ => {}
         }
-        self.text.after(&chunks);
+        self.blocks.after(&mut chunks, output_index(&val));
         Ok(chunks)
     }
 }

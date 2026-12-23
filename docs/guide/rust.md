@@ -17,12 +17,14 @@ targets Rust 2024 on `tokio`.
 `descoped-llm-client` is published on [crates.io](https://crates.io/crates/descoped-llm-client) and requires Rust 2024
 (`rust-version = "1.100"` in `rust/Cargo.toml`).
 
-Add the crate together with `tokio`, plus `serde_json` if you build tool or JSON schema values with `serde_json::json!`.
+Add the crate together with `tokio`, `serde_json` if you build tool or JSON schema values with `serde_json::json!`, and
+`tokio-stream` if you read a stream with `StreamExt::next`.
 
 ```sh
 cargo add descoped-llm-client
 cargo add tokio --features rt-multi-thread,macros
 cargo add serde_json
+cargo add tokio-stream
 ```
 
 The crate sends HTTP requests with `reqwest` backed by `rustls` (no OpenSSL dependency) on `tokio`, with HTTP redirects
@@ -79,6 +81,33 @@ Observed output from `println!("credential: {cred}")`:
 credential: <redacted:api_key>
 ```
 
+## Closed enums from configuration
+
+Every closed enum reads its name with `str::parse`, writes it with `as_str`, and lists its values in `ALL`. A name that
+does not exist is `LlmProviderError::Configuration`, and the message lists the names that do:
+
+```rust
+use descoped_llm_client::{LlmProviderError, ProviderKind, ReasoningEffort};
+
+fn settings(kind: &str, effort: &str) -> Result<(ProviderKind, ReasoningEffort), LlmProviderError> {
+    Ok((kind.parse()?, effort.parse()?))
+}
+
+fn main() {
+    println!("{:?}", settings("anthropic", "high"));
+    if let Err(error) = settings("anthropic", "hgih") {
+        println!("{error}");
+    }
+}
+```
+
+Observed output:
+
+```text
+Ok((Anthropic, High))
+configuration error: unknown reasoning effort "hgih": expected one of none, minimal, low, medium, high, xhigh, max
+```
+
 ## Requests and responses
 
 See [Requests](requests.md) and [Responses](responses.md) for message roles, preflight rules, and response layout.
@@ -89,7 +118,7 @@ Construct requests with `LlmRequest::new(model, messages, max_tokens)` and chain
 `assistant`, `tool_result`, `tool_error`, and fallible `tool_results`.
 
 On `LlmResponse`, `text()` and `thinking()` concatenate matching blocks into owned `String` values, `parse_json()`
-parses `text()` strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<ToolUseRef<'_>>`, and
+parses the final answer strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<ToolUseRef<'_>>`, and
 `to_assistant_message()` wraps the response content verbatim for replay.
 
 ```rust
@@ -253,7 +282,7 @@ async fn web_search_example(
             ContentBlock::ProviderTool { data, .. } => {
                 println!("tool: {}", data.get("type").and_then(Value::as_str).unwrap_or("?"));
             }
-            ContentBlock::Text { text, citations } => {
+            ContentBlock::Text { text, citations, .. } => {
                 for source in citations {
                     let (Some(start), Some(end)) = (source.start, source.end) else {
                         continue;
@@ -344,10 +373,10 @@ fn person_confirms(checks: &Value) -> bool {
 See [Reasoning](reasoning.md) for effort mapping and thinking-block replay across provider kinds.
 
 `with_reasoning` accepts a `ReasoningEffort`: `None`, `Minimal`, `Low`, `Medium`, `High`, `Xhigh`, or `Max`. Reasoning
-returns as `ContentBlock::Thinking { text, signature, encrypted }` and `ContentBlock::RedactedThinking { data }`;
-`reply.thinking()` concatenates the `text` of all `Thinking` blocks. For `openai_compatible`, configure
-`ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or `Reasoning`) and construct the
-provider with `create_provider` to replay thinking text on subsequent turns.
+returns as `ContentBlock::Thinking { text, signature, encrypted, provider }` and
+`ContentBlock::RedactedThinking { data }`; `reply.thinking()` concatenates the `text` of all `Thinking` blocks. For
+`openai_compatible`, configure `ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or
+`Reasoning`) and construct the provider with `create_provider` to replay thinking text on subsequent turns.
 
 ```rust
 use descoped_llm_client::{
@@ -363,7 +392,7 @@ async fn reasoning_example(
         .with_reasoning(ReasoningEffort::Max);
     let reply = chat.dispatch(request, cancel).await?;
     for block in &reply.content {
-        if let ContentBlock::Thinking { text, signature, encrypted } = block {
+        if let ContentBlock::Thinking { text, signature, encrypted, .. } = block {
             println!(
                 "thinking: {text:?} signature={} encrypted={}",
                 signature.is_some(),
@@ -386,7 +415,7 @@ answer: Hello! (out=42)
 
 ## Structured output
 
-See [Structured output](structured-output.md) for the portable schema dialect, strict parsing, and tool coercion.
+See [Structured output](structured-output.md) for the schema dialect, strict parsing, and tool coercion.
 
 `ResponseFormat` is an enum with variants `Auto` (the default) and `JsonSchema { name, schema }`.
 `validate_dialect(&schema)` returns `Result<(), DialectViolation>`; `DialectViolation` exposes `path` and `reason` and
@@ -638,7 +667,7 @@ async fn streaming_example(
     let stream = chat.dispatch_stream(req, cancel).await?;
     let mut deltas = Vec::new();
     let final_reply = collect_stream(stream, |chunk| {
-        if let StreamingChunk::TextDelta { text } = chunk {
+        if let StreamingChunk::TextDelta { text, .. } = chunk {
             deltas.push(text.clone());
         }
     })

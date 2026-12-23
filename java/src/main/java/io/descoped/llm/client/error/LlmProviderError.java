@@ -7,7 +7,7 @@ import java.util.OptionalLong;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed 12-variant provider error sum type ({@code spec/v0.1.md} §2.6).
+ * Closed 12-variant provider error sum type ({@code spec/v0.3.md} §2.6).
  */
 public sealed interface LlmProviderError
         permits LlmProviderError.Cancelled,
@@ -96,26 +96,11 @@ public sealed interface LlmProviderError
      * Deterministic vendor refusal because input exceeds model context window.
      *
      * @param model model identifier
-     * @param limitTokens optional context window limit
-     * @param requestedTokens optional requested token count
      */
-    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record ContextExceeded(
-            String model, @Nullable Long limitTokens, @Nullable Long requestedTokens)
-            implements LlmProviderError {
+    record ContextExceeded(String model) implements LlmProviderError {
         /** Compact constructor checking non-null model. */
         public ContextExceeded {
             Objects.requireNonNull(model, "model");
-        }
-
-        /**
-         * Creates a {@link ContextExceeded} without token counts.
-         *
-         * @param model model identifier
-         * @return context exceeded error
-         */
-        public static ContextExceeded of(String model) {
-            return new ContextExceeded(model, null, null);
         }
     }
 
@@ -133,7 +118,7 @@ public sealed interface LlmProviderError
 
     /**
      * The vendor's rate limit or the account's quota answered {@code 429}, or the caller's limiter
-     * refused the attempt ({@code spec/v0.1.md} §2.6, §6.2).
+     * refused the attempt ({@code spec/v0.3.md} §2.6, §6.2).
      *
      * @param reason why the call was rate limited
      * @param retryAfterSeconds the delay hint of that {@code 429} (or the limiter's remaining pause),

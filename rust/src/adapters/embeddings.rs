@@ -1,6 +1,7 @@
-//! `embed` for every adapter that has it (`spec/v0.1.md` §7.2): the pre-flight, the request bodies and
+//! `embed` for every adapter that has it (`spec/v0.3.md` §7.2): the pre-flight, the request bodies and
 //! the answer, which is read without building a JSON value for each number.
 
+use crate::adapters::gemini::stream_error;
 use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
 use crate::adapters::provider_options::with_options;
 use crate::adapters::token_count;
@@ -93,8 +94,6 @@ pub(crate) fn gemini_text_too_long(
 fn context_exceeded(model: &str) -> LlmProviderError {
     LlmProviderError::ContextExceeded {
         model: model.to_string(),
-        limit_tokens: None,
-        requested_tokens: None,
     }
 }
 
@@ -156,7 +155,6 @@ pub(crate) fn parse_openai(
     if rest.get("error").is_some_and(Value::is_object) {
         return Err(classify_chat_error_body(
             &rest,
-            raw,
             &request.model,
             is_openrouter,
         ));
@@ -180,6 +178,9 @@ pub(crate) fn parse_gemini(
     request: &EmbeddingRequest,
 ) -> Result<EmbeddingResponse, LlmProviderError> {
     let answer = read_answer(raw, "embeddings", "values")?;
+    if let Some(err) = answer.rest.get("error").and_then(Value::as_object) {
+        return Err(stream_error(err, &request.model));
+    }
     let rest = Value::Object(answer.rest);
     Ok(EmbeddingResponse {
         embeddings: in_order(answer.entries, request)?,

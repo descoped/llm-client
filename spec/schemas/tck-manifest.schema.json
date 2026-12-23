@@ -1,15 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://descoped.io/schemas/llm-client/v0.1/tck-manifest.schema.json",
+  "$id": "https://descoped.io/schemas/llm-client/v0.3/tck-manifest.schema.json",
   "title": "TckManifest",
-  "description": "Authoritative manifest of all required conformance scenario IDs for descoped/llm-client v0.1.",
+  "description": "Authoritative manifest of all required conformance scenario IDs for descoped/llm-client v0.3.",
   "type": "object",
   "additionalProperties": false,
   "required": ["spec_version", "suites", "not_applicable"],
   "properties": {
     "spec_version": {
       "type": "string",
-      "const": "0.1"
+      "const": "0.3"
     },
     "suites": {
       "type": "array",
@@ -64,7 +64,7 @@
       "additionalProperties": false,
       "required": ["spec_version", "language", "passed", "failed", "not_applicable"],
       "properties": {
-        "spec_version": { "type": "string", "const": "0.1" },
+        "spec_version": { "type": "string", "const": "0.3" },
         "language": { "$ref": "#/$defs/Language" },
         "passed": {
           "type": "array",
