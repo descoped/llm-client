@@ -3601,7 +3601,8 @@
     { "section": "8.1", "digest": "091278586732", "text": "- `decisions.json` — the decision rules of §7.6. A case whose `operation` is `ch" },
     { "section": "8.1", "digest": "79f59291e50a", "text": "- `response-helpers.json` — `LlmResponse` projections (`text`, `thinking`, `tool" },
     { "section": "8.1", "digest": "ba165bc9c91b", "text": "- `message-helpers.json` — `Message` tool-result constructors and empty `tool_re" },
-    { "section": "8.2", "digest": "fbc3ad4b63e2", "text": "Twelve wire scenario suites (`anthropic.json`, `decisions.json`, `embeddings.jso" },
+    { "section": "8.1", "digest": "bed5ee88b723", "text": "- `client-tls.json` — the checks of `trust_anchors_pem` and `ClientIdentity` (§6" },
+    { "section": "8.2", "digest": "cbba20f981f8", "text": "Thirteen wire scenario suites (`anthropic.json`, `decisions.json`, `embeddings.j" },
     { "section": "8.2", "digest": "b7c28320542c", "text": "For each scenario session, the loopback server verifies the outbound HTTP method", "rules": [
       {"rule": "For each scenario session, the loopback server verifies the outbound", "reason": "Describes the suite; `tck/server` has tests of its own."}
     ] },
