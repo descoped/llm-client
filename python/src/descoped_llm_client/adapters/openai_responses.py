@@ -419,7 +419,7 @@ class _OpenAiDecider(Decider):
         )
         check_decision_request(req, _DECISION_CAPABILITIES)
         check_state(req)
-        body = json_body(decision_request_body(req))
+        body = decision_request_body(req)
         return await provider._egress.unary(
             cancel,
             CallSpec.decide(req.model),
@@ -428,7 +428,7 @@ class _OpenAiDecider(Decider):
                 "POST",
                 provider._decisions_url(),
                 headers=provider._headers(stream=False),
-                content=body,
+                content=json_body(body),
             ),
             lambda resp: decision_error(resp, req.model),
             lambda raw_body: parse_openai_decision(req, raw_body),

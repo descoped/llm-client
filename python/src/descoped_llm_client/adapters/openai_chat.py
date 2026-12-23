@@ -617,14 +617,14 @@ class _OpenRouterDecider(Decider):
         )
         check_decision_request(req, _DECISION_CAPABILITIES)
         preferences = provider._egress.options.openrouter_provider_preferences
-        body = json_body(_request_body(req, preferences))
+        body = _request_body(req, preferences)
         url = provider._endpoint_url("decisions")
         return await provider._egress.unary(
             cancel,
             CallSpec.decide(req.model),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=provider._headers(stream=False), content=body
+                "POST", url, headers=provider._headers(stream=False), content=json_body(body)
             ),
             lambda resp: _decision_error(resp, req.model),
             lambda raw_body: parse_decision_answer(req, raw_body),

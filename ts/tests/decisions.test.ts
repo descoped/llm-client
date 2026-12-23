@@ -106,7 +106,7 @@ async function withServer(
 
 describe("the system_one request body", () => {
   it("keeps the order of questions and options, keys that look like indexes and __proto__ included", () => {
-    expect(systemOneBody(REQUEST)).toBe(
+    expect(systemOneBody(REQUEST)()).toBe(
       '{"model":"m","state":"state","questions":{' +
         '"10":{"type":"score","instructions":"x","criteria":["low","high"]},' +
         '"b":{"type":"choice","instructions":"x","criteria":{"10":null,"2":"two","__proto__":null}},' +
@@ -118,14 +118,14 @@ describe("the system_one request body", () => {
     const body = systemOneBody({
       ...REQUEST,
       provider_options: { questions: { b: { criteria: { "1": "one" } }, "0": {} }, seed: 7 },
-    });
+    })();
     expect(body).toContain('"criteria":{"10":null,"2":"two","__proto__":null,"1":"one"}');
     expect(body).toContain('"criteria":{"true":"yes"}},"0":{}}');
     expect(body.endsWith(',"seed":7}')).toBe(true);
   });
 
   it("writes OpenRouter's provider preferences after the questions, and provider_options after them", () => {
-    const body = systemOneBody({ ...REQUEST, provider_options: { seed: 7 } }, { sort: "price" });
+    const body = systemOneBody({ ...REQUEST, provider_options: { seed: 7 } }, { sort: "price" })();
     expect(body.endsWith('"criteria":{"true":"yes"}}},"provider":{"sort":"price"},"seed":7}')).toBe(true);
   });
 
@@ -301,7 +301,7 @@ describe("a system_one provider", () => {
       const response = await provider.decider!.decide(REQUEST);
       expect(response.answers.map((a) => a.id)).toEqual(["10", "b", "2"]);
       expect(seen).toEqual([
-        { path: "/v1/systemone", body: systemOneBody(REQUEST), authorization: "Bearer tok-decision" },
+        { path: "/v1/systemone", body: systemOneBody(REQUEST)(), authorization: "Bearer tok-decision" },
       ]);
       expect(ends).toMatchObject([
         {
@@ -407,7 +407,7 @@ describe("an openrouter provider", () => {
       const response = await provider.decider!.decide(YES_NO);
       expect(response.upstream_route?.provider_receipt).toBe("gen-dec-1");
       expect(seen).toEqual([
-        { path: "/decisions", body: systemOneBody(YES_NO), authorization: "Bearer sk-or-decide" },
+        { path: "/decisions", body: systemOneBody(YES_NO)(), authorization: "Bearer sk-or-decide" },
       ]);
       expect(ends).toMatchObject([
         { operation: "decide", provider_kind: "openrouter", model: "m", outcome: "ok" },

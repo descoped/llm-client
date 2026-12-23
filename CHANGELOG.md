@@ -63,6 +63,8 @@ All notable changes to `descoped/llm-client` are documented here.
   the call with `http` at once.
 - **TypeScript: the digest of a request with signed text or thinking.** `requestToJson` left out the `signature` of a
   text and the `provider` of a thinking block. A cassette recorded in another language did not match such a request.
+- **Python and TypeScript: `decide` asks the limiter first.** It wrote the body of its request before the limiter
+  admitted the attempt, unlike every other operation.
 - **Python: the cost of an OpenRouter answer is not rounded** when the application lowers the precision of its `decimal`
   context.
 - **Go: a cassette keeps its own copy of a text's signature.** A caller who changed it in a response changed it in the

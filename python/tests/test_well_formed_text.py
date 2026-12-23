@@ -43,6 +43,7 @@ from descoped_llm_client import (
     openai,
     openai_compatible,
     openrouter,
+    system_one,
 )
 
 
@@ -300,6 +301,12 @@ def _speech(provider: Provider) -> Awaitable[Any]:
     return generator.generate_speech(_SPEECH)
 
 
+def _decide(provider: Provider) -> Awaitable[Any]:
+    decider = provider.decider()
+    assert decider is not None
+    return decider.decide(DecisionRequest("m", TextState(LONE), [YesNoQuestion("q", "Is it?")]))
+
+
 #: Every operation of the attempt loop, each with one string that is not well-formed.
 _OPERATIONS: list[
     tuple[Callable[[str, ClientOptions], Provider], Callable[[Provider], Awaitable[Any]]]
@@ -317,6 +324,9 @@ _OPERATIONS: list[
         lambda base, options: gemini("key", base_url=base, options=options),
         lambda p: _chat(p).dispatch(_request(f"g-{LONE}", Message.user("hi"))),
     ),
+    (lambda base, options: system_one("key", base_url=base, options=options), _decide),
+    (lambda base, options: openai("key", base_url=base, options=options), _decide),
+    (lambda base, options: openrouter("key", base_url=base, options=options), _decide),
 ]
 _IDS = [
     "dispatch",
@@ -329,6 +339,9 @@ _IDS = [
     "generate_speech_stream",
     "dispatch, JSON inside a string",
     "dispatch, the model in the URL",
+    "decide, system_one",
+    "decide, openai",
+    "decide, openrouter",
 ]
 
 

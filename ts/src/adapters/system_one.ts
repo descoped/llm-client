@@ -168,7 +168,7 @@ export class SystemOneProvider implements Provider {
         url: this.#url("/v1/systemone"),
         method: "POST",
         headers: { ...this.#authHeaders(), "content-type": "application/json" },
-        body,
+        body: body(),
       }),
       (resp) => classifySystemOneError(resp, request.model),
       (raw) => parseSystemOneAnswer(request, raw),
@@ -230,9 +230,9 @@ export function systemOneCapabilities(): DecisionCapabilities {
  * The body of `POST /v1/systemone`, with the members of `questions` and of a choice's `criteria` in the order
  * given, and any that `provider_options` adds after them. `provider` is OpenRouter's preferences object. A
  * JavaScript object puts keys that look like array indexes first, so the order is written here, not left to
- * `JSON.stringify`.
+ * `JSON.stringify`. The options are checked at once, and the text is written when the result is called.
  */
-export function systemOneBody(request: DecisionRequest, provider?: JsonValue): string {
+export function systemOneBody(request: DecisionRequest, provider?: JsonValue): () => string {
   const questions = Object.fromEntries(
     request.questions.map((question) => [question.id, wireQuestion(question)]),
   );
@@ -247,7 +247,7 @@ export function systemOneBody(request: DecisionRequest, provider?: JsonValue): s
   );
   const byId = new Map(request.questions.map((question) => [question.id, question]));
   const ids = request.questions.map((question) => question.id);
-  return requireWellFormedJson(
+  return () => requireWellFormedJson(
     writeObject(body, [], (key, value) =>
       key === "questions" && isPlainObject(value)
         ? writeObject(value, ids, (id, fields) => {

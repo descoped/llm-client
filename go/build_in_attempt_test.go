@@ -71,6 +71,12 @@ func illFormedDispatchStream(ctx context.Context, provider Provider) error {
 	return err
 }
 
+func illFormedDecide(ctx context.Context, provider Provider) error {
+	decider, _ := provider.Decider()
+	_, err := decider.Decide(ctx, textDecision(YesNoQuestion{ID: "q", Instructions: illFormed}))
+	return err
+}
+
 func illFormedCalls() []illFormedCall {
 	compatible := loopbackProvider
 	calls := []illFormedCall{}
@@ -87,6 +93,16 @@ func illFormedCalls() []illFormedCall {
 			illFormedCall{kind.name + " dispatch", kind.provider, illFormedDispatch},
 			illFormedCall{kind.name + " dispatch_stream", kind.provider, illFormedDispatchStream},
 		)
+	}
+	for _, kind := range []struct {
+		name     string
+		provider func(*testing.T, string, ClientOptions) Provider
+	}{
+		{"system_one", directProvider(SystemOne, "key")},
+		{"openai", directProvider(OpenAI, "sk-test")},
+		{"openrouter", directProvider(OpenRouter, "sk-or-test")},
+	} {
+		calls = append(calls, illFormedCall{kind.name + " decide", kind.provider, illFormedDecide})
 	}
 	picture := Base64Source{MediaType: "image/png", Data: "iVBORw0KGgo="}
 	recording := Base64Source{MediaType: "audio/wav", Data: "UklGRg=="}

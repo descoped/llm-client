@@ -91,6 +91,15 @@
         "go/unit_test.go::TestErrorWithoutAStatusPrintsNoNumber"
       ]
     },
+    "a-limiter-that-refuses-answers-before-the-build": {
+      "in": [
+        "ts/tests/well-formed-text.test.ts::%s: a limiter that refuses answers first",
+        "python/tests/test_well_formed_text.py::test_a_limiter_that_refuses_answers_before_the_text_is_encoded",
+        "java/src/test/java/io/descoped/llm/client/WellFormedTextTest.java::textThatIsNotWellFormedFailsAfterAdmissionOnEveryOperation",
+        "go/build_in_attempt_test.go::TestIllFormedTextWaitsForTheLimitersRefusal"
+      ],
+      "why": "In Rust only a closed credential makes a build fail; the closed MCP credential cases hold it."
+    },
     "answers": {
       "in": [
         "rust/tests/answers.rs::answers_are_read_by_the_common_rules",
@@ -297,15 +306,6 @@
         "go/well_formed_text_test.go::TestWellFormedTextRefusesInvalidUTF8"
       ],
       "why": "A Rust string is always well-formed text."
-    },
-    "lone-surrogate-in-the-body-is-configuration-2": {
-      "in": [
-        "ts/tests/well-formed-text.test.ts::refuses a lone surrogate in the body, unary and streamed",
-        "python/tests/test_well_formed_text.py::test_lone_surrogate_in_the_body_is_configuration",
-        "java/src/test/java/io/descoped/llm/client/WellFormedTextTest.java::loneSurrogateInTheBodyIsConfiguration",
-        "go/well_formed_text_test.go::TestWellFormedTextRefusesInvalidUTF8"
-      ],
-      "why": "In Rust only a closed credential makes a build fail; the closed MCP credential cases hold it."
     },
     "loopback-http-request-bypasses-environment-proxy": {
       "in": [
@@ -1833,7 +1833,7 @@
     { "section": "6.2.1", "digest": "4d20b633d662", "text": "2. **Send** the request by re-invoking the caller's send closure. The closure bu", "rules": [
       {"rule": "by re-invoking the caller's send closure. The closure builds the", "cases": ["wire/anthropic/retry-429-resends-the-request", "wire/openai-chat/retry-429-resends-the-request", "wire/gemini/retry-429-resends-the-request", "wire/openai-responses/stream-retry-429-resends-the-request", "wire/transcription/openai-429-retried"]},
       {"rule": "Any build that fails, such as one whose text is not well-formed", "tests": ["lone-surrogate-in-the-body-is-configuration"]},
-      {"rule": "A limiter that refuses the attempt therefore answers before the build", "tests": ["lone-surrogate-in-the-body-is-configuration-2"]},
+      {"rule": "A limiter that refuses the attempt therefore answers before the build", "tests": ["a-limiter-that-refuses-answers-before-the-build"]},
       {"rule": "A provider closed just as the attempt was admitted, or an MCP server's credential closed while it waited, fails with `configuration`, sends nothing, and the permit is released with that error.", "cases": ["wire/openai-responses/err-closed-while-waiting-for-admission", "wire/anthropic/err-mcp-authorization-closed-before-retry", "wire/anthropic/err-mcp-authorization-closed-before-retry-stream", "wire/gemini/err-mcp-authorization-closed-before-retry", "wire/gemini/err-mcp-authorization-closed-before-retry-stream", "wire/openai-responses/err-mcp-authorization-closed-before-retry", "wire/openai-responses/err-mcp-authorization-closed-before-retry-stream"]}
     ] },
     { "section": "6.2.1", "digest": "3da64fc73c48", "text": "3. **Classify** the outcome into the typed `LlmProviderError` the call would ret", "rules": [

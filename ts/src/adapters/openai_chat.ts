@@ -399,7 +399,7 @@ export class OpenAiChatProvider implements Provider {
         url: this.#endpointUrl("decisions"),
         method: "POST",
         headers: this.#buildHeaders(false),
-        body,
+        body: body(),
       }),
       (resp) => openRouterDecisionError(resp, request.model),
       (raw) => parseOpenRouterDecision(request, raw),
