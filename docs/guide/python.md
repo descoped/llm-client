@@ -402,6 +402,7 @@ from typing import assert_never
 from descoped_llm_client import (
     CoercionError,
     LlmRequest,
+    MalformedOutputDetail,
     Message,
     NoToolUseBlockDetail,
     ToolNameMismatchDetail,
@@ -441,6 +442,8 @@ async def main() -> None:
                 print("the model answered without the tool")
             case ToolNameMismatchDetail(found=found):
                 print(f"the model called {found}")
+            case MalformedOutputDetail():
+                print("the provider says that the output is malformed")
             case _:
                 assert_never(err.detail)
 

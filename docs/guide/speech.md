@@ -91,8 +91,9 @@ big-endian.
 `application/octet-stream`, `media_type` falls back to the requested format (`audio/wav`, `audio/pcm`, or `audio/mpeg`
 per RFC 9110 §8.3). Non-audio responses and empty bodies fail closed with `parse`.
 
-Gemini responses truncated at the output limit, missing audio, containing multiple audio parts, or carrying invalid
-base64 fail with `parse`. Safety-blocked Gemini responses fail with `filtered`.
+Gemini responses truncated at the output limit, reported as [malformed](responses.md#malformed-output), missing audio,
+containing multiple audio parts, or carrying invalid base64 fail with `parse`. Safety-blocked Gemini responses fail with
+`filtered`.
 
 ## Streaming
 

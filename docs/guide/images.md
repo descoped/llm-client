@@ -150,9 +150,9 @@ Accompanying assistant text and intermediate Gemini reasoning drafts are discard
 Safety-blocked prompts fail with `filtered`. `openrouter` is the exception: it forwards refusals as HTTP `400` without a
 structured refusal code, surfacing as `status`.
 
-Responses containing no image, empty or invalid base64 data, or output truncated at the token limit fail closed with
-`parse`. Responses returning an image URL instead of inline bytes also fail with `parse`, because llm-client requests
-raw image bytes and never fetches third-party URLs.
+Responses containing no image, empty or invalid base64 data, output truncated at the token limit, or output that Gemini
+reports as [malformed](responses.md#malformed-output) fail closed with `parse`. Responses returning an image URL instead
+of inline bytes also fail with `parse`, because llm-client requests raw image bytes and never fetches third-party URLs.
 
 ## Timeouts and size limits
 

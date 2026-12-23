@@ -173,8 +173,8 @@ pointers. `ToolChoice` accepts `ToolChoiceAuto{}`, `ToolChoiceNone{}`, `ToolChoi
 `ToolResultsMessage(results...)` accepts `ToolResultBlock` values and returns `(Message, error)`, failing with
 `ErrKindConfiguration` if empty. `ToolResultBlock.Media` carries `ImageBlock` and `DocumentBlock` values, while `Data`
 holds provider-specific fields as `map[string]any`. Type-switch on `reply.FinishReason` to detect truncated replies
-(`FinishReasonMaxTokens`, `FinishReasonFiltered`) that may omit trailing tool calls; see
-[truncated tool calls](tool-use.md#wire-and-replay-guarantees).
+(`FinishReasonMaxTokens`, `FinishReasonFiltered`) that may omit trailing tool calls, and `FinishReasonMalformedOutput`;
+see [truncated tool calls](tool-use.md#wire-and-replay-guarantees).
 
 ```go
 weather := llmclient.ToolDefinition{
@@ -207,6 +207,8 @@ for range 5 {
     switch reply.FinishReason.(type) {
     case llmclient.FinishReasonMaxTokens, llmclient.FinishReasonFiltered:
         return fmt.Errorf("reply cut short (%s): a call may be missing", reply.FinishReason.FinishReasonKind())
+    case llmclient.FinishReasonMalformedOutput:
+        return errors.New("the output is malformed: run none of its calls")
     }
     results := make([]llmclient.ToolResultBlock, 0, len(calls))
     for _, call := range calls {
@@ -394,8 +396,8 @@ No call runs this check.
 For providers without native structured output, or for a schema a provider refuses, use tool coercion.
 `CoerceViaToolUse(name, description, schema)` builds a `ToolDefinition` and forced `ToolChoice` without checking
 the schema, and `ExtractCoercedResponse(reply, name)` extracts the tool call arguments. Extraction failures return
-`*CoercionError` with `Kind` set to `CoercionErrNoToolUseBlock` or `CoercionErrToolNameMismatch` (the latter populating
-`Expected` and `Found`).
+`*CoercionError` with `Kind` set to `CoercionErrNoToolUseBlock`, `CoercionErrToolNameMismatch` (which populates
+`Expected` and `Found`), or `CoercionErrMalformedOutput`.
 
 ```go
 schema := map[string]any{
@@ -425,6 +427,8 @@ if errors.As(err, &ce) {
         fmt.Println("the model answered without the tool")
     case llmclient.CoercionErrToolNameMismatch:
         fmt.Printf("the model called %s\n", ce.Found)
+    case llmclient.CoercionErrMalformedOutput:
+        fmt.Println("the provider says that the output is malformed")
     }
     return err
 }

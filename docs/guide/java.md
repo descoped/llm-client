@@ -416,7 +416,8 @@ See [Structured output](structured-output.md) for the cross-provider schema dial
 returns an `Optional<DialectViolation>` (`path()`, `reason()`), empty when valid, without throwing.
 `ToolCoercion.coerceViaToolUse(name, description, schema)` returns a `CoercedTool` (`tool()`, `toolChoice()`), and
 `ToolCoercion.extractCoercedResponse(reply, name)` extracts the tool arguments as a `JsonValue.JsonObject` or throws
-`CoercionException`, whose sealed `error()` is `NoToolUseBlock` or `ToolNameMismatch(expected, found)`.
+`CoercionException`, whose sealed `error()` is `NoToolUseBlock`, `ToolNameMismatch(expected, found)`, or
+`MalformedOutput`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -452,6 +453,7 @@ try (var provider = LlmProviders.openai(
     System.out.println(switch (e.error()) {
         case CoercionError.NoToolUseBlock _ -> "no tool call in the answer";
         case CoercionError.ToolNameMismatch(var expected, var found) -> found + " called, not " + expected;
+        case CoercionError.MalformedOutput _ -> "the provider says that the output is malformed";
     });
 }
 ```

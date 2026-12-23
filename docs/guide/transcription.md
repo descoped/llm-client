@@ -112,7 +112,7 @@ conditions fail closed with `parse`:
 - Non-empty transcript text lacking word timestamps when `word_timestamps` was requested, or lacking speaker labels when
   `speakers` was requested.
 - A non-transcription Gemini model replying with conversational text instead of a transcript.
-- A Gemini response truncated at its output token limit.
+- A Gemini response truncated at its output token limit or reported as [malformed](responses.md#malformed-output).
 
 Audio blocked by provider safety filters fails with `filtered`.
 

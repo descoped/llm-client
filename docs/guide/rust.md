@@ -244,7 +244,7 @@ the desired fields and fill the rest with `..Default::default()`.
 | `FileFilter::Object(Map)`, `FileFilter::Expression(String)` | `FileSearch.filter` for `openai` and `gemini` |
 | `McpServer::new(name, url)` | MCP server definition; `authorization` accepts `ProviderCredential::oauth_bearer` |
 | `reply.container_id()` | `Option<&str>` passed to `CodeExecution { container }` on follow-up calls |
-| `ContentBlock::ProviderTool { provider, data }` | Provider-executed tool event as a provider-specific JSON object |
+| `ContentBlock::ProviderTool { provider, data }` | Provider-executed tool event, or a block of an unknown type, as a provider-specific JSON object |
 | `ContentBlock::Text { citations, .. }` | Source citations (`Vec<Citation>`) attached to text |
 | `reply.usage.web_search_requests` | `Option<u64>` count of billed web search requests |
 | `FinishReason::Paused` | Paused turn to replay on the next request |
@@ -424,7 +424,7 @@ does not implement `std::error::Error`, so map it before using `?`. `parse_json(
 
 For tool coercion, `coerce_via_tool_use(name, description, schema)` returns `(ToolDefinition, ToolChoice)`, and
 `extract_coerced_response(&reply, name)` returns `Result<&Map<String, Value>, CoercionError>` borrowed from the
-response. `CoercionError` has variants `NoToolUseBlock` and `ToolNameMismatch { expected, found }`.
+response. `CoercionError` has variants `NoToolUseBlock`, `ToolNameMismatch { expected, found }`, and `MalformedOutput`.
 
 ```rust
 use descoped_llm_client::{

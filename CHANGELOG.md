@@ -7,6 +7,19 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Thinking that comes as `reasoning_text` on the `openai` provider.** A `reasoning` item of the Responses API has a
   `summary` and a `content`. The client read only the `summary`, so thinking that a server sends in `content` was
   missing, in `dispatch` and on a stream. It is now the text of the `thinking` block.
+- **Output of a type the client does not know is no longer dropped.** An Anthropic content block, an output item of
+  OpenAI's Responses API or a Gemini part of an unknown type was missing from the answer without a sign. It is now a
+  `provider_tool` block with the whole object as `data`, in its place, and goes back to the provider unchanged. This
+  also covers types the vendors document today, such as Anthropic's `container_upload` and `compaction` and OpenAI's
+  `image_generation_call` and `compaction`. When a block cannot be kept whole, the call fails as `parse`, and the error
+  names the type: a stream brings a delta the client cannot put into the block, or an OpenAI message has a part of an
+  unknown type. An entry that is no JSON object, or has no `type` where the API gives it one, is `parse` too.
+- **A finish reason for malformed output.** `malformed_output` says that the output broke the schema of the request or
+  the form of a tool call. Anthropic's `schema_enforcement_failed` and Gemini's `MALFORMED_FUNCTION_CALL`,
+  `UNEXPECTED_TOOL_CALL` and `MALFORMED_RESPONSE` give it. They were `filtered` before, which reads as a content filter.
+  Discard such an answer and run none of its tool calls. `parse_json` refuses it as `parse`, and
+  `extract_coerced_response` with the new `CoercionError` `malformed_output`. A transcript, an image or speech that
+  Gemini ends this way is `parse`. The safety category `malformed_tool_call` is removed.
 
 ## 0.3.2 - 2026-12-23
 
