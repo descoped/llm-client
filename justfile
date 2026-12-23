@@ -35,6 +35,8 @@ tck-rust:
     cargo test --manifest-path rust/Cargo.toml --locked
     # another crate of a caller's build can turn this feature on
     cargo test --manifest-path rust/Cargo.toml --locked --lib --features serde_json/arbitrary_precision
+    cargo clippy --manifest-path rust/Cargo.toml --all-targets --no-default-features -- -D warnings
+    cargo test --manifest-path rust/Cargo.toml --locked --lib --no-default-features
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json
 
 # Typecheck, build, and run 100% TCK conformance on the TypeScript package.

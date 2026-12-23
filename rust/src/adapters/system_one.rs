@@ -5,7 +5,7 @@
 //! and the `openai` decider reads its body, its usage and its numbers with the readers here.
 
 use crate::adapters::provider_options::with_options;
-use crate::adapters::token_count;
+use crate::adapters::{take_key, token_count};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
     Answer, ChoiceProbability, DecisionCapabilities, DecisionRequest, DecisionResponse,
@@ -387,12 +387,12 @@ pub(crate) fn read_decision(
             model: request.model.clone(),
         });
     }
-    let model = match body.shift_remove("model") {
+    let model = match take_key(&mut body, "model") {
         Some(Value::String(model)) if !model.is_empty() => Some(model),
         _ => None,
     };
-    let usage = body.shift_remove("usage").and_then(read_usage);
-    let Some(Value::Object(mut answers)) = body.shift_remove("answers") else {
+    let usage = take_key(&mut body, "usage").and_then(read_usage);
+    let Some(Value::Object(mut answers)) = take_key(&mut body, "answers") else {
         return Err(parse("the decision answer has no object of answers".into()));
     };
     if let Some(id) = answers
@@ -406,7 +406,7 @@ pub(crate) fn read_decision(
         .iter()
         .map(|question| {
             let id = question.id();
-            match answers.shift_remove(id) {
+            match take_key(&mut answers, id) {
                 Some(Value::Object(answer)) => read_answer(question, answer),
                 Some(_) => Err(parse(format!("the answer to {id:?} is not an object"))),
                 None => Err(parse(format!("no answer to {id:?}"))),
@@ -428,18 +428,15 @@ pub(crate) fn read_usage(usage: Value) -> Option<DecisionUsage> {
     let Value::Object(mut usage) = usage else {
         return None;
     };
-    let input_tokens = usage
-        .shift_remove("input_tokens")
+    let input_tokens = take_key(&mut usage, "input_tokens")
         .as_ref()
         .and_then(token_count)?;
-    let output_tokens = usage
-        .shift_remove("output_tokens")
+    let output_tokens = take_key(&mut usage, "output_tokens")
         .as_ref()
         .and_then(token_count);
     let mut cached_input_tokens = None;
-    if let Some(Value::Object(mut details)) = usage.shift_remove("input_tokens_details") {
-        cached_input_tokens = details
-            .shift_remove("cached_tokens")
+    if let Some(Value::Object(mut details)) = take_key(&mut usage, "input_tokens_details") {
+        cached_input_tokens = take_key(&mut details, "cached_tokens")
             .as_ref()
             .and_then(token_count);
         if !details.is_empty() {
@@ -466,7 +463,7 @@ fn read_answer(
         Question::Score { .. } => "score",
     };
     let parse = |detail: String| LlmProviderError::parse(format!("the answer to {id:?}: {detail}"));
-    let found = answer.shift_remove("type");
+    let found = take_key(&mut answer, "type");
     match found.as_ref().and_then(Value::as_str) {
         Some("refusal") => {
             return Ok(Answer::Refused { id, vendor: answer });
@@ -530,7 +527,7 @@ fn read_answer(
         }
         Question::Score { levels, .. } => {
             // The levels again by index: the caller has them.
-            answer.shift_remove("legend");
+            take_key(&mut answer, "legend");
             let top = levels.len().saturating_sub(1) as f64;
             let score = take(&mut answer, "score")
                 .map(|v| {
@@ -558,7 +555,7 @@ fn read_answer(
 
 /// A field of an answer; one whose value is null is absent.
 pub(crate) fn take(answer: &mut Map<String, Value>, name: &str) -> Option<Value> {
-    answer.shift_remove(name).filter(|v| !v.is_null())
+    take_key(answer, name).filter(|v| !v.is_null())
 }
 
 /// The probabilities of an object whose keys are exactly `keys`, in their order, adding up to 1.

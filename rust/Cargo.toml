@@ -16,6 +16,12 @@ exclude = ["tests/tck.rs", "tests/live_smoke.rs", "tests/readme_quickstart.rs", 
 name = "descoped_llm_client"
 path = "src/lib.rs"
 
+[features]
+default = ["preserve_order"]
+# JSON objects keep the order of their keys, so a schema goes out as the caller wrote it (spec/v0.3.md §7). Cargo turns
+# this on in serde_json for every crate of the build; without it, serde_json sorts the keys.
+preserve_order = ["serde_json/preserve_order"]
+
 [dependencies]
 async-trait = "0.1"
 base64 = "0.23.1"
@@ -25,8 +31,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 ryu = "1"
 serde = { version = "1", features = ["derive"] }
 # float_roundtrip: parse every JSON float correctly rounded, so cassette digests agree with the other languages.
-# preserve_order: a caller's JSON schema goes out with its keys in the order given (spec/v0.3.md §7)
-serde_json = { version = "1.0.129", features = ["float_roundtrip", "preserve_order"] }
+serde_json = { version = "1.0.129", features = ["float_roundtrip"] }
 sha2 = "0.11"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }

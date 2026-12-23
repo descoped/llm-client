@@ -38,6 +38,13 @@ pub(crate) fn canonical_json(value: impl Into<Value>) -> String {
 /// I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
 pub(crate) const MAX_TOKEN_COUNT: u64 = (1 << 53) - 1;
 
+/// Takes a key out of an object and keeps the order of the others, whether `serde_json` keeps an order or sorts.
+pub(crate) fn take_key(object: &mut Map<String, Value>, key: &str) -> Option<Value> {
+    let value = object.get_mut(key).map(Value::take)?;
+    object.retain(|name, _| name != key);
+    Some(value)
+}
+
 /// Takes the token counts of `next`, the later of two `usage` objects of one stream, into `counts`: a
 /// count it leaves out, or that is no token count, keeps its earlier value (spec §7).
 pub(crate) fn merge_counts(counts: &mut Map<String, Value>, next: &Map<String, Value>) {
