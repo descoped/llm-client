@@ -2,7 +2,6 @@
 //! each call asks for and refuses the tunnel, so nothing leaves the machine. Its own test binary: the proxy variables
 //! are set before any thread starts.
 
-use descoped_llm_client::adapters::openai_chat::OPENROUTER_DEFAULT_BASE_URL;
 use descoped_llm_client::{
     CancellationToken, LlmRequest, Message, anthropic, gemini, gemini_vertex, openai, openrouter,
     system_one,
@@ -77,5 +76,4 @@ fn a_provider_without_base_url_calls_its_vendors_host() {
         let want = format!("CONNECT {host}:443 HTTP/1.1");
         assert_eq!(lines, BTreeSet::from([want]));
     }
-    assert_eq!(OPENROUTER_DEFAULT_BASE_URL, "https://openrouter.ai/api/v1");
 }

@@ -30,8 +30,8 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-pub const GEMINI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
-pub const VERTEX_GLOBAL_DEFAULT_BASE_URL: &str = "https://aiplatform.googleapis.com";
+pub(crate) const GEMINI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
+pub(crate) const VERTEX_GLOBAL_DEFAULT_BASE_URL: &str = "https://aiplatform.googleapis.com";
 
 /// What every call needs: where the provider is, the credential and the egress. The provider and what it
 /// gives out share one, so there is one copy of the secret, wiped when the last of them is dropped.

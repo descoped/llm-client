@@ -3,7 +3,6 @@ request bodies and the answer."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, assert_never
@@ -37,8 +36,11 @@ from descoped_llm_client.provider import (
     CancellationToken,
     ImageGenerator,
     _is_blank,
+    _is_int,
 )
 from descoped_llm_client.types import (
+    MAX_COUNT,
+    MAX_INTEGER,
     Base64Source,
     FinishReason,
     GeneratedImage,
@@ -100,8 +102,6 @@ class HttpImageGenerator(ImageGenerator):
         )
 
 
-#: The largest integer that every JSON reader holds exactly (RFC 8259 §6).
-_MAX_SEED = 2**53 - 1
 _BY_URL = "this provider takes an image only as base64 data, not by URL"
 
 
@@ -122,10 +122,6 @@ def _missing_fields(kind: ProviderKind) -> tuple[str, ...]:
             raise LlmProviderError.configuration("system_one makes no images")
         case _:
             assert_never(kind)
-
-
-def _is_int(value: object, least: int, most: float = math.inf) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and least <= value <= most
 
 
 def _preflight(
@@ -155,14 +151,16 @@ def _check_request(req: ImageRequest) -> None:
         raise refuse("request.prompt must be a text that is not empty")
     size = req.size
     if size is not None and not (
-        isinstance(size, ImageSize) and _is_int(size.width, 1) and _is_int(size.height, 1)
+        isinstance(size, ImageSize)
+        and _is_int(size.width, 1, MAX_COUNT)
+        and _is_int(size.height, 1, MAX_COUNT)
     ):
-        raise refuse("request.size must be an ImageSize of at least 1 pixel each way")
+        raise refuse(f"request.size must be an ImageSize of 1 to {MAX_COUNT} pixels each way")
     refuse_empty_texts(req, ("aspect_ratio", "resolution", "quality"))
-    if req.count is not None and not _is_int(req.count, 1):
-        raise refuse("request.count must be an integer of at least 1")
-    if req.seed is not None and not _is_int(req.seed, 0, _MAX_SEED):
-        raise refuse(f"request.seed must be from 0 to {_MAX_SEED}")
+    if req.count is not None and not _is_int(req.count, 1, MAX_COUNT):
+        raise refuse(f"request.count must be an integer from 1 to {MAX_COUNT}")
+    if req.seed is not None and not _is_int(req.seed, 0, MAX_INTEGER):
+        raise refuse(f"request.seed must be from 0 to {MAX_INTEGER}")
     for name, kind in (("background", ImageBackground), ("output_format", ImageFormat)):
         value = getattr(req, name)
         if value is not None and not isinstance(value, kind):

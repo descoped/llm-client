@@ -112,6 +112,10 @@ Read responses with `reply.Text()`, `reply.Thinking()`, `reply.ToolUses()`, `rep
 [final answer](structured-output.md#strict-json-parsing) to `encoding/json.Unmarshal` without stripping markdown fences
 and returns `ErrKindParse` on invalid JSON.
 
+`json.Marshal` writes the [JSON form](responses.md#json-form) of a request, a response, a chunk, a `ModelSpec` or a
+`ModelInfo`, and `json.Unmarshal` reads it. The unions are interfaces, so a chunk is read with
+`UnmarshalStreamingChunk` or `UnmarshalSpeechChunk`.
+
 ```go
 type Answer struct {
     OK     bool `json:"ok"`
@@ -882,7 +886,8 @@ or `NoRetry{}`, and `ClientOptions.Limiter` with `NewAimdLimiter(params)`. Unlik
 `DefaultRetryBudgetParams()`, or `DefaultAimdParams()` and override specific fields (`MaxRetries: 0` permits one attempt
 with no retries). Constructors reject invalid parameters with `ErrKindConfiguration`. Sharing a `*ResilientRetry` or
 `*AimdLimiter` across providers shares its retry budget or concurrency limits, and `limiter.Snapshot(info)` inspects
-per-key state.
+per-key state. `Params()` returns the parameters of a policy or a limiter, `MaxElapsed()` and `BudgetParams()` the other
+two of a `*ResilientRetry`.
 
 ```go
 params := llmclient.DefaultRetryParams()

@@ -42,6 +42,21 @@ public sealed interface StatePart permits StatePart.Text, StatePart.Json, StateP
     }
 
     /**
+     * Serializes this part to its JSON form.
+     *
+     * @return JSON object
+     */
+    default JsonValue.JsonObject toJson() {
+        JsonWriter out = new JsonWriter();
+        switch (this) {
+            case Text(var text) -> out.put("kind", "text").put("text", text);
+            case Json(var value) -> out.put("kind", "json").put("value", value);
+            case Image(var source) -> out.put("kind", "image").put("source", source.toJson());
+        }
+        return out.build();
+    }
+
+    /**
      * Strictly parses a part from JSON, refusing unknown fields and kinds, in an image's source
      * too.
      *

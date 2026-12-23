@@ -73,6 +73,7 @@ public final class Preflight {
                     .toException();
         }
         request.providerTools().forEach(Preflight::checkCounts);
+        checkCitations(request);
 
         Set<String> seenTools = new HashSet<>(request.tools().size());
         for (ToolDefinition tool : request.tools()) {
@@ -415,6 +416,22 @@ public final class Preflight {
         if (counts.anyMatch(count -> count != null && count < 0)) {
             throw new LlmProviderError.Configuration(
                             "a count of a provider tool must not be negative")
+                    .toException();
+        }
+    }
+
+    /** Refuses a page or an offset of a citation that is outside its range (spec §2.5, step 3). */
+    private static void checkCitations(LlmRequest request) {
+        Stream<Long> integers =
+                request.messages().stream()
+                        .flatMap(message -> message.content().stream())
+                        .filter(ContentBlock.Text.class::isInstance)
+                        .flatMap(block -> ((ContentBlock.Text) block).citations().stream())
+                        .flatMap(c -> Stream.of(c.page(), c.start(), c.end()));
+        if (integers.anyMatch(n -> n != null && (n < 0 || n > JsonFields.MAX_INTEGER))) {
+            throw new LlmProviderError.Configuration(
+                            "the page, start and end of a citation must be from 0 to "
+                                    + JsonFields.MAX_INTEGER)
                     .toException();
         }
     }

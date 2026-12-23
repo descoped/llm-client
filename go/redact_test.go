@@ -313,6 +313,7 @@ func TestAStreamWipesItsSecretsHoweverItEnds(t *testing.T) {
 }
 
 // A stream that nobody can read or close any more ends with the garbage collection, whatever its server still sends.
+// A dropped stream reports no end of its call: the collector finds it at no set time (spec §6.5).
 func TestAStreamDroppedBeforeItsFirstReadClosesItsConnection(t *testing.T) {
 	gone := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -328,6 +329,7 @@ func TestAStreamDroppedBeforeItsFirstReadClosesItsConnection(t *testing.T) {
 	released := make(chan struct{})
 	options := DefaultClientOptions()
 	options.Limiter = releaseLimiter(func(AttemptOutcome) { close(released) })
+	options.Observer = endObserver(func(event CallEndEvent) { t.Errorf("reported %+v", event) })
 	provider := keyedLoopback(t, server.URL, options)
 	func() {
 		chat, _ := provider.Chat()

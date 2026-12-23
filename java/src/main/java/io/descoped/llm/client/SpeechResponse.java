@@ -1,7 +1,9 @@
 package io.descoped.llm.client;
 
+import io.descoped.llm.client.json.JsonValue;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -16,6 +18,8 @@ import org.jspecify.annotations.Nullable;
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record SpeechResponse(
         byte[] audio, String mediaType, @Nullable String model, @Nullable SpeechUsage usage) {
+    private static final Set<String> KNOWN_FIELDS = Set.of("audio", "media_type", "model", "usage");
+
     /** Compact constructor checking for {@code null}. */
     public SpeechResponse {
         Objects.requireNonNull(audio, "audio");
@@ -48,5 +52,34 @@ public record SpeechResponse(
                 + ", usage="
                 + usage
                 + "]";
+    }
+
+    /**
+     * Serializes this response to its JSON form, the audio as base64.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .bytes("audio", audio)
+                .put("media_type", mediaType)
+                .put("model", model)
+                .put("usage", usage == null ? null : usage.toJson())
+                .build();
+    }
+
+    /**
+     * Strictly parses a response from its JSON form, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return the parsed response
+     */
+    public static SpeechResponse fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "SpeechResponse", KNOWN_FIELDS);
+        return new SpeechResponse(
+                fields.bytes("audio"),
+                fields.string("media_type"),
+                fields.optionalString("model"),
+                fields.optionalOf("usage", SpeechUsage::fromJson));
     }
 }

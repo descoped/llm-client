@@ -1,7 +1,9 @@
 package io.descoped.llm.client;
 
+import io.descoped.llm.client.json.JsonValue;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -18,8 +20,40 @@ public record ImageResponse(
         @Nullable String model,
         @Nullable ImageUsage usage,
         @Nullable UpstreamRoute upstreamRoute) {
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of("images", "model", "usage", "upstream_route");
+
     /** Compact constructor taking an immutable copy of the list. */
     public ImageResponse {
         images = List.copyOf(Objects.requireNonNull(images, "images"));
+    }
+
+    /**
+     * Serializes this response to its JSON form, the bytes of an image as base64.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .put("images", images.stream().map(GeneratedImage::toJson).toList())
+                .put("model", model)
+                .put("usage", usage == null ? null : usage.toJson())
+                .route(upstreamRoute)
+                .build();
+    }
+
+    /**
+     * Strictly parses a response from its JSON form, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return the parsed response
+     */
+    public static ImageResponse fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "ImageResponse", KNOWN_FIELDS);
+        return new ImageResponse(
+                fields.list("images", GeneratedImage::fromJson),
+                fields.optionalString("model"),
+                fields.optionalOf("usage", ImageUsage::fromJson),
+                fields.route());
     }
 }

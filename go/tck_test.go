@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/big"
 	"net/http"
 	"os"
 	"os/exec"
@@ -959,6 +960,146 @@ func runRequestDecodingVectors(t *testing.T, root string, passed, failed *[]stri
 	}
 }
 
+// jsonForm reads the JSON form of one type into a value, which json.Marshal writes.
+type jsonForm func(data []byte) (any, error)
+
+func formOf[T any](data []byte) (any, error) {
+	var value T
+	err := json.Unmarshal(data, &value)
+	return value, err
+}
+
+// jsonForms holds the types of json-forms.json that are read; an llm_provider_error is only written.
+var jsonForms = map[string]jsonForm{
+	"llm_request":            formOf[LlmRequest],
+	"embedding_request":      formOf[EmbeddingRequest],
+	"transcription_request":  formOf[TranscriptionRequest],
+	"image_request":          formOf[ImageRequest],
+	"speech_request":         formOf[SpeechRequest],
+	"decision_request":       formOf[DecisionRequest],
+	"llm_response":           formOf[LlmResponse],
+	"embedding_response":     formOf[EmbeddingResponse],
+	"transcription_response": formOf[TranscriptionResponse],
+	"image_response":         formOf[ImageResponse],
+	"speech_response":        formOf[SpeechResponse],
+	"decision_response":      formOf[DecisionResponse],
+	"streaming_chunk":        func(data []byte) (any, error) { return UnmarshalStreamingChunk(data) },
+	"speech_chunk":           func(data []byte) (any, error) { return UnmarshalSpeechChunk(data) },
+	"model_spec":             formOf[ModelSpec],
+	"model_info":             formOf[ModelInfo],
+}
+
+// runJSONFormVectors runs json-forms.json (spec §1.5): each value is read, written, and read again to an equal one.
+func runJSONFormVectors(t *testing.T, root string, passed, failed *[]string) {
+	doc := loadJSONFile(t, filepath.Join(root, "tck", "vectors", "json-forms.json"))
+	cases, _ := jsonSlice(doc, "cases")
+	for _, rawCase := range cases {
+		c := rawCase.(map[string]any)
+		id, _ := jsonString(c, "id")
+		recordTCKCase(t, id, runJSONFormCase(c), passed, failed)
+	}
+}
+
+func runJSONFormCase(c map[string]any) error {
+	typeName, _ := jsonString(c, "type")
+	if typeName == "llm_provider_error" {
+		form, _ := jsonMap(c, "json")
+		providerErr, err := providerErrorOf(form)
+		if err != nil {
+			return err
+		}
+		return sameJSON(providerErr, form)
+	}
+	read, known := jsonForms[typeName]
+	if !known {
+		return fmt.Errorf("unknown type %q", typeName)
+	}
+	data, err := marshalJSONNoEscape(c["json"])
+	if err != nil {
+		return err
+	}
+	value, err := read(data)
+	exp, _ := jsonMap(c, "expected")
+	if wantOK, _ := jsonBool(exp, "ok"); !wantOK {
+		if !isConfiguration(err) {
+			return fmt.Errorf("read %+v, %v, expected a configuration error", value, err)
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	written, has := c["written"]
+	if !has {
+		written = c["json"]
+	}
+	if err := sameJSON(value, written); err != nil {
+		return err
+	}
+	data, err = json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	again, err := read(data)
+	if err != nil {
+		return fmt.Errorf("read what was written: %w", err)
+	}
+	if !reflect.DeepEqual(value, again) {
+		return fmt.Errorf("read %+v, and again %+v", value, again)
+	}
+	return nil
+}
+
+// providerErrorOf makes the error that form is the JSON form of.
+func providerErrorOf(form map[string]any) (*LlmProviderError, error) {
+	message, _ := jsonString(form, "message")
+	detail, _ := jsonString(form, "detail")
+	status, _ := jsonUint64(form, "status")
+	reason, _ := jsonString(form, "reason")
+	switch kind, _ := jsonString(form, "kind"); LlmProviderErrorKind(kind) {
+	case ErrKindCancelled:
+		return NewCancelledError(), nil
+	case ErrKindConfiguration:
+		return NewConfigurationError(message), nil
+	case ErrKindCapabilityUnsupported:
+		capability, _ := jsonString(form, "capability")
+		return NewCapabilityUnsupportedError(ChatCapability(capability)), nil
+	case ErrKindContextExceeded:
+		model, _ := jsonString(form, "model")
+		return NewContextExceededError(model), nil
+	case ErrKindFiltered:
+		encoded, err := marshalJSONNoEscape(form["reason"])
+		if err != nil {
+			return nil, err
+		}
+		category, err := UnmarshalSafetyCategory(encoded)
+		return NewFilteredError(category), err
+	case ErrKindRateLimited:
+		var after *uint64
+		if seconds, has := jsonUint64(form, "retry_after_seconds"); has {
+			after = &seconds
+		}
+		limited := NewRateLimitedErrorWithReason(RateLimitReason(reason), after)
+		limited.Message = message
+		return limited, nil
+	case ErrKindTransient:
+		return NewTransientError(uint16(status), detail), nil
+	case ErrKindUpstreamTimeout:
+		phase, _ := jsonString(form, "phase")
+		return NewUpstreamTimeoutError(UpstreamTimeoutPhase(phase)), nil
+	case ErrKindStatus:
+		return NewStatusError(uint16(status), message), nil
+	case ErrKindParse:
+		return NewParseError(detail), nil
+	case ErrKindHTTP:
+		return NewHTTPError(detail), nil
+	case ErrKindInternal:
+		return NewInternalError(detail), nil
+	default:
+		return nil, fmt.Errorf("unknown error kind %q", kind)
+	}
+}
+
 // runDecisionVectors runs decisions.json (spec §7.6, §8.1): the rules of a decision request and the reading of
 // an answer.
 func runDecisionVectors(t *testing.T, root string, passed, failed *[]string) {
@@ -1170,17 +1311,47 @@ func sameJSON(got, want any) error {
 	if err != nil {
 		return err
 	}
-	var gotVal, wantVal any
-	if err := json.Unmarshal(gotBytes, &gotVal); err != nil {
+	gotVal, err := decodeAnyPreserveNumbers(gotBytes)
+	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(wantBytes, &wantVal); err != nil {
+	wantVal, err := decodeAnyPreserveNumbers(wantBytes)
+	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(gotVal, wantVal) {
+	if !reflect.DeepEqual(exactNumbers(gotVal), exactNumbers(wantVal)) {
 		return fmt.Errorf("got: %s\nexp: %s", gotBytes, wantBytes)
 	}
 	return nil
+}
+
+// exactNumber is the value of a JSON number, written one way: 1 and 1.0 are the same, and no digit is lost.
+type exactNumber string
+
+// exactNumbers replaces every number of a decoded JSON value by its exactNumber.
+func exactNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		exact, ok := new(big.Rat).SetString(v.String())
+		if !ok {
+			return v
+		}
+		return exactNumber(exact.RatString())
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = exactNumbers(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = exactNumbers(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // verifySession asks tck/server whether the requests of the session were the expected ones.
@@ -2424,6 +2595,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 	runSafeHeaderVectors(t, root, &passed, &failed)
 	runCassetteVectors(t, root, &passed, &failed)
 	runRequestDecodingVectors(t, root, &passed, &failed)
+	runJSONFormVectors(t, root, &passed, &failed)
 	runDecisionVectors(t, root, &passed, &failed)
 	runCassetteReplayVectors(t, root, &passed, &failed)
 	runResponseHelperVectors(t, root, &passed, &failed)

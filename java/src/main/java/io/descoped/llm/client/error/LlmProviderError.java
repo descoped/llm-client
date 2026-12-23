@@ -2,6 +2,7 @@ package io.descoped.llm.client.error;
 
 import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.SafetyCategory;
+import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -55,6 +56,51 @@ public sealed interface LlmProviderError
      */
     default String message() {
         return LlmProviderException.describe(this);
+    }
+
+    /**
+     * Serializes this error to its JSON form ({@code spec/v0.3.md} §1.5), which nothing reads back.
+     *
+     * @return JSON object
+     */
+    default JsonValue.JsonObject toJson() {
+        JsonValue.JsonObject.Builder out = JsonValue.objectBuilder().put("kind", kind());
+        switch (this) {
+            case Cancelled _ -> {
+                // The kind is all there is.
+            }
+            case Configuration(var message) -> out.put("message", message);
+            case CapabilityUnsupported(var capability) ->
+                    out.put("capability", capability.wireValue());
+            case ContextExceeded(var model) -> out.put("model", model);
+            case Filtered(var reason) -> out.put("reason", reason.toJson());
+            case RateLimited(var reason, var retryAfterSeconds, var providerMessage) -> {
+                out.put("reason", reason.wireValue());
+                if (retryAfterSeconds != null) {
+                    out.put("retry_after_seconds", retryAfterSeconds.longValue());
+                }
+                if (providerMessage != null) {
+                    out.put("message", providerMessage);
+                }
+            }
+            case Transient(var status, var detail) -> {
+                if (status != null) {
+                    out.put("status", status.longValue());
+                }
+                out.put("detail", detail);
+            }
+            case UpstreamTimeout(var phase) -> out.put("phase", phase.wireValue());
+            case Status(var status, var message) -> {
+                if (status != null) {
+                    out.put("status", status.longValue());
+                }
+                out.put("message", message);
+            }
+            case Parse(var detail) -> out.put("detail", detail);
+            case Http(var detail) -> out.put("detail", detail);
+            case Internal(var detail) -> out.put("detail", detail);
+        }
+        return out.build();
     }
 
     /**

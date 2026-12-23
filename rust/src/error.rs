@@ -36,11 +36,11 @@ closed_names!(RateLimitReason, "rate limit reason", {
     Limiter => "limiter",
 });
 
-#[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+/// What a call fails with (`spec/v0.3.md` §2.6). It is written as JSON, and not read from it.
+#[derive(Debug, Clone, PartialEq, Eq, Error, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LlmProviderError {
     #[error("request cancelled")]
-    #[serde(deserialize_with = "crate::types::no_fields")]
     Cancelled,
     #[error("configuration error: {message}")]
     Configuration { message: String },
@@ -53,17 +53,17 @@ pub enum LlmProviderError {
     #[error("rate limited ({}){}", reason.as_str(), after_colon(message.as_deref()))]
     RateLimited {
         reason: RateLimitReason,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         retry_after_seconds: Option<u64>,
         /// The provider's own error text, as a `status` error has it. `None` for `limiter` and when the
         /// provider sent none.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
     #[error("transient upstream error{}: {detail}", in_parentheses(*status))]
     Transient {
         /// The HTTP status; `None` for an error inside a `2xx` answer or stream that states none.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         status: Option<u16>,
         detail: String,
     },
@@ -72,7 +72,7 @@ pub enum LlmProviderError {
     #[error("{}: {message}", status_text(*status))]
     Status {
         /// The HTTP status; `None` for an error inside a `2xx` answer or stream that states none.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         status: Option<u16>,
         message: String,
     },

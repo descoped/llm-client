@@ -11,6 +11,7 @@ import pytest
 from descoped_llm_client import (
     Base64Source,
     CancellationToken,
+    Citation,
     ComputerEnvironment,
     ComputerUse,
     EmbeddingRequest,
@@ -22,6 +23,7 @@ from descoped_llm_client import (
     Message,
     Provider,
     RecordingProvider,
+    Role,
     Sampling,
     TextBlock,
     ToolResultBlock,
@@ -172,15 +174,57 @@ def test_a_count_outside_its_range_is_refused_as_configuration(make, fields) -> 
     sets them; the shared cases read them from JSON."""
     provider = make("sk-preflight-test")
 
-    def check(n: int) -> None:
+    def check(n: Any) -> None:
         request = LlmRequest(model="m", messages=[Message.user("hi")], max_tokens=16)
         _preflight(provider, dataclasses.replace(request, **fields(n)))
 
     check(2**31 - 1)
-    for n in (2**31, -1):
+    for n in (2**31, -1, 16.5, True):
         with pytest.raises(LlmProviderError) as exc:
             check(n)
         assert exc.value.kind == "configuration"
+
+
+@pytest.mark.parametrize(
+    ("bound", "fields"),
+    [
+        (2**53 - 1, lambda n: Citation(page=n)),
+        (2**53 - 1, lambda n: Citation(start=n)),
+        (2**53 - 1, lambda n: Citation(end=n)),
+        (2**31 - 1, lambda n: EmbeddingRequest("m", ["hi"], dimensions=n)),
+        (2**31 - 1, lambda n: ImageRequest("m", "a circle", count=n)),
+        (2**31 - 1, lambda n: ImageRequest("m", "a circle", size=ImageSize(n, 1))),
+        (2**31 - 1, lambda n: ImageRequest("m", "a circle", size=ImageSize(1, n))),
+        (2**53 - 1, lambda n: ImageRequest("m", "a circle", seed=n)),
+    ],
+)
+async def test_an_integer_of_a_citation_an_embedding_or_an_image_outside_its_range_is_refused(
+    bound, fields
+) -> None:
+    # Nothing listens there, so a request that passes the checks ends in a transport error.
+    provider = openai_compatible("http://127.0.0.1:1")
+
+    async def refused(n: Any) -> bool:
+        try:
+            match fields(n):
+                case Citation() as citation:
+                    answer = Message(Role.ASSISTANT, (TextBlock("hi", citations=(citation,)),))
+                    _preflight(provider, LlmRequest("m", [Message.user("hi"), answer], 16))
+                case EmbeddingRequest() as embedding:
+                    embedder = provider.embedder()
+                    assert embedder is not None
+                    await embedder.embed(embedding)
+                case ImageRequest() as image:
+                    generator = provider.image_generator()
+                    assert generator is not None
+                    await generator.generate_image(image)
+        except LlmProviderError as err:
+            return err.kind == "configuration"
+        return False
+
+    assert not await refused(bound)
+    for n in (bound + 1, -1, 1.5, True):
+        assert await refused(n)
 
 
 @pytest.mark.parametrize(

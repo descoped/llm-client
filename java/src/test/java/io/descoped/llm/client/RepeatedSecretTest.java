@@ -21,9 +21,11 @@ import io.descoped.llm.client.limiter.AttemptOutcome;
 import io.descoped.llm.client.limiter.CallInfo;
 import io.descoped.llm.client.limiter.Limiter;
 import io.descoped.llm.client.limiter.Permit;
+import io.descoped.llm.client.observer.CallEndEvent;
+import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.streaming.ChunkStream;
-import io.descoped.llm.client.streaming.StreamAggregator;
 import io.descoped.llm.client.streaming.SseEvent;
+import io.descoped.llm.client.streaming.StreamAggregator;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.io.EOFException;
 import java.io.IOException;
@@ -542,7 +544,15 @@ class RepeatedSecretTest {
     void aStreamDroppedBeforeItsFirstReadClosesItsConnection() throws Exception {
         CountDownLatch gone = new CountDownLatch(1);
         Outcomes outcomes = new Outcomes();
-        ClientOptions options = ClientOptions.builder().limiter(outcomes).build();
+        List<CallEndEvent> ended = new CopyOnWriteArrayList<>();
+        LlmObserver observer =
+                new LlmObserver() {
+                    @Override
+                    public void onCallEnd(CallEndEvent event) {
+                        ended.add(event);
+                    }
+                };
+        ClientOptions options = ClientOptions.builder().limiter(outcomes).observer(observer).build();
         LlmRequest request = LlmRequest.builder("m", List.of(Message.user("a")), 16).build();
         try (ServerSocket listener = new ServerSocket(0, 4, InetAddress.getLoopbackAddress());
                 Provider provider =
@@ -555,6 +565,7 @@ class RepeatedSecretTest {
             }
             assertEquals(0, gone.getCount());
             assertEquals(new LlmProviderError.Cancelled(), outcomes.released.getFirst().error());
+            assertEquals(List.of(), ended);
         }
     }
 

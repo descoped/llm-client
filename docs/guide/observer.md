@@ -84,7 +84,7 @@ hits without inspecting the response.
 | `provider` | string | Profile `id` |
 | `provider_kind` | `ProviderKind` | Wire protocol (`openai`, `openai_compatible`, `gemini`, `anthropic`, `openrouter`, or `system_one`) |
 | `model` | string or absent | Requested model ID; omitted for `list_models` |
-| `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (stream closed or dropped before finishing) |
+| `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (the caller ended a stream early) |
 | `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
 | `attempts` | integer | HTTP attempts made; `0` when refused before any network call |
 | `usage` | `TokenUsage` or absent | The latest counts the provider stated in the call's `2xx` answer, for every outcome (see [Usage of a call that did not finish](#usage-of-a-call-that-did-not-finish)); each count is absent when the provider did not state it, and `usage` is absent when it stated none, and on `list_models`. Has `input_tokens` only on `embed` |
@@ -93,9 +93,10 @@ hits without inspecting the response.
 | `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |
 | `timeout_phase` | string or absent | `request_deadline`, `awaiting_response`, or `stream_idle` when `error_kind` is `upstream_timeout` |
 
-The synthetic `model_id` chunk emitted at stream start does not count as output for `ttft_ms`. If a caller neither
-finishes nor closes a stream, no `CallEndEvent` fires; closing an unfinished stream emits `abandoned` (see
-[Streaming](streaming.md)).
+The synthetic `model_id` chunk emitted at stream start does not count as output for `ttft_ms`.
+
+Closing an unfinished [stream](streaming.md) reports `abandoned`, and so does dropping it in Rust. In the other
+languages a stream that is garbage-collected without a close reports no `CallEndEvent`.
 
 ### Usage of a call that did not finish
 

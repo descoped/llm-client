@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import copy
 import dataclasses
@@ -13,7 +12,7 @@ import subprocess
 import sys
 import threading
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, assert_never, cast
 
 import httpx
@@ -59,6 +58,7 @@ from descoped_llm_client import (
     DialectViolationError,
     DocumentBlock,
     EmbeddingRequest,
+    EmbeddingResponse,
     FieldNotHonouredErrorDetail,
     FileSearch,
     FilteredErrorDetail,
@@ -74,6 +74,7 @@ from descoped_llm_client import (
     ImageBlock,
     ImagePart,
     ImageRequest,
+    ImageResponse,
     JsonPart,
     JsonState,
     Limiter,
@@ -100,6 +101,7 @@ from descoped_llm_client import (
     ProfileError,
     Provider,
     ProviderAuthMode,
+    ProviderCredential,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
@@ -141,8 +143,8 @@ from descoped_llm_client import (
     ScoreQuestion,
     SpeechAudioChunk,
     SpeechChunk,
-    SpeechEndChunk,
     SpeechRequest,
+    SpeechResponse,
     SseEvent,
     SseParseError,
     SseParser,
@@ -168,6 +170,7 @@ from descoped_llm_client import (
     ToolUseStopChunk,
     TraceContext,
     TranscriptionRequest,
+    TranscriptionResponse,
     TransientErrorDetail,
     UnknownFieldErrorDetail,
     UpstreamTimeoutErrorDetail,
@@ -187,7 +190,6 @@ from descoped_llm_client import (
     content_block_from_dict,
     content_block_to_dict,
     create_provider,
-    credential_from_dict,
     extract_coerced_response,
     gemini,
     gemini_vertex,
@@ -204,8 +206,12 @@ from descoped_llm_client import (
     request_digest,
     resolve_model_route,
     response_format_from_dict,
+    safety_category_from_dict,
     safety_category_to_dict,
+    speech_chunk_from_dict,
+    speech_chunk_to_dict,
     streaming_chunk_from_dict,
+    streaming_chunk_to_dict,
     system_one,
     tool_choice_from_dict,
     validate_dialect,
@@ -335,6 +341,53 @@ def _refuses_serialization(cred: object) -> bool:
     return True
 
 
+def _refuse_unknown_fields(value: Mapping[str, Any], allowed: frozenset[str], kind: str) -> None:
+    """Strict unknown-key refusal for the credential of one kind."""
+    for k in value:
+        if k not in allowed:
+            raise LlmProviderError.configuration(f"unknown field '{k}' in {kind}")
+
+
+def _credential(value: Any) -> ProviderCredential:
+    """The credential a case describes; the library reads none from JSON."""
+    if not isinstance(value, Mapping):
+        raise LlmProviderError.configuration("credential must be a mapping/object")
+    kind = value.get("kind")
+    if not isinstance(kind, str):
+        raise LlmProviderError.configuration("credential.kind must be a string")
+    match kind:
+        case "api_key":
+            _refuse_unknown_fields(value, frozenset({"kind", "key"}), "api_key")
+            key = value.get("key")
+            if not isinstance(key, str):
+                raise LlmProviderError.configuration("api_key.key must be a string")
+            return ApiKeyCredential(key=key)
+        case "oauth_bearer":
+            _refuse_unknown_fields(value, frozenset({"kind", "token"}), "oauth_bearer")
+            token = value.get("token")
+            if not isinstance(token, str):
+                raise LlmProviderError.configuration("oauth_bearer.token must be a string")
+            return OauthBearerCredential(token=token)
+        case "gcp_adc":
+            _refuse_unknown_fields(
+                value, frozenset({"kind", "project", "location", "access_token"}), "gcp_adc"
+            )
+            project = value.get("project")
+            location = value.get("location")
+            access_token = value.get("access_token")
+            if not isinstance(project, str):
+                raise LlmProviderError.configuration("gcp_adc.project must be a string")
+            if not isinstance(location, str):
+                raise LlmProviderError.configuration("gcp_adc.location must be a string")
+            if access_token is not None and not isinstance(access_token, str):
+                raise LlmProviderError.configuration(
+                    "gcp_adc.access_token must be a string or null"
+                )
+            return GcpAdcCredential(project=project, location=location, access_token=access_token)
+        case _:
+            raise LlmProviderError.configuration(f"unknown credential kind '{kind}'")
+
+
 def _refusal_hides_secret(err: LlmProviderError, exp: dict[str, Any]) -> bool:
     """A refused credential's error must not echo the secret in its text."""
     secret = exp.get("must_not_contain")
@@ -348,7 +401,7 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
         exp = case["expected"]
         if "provider_kind" in case:
             kind = ProviderKind(case["provider_kind"])
-            cred = None if case["credential"] is None else credential_from_dict(case["credential"])
+            cred = None if case["credential"] is None else _credential(case["credential"])
             default_url = "https://example.com" if kind is ProviderKind.OPENAI_COMPATIBLE else None
             profile = ProviderProfile.create(
                 ProviderProfileParams(
@@ -381,7 +434,7 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                     failed.append(cid)
         elif exp["ok"]:
             try:
-                cred = credential_from_dict(case["credential"])
+                cred = _credential(case["credential"])
             except LlmProviderError:
                 failed.append(cid)
                 continue
@@ -405,7 +458,7 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                 failed.append(cid)
         else:
             try:
-                credential_from_dict(case["credential"])
+                _credential(case["credential"])
                 failed.append(cid)
             except LlmProviderError as err:
                 if err.kind == exp["error_kind"] and _refusal_hides_secret(err, exp):
@@ -1075,6 +1128,106 @@ def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed:
             failed.append(cid)
 
 
+def _rewrite(value: Any, read: Callable[[Any], Any], write: Callable[[Any], Any]) -> Any:
+    """Reads ``value`` and writes it; what was written must read back as an equal value."""
+    first = read(value)
+    written = json.loads(json.dumps(write(first)))
+    again = read(written)
+    assert again == first, f"{first!r} reads back as {again!r}"
+    return written
+
+
+def _provider_error(form: dict[str, Any]) -> LlmProviderError:
+    """The error that ``form`` describes: an error has no reader (spec §1.5)."""
+    match form["kind"]:
+        case "cancelled":
+            return LlmProviderError.cancelled()
+        case "configuration":
+            return LlmProviderError.configuration(form["message"])
+        case "capability_unsupported":
+            return LlmProviderError.capability_unsupported(ChatCapability(form["capability"]))
+        case "context_exceeded":
+            return LlmProviderError.context_exceeded(form["model"])
+        case "filtered":
+            return LlmProviderError.filtered(safety_category_from_dict(form["reason"]))
+        case "rate_limited":
+            return LlmProviderError.rate_limited(
+                RateLimitReason(form["reason"]),
+                form.get("retry_after_seconds"),
+                form.get("message"),
+            )
+        case "transient":
+            return LlmProviderError.transient(form.get("status"), form["detail"])
+        case "upstream_timeout":
+            return LlmProviderError.upstream_timeout(UpstreamTimeoutPhase(form["phase"]))
+        case "status":
+            return LlmProviderError.status_error(form.get("status"), form["message"])
+        case "parse":
+            return LlmProviderError.parse(form["detail"])
+        case "http":
+            return LlmProviderError.http(form["detail"])
+        case "internal":
+            return LlmProviderError.internal(form["detail"])
+        case other:
+            raise AssertionError(f"unknown error kind {other!r}")
+
+
+#: The types of `json-forms.json` with a ``from_dict`` and a ``to_dict`` of their own.
+_JSON_FORMS: dict[str, Any] = {
+    "llm_request": LlmRequest,
+    "embedding_request": EmbeddingRequest,
+    "transcription_request": TranscriptionRequest,
+    "image_request": ImageRequest,
+    "speech_request": SpeechRequest,
+    "decision_request": DecisionRequest,
+    "llm_response": LlmResponse,
+    "embedding_response": EmbeddingResponse,
+    "transcription_response": TranscriptionResponse,
+    "image_response": ImageResponse,
+    "speech_response": SpeechResponse,
+    "decision_response": DecisionResponse,
+    "model_spec": ModelSpec,
+    "model_info": ModelInfo,
+}
+
+
+def _rewrite_json_form(name: str, form: Any) -> Any:
+    match name:
+        case "streaming_chunk":
+            return _rewrite(form, streaming_chunk_from_dict, streaming_chunk_to_dict)
+        case "speech_chunk":
+            return _rewrite(form, speech_chunk_from_dict, speech_chunk_to_dict)
+        case "llm_provider_error":
+            return json.loads(json.dumps(_provider_error(form).to_dict()))
+        case _:
+            # An unknown name is a KeyError, which fails the run.
+            of = _JSON_FORMS[name]
+            return _rewrite(form, of.from_dict, of.to_dict)
+
+
+def _run_json_form_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    for case in _load_json(root / "tck" / "vectors" / "json-forms.json")["cases"]:
+        cid: str = case["id"]
+        expect_ok: bool = case["expected"]["ok"]
+        problem: str | None = None
+        try:
+            written = _rewrite_json_form(case["type"], case["json"])
+            if not expect_ok:
+                problem = f"read, and wrote {written}"
+            elif not _same(written, case.get("written", case["json"])):
+                problem = f"wrote {written}"
+        except LlmProviderError as err:
+            if expect_ok or err.kind != "configuration":
+                problem = str(err)
+        except AssertionError as err:
+            problem = str(err)
+        if problem is None:
+            passed.append(cid)
+        else:
+            print(f"FAIL {cid}: {problem}")
+            failed.append(cid)
+
+
 async def _run_cassette_replay_vectors(
     root: pathlib.Path, passed: list[str], failed: list[str]
 ) -> None:
@@ -1421,62 +1574,21 @@ async def _pause_after_first(stream: Any, pause_ms: int) -> Any:
         await stream.aclose()
 
 
-def _without_none(value: Any) -> Any:
-    """The wire form of an answer: no None, and bytes as base64."""
-    if isinstance(value, bytes):
-        return base64.b64encode(value).decode()
-    if isinstance(value, dict):
-        return {k: _without_none(v) for k, v in value.items() if v is not None}
-    return [_without_none(v) for v in value] if isinstance(value, list) else value
-
-
 def _speech_chunks_wire(chunks: list[SpeechChunk]) -> list[dict[str, Any]]:
-    """The chunks of a speech stream in the TCK's form, adjacent audio chunks of one media type
+    """The JSON form of the chunks of a speech stream, adjacent audio chunks of one media type
     joined: the pieces a reader gets from a body depend on the transport (spec §8.2)."""
-    out: list[dict[str, Any]] = []
-    audio = bytearray()
-    audio_type: str | None = None
-
-    def flush() -> None:
-        nonlocal audio_type
-        if audio_type is not None:
-            out.append(
-                {
-                    "type": "audio",
-                    "data": base64.b64encode(audio).decode(),
-                    "media_type": audio_type,
-                }
-            )
-            audio.clear()
-            audio_type = None
-
+    joined: list[SpeechChunk] = []
     for chunk in chunks:
-        match chunk:
-            case SpeechAudioChunk(data=data, media_type=media_type):
-                if media_type != audio_type:
-                    flush()
-                    audio_type = media_type
-                audio.extend(data)
-            case SpeechEndChunk(model=model, usage=usage):
-                flush()
-                end: dict[str, Any] = {"type": "end", "model": model}
-                if usage is not None:
-                    end["usage"] = dataclasses.asdict(usage)
-                out.append(_without_none(end))
-            case _:
-                assert_never(chunk)
-    flush()
-    return out
-
-
-def _answer_projection(answer: Any) -> dict[str, Any]:
-    """The JSON form of the answer of a call that is no chat, as the scenario states it."""
-    if isinstance(answer, DecisionResponse):
-        return answer.to_dict()
-    got = _without_none(dataclasses.asdict(answer))
-    if getattr(answer, "upstream_route", None) is not None:
-        got["upstream_route"] = answer.upstream_route.to_dict()
-    return got
+        last = joined[-1] if joined else None
+        if (
+            isinstance(chunk, SpeechAudioChunk)
+            and isinstance(last, SpeechAudioChunk)
+            and chunk.media_type == last.media_type
+        ):
+            joined[-1] = dataclasses.replace(last, data=last.data + chunk.data)
+        else:
+            joined.append(chunk)
+    return [speech_chunk_to_dict(chunk) for chunk in joined]
 
 
 def _same(got: Any, expected: Any) -> bool:
@@ -1558,7 +1670,7 @@ def _with_mcp_authorization(
         entry = {
             k: v for k, v in auth[server.name].items() if k not in ("closed", "close_after_ms")
         }
-        credential = credential_from_dict(entry)
+        credential = _credential(entry)
         if auth[server.name].get("closed") is True:
             credential.close()
         close_after_ms = auth[server.name].get("close_after_ms")
@@ -1661,7 +1773,7 @@ async def _execute_wire_scenario(
         )
     )
     raw_cred = sc.get("credential")
-    credential = None if raw_cred is None else credential_from_dict(raw_cred)
+    credential = None if raw_cred is None else _credential(raw_cred)
 
     caps_override: frozenset[ChatCapability] | None = None
     if prof_v.get("chat_capabilities_override") is not None:
@@ -1932,7 +2044,7 @@ async def _execute_wire_scenario(
 
         if exp["outcome"] == "ok":
             assert answer_err is None, f"expected ok, got error: {answer_err!r}"
-            got_answer = _answer_projection(answer)
+            got_answer = answer.to_dict()
             want = exp[field_name]
             assert _same(got_answer, want), f"{field_name}\ngot: {got_answer}\nexp: {want}"
         elif exp["outcome"] == "error":
@@ -2104,6 +2216,7 @@ async def test_tck_conformance_100_percent() -> None:
         _run_safe_header_vectors(root, passed, failed)
         _run_cassette_vectors(root, passed, failed)
         _run_request_decoding_vectors(root, passed, failed)
+        _run_json_form_vectors(root, passed, failed)
         _run_decision_vectors(root, passed, failed)
         await _run_cassette_replay_vectors(root, passed, failed)
         _run_response_helper_vectors(root, passed, failed)

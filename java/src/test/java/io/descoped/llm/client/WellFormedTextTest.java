@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,6 +28,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.IntFunction;
+import java.util.function.LongFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
@@ -430,5 +433,48 @@ class WellFormedTextTest {
                         errorOf(() -> provider.chat().orElseThrow().dispatch(request)));
             }
         }
+    }
+
+    /** An int holds no count above its limit, so only the integers of a long have one to refuse. */
+    @Test
+    void anIntegerOfACitationAnEmbeddingOrAnImageOutsideItsRangeIsRefused() {
+        long limit = (1L << 53) - 1;
+        try (Provider provider = LlmProviders.openaiCompatible(CLOSED)) {
+            Chat chat = provider.chat().orElseThrow();
+            Embedder embedder = provider.embedder().orElseThrow();
+            ImageGenerator generator = provider.imageGenerator().orElseThrow();
+            LongFunction<Executable> page = n -> () -> chat.dispatch(cited(n, null, null));
+            LongFunction<Executable> start = n -> () -> chat.dispatch(cited(null, n, null));
+            LongFunction<Executable> end = n -> () -> chat.dispatch(cited(null, null, n));
+            LongFunction<Executable> seed = n -> () -> generator.generateImage(image().seed(n).build());
+            for (LongFunction<Executable> call : List.of(page, start, end, seed)) {
+                assertFalse(errorOf(call.apply(limit)) instanceof LlmProviderError.Configuration);
+                for (long n : new long[] {limit + 1, -1}) {
+                    assertInstanceOf(LlmProviderError.Configuration.class, errorOf(call.apply(n)));
+                }
+            }
+            IntFunction<Executable> dimensions =
+                    n -> () -> embedder.embed(new EmbeddingRequest("m", List.of("hi")).withDimensions(n));
+            IntFunction<Executable> count = n -> () -> generator.generateImage(image().count(n).build());
+            IntFunction<Executable> width =
+                    n -> () -> generator.generateImage(image().size(n, 1).build());
+            IntFunction<Executable> height =
+                    n -> () -> generator.generateImage(image().size(1, n).build());
+            for (IntFunction<Executable> call : List.of(dimensions, count, width, height)) {
+                LlmProviderError atLimit = errorOf(call.apply(Integer.MAX_VALUE));
+                assertFalse(atLimit instanceof LlmProviderError.Configuration);
+                assertInstanceOf(LlmProviderError.Configuration.class, errorOf(call.apply(-1)));
+            }
+        }
+    }
+
+    private static ImageRequest.Builder image() {
+        return ImageRequest.builder("m", "a circle");
+    }
+
+    private static LlmRequest cited(Long page, Long start, Long end) {
+        Citation citation = new Citation(null, null, null, null, null, page, start, end, null);
+        ContentBlock text = new ContentBlock.Text("hi", List.of(citation), null, null);
+        return request("m", Message.user("hi"), new Message(Role.ASSISTANT, List.of(text)));
     }
 }

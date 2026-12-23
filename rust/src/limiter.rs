@@ -546,6 +546,11 @@ impl AimdLimiter {
         }
     }
 
+    /// The parameters it was built with.
+    pub fn params(&self) -> AimdParams {
+        self.shared.lock().core.params().clone()
+    }
+
     /// The key's current state.
     pub fn snapshot(&self, info: &CallInfo) -> AimdSnapshot {
         self.shared.lock().core.snapshot(info)

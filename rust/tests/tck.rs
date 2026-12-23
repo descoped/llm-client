@@ -26,10 +26,10 @@ use descoped_llm_client::schema::{
 };
 use descoped_llm_client::sse::{SseEvent, SseParseError, SseParser};
 use descoped_llm_client::types::{
-    ChatCapability, ContentBlock, EmbeddingRequest, FinishReason, ImageRequest, LlmRequest,
-    LlmResponse, MediaSource, Message, ModelInfo, ModelSpec, ProviderTool, ReasoningEffort,
-    ResponseFormat, SafetyCategory, SpeechChunk, SpeechRequest, StreamingChunk, ToolChoice,
-    TranscriptionRequest,
+    ChatCapability, ContentBlock, EmbeddingRequest, EmbeddingResponse, FinishReason, ImageRequest,
+    ImageResponse, LlmRequest, LlmResponse, MediaSource, Message, ModelInfo, ModelSpec,
+    ProviderTool, ReasoningEffort, ResponseFormat, SafetyCategory, SpeechChunk, SpeechRequest,
+    SpeechResponse, StreamingChunk, ToolChoice, TranscriptionRequest, TranscriptionResponse,
 };
 use descoped_llm_client::{
     Admission, AimdCore, AimdKey, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome,
@@ -41,8 +41,10 @@ use descoped_llm_client::{ClientIdentity, TraceContext, TraceContextSource};
 use descoped_llm_client::{
     body_delay_hint, capture_safe_headers, parse_delay_hint, rate_limit_reason,
 };
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::fmt::Debug;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -1318,6 +1320,131 @@ fn run_request_decoding_vectors(root: &Path, passed: &mut Vec<String>, failed: &
             eprintln!("FAIL {id}: decoded as {res:?}");
             failed.push(id);
         }
+    }
+}
+
+/// `json-forms.json` (spec §1.5, §8.1): what is read is written back as stated, and reads back as an equal value.
+fn run_json_forms_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/json-forms.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        match run_json_form_case(case) {
+            Ok(()) => passed.push(id),
+            Err(msg) => {
+                eprintln!("FAIL {id}: {msg}");
+                failed.push(id);
+            }
+        }
+    }
+}
+
+fn run_json_form_case(case: &Value) -> Result<(), String> {
+    let written = match case["type"].as_str().unwrap() {
+        "llm_request" => rewrite::<LlmRequest>(case),
+        "embedding_request" => rewrite::<EmbeddingRequest>(case),
+        "transcription_request" => rewrite::<TranscriptionRequest>(case),
+        "image_request" => rewrite::<ImageRequest>(case),
+        "speech_request" => rewrite::<SpeechRequest>(case),
+        "decision_request" => rewrite::<DecisionRequest>(case),
+        "llm_response" => rewrite::<LlmResponse>(case),
+        "embedding_response" => rewrite::<EmbeddingResponse>(case),
+        "transcription_response" => rewrite::<TranscriptionResponse>(case),
+        "image_response" => rewrite::<ImageResponse>(case),
+        "speech_response" => rewrite::<SpeechResponse>(case),
+        "decision_response" => rewrite::<DecisionResponse>(case),
+        "streaming_chunk" => rewrite::<StreamingChunk>(case),
+        "speech_chunk" => rewrite::<SpeechChunk>(case),
+        "model_spec" => rewrite::<ModelSpec>(case),
+        "model_info" => rewrite::<ModelInfo>(case),
+        "llm_provider_error" => Ok(serde_json::to_string(&provider_error(&case["json"])).unwrap()),
+        other => panic!("{}: unknown type {other}", case["id"]),
+    };
+    let expect_ok = case["expected"]["ok"].as_bool().unwrap();
+    match written {
+        Ok(written) if expect_ok => {
+            let got: Value = serde_json::from_str(&written).unwrap();
+            let want = case.get("written").unwrap_or(&case["json"]);
+            if same_json(&got, want) {
+                Ok(())
+            } else {
+                Err(format!("wrote {written}, expected {want}"))
+            }
+        }
+        Ok(written) => Err(format!("read, and wrote {written}")),
+        Err(refusal) if expect_ok => Err(refusal),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Reads the case's JSON as a `T` and writes that; what was written must read back as an equal `T`.
+fn rewrite<T>(case: &Value) -> Result<String, String>
+where
+    T: Serialize + DeserializeOwned + PartialEq + Debug,
+{
+    let read = |json: &str| serde_json::from_str::<T>(json).map_err(|e| e.to_string());
+    let value = read(&case["json"].to_string())?;
+    let written = serde_json::to_string(&value).unwrap();
+    let again = read(&written)?;
+    if again != value {
+        return Err(format!("{value:?} reads back as {again:?}"));
+    }
+    Ok(written)
+}
+
+/// Equal as JSON values: `1` and `1.0` are the same number, and two integers are compared exactly.
+fn same_json(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) if a.is_f64() || b.is_f64() => {
+            a.as_f64() == b.as_f64()
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_json(a, b)))
+        }
+        _ => a == b,
+    }
+}
+
+/// The error that `json` describes: an error has no reader (spec §1.5).
+fn provider_error(json: &Value) -> LlmProviderError {
+    let text = |key: &str| json[key].as_str().unwrap().to_owned();
+    let status = json["status"].as_u64().map(|s| u16::try_from(s).unwrap());
+    match json["kind"].as_str().unwrap() {
+        "cancelled" => LlmProviderError::Cancelled,
+        "configuration" => LlmProviderError::configuration(text("message")),
+        "capability_unsupported" => LlmProviderError::CapabilityUnsupported {
+            capability: text("capability").parse().unwrap(),
+        },
+        "context_exceeded" => LlmProviderError::ContextExceeded {
+            model: text("model"),
+        },
+        "filtered" => LlmProviderError::Filtered {
+            reason: serde_json::from_value(json["reason"].clone()).unwrap(),
+        },
+        "rate_limited" => LlmProviderError::RateLimited {
+            reason: text("reason").parse().unwrap(),
+            retry_after_seconds: json["retry_after_seconds"].as_u64(),
+            message: json["message"].as_str().map(str::to_owned),
+        },
+        "transient" => LlmProviderError::Transient {
+            status,
+            detail: text("detail"),
+        },
+        "upstream_timeout" => LlmProviderError::UpstreamTimeout {
+            phase: text("phase").parse().unwrap(),
+        },
+        "status" => LlmProviderError::Status {
+            status,
+            message: text("message"),
+        },
+        "parse" => LlmProviderError::parse(text("detail")),
+        "http" => LlmProviderError::http(text("detail")),
+        "internal" => LlmProviderError::internal(text("detail")),
+        other => panic!("unknown error kind {other}"),
     }
 }
 
@@ -2805,6 +2932,7 @@ async fn tck_conformance_100_percent() {
     run_safe_header_vectors(&root, &mut passed, &mut failed, &mut not_applicable);
     run_cassette_vectors(&root, &mut passed, &mut failed);
     run_request_decoding_vectors(&root, &mut passed, &mut failed);
+    run_json_forms_vectors(&root, &mut passed, &mut failed);
     run_decision_vectors(&root, &mut passed, &mut failed);
     run_cassette_replay_vectors(&root, &mut passed, &mut failed, &mut not_applicable).await;
     run_response_helper_vectors(&root, &mut passed, &mut failed);
@@ -3398,8 +3526,7 @@ fn review_regressions_fail_closed() {
     .unwrap_err();
     assert_eq!(ws_err.kind_str(), "invalid_base_url");
 
-    // 8. deny_unknown_fields applies to ModelInfo, LlmProviderError,
-    //    CassetteEntry, and LlmCassette.
+    // 8. deny_unknown_fields applies to ModelInfo, CassetteEntry, and LlmCassette.
     assert!(
         serde_json::from_value::<ModelInfo>(json!({
             "id": "m1",
@@ -3407,14 +3534,6 @@ fn review_regressions_fail_closed() {
             "context_window": null,
             "max_output": null,
             "extra": true
-        }))
-        .is_err()
-    );
-    assert!(
-        serde_json::from_value::<LlmProviderError>(json!({
-            "kind": "configuration",
-            "message": "bad",
-            "extra": "nope"
         }))
         .is_err()
     );

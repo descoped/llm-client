@@ -179,4 +179,21 @@ public record SpeechRequest(
                 fields.optionalNumber("speed"),
                 fields.objectOrEmpty("provider_options"));
     }
+
+    /**
+     * Serializes this request to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .put(MODEL_KEY, model)
+                .put(INPUT_KEY, input)
+                .put(FORMAT_KEY, format.wireValue())
+                .put("voice", voice)
+                .put("instructions", instructions)
+                .put("speed", speed)
+                .nonEmpty("provider_options", providerOptions)
+                .build();
+    }
 }

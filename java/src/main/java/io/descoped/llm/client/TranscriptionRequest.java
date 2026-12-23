@@ -198,4 +198,22 @@ public record TranscriptionRequest(
                 Boolean.TRUE.equals(fields.optionalBoolean("speakers")),
                 fields.objectOrEmpty("provider_options"));
     }
+
+    /**
+     * Serializes this request to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .put(MODEL_KEY, model)
+                .put(AUDIO_KEY, audio.toJson())
+                .nonEmpty(LANGUAGES_KEY, languages)
+                .nonEmpty(VOCABULARY_KEY, vocabulary)
+                .put("prompt", prompt)
+                .flag("word_timestamps", wordTimestamps)
+                .flag("speakers", speakers)
+                .nonEmpty("provider_options", providerOptions)
+                .build();
+    }
 }

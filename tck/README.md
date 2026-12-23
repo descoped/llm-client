@@ -11,6 +11,7 @@
    - `credential-redaction.json` — `<redacted:kind>`, `auth_mode`, header-injection refusal, incompatible credential refusal
    - `model-routing.json` — canonical/alias matching, explicit `serves` precedence, strict fail-closed ambiguity
    - `catalog-reconciliation.json` — a platform's listed models compared with the caller's catalog
+   - `json-forms.json` — the JSON form of every request, response, chunk, `ModelSpec` and `ModelInfo`, read and written back, and of every error, written
    - `request-decoding.json` — the strict JSON form of `LlmRequest`, unknown keys refused
    - `decisions.json` — the checks of a `DecisionRequest` and the reading of an answer's probabilities, picks and refusals
    - `safe-headers.json` — the response headers an event may carry, and how their values are cleaned

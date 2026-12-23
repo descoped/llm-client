@@ -108,4 +108,19 @@ public record EmbeddingRequest(
                 fields.optionalString("input_type"),
                 fields.objectOrEmpty("provider_options"));
     }
+
+    /**
+     * Serializes this request to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .put(MODEL_KEY, model)
+                .put(INPUTS_KEY, inputs)
+                .put("dimensions", dimensions)
+                .put("input_type", inputType)
+                .nonEmpty("provider_options", providerOptions)
+                .build();
+    }
 }

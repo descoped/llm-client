@@ -112,6 +112,11 @@ export class LlmClientError extends Error {
     return this.error.kind;
   }
 
+  /** `JSON.stringify` writes the JSON form of the error (`spec/v0.3.md` §1.5), which nothing reads back. */
+  toJSON(): LlmProviderError {
+    return this.error;
+  }
+
   static cancelled(): LlmClientError {
     return new LlmClientError({ kind: "cancelled" });
   }

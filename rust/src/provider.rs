@@ -11,9 +11,9 @@ use crate::trace_context::TraceContextSource;
 use crate::types::{
     ChatCapability, CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest,
     EmbeddingResponse, FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest,
-    LlmResponse, MAX_COUNT, Mcp, MediaSource, Message, ModelInfo, ProviderTool, ReasoningEffort,
-    ResponseFormat, Role, SpeechChunk, SpeechRequest, SpeechResponse, StreamingChunk, ToolChoice,
-    TranscriptionRequest, TranscriptionResponse, UserLocation,
+    LlmResponse, MAX_COUNT, MAX_INTEGER, Mcp, MediaSource, Message, ModelInfo, ProviderTool,
+    ReasoningEffort, ResponseFormat, Role, SpeechChunk, SpeechRequest, SpeechResponse,
+    StreamingChunk, ToolChoice, TranscriptionRequest, TranscriptionResponse, UserLocation,
 };
 use futures_core::Stream;
 use serde_json::{Map, Value};
@@ -316,7 +316,7 @@ fn check_tool_definitions(request: &LlmRequest) -> Result<(), LlmProviderError> 
     Ok(())
 }
 
-/// Pre-flight step 3 (`spec/v0.3.md` §2.5): no count is above the largest every language can hold.
+/// Pre-flight step 3 (`spec/v0.3.md` §2.5): no integer is above the largest every language can hold.
 fn check_counts(request: &LlmRequest) -> Result<(), LlmProviderError> {
     let mut counts = vec![
         ("max_tokens", Some(request.max_tokens)),
@@ -341,8 +341,27 @@ fn check_counts(request: &LlmRequest) -> Result<(), LlmProviderError> {
         Some((field, _)) => Err(LlmProviderError::configuration(format!(
             "request {field} must not be above {MAX_COUNT}"
         ))),
-        None => Ok(()),
+        None => check_citations(request),
     }
+}
+
+/// The page and the offsets of every citation, for [`check_counts`].
+fn check_citations(request: &LlmRequest) -> Result<(), LlmProviderError> {
+    let above = |n: Option<u64>| n.is_some_and(|n| n > MAX_INTEGER);
+    for block in request.messages.iter().flat_map(|message| &message.content) {
+        let ContentBlock::Text { citations, .. } = block else {
+            continue;
+        };
+        if citations
+            .iter()
+            .any(|c| above(c.page) || above(c.start) || above(c.end))
+        {
+            return Err(LlmProviderError::configuration(format!(
+                "the page, start and end of a citation must not be above {MAX_INTEGER}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Pre-flight step 6 (`spec/v0.3.md` §2.5): the sampling values are finite, and each goes only to a

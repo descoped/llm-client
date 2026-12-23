@@ -1,12 +1,10 @@
 package io.descoped.llm.client;
 
-import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -262,30 +260,40 @@ public record ImageRequest(
      */
     public static ImageRequest fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "ImageRequest", KNOWN_FIELDS);
-        JsonValue.JsonObject size = fields.optionalObject("size");
         return new ImageRequest(
                 fields.string(MODEL_KEY),
                 fields.string(PROMPT_KEY),
                 fields.listOrEmpty(IMAGES_KEY, MediaSource::fromJson),
-                size == null ? null : ImageSize.fromJson(size),
+                fields.optionalOf("size", ImageSize::fromJson),
                 fields.optionalString("aspect_ratio"),
                 fields.optionalString("resolution"),
                 fields.optionalString("quality"),
-                oneOf(fields.optionalString("background"), ImageBackground::fromWireValue),
-                oneOf(fields.optionalString("output_format"), ImageFormat::fromWireValue),
+                fields.optionalMember("background", ImageBackground::fromWireValue),
+                fields.optionalMember("output_format", ImageFormat::fromWireValue),
                 fields.optionalInt("count"),
-                fields.optionalCount("seed", (1L << 53) - 1),
+                fields.optionalCount("seed"),
                 fields.objectOrEmpty("provider_options"));
     }
 
-    private static <T> @Nullable T oneOf(@Nullable String raw, Function<String, T> read) {
-        if (raw == null) {
-            return null;
-        }
-        try {
-            return read.apply(raw);
-        } catch (IllegalArgumentException ex) {
-            throw new LlmProviderError.Configuration(ex.getMessage()).toException();
-        }
+    /**
+     * Serializes this request to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .put(MODEL_KEY, model)
+                .put(PROMPT_KEY, prompt)
+                .nonEmpty(IMAGES_KEY, images.stream().map(MediaSource::toJson).toList())
+                .put("size", size == null ? null : size.toJson())
+                .put("aspect_ratio", aspectRatio)
+                .put("resolution", resolution)
+                .put("quality", quality)
+                .put("background", background == null ? null : background.wireValue())
+                .put("output_format", outputFormat == null ? null : outputFormat.wireValue())
+                .put("count", count)
+                .put("seed", seed)
+                .nonEmpty("provider_options", providerOptions)
+                .build();
     }
 }

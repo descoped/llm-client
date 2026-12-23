@@ -28,11 +28,11 @@ func (s *ImageSize) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	width, err := decodeOptional[uint32](raw, "width")
+	width, err := decodeOptionalCount(raw, "width")
 	if err != nil {
 		return err
 	}
-	height, err := decodeOptional[uint32](raw, "height")
+	height, err := decodeOptionalCount(raw, "height")
 	if err != nil {
 		return err
 	}
@@ -163,10 +163,10 @@ func (r *ImageRequest) UnmarshalJSON(data []byte) (err error) {
 	if out.OutputFormat != nil && !out.OutputFormat.IsValid() {
 		return fmt.Errorf("unknown image format %q", *format)
 	}
-	if out.Count, err = decodeOptional[uint32](raw, "count"); err != nil {
+	if out.Count, err = decodeOptionalCount(raw, "count"); err != nil {
 		return err
 	}
-	if out.Seed, err = decodeOptional[uint64](raw, "seed"); err != nil {
+	if out.Seed, err = decodeOptionalInteger(raw, "seed"); err != nil {
 		return err
 	}
 	if out.ProviderOptions, err = decodeProviderOptions(raw); err != nil {
@@ -184,6 +184,31 @@ type GeneratedImage struct {
 	Data []byte `json:"data"`
 }
 
+// MarshalJSON writes the JSON form, with the bytes as base64.
+func (i GeneratedImage) MarshalJSON() ([]byte, error) {
+	type form GeneratedImage
+	i.Data = listOrEmpty(i.Data)
+	return json.Marshal(form(i))
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (i *GeneratedImage) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("GeneratedImage", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("media_type", "data"))
+	if err != nil {
+		return err
+	}
+	var out GeneratedImage
+	if out.MediaType, err = decodeRequired[string](raw, "media_type"); err != nil {
+		return err
+	}
+	if out.Data, err = decodeBytes(raw, "data"); err != nil {
+		return err
+	}
+	*i = out
+	return nil
+}
+
 func (i GeneratedImage) String() string {
 	return fmt.Sprintf("{%s <%d bytes>}", i.MediaType, len(i.Data))
 }
@@ -195,6 +220,17 @@ type ImageUsage struct {
 	OutputTokens *uint64 `json:"output_tokens,omitempty"`
 }
 
+// UnmarshalJSON strictly decodes the JSON form, at least one count; a refusal is a configuration error (spec §1.5).
+func (u *ImageUsage) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ImageUsage", &err)
+	in, out, err := decodeInputAndOutputTokens(data)
+	if err != nil {
+		return err
+	}
+	*u = ImageUsage{InputTokens: in, OutputTokens: out}
+	return nil
+}
+
 // ImageResponse is the images of an ImageRequest.
 type ImageResponse struct {
 	// Images holds at least one.
@@ -204,6 +240,37 @@ type ImageResponse struct {
 	// Usage is nil when the provider reports no count.
 	Usage         *ImageUsage    `json:"usage,omitempty"`
 	UpstreamRoute *UpstreamRoute `json:"upstream_route,omitempty"`
+}
+
+// MarshalJSON writes the JSON form.
+func (r ImageResponse) MarshalJSON() ([]byte, error) {
+	type form ImageResponse
+	r.Images = listOrEmpty(r.Images)
+	return json.Marshal(form(r))
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *ImageResponse) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ImageResponse", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("images", "model", "usage", "upstream_route"))
+	if err != nil {
+		return err
+	}
+	var out ImageResponse
+	if out.Images, err = decodeRequired[[]GeneratedImage](raw, "images"); err != nil {
+		return err
+	}
+	if out.Model, err = decodeOptionalString(raw, "model"); err != nil {
+		return err
+	}
+	if out.Usage, err = decodeOptional[ImageUsage](raw, "usage"); err != nil {
+		return err
+	}
+	if out.UpstreamRoute, err = decodeOptional[UpstreamRoute](raw, "upstream_route"); err != nil {
+		return err
+	}
+	*r = out
+	return nil
 }
 
 // httpImageGenerator is the image generator of every adapter that has one. It reaches into its provider, which
@@ -258,9 +325,6 @@ func imageCallUsage(resp *ImageResponse) *TokenUsage {
 	return countedTokens(resp.Usage.InputTokens, resp.Usage.OutputTokens)
 }
 
-// maxImageSeed is the largest integer that every JSON reader holds exactly (RFC 8259 §6).
-const maxImageSeed = 1<<53 - 1
-
 // checkImageRequest runs the checks of the request before any HTTP call, in the spec's order.
 func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 	for _, check := range []struct {
@@ -269,12 +333,15 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 	}{
 		{strings.TrimSpace(req.Model) == "", "request.model must not be empty"},
 		{req.Prompt == "", "request.prompt must not be empty"},
-		{req.Size != nil && (req.Size.Width < 1 || req.Size.Height < 1), "request.size must be at least 1 pixel each way"},
+		{
+			req.Size != nil && (outsideCount(req.Size.Width) || outsideCount(req.Size.Height)),
+			fmt.Sprintf("request.size must be from 1 to %d pixels each way", maxCount),
+		},
 		{req.AspectRatio != nil && *req.AspectRatio == "", "request.aspect_ratio must not be empty"},
 		{req.Resolution != nil && *req.Resolution == "", "request.resolution must not be empty"},
 		{req.Quality != nil && *req.Quality == "", "request.quality must not be empty"},
-		{req.Count != nil && *req.Count < 1, "request.count must be at least 1"},
-		{req.Seed != nil && *req.Seed > maxImageSeed, fmt.Sprintf("request.seed must be from 0 to %d", uint64(maxImageSeed))},
+		{req.Count != nil && outsideCount(*req.Count), fmt.Sprintf("request.count must be from 1 to %d", maxCount)},
+		{req.Seed != nil && *req.Seed > maxInteger, fmt.Sprintf("request.seed must be from 0 to %d", uint64(maxInteger))},
 		{req.Background != nil && !req.Background.IsValid(), "request.background must be opaque or transparent"},
 		{req.OutputFormat != nil && !req.OutputFormat.IsValid(), "request.output_format must be png, jpeg or webp"},
 	} {

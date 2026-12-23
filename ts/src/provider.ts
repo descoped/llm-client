@@ -484,7 +484,7 @@ function checkReasoningBlocks(request: LlmRequest): void {
   }
 }
 
-/** Refuses a count that is negative, no integer, or above the largest every language can hold (§2.5, step 3). */
+/** Refuses an integer that is negative, none at all, or above the largest every language can hold (§2.5, step 3). */
 function checkCounts(request: LlmRequest): void {
   const counts: Array<readonly [string, number | undefined]> = [
     ["max_tokens", request.max_tokens],
@@ -512,6 +512,17 @@ function checkCounts(request: LlmRequest): void {
   for (const [field, value] of counts) {
     if (value !== undefined && !(Number.isInteger(value) && value >= 0 && value <= MAX_COUNT)) {
       throw LlmClientError.configuration(`request ${field} must be an integer from 0 to ${MAX_COUNT}`);
+    }
+  }
+  for (const block of request.messages.flatMap((message) => message.content)) {
+    for (const { page, start, end } of block.kind === "text" ? (block.citations ?? []) : []) {
+      for (const value of [page, start, end]) {
+        if (value !== undefined && !(Number.isSafeInteger(value) && value >= 0)) {
+          throw LlmClientError.configuration(
+            `the page, start and end of a citation must be integers from 0 to ${Number.MAX_SAFE_INTEGER}`,
+          );
+        }
+      }
     }
   }
 }

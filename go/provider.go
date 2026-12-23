@@ -538,7 +538,10 @@ func preflightModelAndBudget(chat Chat, req LlmRequest) error {
 	return preflightCounts(req)
 }
 
-// preflightCounts refuses a count above the largest every language can hold (spec §2.5, step 3).
+// outsideCount says whether n is no count of 1 or more that every language can hold (spec §2.4).
+func outsideCount(n uint32) bool { return n < 1 || n > maxCount }
+
+// preflightCounts refuses an integer above the largest every language can hold (spec §2.5, step 3).
 func preflightCounts(req LlmRequest) error {
 	type count struct {
 		field string
@@ -559,6 +562,22 @@ func preflightCounts(req LlmRequest) error {
 	for _, c := range counts {
 		if c.value != nil && *c.value > maxCount {
 			return NewConfigurationError(fmt.Sprintf("request %s must not be above %d", c.field, maxCount))
+		}
+	}
+	for _, message := range req.Messages {
+		for _, block := range message.Content {
+			text, ok := block.(TextBlock)
+			if !ok {
+				continue
+			}
+			for _, c := range text.Citations {
+				for _, n := range []*uint64{c.Page, c.Start, c.End} {
+					if n != nil && *n > maxInteger {
+						return NewConfigurationError(fmt.Sprintf(
+							"the page, start and end of a citation must not be above %d", uint64(maxInteger)))
+					}
+				}
+			}
 		}
 	}
 	return nil
@@ -938,7 +957,7 @@ func checkMCPServerAccess(kind ProviderKind, server MCPServer) error {
 			return NewConfigurationError("Gemini has no field for an MCP server's allowed tools")
 		}
 	}
-	if auth := server.Authorization; auth != nil && (auth.AuthMode() != AuthModeOAuthBearer || auth.isClosed()) {
+	if auth := server.Authorization; auth != nil && (auth.AuthMode() != AuthModeOAuthBearer || auth.IsClosed()) {
 		return NewConfigurationError(fmt.Sprintf(
 			"the authorization of MCP server %q must be an oauth_bearer credential that is not closed", server.Name))
 	}

@@ -105,6 +105,11 @@ Build messages with `systemMessage`, `userMessage`, `assistantMessage`, `toolRes
 `toolResultsMessage` paired with `toolResultBlock`. Read plain `LlmResponse` values with the free helpers
 `responseText`, `responseThinking`, `responseToolUses`, `toAssistantMessage`, and `responseParseJson`.
 
+Every type has a function that writes its [JSON form](responses.md#json-form) (`requestToJson`, `responseToJson`,
+`embeddingResponseToJson`) and one that reads it (`parseLlmRequest`, `parseLlmResponse`, `parseEmbeddingResponse`).
+Pass the parsed JSON to the reader and `JSON.stringify` the result of the writer: a plain `JSON.stringify` of a value
+with a `Uint8Array`, a `Float32Array` or a `Set` does not give its JSON form.
+
 ```ts
 import {
   createRequest,
@@ -565,7 +570,7 @@ const stream = await provider.speechGenerator?.generateSpeechStream({
 });
 const pieces: Uint8Array[] = [];
 for await (const chunk of stream ?? []) {
-  if (chunk.type === "audio") {
+  if (chunk.kind === "audio") {
     pieces.push(chunk.data);
   } else {
     console.log(`${pieces.reduce((n, p) => n + p.length, 0)} bytes`, chunk.usage);
@@ -775,9 +780,10 @@ Set `retryPolicy` in `ClientOptions` or `DirectFactoryOptions` to `new RateLimit
 `{ kind: "retry", delay_ms, source }`, plus an optional `onSuccess(info)`.
 
 Set `limiter` to `new AimdLimiter(params)` using `key`, `initialLimit`, `minLimit`, `maxLimit`, `decreaseFactor`,
-`hintedDecreaseFactor`, `maxPauseMs`, and `maxQueueWaitMs`; call `snapshot(info)` to inspect a key's state. Custom
-`Limiter` implementations expose `acquire(info, signal)` resolving to a `Permit` with `release(outcome)`. Pass the same
-policy or limiter instance to multiple providers to share budgets or limits.
+`hintedDecreaseFactor`, `maxPauseMs`, and `maxQueueWaitMs`; call `snapshot(info)` to inspect a key's state. A policy and
+a limiter have their parameters, defaults included, in `params`. Custom `Limiter` implementations expose `acquire(info,
+signal)` resolving to a `Permit` with `release(outcome)`. Pass the same policy or limiter instance to multiple providers
+to share budgets or limits.
 
 ```ts
 import {

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
+import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
@@ -216,27 +218,35 @@ def _optional_int(data: Mapping[str, Any], key: str, context: str) -> int | None
     return val
 
 
-def _optional_nonneg_int(data: Mapping[str, Any], key: str, context: str) -> int | None:
-    val = _optional_int(data, key, context)
-    if val is not None and val < 0:
-        raise _config_error(f"{context}.{key} must be non-negative")
-    return val
-
-
-#: The largest value of a count in an ``LlmRequest``, the same in every language (spec §2.4).
+#: The largest value of a count a caller sets, the same in every language (spec §2.4).
 MAX_COUNT = 2**31 - 1
+#: The largest value of any other integer: the largest that every JSON reader holds exactly
+#: (RFC 8259 §6, spec §1.5).
+MAX_INTEGER = 2**53 - 1
 
 
-def _count(val: int, name: str) -> int:
-    """A count of a request: an integer from 0 to ``MAX_COUNT``."""
-    if not 0 <= val <= MAX_COUNT:
-        raise _config_error(f"{name} must be from 0 to {MAX_COUNT}")
+def _at_most(most: int, val: int, name: str) -> int:
+    if not 0 <= val <= most:
+        raise _config_error(f"{name} must be from 0 to {most}")
     return val
+
+
+def _require_nonneg_int(
+    data: Mapping[str, Any], key: str, context: str, most: int = MAX_INTEGER
+) -> int:
+    return _at_most(most, _require_int(data, key, context), f"{context}.{key}")
+
+
+def _optional_nonneg_int(
+    data: Mapping[str, Any], key: str, context: str, most: int = MAX_INTEGER
+) -> int | None:
+    val = _optional_int(data, key, context)
+    return None if val is None else _at_most(most, val, f"{context}.{key}")
 
 
 def _optional_count(data: Mapping[str, Any], key: str, context: str) -> int | None:
-    val = _optional_int(data, key, context)
-    return None if val is None else _count(val, f"{context}.{key}")
+    """A count a caller sets."""
+    return _optional_nonneg_int(data, key, context, MAX_COUNT)
 
 
 def _optional_list(data: Mapping[str, Any], key: str, context: str) -> Sequence[Any] | None:
@@ -248,9 +258,27 @@ def _optional_list(data: Mapping[str, Any], key: str, context: str) -> Sequence[
     return val
 
 
+def _require_list(data: Mapping[str, Any], key: str, context: str) -> Sequence[Any]:
+    val = _optional_list(data, key, context)
+    if val is None:
+        raise _config_error(f"{context}.{key} must be a list")
+    return val
+
+
+def _optional_strings(data: Mapping[str, Any], key: str, context: str) -> tuple[str, ...] | None:
+    val = _optional_list(data, key, context)
+    if val is None:
+        return None
+    if not all(isinstance(item, str) for item in val):
+        raise _config_error(f"{context}.{key} must be a list of strings")
+    return tuple(val)
+
+
 def _provider_options(data: Mapping[str, Any], context: str) -> Mapping[str, Any] | None:
     options = data.get("provider_options")
-    return None if options is None else _require_mapping(options, f"{context}.provider_options")
+    if options is None:
+        return None
+    return _require_mapping(options, f"{context}.provider_options") or None
 
 
 def _present(**fields: Any) -> dict[str, Any]:
@@ -271,6 +299,33 @@ def _optional_number(data: Mapping[str, Any], key: str, context: str) -> float |
     if not math.isfinite(num):
         raise _config_error(f"{context}.{key} must be a finite number or null")
     return num
+
+
+def _require_number(data: Mapping[str, Any], key: str, context: str) -> float:
+    val = _optional_number(data, key, context)
+    if val is None:
+        raise _config_error(f"{context}.{key} must be a finite number")
+    return val
+
+
+def _optional_bool(data: Mapping[str, Any], key: str, context: str) -> bool | None:
+    return None if data.get(key) is None else _require_bool(data, key, context)
+
+
+def _base64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _require_bytes(data: Mapping[str, Any], key: str, context: str) -> bytes:
+    text = _require_str(data, key, context)
+    try:
+        found = base64.b64decode(text, validate=True)
+    except ValueError:
+        found = None
+    # The decoder takes leftover bits that no encoder writes, so the bytes are written back.
+    if found is None or _base64(found) != text:
+        raise _config_error(f"{context}.{key} must be base64 with padding")
+    return found
 
 
 def _require_bool(data: Mapping[str, Any], key: str, context: str) -> bool:
@@ -1620,7 +1675,7 @@ class LlmRequest:
         if not isinstance(raw_msgs, Sequence) or isinstance(raw_msgs, (str, bytes)):
             raise _config_error("LlmRequest.messages must be a list of Message")
         messages = tuple(Message.from_dict(m) for m in raw_msgs)
-        max_tokens = _count(_require_int(data, "max_tokens", "LlmRequest"), "LlmRequest.max_tokens")
+        max_tokens = _require_nonneg_int(data, "max_tokens", "LlmRequest", MAX_COUNT)
 
         raw_tools = data.get("tools")
         if raw_tools is None:
@@ -1749,6 +1804,15 @@ class UpstreamRoute:
         )
 
 
+def _route_to_dict(route: UpstreamRoute | None) -> dict[str, Any] | None:
+    return None if route is None else route.to_dict()
+
+
+def _optional_route(data: Mapping[str, Any]) -> UpstreamRoute | None:
+    raw = data.get("upstream_route")
+    return None if raw is None else UpstreamRoute.from_dict(raw)
+
+
 @dataclass(frozen=True, slots=True)
 class EmbeddingRequest:
     """Texts to turn into vectors with `Embedder.embed` (`spec/v0.3.md` §7.2)."""
@@ -1765,6 +1829,15 @@ class EmbeddingRequest:
     #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        return _present(
+            model=self.model,
+            inputs=list(self.inputs),
+            dimensions=self.dimensions,
+            input_type=self.input_type,
+            provider_options=self.provider_options or None,
+        )
+
     @classmethod
     def from_dict(cls, value: Any) -> EmbeddingRequest:
         data = _require_mapping(value, "EmbeddingRequest")
@@ -1777,7 +1850,7 @@ class EmbeddingRequest:
         return cls(
             model=_require_str(data, "model", "EmbeddingRequest"),
             inputs=tuple(inputs),
-            dimensions=_optional_nonneg_int(data, "dimensions", "EmbeddingRequest"),
+            dimensions=_optional_count(data, "dimensions", "EmbeddingRequest"),
             input_type=_optional_str(data, "input_type", "EmbeddingRequest"),
             provider_options=_provider_options(data, "EmbeddingRequest"),
         )
@@ -1786,6 +1859,55 @@ class EmbeddingRequest:
 @dataclass(frozen=True, slots=True)
 class EmbeddingUsage:
     input_tokens: int
+
+    def to_dict(self) -> dict[str, int]:
+        return {"input_tokens": self.input_tokens}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> EmbeddingUsage:
+        data = _require_mapping(value, "EmbeddingUsage")
+        _check_unknown_keys(data, frozenset({"input_tokens"}), "EmbeddingUsage")
+        return cls(input_tokens=_require_nonneg_int(data, "input_tokens", "EmbeddingUsage"))
+
+
+def _to_float32(value: float) -> float:
+    """``value`` as binary32; infinite when it is too large."""
+    try:
+        return struct.unpack("<f", struct.pack("<f", value))[0]
+    except OverflowError:
+        return math.inf
+
+
+def _shortest_float32(value: float) -> float:
+    """``value`` as the number that JSON writes with the fewest digits: 0.1, not
+    0.10000000149011612. No binary32 value needs more than nine. Below a power of two the values
+    lie closer together than above it, so the nearest decimal can miss where the next one up does
+    not."""
+    single = _to_float32(value)
+    for digits in range(1, 9):
+        nearest = f"{single:.{digits - 1}e}"
+        if _to_float32(float(nearest)) == single:
+            return float(nearest)
+        mantissa, exponent = nearest.split("e")
+        up = int(mantissa.replace(".", "")) + (1 if single > 0 else -1)
+        following = float(f"{up}e{int(exponent) - digits + 1}")
+        if _to_float32(following) == single:
+            return following
+    return float(f"{single:.8e}")
+
+
+def _vector_from_list(value: Any) -> list[float]:
+    context = "EmbeddingResponse.embeddings"
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise _config_error(f"{context} must hold lists of numbers")
+    numbers: list[float] = []
+    for item in value:
+        is_number = isinstance(item, (int, float)) and not isinstance(item, bool)
+        number = _to_float32(item) if is_number else math.inf
+        if not math.isfinite(number):
+            raise _config_error(f"{context} must hold finite binary32 numbers")
+        numbers.append(number)
+    return numbers
 
 
 @dataclass(frozen=True, slots=True)
@@ -1798,6 +1920,27 @@ class EmbeddingResponse:
     #: One count for the whole call; None when the provider reports none.
     usage: EmbeddingUsage | None = None
     upstream_route: UpstreamRoute | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return _present(
+            embeddings=[[_shortest_float32(number) for number in vec] for vec in self.embeddings],
+            model=self.model,
+            usage=None if self.usage is None else self.usage.to_dict(),
+            upstream_route=_route_to_dict(self.upstream_route),
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> EmbeddingResponse:
+        context = "EmbeddingResponse"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        usage = data.get("usage")
+        return cls(
+            embeddings=[_vector_from_list(v) for v in _require_list(data, "embeddings", context)],
+            model=_optional_str(data, "model", context),
+            usage=None if usage is None else EmbeddingUsage.from_dict(usage),
+            upstream_route=_optional_route(data),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1821,29 +1964,32 @@ class TranscriptionRequest:
     #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        return _present(
+            model=self.model,
+            audio=_media_source_to_dict(self.audio),
+            languages=list(self.languages) or None,
+            vocabulary=list(self.vocabulary) or None,
+            prompt=self.prompt,
+            word_timestamps=self.word_timestamps or None,
+            speakers=self.speakers or None,
+            provider_options=self.provider_options or None,
+        )
+
     @classmethod
     def from_dict(cls, value: Any) -> TranscriptionRequest:
         context = "TranscriptionRequest"
         data = _require_mapping(value, context)
         _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
 
-        def texts(key: str) -> tuple[str, ...]:
-            found = _optional_list(data, key, context) or ()
-            if not all(isinstance(text, str) for text in found):
-                raise _config_error(f"{context}.{key} must be a list of strings")
-            return tuple(found)
-
-        def flag(key: str) -> bool:
-            return data.get(key) is not None and _require_bool(data, key, context)
-
         return cls(
             model=_require_str(data, "model", context),
             audio=_media_source_from_dict(data.get("audio")),
-            languages=texts("languages"),
-            vocabulary=texts("vocabulary"),
+            languages=_optional_strings(data, "languages", context) or (),
+            vocabulary=_optional_strings(data, "vocabulary", context) or (),
             prompt=_optional_str(data, "prompt", context),
-            word_timestamps=flag("word_timestamps"),
-            speakers=flag("speakers"),
+            word_timestamps=_optional_bool(data, "word_timestamps", context) or False,
+            speakers=_optional_bool(data, "speakers", context) or False,
             provider_options=_provider_options(data, context),
         )
 
@@ -1859,6 +2005,28 @@ class TranscriptSegment:
     speaker: str | None = None
     language: str | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        return _present(
+            text=self.text,
+            start=self.start,
+            end=self.end,
+            speaker=self.speaker,
+            language=self.language,
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> TranscriptSegment:
+        context = "TranscriptSegment"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        return cls(
+            text=_require_str(data, "text", context),
+            start=_optional_number(data, "start", context),
+            end=_optional_number(data, "end", context),
+            speaker=_optional_str(data, "speaker", context),
+            language=_optional_str(data, "language", context),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class TranscriptWord:
@@ -1869,6 +2037,21 @@ class TranscriptWord:
     end: float
     speaker: str | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        return _present(text=self.text, start=self.start, end=self.end, speaker=self.speaker)
+
+    @classmethod
+    def from_dict(cls, value: Any) -> TranscriptWord:
+        context = "TranscriptWord"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        return cls(
+            text=_require_str(data, "text", context),
+            start=_require_number(data, "start", context),
+            end=_require_number(data, "end", context),
+            speaker=_optional_str(data, "speaker", context),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class TranscriptionUsage:
@@ -1877,6 +2060,27 @@ class TranscriptionUsage:
     audio_seconds: float | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return _present(
+            audio_seconds=self.audio_seconds,
+            input_tokens=self.input_tokens,
+            output_tokens=self.output_tokens,
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> TranscriptionUsage:
+        context = "TranscriptionUsage"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        usage = cls(
+            audio_seconds=_optional_number(data, "audio_seconds", context),
+            input_tokens=_optional_nonneg_int(data, "input_tokens", context),
+            output_tokens=_optional_nonneg_int(data, "output_tokens", context),
+        )
+        if usage == cls():
+            raise _config_error(f"{context} must have a count")
+        return usage
 
 
 @dataclass(frozen=True, slots=True)
@@ -1895,19 +2099,51 @@ class TranscriptionResponse:
     usage: TranscriptionUsage | None = None
     upstream_route: UpstreamRoute | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        return _present(
+            text=self.text,
+            languages=list(self.languages),
+            segments=[segment.to_dict() for segment in self.segments],
+            words=[word.to_dict() for word in self.words],
+            model=self.model,
+            usage=None if self.usage is None else self.usage.to_dict(),
+            upstream_route=_route_to_dict(self.upstream_route),
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> TranscriptionResponse:
+        context = "TranscriptionResponse"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        segments = _optional_list(data, "segments", context) or ()
+        words = _optional_list(data, "words", context) or ()
+        usage = data.get("usage")
+        return cls(
+            text=_require_str(data, "text", context),
+            languages=list(_optional_strings(data, "languages", context) or ()),
+            segments=[TranscriptSegment.from_dict(segment) for segment in segments],
+            words=[TranscriptWord.from_dict(word) for word in words],
+            model=_optional_str(data, "model", context),
+            usage=None if usage is None else TranscriptionUsage.from_dict(usage),
+            upstream_route=_optional_route(data),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ImageSize:
     width: int
     height: int
 
+    def to_dict(self) -> dict[str, int]:
+        return {"width": self.width, "height": self.height}
+
     @classmethod
     def from_dict(cls, value: Any) -> ImageSize:
         data = _require_mapping(value, "ImageSize")
         _check_unknown_keys(data, frozenset({"width", "height"}), "ImageSize")
         return cls(
-            width=_require_int(data, "width", "ImageSize"),
-            height=_require_int(data, "height", "ImageSize"),
+            width=_require_nonneg_int(data, "width", "ImageSize", MAX_COUNT),
+            height=_require_nonneg_int(data, "height", "ImageSize", MAX_COUNT),
         )
 
 
@@ -1949,6 +2185,22 @@ class ImageRequest:
     #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        return _present(
+            model=self.model,
+            prompt=self.prompt,
+            images=[_media_source_to_dict(image) for image in self.images] or None,
+            size=None if self.size is None else self.size.to_dict(),
+            aspect_ratio=self.aspect_ratio,
+            resolution=self.resolution,
+            quality=self.quality,
+            background=None if self.background is None else self.background.value,
+            output_format=None if self.output_format is None else self.output_format.value,
+            count=self.count,
+            seed=self.seed,
+            provider_options=self.provider_options or None,
+        )
+
     @classmethod
     def from_dict(cls, value: Any) -> ImageRequest:
         context = "ImageRequest"
@@ -1971,8 +2223,8 @@ class ImageRequest:
                 quality=_optional_str(data, "quality", context),
                 background=None if background is None else ImageBackground(background),
                 output_format=None if output_format is None else ImageFormat(output_format),
-                count=_optional_int(data, "count", context),
-                seed=_optional_int(data, "seed", context),
+                count=_optional_count(data, "count", context),
+                seed=_optional_nonneg_int(data, "seed", context),
                 provider_options=_provider_options(data, context),
             )
         except ValueError as exc:
@@ -2009,6 +2261,17 @@ class SpeechRequest:
     #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        return _present(
+            model=self.model,
+            input=self.input,
+            format=self.format.value,
+            voice=self.voice,
+            instructions=self.instructions,
+            speed=self.speed,
+            provider_options=self.provider_options or None,
+        )
+
     @classmethod
     def from_dict(cls, value: Any) -> SpeechRequest:
         context = "SpeechRequest"
@@ -2035,6 +2298,22 @@ class SpeechUsage:
     input_tokens: int | None = None
     output_tokens: int | None = None
 
+    def to_dict(self) -> dict[str, int]:
+        return _present(input_tokens=self.input_tokens, output_tokens=self.output_tokens)
+
+    @classmethod
+    def from_dict(cls, value: Any) -> SpeechUsage:
+        context = "SpeechUsage"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        usage = cls(
+            input_tokens=_optional_nonneg_int(data, "input_tokens", context),
+            output_tokens=_optional_nonneg_int(data, "output_tokens", context),
+        )
+        if usage == cls():
+            raise _config_error(f"{context} must have a count")
+        return usage
+
 
 @dataclass(frozen=True, slots=True)
 class SpeechResponse:
@@ -2046,6 +2325,28 @@ class SpeechResponse:
     model: str | None = None
     #: None when the provider reports no count.
     usage: SpeechUsage | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form, the audio as base64."""
+        return _present(
+            audio=_base64(self.audio),
+            media_type=self.media_type,
+            model=self.model,
+            usage=None if self.usage is None else self.usage.to_dict(),
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> SpeechResponse:
+        context = "SpeechResponse"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        usage = data.get("usage")
+        return cls(
+            audio=_require_bytes(data, "audio", context),
+            media_type=_require_str(data, "media_type", context),
+            model=_optional_str(data, "model", context),
+            usage=None if usage is None else SpeechUsage.from_dict(usage),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -2073,10 +2374,59 @@ class SpeechEndChunk:
 SpeechChunk: TypeAlias = SpeechAudioChunk | SpeechEndChunk
 
 
+def speech_chunk_to_dict(chunk: SpeechChunk) -> dict[str, Any]:
+    """The JSON form of a speech chunk, the audio as base64."""
+    match chunk:
+        case SpeechAudioChunk(data=data, media_type=media_type):
+            return {"kind": chunk.kind, "data": _base64(data), "media_type": media_type}
+        case SpeechEndChunk(model=model, usage=usage):
+            return _present(
+                kind=chunk.kind, model=model, usage=None if usage is None else usage.to_dict()
+            )
+        case _:
+            assert_never(chunk)
+
+
+def speech_chunk_from_dict(value: Any) -> SpeechChunk:
+    context = "SpeechChunk"
+    data = _require_mapping(value, context)
+    kind = _require_str(data, "kind", context)
+    match kind:
+        case "audio":
+            _check_unknown_keys(data, frozenset({"kind", "data", "media_type"}), context)
+            return SpeechAudioChunk(
+                data=_require_bytes(data, "data", context),
+                media_type=_require_str(data, "media_type", context),
+            )
+        case "end":
+            _check_unknown_keys(data, frozenset({"kind", "model", "usage"}), context)
+            usage = data.get("usage")
+            return SpeechEndChunk(
+                model=_optional_str(data, "model", context),
+                usage=None if usage is None else SpeechUsage.from_dict(usage),
+            )
+        case _:
+            raise _config_error(f"unknown {context} kind '{kind}'")
+
+
 @dataclass(frozen=True, slots=True)
 class GeneratedImage:
     media_type: str
     data: bytes = field(repr=False)
+
+    def to_dict(self) -> dict[str, str]:
+        """The JSON form, the bytes as base64."""
+        return {"media_type": self.media_type, "data": _base64(self.data)}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> GeneratedImage:
+        context = "GeneratedImage"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset({"media_type", "data"}), context)
+        return cls(
+            media_type=_require_str(data, "media_type", context),
+            data=_require_bytes(data, "data", context),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -2085,6 +2435,22 @@ class ImageUsage:
 
     input_tokens: int | None = None
     output_tokens: int | None = None
+
+    def to_dict(self) -> dict[str, int]:
+        return _present(input_tokens=self.input_tokens, output_tokens=self.output_tokens)
+
+    @classmethod
+    def from_dict(cls, value: Any) -> ImageUsage:
+        context = "ImageUsage"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        usage = cls(
+            input_tokens=_optional_nonneg_int(data, "input_tokens", context),
+            output_tokens=_optional_nonneg_int(data, "output_tokens", context),
+        )
+        if usage == cls():
+            raise _config_error(f"{context} must have a count")
+        return usage
 
 
 @dataclass(frozen=True, slots=True)
@@ -2096,6 +2462,30 @@ class ImageResponse:
     #: None when the provider reports no count.
     usage: ImageUsage | None = None
     upstream_route: UpstreamRoute | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form, the bytes of an image as base64."""
+        return _present(
+            images=[image.to_dict() for image in self.images],
+            model=self.model,
+            usage=None if self.usage is None else self.usage.to_dict(),
+            upstream_route=_route_to_dict(self.upstream_route),
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> ImageResponse:
+        context = "ImageResponse"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        usage = data.get("usage")
+        return cls(
+            images=[
+                GeneratedImage.from_dict(image) for image in _require_list(data, "images", context)
+            ],
+            model=_optional_str(data, "model", context),
+            usage=None if usage is None else ImageUsage.from_dict(usage),
+            upstream_route=_optional_route(data),
+        )
 
 
 def _block_container_id(block: ContentBlock) -> str | None:
@@ -2304,73 +2694,53 @@ class ModelSpec:
     display_name: str | None = None
     supported_reasoning: tuple[ReasoningEffort, ...] = ()
 
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form; ``capabilities`` is a list in the order of `ChatCapability`."""
+        return _present(
+            provider=self.provider,
+            id=self.id,
+            aliases=list(self.aliases),
+            display_name=self.display_name,
+            context_window=self.context_window,
+            max_output=self.max_output,
+            capabilities=[cap.value for cap in ChatCapability if cap in self.capabilities],
+            supported_reasoning=[effort.value for effort in self.supported_reasoning],
+        )
+
     @classmethod
     def from_dict(cls, value: Any) -> ModelSpec:
-        data = _require_mapping(value, "ModelSpec")
-        _check_unknown_keys(
-            data,
-            frozenset(
-                {
-                    "provider",
-                    "id",
-                    "aliases",
-                    "display_name",
-                    "context_window",
-                    "max_output",
-                    "capabilities",
-                    "supported_reasoning",
-                }
-            ),
-            "ModelSpec",
-        )
-        raw_aliases = data.get("aliases")
-        if raw_aliases is None:
-            aliases: tuple[str, ...] = ()
-        elif isinstance(raw_aliases, Sequence) and not isinstance(raw_aliases, (str, bytes)):
-            if not all(isinstance(a, str) for a in raw_aliases):
-                raise _config_error("ModelSpec.aliases entries must be strings")
-            aliases = tuple(raw_aliases)
-        else:
-            raise _config_error("ModelSpec.aliases must be a list of strings")
-
-        raw_caps = data.get("capabilities")
-        if not isinstance(raw_caps, Sequence) or isinstance(raw_caps, (str, bytes)):
-            raise _config_error("ModelSpec.capabilities must be a list")
-        caps = _enum_names(raw_caps, ChatCapability, "capabilities")
-
-        raw_reasoning = data.get("supported_reasoning")
-        if raw_reasoning is None:
-            supported_reasoning: tuple[ReasoningEffort, ...] = ()
-        elif isinstance(raw_reasoning, Sequence) and not isinstance(raw_reasoning, (str, bytes)):
-            supported_reasoning = tuple(
-                _enum_names(raw_reasoning, ReasoningEffort, "supported_reasoning")
-            )
-        else:
-            raise _config_error("ModelSpec.supported_reasoning must be a list")
-
+        context = "ModelSpec"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        capabilities = _require_list(data, "capabilities", context)
+        reasoning = _optional_list(data, "supported_reasoning", context) or ()
         return cls(
-            provider=_require_str(data, "provider", "ModelSpec"),
-            id=_require_str(data, "id", "ModelSpec"),
-            aliases=aliases,
-            display_name=_optional_str(data, "display_name", "ModelSpec"),
-            context_window=_require_int(data, "context_window", "ModelSpec"),
-            max_output=_require_int(data, "max_output", "ModelSpec"),
-            capabilities=frozenset(caps),
-            supported_reasoning=supported_reasoning,
+            provider=_require_str(data, "provider", context),
+            id=_require_str(data, "id", context),
+            aliases=_optional_strings(data, "aliases", context) or (),
+            display_name=_optional_str(data, "display_name", context),
+            context_window=_require_nonneg_int(data, "context_window", context),
+            max_output=_require_nonneg_int(data, "max_output", context),
+            capabilities=frozenset(
+                _enum_names(capabilities, ChatCapability, f"{context}.capabilities")
+            ),
+            supported_reasoning=_enum_names(
+                reasoning, ReasoningEffort, f"{context}.supported_reasoning"
+            ),
         )
 
 
-def _enum_names(raw: Sequence[Any], enum: type[_E], key: str) -> list[_E]:
-    """The members of the closed set ``enum`` that the list ``ModelSpec.<key>`` names."""
+def _enum_names(raw: Sequence[Any], enum: type[_E], what: str) -> tuple[_E, ...]:
+    """The members of the closed set ``enum`` that the list ``what`` names."""
     members: list[_E] = []
     for name in raw:
         if not isinstance(name, str):
-            raise _config_error(f"ModelSpec.{key} entries must be strings")
+            raise _config_error(f"{what} entries must be strings")
         try:
             members.append(enum(name))
         except ValueError as exc:
             raise _config_error(f"unknown {enum.__name__} '{name}'") from exc
-    return members
+    return tuple(members)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2394,6 +2764,46 @@ class ModelInfo:
     structured_outputs: bool | None = None
     web_search: bool | None = None
     code_execution: bool | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        def items(values: tuple[str, ...] | None) -> list[str] | None:
+            return None if values is None else [str(value) for value in values]
+
+        return _present(
+            id=self.id,
+            display_name=self.display_name,
+            context_window=self.context_window,
+            max_output=self.max_output,
+            input_modalities=items(self.input_modalities),
+            output_modalities=items(self.output_modalities),
+            reasoning_efforts=items(self.reasoning_efforts),
+            tool_use=self.tool_use,
+            structured_outputs=self.structured_outputs,
+            web_search=self.web_search,
+            code_execution=self.code_execution,
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> ModelInfo:
+        context = "ModelInfo"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        efforts = _optional_list(data, "reasoning_efforts", context)
+        return cls(
+            id=_require_str(data, "id", context),
+            display_name=_optional_str(data, "display_name", context),
+            context_window=_optional_nonneg_int(data, "context_window", context),
+            max_output=_optional_nonneg_int(data, "max_output", context),
+            input_modalities=_optional_strings(data, "input_modalities", context),
+            output_modalities=_optional_strings(data, "output_modalities", context),
+            reasoning_efforts=None
+            if efforts is None
+            else _enum_names(efforts, ReasoningEffort, f"{context}.reasoning_efforts"),
+            tool_use=_optional_bool(data, "tool_use", context),
+            structured_outputs=_optional_bool(data, "structured_outputs", context),
+            web_search=_optional_bool(data, "web_search", context),
+            code_execution=_optional_bool(data, "code_execution", context),
+        )
 
 
 # --- StreamingChunk (closed 17-variant union) ---
@@ -2536,6 +2946,48 @@ StreamingChunk: TypeAlias = (
     | ModelIdChunk
     | UpstreamRouteChunk
 )
+
+
+def streaming_chunk_to_dict(chunk: StreamingChunk) -> dict[str, Any]:
+    """The JSON form of a chunk."""
+    kind = chunk.kind
+    match chunk:
+        case TextDeltaChunk(text=text, phase=phase):
+            return _present(kind=kind, text=text, phase=phase)
+        case TextSignatureChunk(signature=signature) | ToolUseSignatureChunk(signature=signature):
+            return {"kind": kind, "signature": signature}
+        case TextStopChunk() | ThinkingStopChunk() | ToolUseStopChunk():
+            return {"kind": kind}
+        case CitationChunk(citation=citation):
+            return {"kind": kind, "citation": citation.to_dict()}
+        case ThinkingDeltaChunk(text=text):
+            return {"kind": kind, "text": text}
+        case ThinkingSignatureChunk(provider=provider, signature=signature):
+            return {"kind": kind, "provider": provider.value, "signature": signature}
+        case ThinkingEncryptedChunk(provider=provider, encrypted=encrypted):
+            return {"kind": kind, "provider": provider.value, "encrypted": encrypted}
+        case RedactedThinkingChunk(data=data):
+            return {"kind": kind, "data": data}
+        case ProviderToolChunk(provider=provider, data=data):
+            return {"kind": kind, "provider": provider.value, "data": data}
+        case ToolUseStartChunk(id=id_, name=name, toolset=toolset, namespace=namespace):
+            return _present(kind=kind, id=id_, name=name, toolset=toolset, namespace=namespace)
+        case ToolUseDeltaChunk(partial_args=partial_args):
+            return {"kind": kind, "partial_args": partial_args}
+        case MessageDeltaChunk(finish_reason=finish_reason, usage=usage):
+            return _present(
+                kind=kind,
+                finish_reason=None
+                if finish_reason is None
+                else finish_reason_to_dict(finish_reason),
+                usage=None if usage is None else usage.to_dict(),
+            )
+        case ModelIdChunk(model=model):
+            return {"kind": kind, "model": model}
+        case UpstreamRouteChunk(route=route):
+            return {"kind": kind, "route": route.to_dict()}
+        case _:
+            assert_never(chunk)
 
 
 def streaming_chunk_from_dict(value: Any) -> StreamingChunk:

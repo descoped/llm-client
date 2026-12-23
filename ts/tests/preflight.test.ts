@@ -3,10 +3,13 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import {
   anthropic,
+  type Citation,
   createRequest,
+  type ImageRequest,
   LlmClientError,
   type LlmRequest,
   type MediaBlock,
+  type Message,
   openaiCompatible,
   openrouter,
   preflightCheck,
@@ -149,6 +152,44 @@ describe("pre-flight counts", () => {
       expect(check(n), String(n)).toThrow(LlmClientError);
     }
   });
+});
+
+it("an integer of a citation, an embedding or an image outside its range is refused", async () => {
+  const COUNT = 2_147_483_647;
+  const INTEGER = Number.MAX_SAFE_INTEGER;
+  // Nothing listens there, so a request that passes the checks ends in a transport error.
+  using provider = openaiCompatible("http://127.0.0.1:1");
+  const cited = async (citation: Citation): Promise<void> => {
+    const answer: Message = { role: "assistant", content: [{ kind: "text", text: "hi", citations: [citation] }] };
+    preflightFor(
+      provider,
+      createRequest({ model: "m", messages: [userMessage("hi"), answer], max_tokens: 16 }),
+      false,
+    );
+  };
+  const image = (fields: Partial<ImageRequest>): Promise<unknown> =>
+    provider.imageGenerator!.generateImage({ model: "m", prompt: "a circle", ...fields });
+  const calls: ReadonlyArray<readonly [string, number, (n: number) => Promise<unknown>]> = [
+    ["page", INTEGER, (page) => cited({ page })],
+    ["start", INTEGER, (start) => cited({ start })],
+    ["end", INTEGER, (end) => cited({ end })],
+    ["dimensions", COUNT, (dimensions) => provider.embedder!.embed({ model: "m", inputs: ["hi"], dimensions })],
+    ["count", COUNT, (count) => image({ count })],
+    ["width", COUNT, (width) => image({ size: { width, height: 1 } })],
+    ["height", COUNT, (height) => image({ size: { width: 1, height } })],
+    ["seed", INTEGER, (seed) => image({ seed })],
+  ];
+  for (const [name, bound, call] of calls) {
+    const refused = (n: number): Promise<boolean> =>
+      call(n).then(
+        () => false,
+        (err: unknown) => (err as LlmClientError).kind === "configuration",
+      );
+    expect(await refused(bound), name).toBe(false);
+    for (const n of [bound + 1, 1e30, -1, 1.5, Number.NaN]) {
+      expect(await refused(n), `${name} ${n}`).toBe(true);
+    }
+  }
 });
 
 // The digest of such a request cannot be written: the recorder leaves the refusal to the provider it wraps.

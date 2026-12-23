@@ -5,23 +5,19 @@ from typing import assert_never
 
 from descoped_llm_client.adapters._openai_decisions import parse_openai_decision
 from descoped_llm_client.adapters.anthropic import (
-    ANTHROPIC_DEFAULT_BASE_URL,
     ANTHROPIC_OAUTH_BETA,
     ANTHROPIC_VERSION,
     AnthropicProvider,
 )
-from descoped_llm_client.adapters.gemini import GEMINI_DEFAULT_BASE_URL, GeminiProvider
+from descoped_llm_client.adapters.gemini import GeminiProvider
 from descoped_llm_client.adapters.openai_chat import (
-    OPENROUTER_DEFAULT_BASE_URL,
     OpenAiChatProvider,
     parse_decision_answer,
 )
 from descoped_llm_client.adapters.openai_responses import (
-    OPENAI_DEFAULT_BASE_URL,
     OpenAiResponsesProvider,
 )
 from descoped_llm_client.adapters.system_one import (
-    SYSTEM_ONE_DEFAULT_BASE_URL,
     SystemOneProvider,
     parse_answer,
 )
@@ -96,13 +92,8 @@ def parse_decision(kind: ProviderKind, request: DecisionRequest, body: bytes) ->
 
 
 __all__ = [
-    "ANTHROPIC_DEFAULT_BASE_URL",
     "ANTHROPIC_OAUTH_BETA",
     "ANTHROPIC_VERSION",
-    "GEMINI_DEFAULT_BASE_URL",
-    "OPENAI_DEFAULT_BASE_URL",
-    "OPENROUTER_DEFAULT_BASE_URL",
-    "SYSTEM_ONE_DEFAULT_BASE_URL",
     "AnthropicProvider",
     "GeminiProvider",
     "OpenAiChatProvider",

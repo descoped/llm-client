@@ -182,6 +182,22 @@ func (c *ProviderCredential) AuthMode() ProviderAuthMode {
 	return AuthModeUnspecified
 }
 
+// GCPProject returns the project of a gcp_adc credential, which is no secret, or false for another kind.
+func (c *ProviderCredential) GCPProject() (string, bool) {
+	if c == nil || c.kind != credKindGCPADC {
+		return "", false
+	}
+	return c.project, true
+}
+
+// GCPLocation returns the location of a gcp_adc credential, which is no secret, or false for another kind.
+func (c *ProviderCredential) GCPLocation() (string, bool) {
+	if c == nil || c.kind != credKindGCPADC {
+		return "", false
+	}
+	return c.location, true
+}
+
 // RedactedString returns the canonical <redacted:kind> representation.
 func (c *ProviderCredential) RedactedString() string {
 	if c == nil {
@@ -244,8 +260,8 @@ func (c *ProviderCredential) Close() error {
 	return nil
 }
 
-// isClosed reports whether Close has been called; a closed credential can no longer be sent.
-func (c *ProviderCredential) isClosed() bool {
+// IsClosed reports whether Close has been called; a closed credential can no longer be sent.
+func (c *ProviderCredential) IsClosed() bool {
 	if c == nil {
 		return false
 	}

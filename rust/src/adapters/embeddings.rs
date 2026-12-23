@@ -10,7 +10,7 @@ use crate::egress::ErrorResponse;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::check_json_depth;
-use crate::types::{EmbeddingRequest, EmbeddingResponse, EmbeddingUsage};
+use crate::types::{EmbeddingRequest, EmbeddingResponse, EmbeddingUsage, MAX_COUNT};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
@@ -41,8 +41,11 @@ pub(crate) fn preflight(
     if request.inputs.iter().any(String::is_empty) {
         return refuse("request.inputs must not hold an empty text");
     }
-    if request.dimensions == Some(0) {
-        return refuse("request.dimensions must be at least 1");
+    if request
+        .dimensions
+        .is_some_and(|n| !(1..=MAX_COUNT).contains(&n))
+    {
+        return refuse(&format!("request.dimensions must be from 1 to {MAX_COUNT}"));
     }
     let has_input_type = match kind {
         ProviderKind::Openrouter | ProviderKind::Gemini => true,

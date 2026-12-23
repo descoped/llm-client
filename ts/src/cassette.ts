@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ProviderAuthMode } from "./credential.js";
 import { LlmClientError, walkJson } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { requestToJson } from "./json_form.js";
 import type { ProviderKind } from "./profile.js";
 import { compareCodePoints, compareCodeUnits } from "./routing.js";
 import {
@@ -16,26 +16,16 @@ import {
   type Transcriber,
 } from "./provider.js";
 import {
-  type Citation,
-  type ComputerUse,
-  type ContentBlock,
   hasLoneSurrogate,
   isPlainObject,
-  type JsonObject,
   type JsonValue,
   type LlmRequest,
   type LlmResponse,
   type ModelInfo,
   parseLlmResponse,
   parseChatCapability,
-  defined,
   type ChatCapability,
-  type ProviderTool,
-  type ResponseFormat,
   rejectUnknownKeys,
-  type Sampling,
-  type ToolChoice,
-  type MediaSource,
 } from "./types.js";
 
 /**
@@ -77,232 +67,6 @@ export function jcsCanonicalize(value: JsonValue): string {
     parts.push(`${JSON.stringify(k)}:${jcsCanonicalize(v)}`);
   }
   return `{${parts.join(",")}}`;
-}
-
-function serializeMediaSource(source: MediaSource): JsonObject {
-  switch (source.kind) {
-    case "base64":
-      return { kind: "base64", media_type: source.media_type, data: source.data };
-    case "url":
-      return { kind: "url", url: source.url };
-    default:
-      return assertNever(source, "unhandled MediaSource");
-  }
-}
-
-function serializeCitation(citation: Citation): JsonObject {
-  return {
-    ...defined("url", citation.url),
-    ...defined("file_id", citation.file_id),
-    ...defined("container_id", citation.container_id),
-    ...defined("title", citation.title),
-    ...defined("cited_text", citation.cited_text),
-    ...defined("page", citation.page),
-    ...defined("start", citation.start),
-    ...defined("end", citation.end),
-    ...defined("encrypted", citation.encrypted),
-  };
-}
-
-function serializeContentBlock(block: ContentBlock): JsonObject {
-  switch (block.kind) {
-    case "text":
-      return {
-        kind: "text",
-        text: block.text,
-        ...(block.citations !== undefined && block.citations.length > 0
-          ? { citations: block.citations.map(serializeCitation) }
-          : {}),
-        ...defined("phase", block.phase),
-        ...defined("signature", block.signature),
-      };
-    case "image":
-      return { kind: "image", source: serializeMediaSource(block.source) };
-    case "document":
-      return {
-        kind: "document",
-        source: serializeMediaSource(block.source),
-        ...defined("filename", block.filename),
-      };
-    case "tool_use":
-      return {
-        kind: "tool_use",
-        id: block.id,
-        name: block.name,
-        input: block.input,
-        ...defined("toolset", block.toolset),
-        ...defined("signature", block.signature),
-        ...defined("namespace", block.namespace),
-      };
-    case "tool_result":
-      return {
-        kind: "tool_result",
-        tool_use_id: block.tool_use_id,
-        output: block.output,
-        is_error: block.is_error,
-        ...(block.media !== undefined && block.media.length > 0
-          ? { media: block.media.map(serializeContentBlock) }
-          : {}),
-        ...defined("data", block.data),
-      };
-    case "thinking":
-      return {
-        kind: "thinking",
-        text: block.text,
-        ...defined("signature", block.signature),
-        ...defined("encrypted", block.encrypted),
-        ...defined("provider", block.provider),
-      };
-    case "redacted_thinking":
-      return { kind: "redacted_thinking", data: block.data };
-    case "provider_tool":
-      return { kind: "provider_tool", provider: block.provider, data: block.data };
-    default:
-      return assertNever(block, "unhandled ContentBlock");
-  }
-}
-
-function serializeComputerUse(computerUse: ComputerUse): JsonObject {
-  const excluded = computerUse.excluded_actions ?? [];
-  return {
-    environment: computerUse.environment,
-    ...(excluded.length > 0 ? { excluded_actions: excluded } : {}),
-  };
-}
-
-function serializeProviderTool(tool: ProviderTool): JsonObject {
-  switch (tool.kind) {
-    case "web_search":
-    case "web_fetch":
-      return serializeWebTool(tool);
-    case "code_execution":
-      return { kind: tool.kind, ...defined("container", tool.container) };
-    case "file_search":
-      return {
-        kind: tool.kind,
-        stores: tool.stores,
-        ...defined("max_results", tool.max_results),
-        ...defined("filter", tool.filter),
-      };
-    case "mcp":
-      // An `authorization` is a secret and never part of the JSON form (spec §1.6, §2.4).
-      return {
-        kind: tool.kind,
-        servers: tool.servers.map((server) => ({
-          name: server.name,
-          url: server.url,
-          ...defined("allowed_tools", server.allowed_tools),
-          ...defined("defer_loading", server.defer_loading),
-        })),
-      };
-    case "tool_search":
-      return { kind: tool.kind };
-    default:
-      return assertNever(tool, "unhandled ProviderTool");
-  }
-}
-
-function serializeWebTool(
-  tool: Extract<ProviderTool, { kind: "web_search" | "web_fetch" }>,
-): JsonObject {
-  const common = {
-    kind: tool.kind,
-    ...defined("max_uses", tool.max_uses),
-    ...defined("allowed_domains", tool.allowed_domains),
-    ...defined("blocked_domains", tool.blocked_domains),
-  };
-  switch (tool.kind) {
-    case "web_search": {
-      const place = tool.user_location;
-      return {
-        ...common,
-        ...(place !== undefined
-          ? {
-              user_location: {
-                ...defined("city", place.city),
-                ...defined("region", place.region),
-                ...defined("country", place.country),
-                ...defined("timezone", place.timezone),
-              },
-            }
-          : {}),
-        ...(tool.time_range !== undefined
-          ? { time_range: { start: tool.time_range.start, end: tool.time_range.end } }
-          : {}),
-      };
-    }
-    case "web_fetch":
-      return { ...common, ...defined("max_content_tokens", tool.max_content_tokens) };
-    default:
-      return assertNever(tool, "unhandled ProviderTool");
-  }
-}
-
-function serializeToolChoice(tc: ToolChoice): JsonObject {
-  switch (tc.kind) {
-    case "auto":
-    case "none":
-    case "required":
-      return { kind: tc.kind };
-    case "tool":
-      return { kind: "tool", name: tc.name };
-    default:
-      return assertNever(tc, "unhandled ToolChoice");
-  }
-}
-
-function serializeResponseFormat(rf: ResponseFormat): JsonObject {
-  switch (rf.kind) {
-    case "auto":
-      return { kind: "auto" };
-    case "json_schema":
-      return { kind: "json_schema", name: rf.name, schema: rf.schema };
-    default:
-      return assertNever(rf, "unhandled ResponseFormat");
-  }
-}
-
-function serializeSampling(sampling: Sampling): JsonObject {
-  return {
-    ...defined("temperature", sampling.temperature),
-    ...defined("top_p", sampling.top_p),
-    ...defined("top_k", sampling.top_k),
-  };
-}
-
-/** Converts an `LlmRequest` into its canonical JSON object representation (absent optionals omitted). */
-export function requestToJson(request: LlmRequest): JsonObject {
-  return {
-    model: request.model,
-    messages: request.messages.map((m) => ({
-      role: m.role,
-      content: m.content.map(serializeContentBlock),
-    })),
-    max_tokens: request.max_tokens,
-    tools: request.tools.map((t) => ({
-      name: t.name,
-      description: t.description,
-      input_schema: t.input_schema,
-      ...(t.strict !== undefined ? { strict: t.strict } : {}),
-      ...(t.defer_loading !== undefined ? { defer_loading: t.defer_loading } : {}),
-    })),
-    ...(request.provider_tools !== undefined && request.provider_tools.length > 0
-      ? { provider_tools: request.provider_tools.map(serializeProviderTool) }
-      : {}),
-    ...(request.computer_use !== undefined
-      ? { computer_use: serializeComputerUse(request.computer_use) }
-      : {}),
-    ...(request.tool_choice !== undefined
-      ? { tool_choice: serializeToolChoice(request.tool_choice) }
-      : {}),
-    response_format: serializeResponseFormat(request.response_format),
-    sampling: serializeSampling(request.sampling),
-    ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
-    ...(request.prompt_caching === true ? { prompt_caching: true } : {}),
-    ...(Object.keys(request.provider_options ?? {}).length > 0
-      ? { provider_options: request.provider_options }
-      : {}),
-  };
 }
 
 /** Computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest. */

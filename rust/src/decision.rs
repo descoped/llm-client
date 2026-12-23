@@ -18,25 +18,25 @@ pub const MAX_STATE_DEPTH: usize = 64;
 /// The longest question id, in ASCII characters.
 pub const MAX_QUESTION_ID_LEN: usize = 64;
 
-/// Questions about one state, asked in one call.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DecisionRequest {
-    /// Always the caller's.
-    pub model: String,
-    #[serde(deserialize_with = "crate::types::object")]
-    pub state: DecisionState,
-    /// In the order asked; each is answered on its own, about the same state.
-    #[serde(deserialize_with = "crate::types::objects")]
-    pub questions: Vec<Question>,
-    /// Settings of the provider the request has no field for (spec §7, "Provider options").
-    #[serde(
-        default,
-        skip_serializing_if = "Map::is_empty",
-        deserialize_with = "null_as_default"
-    )]
-    pub provider_options: Map<String, Value>,
-}
+object_form!("DecisionRequest", {
+    /// Questions about one state, asked in one call.
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    pub struct DecisionRequest {
+        /// Always the caller's.
+        pub model: String,
+        pub state: DecisionState,
+        /// In the order asked; each is answered on its own, about the same state.
+        pub questions: Vec<Question>,
+        /// Settings of the provider the request has no field for (spec §7, "Provider options").
+        #[serde(
+            default,
+            skip_serializing_if = "Map::is_empty",
+            deserialize_with = "null_as_default"
+        )]
+        pub provider_options: Map<String, Value>,
+    }
+});
 
 impl DecisionRequest {
     pub fn new(model: impl Into<String>, state: DecisionState, questions: Vec<Question>) -> Self {
@@ -56,24 +56,25 @@ impl DecisionRequest {
     }
 }
 
-/// What the questions are about.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum DecisionState {
-    Text {
-        text: String,
-    },
-    /// A JSON object or array.
-    Json {
-        value: Value,
-    },
-    /// Texts, JSON values and images together, in the order given; an image alone is one part. Refused where
-    /// [`DecisionCapabilities::state_parts`] is `false`.
-    Parts {
-        #[serde(deserialize_with = "crate::types::objects")]
-        parts: Vec<StatePart>,
-    },
-}
+object_form!("DecisionState", {
+    /// What the questions are about.
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum DecisionState {
+        Text {
+            text: String,
+        },
+        /// A JSON object or array.
+        Json {
+            value: Value,
+        },
+        /// Texts, JSON values and images together, in the order given; an image alone is one part. Refused where
+        /// [`DecisionCapabilities::state_parts`] is `false`.
+        Parts {
+            parts: Vec<StatePart>,
+        },
+    }
+});
 
 impl DecisionState {
     pub fn text(text: impl Into<String>) -> Self {
@@ -91,23 +92,24 @@ impl DecisionState {
     }
 }
 
-/// One part of a [`DecisionState::Parts`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum StatePart {
-    Text {
-        text: String,
-    },
-    /// A JSON object or array.
-    Json {
-        value: Value,
-    },
-    /// An image, as its bytes or by its address.
-    Image {
-        #[serde(deserialize_with = "crate::types::object")]
-        source: MediaSource,
-    },
-}
+object_form!("StatePart", {
+    /// One part of a [`DecisionState::Parts`].
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum StatePart {
+        Text {
+            text: String,
+        },
+        /// A JSON object or array.
+        Json {
+            value: Value,
+        },
+        /// An image, as its bytes or by its address.
+        Image {
+            source: MediaSource,
+        },
+    }
+});
 
 impl StatePart {
     pub fn text(text: impl Into<String>) -> Self {
@@ -123,34 +125,35 @@ impl StatePart {
     }
 }
 
-/// One question. Its `id` is the name its answer comes back under; `instructions` is the question, or the
-/// statement it asks about.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Question {
-    /// The probability that the answer is yes. `true_means` and `false_means` say what a yes and a no mean.
-    YesNo {
-        id: String,
-        instructions: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        true_means: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        false_means: Option<String>,
-    },
-    /// Which of the options fits. Their order is kept: it can change the answer.
-    Choice {
-        id: String,
-        instructions: String,
-        #[serde(deserialize_with = "crate::types::objects")]
-        options: Vec<ChoiceOption>,
-    },
-    /// A level on a scale, lowest first, known by its index.
-    Score {
-        id: String,
-        instructions: String,
-        levels: Vec<String>,
-    },
-}
+object_form!("Question", {
+    /// One question. Its `id` is the name its answer comes back under; `instructions` is the question, or the
+    /// statement it asks about.
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum Question {
+        /// The probability that the answer is yes. `true_means` and `false_means` say what a yes and a no mean.
+        YesNo {
+            id: String,
+            instructions: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            true_means: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            false_means: Option<String>,
+        },
+        /// Which of the options fits. Their order is kept: it can change the answer.
+        Choice {
+            id: String,
+            instructions: String,
+            options: Vec<ChoiceOption>,
+        },
+        /// A level on a scale, lowest first, known by its index.
+        Score {
+            id: String,
+            instructions: String,
+            levels: Vec<String>,
+        },
+    }
+});
 
 impl Question {
     pub fn yes_no(id: impl Into<String>, instructions: impl Into<String>) -> Self {
@@ -209,14 +212,16 @@ impl Question {
     }
 }
 
-/// An option of a choice question.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChoiceOption {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-}
+object_form!("ChoiceOption", {
+    /// An option of a choice question.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[serde(deny_unknown_fields)]
+    pub struct ChoiceOption {
+        pub name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub description: Option<String>,
+    }
+});
 
 impl ChoiceOption {
     pub fn new(name: impl Into<String>) -> Self {
@@ -260,39 +265,47 @@ closed_names!(QuestionType, "question type", {
     Score => "score",
 });
 
-/// What a provider's wire can send. The provider kind decides it, never a model name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DecisionCapabilities {
-    /// The kinds of question the wire has a form for.
-    pub question_types: BTreeSet<QuestionType>,
-    /// Whether a yes/no question can carry `true_means` and `false_means`.
-    pub yes_no_definitions: bool,
-    /// Whether a JSON state is sent as JSON; `false` means as its JSON text.
-    pub state_json: bool,
-    /// Whether the wire has a form for a state of parts; `false` means such a state is refused.
-    pub state_parts: bool,
-    /// Whether the wire can answer a question with a refusal.
-    pub refusal: bool,
-}
+object_form!("DecisionCapabilities", {
+    /// What a provider's wire can send. The provider kind decides it, never a model name.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[serde(deny_unknown_fields)]
+    pub struct DecisionCapabilities {
+        /// The kinds of question the wire has a form for.
+        pub question_types: BTreeSet<QuestionType>,
+        /// Whether a yes/no question can carry `true_means` and `false_means`.
+        pub yes_no_definitions: bool,
+        /// Whether a JSON state is sent as JSON; `false` means as its JSON text.
+        pub state_json: bool,
+        /// Whether the wire has a form for a state of parts; `false` means such a state is refused.
+        pub state_parts: bool,
+        /// Whether the wire can answer a question with a refusal.
+        pub refusal: bool,
+    }
+});
 
-/// The answers to a [`DecisionRequest`], one per question in the order asked.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DecisionResponse {
-    /// The model the provider names in its answer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    pub answers: Vec<Answer>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage: Option<DecisionUsage>,
-    /// OpenRouter's settled cost and receipt, read as on its chat; only the `openrouter` decider fills it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upstream_route: Option<UpstreamRoute>,
-    /// The fields of the answer's body that no field here names, as received.
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    pub vendor: Map<String, Value>,
-}
+object_form!("DecisionResponse", {
+    /// The answers to a [`DecisionRequest`], one per question in the order asked.
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    pub struct DecisionResponse {
+        /// The model the provider names in its answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub model: Option<String>,
+        pub answers: Vec<Answer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub usage: Option<DecisionUsage>,
+        /// OpenRouter's settled cost and receipt, read as on its chat; only the `openrouter` decider fills it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub upstream_route: Option<UpstreamRoute>,
+        /// The fields of the answer's body that no field here names, as received.
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Map::is_empty"
+        )]
+        pub vendor: Map<String, Value>,
+    }
+});
 
 impl DecisionResponse {
     /// The answer to the question `id`.
@@ -301,19 +314,34 @@ impl DecisionResponse {
     }
 }
 
-/// What the provider counted. A count it does not report is absent, never zero in its place.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DecisionUsage {
-    pub input_tokens: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_tokens: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cached_input_tokens: Option<u64>,
-    /// The fields of the provider's `usage` that no count here names, as received: a cost, for one.
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    pub vendor: Map<String, Value>,
-}
+object_form!("DecisionUsage", {
+    /// What the provider counted. A count it does not report is absent, never zero in its place.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[serde(deny_unknown_fields)]
+    pub struct DecisionUsage {
+        #[serde(deserialize_with = "crate::types::integer")]
+        pub input_tokens: u64,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::types::optional_integer"
+        )]
+        pub output_tokens: Option<u64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::types::optional_integer"
+        )]
+        pub cached_input_tokens: Option<u64>,
+        /// The fields of the provider's `usage` that no count here names, as received: a cost, for one.
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Map::is_empty"
+        )]
+        pub vendor: Map<String, Value>,
+    }
+});
 
 /// The observer's `usage` (spec §6.5).
 impl From<&DecisionUsage> for TokenUsage {
@@ -327,54 +355,72 @@ impl From<&DecisionUsage> for TokenUsage {
     }
 }
 
-/// The provider's answer to one question, every field as sent: llm-client computes none of them. `vendor`
-/// holds the fields of the answer that no field of the variant names, as received.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Answer {
-    /// The probability of yes, from 0 to 1, and the provider's confidence.
-    YesNo {
-        id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        probability: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        confidence: Option<f64>,
-        #[serde(default, skip_serializing_if = "Map::is_empty")]
-        vendor: Map<String, Value>,
-    },
-    /// The option the provider picks, the probability of each option in the order of the question's options,
-    /// and the provider's confidence.
-    Choice {
-        id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        choice: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        probabilities: Option<Vec<ChoiceProbability>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        confidence: Option<f64>,
-        #[serde(default, skip_serializing_if = "Map::is_empty")]
-        vendor: Map<String, Value>,
-    },
-    /// The provider's score, from 0 to the last level's index and possibly between two levels, the
-    /// probability of each level in the order of the question's levels, and the provider's confidence.
-    Score {
-        id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        score: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        probabilities: Option<Vec<f64>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        confidence: Option<f64>,
-        #[serde(default, skip_serializing_if = "Map::is_empty")]
-        vendor: Map<String, Value>,
-    },
-    /// The provider declined this question.
-    Refused {
-        id: String,
-        #[serde(default, skip_serializing_if = "Map::is_empty")]
-        vendor: Map<String, Value>,
-    },
-}
+object_form!("Answer", {
+    /// The provider's answer to one question, every field as sent: llm-client computes none of them. `vendor`
+    /// holds the fields of the answer that no field of the variant names, as received.
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum Answer {
+        /// The probability of yes, from 0 to 1, and the provider's confidence.
+        YesNo {
+            id: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            probability: Option<f64>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            confidence: Option<f64>,
+            #[serde(
+                default,
+                deserialize_with = "null_as_default",
+                skip_serializing_if = "Map::is_empty"
+            )]
+            vendor: Map<String, Value>,
+        },
+        /// The option the provider picks, the probability of each option in the order of the question's options,
+        /// and the provider's confidence.
+        Choice {
+            id: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            choice: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            probabilities: Option<Vec<ChoiceProbability>>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            confidence: Option<f64>,
+            #[serde(
+                default,
+                deserialize_with = "null_as_default",
+                skip_serializing_if = "Map::is_empty"
+            )]
+            vendor: Map<String, Value>,
+        },
+        /// The provider's score, from 0 to the last level's index and possibly between two levels, the
+        /// probability of each level in the order of the question's levels, and the provider's confidence.
+        Score {
+            id: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            score: Option<f64>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            probabilities: Option<Vec<f64>>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            confidence: Option<f64>,
+            #[serde(
+                default,
+                deserialize_with = "null_as_default",
+                skip_serializing_if = "Map::is_empty"
+            )]
+            vendor: Map<String, Value>,
+        },
+        /// The provider declined this question.
+        Refused {
+            id: String,
+            #[serde(
+                default,
+                deserialize_with = "null_as_default",
+                skip_serializing_if = "Map::is_empty"
+            )]
+            vendor: Map<String, Value>,
+        },
+    }
+});
 
 impl Answer {
     pub fn id(&self) -> &str {
@@ -396,13 +442,15 @@ impl Answer {
     }
 }
 
-/// The probability of one option of a choice question.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChoiceProbability {
-    pub name: String,
-    pub probability: f64,
-}
+object_form!("ChoiceProbability", {
+    /// The probability of one option of a choice question.
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    pub struct ChoiceProbability {
+        pub name: String,
+        pub probability: f64,
+    }
+});
 
 /// The rules of a decision request, steps 1 to 4 of its pre-flight (`spec/v0.3.md` §7.6): a break, or a
 /// question or a state the `capabilities` cannot send, is `configuration`.

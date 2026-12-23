@@ -537,6 +537,12 @@ func NewAimdLimiter(params AimdParams) (*AimdLimiter, error) {
 	}, nil
 }
 
+// Params returns the limiter's parameters.
+func (l *AimdLimiter) Params() AimdParams {
+	// Read without the lock: the parameters are set at construction and never change.
+	return l.core.Params()
+}
+
 // Snapshot returns the key's current state.
 func (l *AimdLimiter) Snapshot(info CallInfo) AimdSnapshot {
 	l.mu.Lock()

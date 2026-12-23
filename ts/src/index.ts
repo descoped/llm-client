@@ -1,24 +1,19 @@
 export {
   anthropic,
-  ANTHROPIC_DEFAULT_BASE_URL,
   ANTHROPIC_OAUTH_BETA,
   ANTHROPIC_VERSION,
   AnthropicProvider,
   azureOpenai,
   createProvider,
   gemini,
-  GEMINI_DEFAULT_BASE_URL,
   GeminiProvider,
   geminiVertex,
   openai,
-  OPENAI_DEFAULT_BASE_URL,
   OpenAiChatProvider,
   openaiCompatible,
   OpenAiResponsesProvider,
   openrouter,
-  OPENROUTER_DEFAULT_BASE_URL,
   parseDecision,
-  SYSTEM_ONE_DEFAULT_BASE_URL,
   systemOne,
   SystemOneProvider,
   type DirectFactoryOptions,
@@ -29,7 +24,6 @@ export {
   RecordingProvider,
   ReplayProvider,
   requestDigest,
-  requestToJson,
   type CassetteEntry,
   type LlmCassette,
 } from "./cassette.js";
@@ -61,13 +55,7 @@ export {
   type QuestionType,
   type StatePart,
 } from "./decision.js";
-export {
-  captureSafeHeaders,
-  MAX_DATA_RESPONSE_BODY_BYTES,
-  MAX_ERROR_BODY_BYTES,
-  MAX_RESPONSE_BODY_BYTES,
-  parseDelayHint,
-} from "./egress.js";
+export { captureSafeHeaders, parseDelayHint } from "./egress.js";
 export {
   ALL_RATE_LIMIT_REASONS,
   ALL_UPSTREAM_TIMEOUT_PHASES,
@@ -90,6 +78,31 @@ export {
   type UpstreamTimeoutPhase,
 } from "./error.js";
 export { assertNever } from "./exhaustive.js";
+export {
+  decisionRequestToJson,
+  decisionResponseToJson,
+  embeddingRequestToJson,
+  embeddingResponseToJson,
+  imageRequestToJson,
+  imageResponseToJson,
+  modelInfoToJson,
+  modelSpecToJson,
+  parseDecisionResponse,
+  parseEmbeddingResponse,
+  parseImageResponse,
+  parseModelInfo,
+  parseSpeechChunk,
+  parseSpeechResponse,
+  parseTranscriptionResponse,
+  requestToJson,
+  responseToJson,
+  speechChunkToJson,
+  speechRequestToJson,
+  speechResponseToJson,
+  streamingChunkToJson,
+  transcriptionRequestToJson,
+  transcriptionResponseToJson,
+} from "./json_form.js";
 export {
   AimdCore,
   AimdLimiter,
@@ -154,6 +167,7 @@ export type {
   RetryWait,
 } from "./observer.js";
 export {
+  ALL_RETRY_SOURCES,
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CEILING_MS,
   DEFAULT_BUDGET_CAPACITY,

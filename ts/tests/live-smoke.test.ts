@@ -10,6 +10,7 @@ import {
   ProviderCredential,
   ProviderProfile,
   RecordingProvider,
+  NoRetry,
   ResilientRetry,
   responseContainerId,
   responseToolUses,
@@ -568,7 +569,7 @@ function retryReporter(targetName: string): LlmObserver {
  * vendor would choose, and an observer that reports each retry, on top of `base`.
  */
 function smokeOptions(targetName: string, base: ClientOptions = {}): ClientOptions {
-  return { ...base, retryPolicy: new ResilientRetry(), observer: retryReporter(targetName) };
+  return { retryPolicy: new ResilientRetry(), ...base, observer: retryReporter(targetName) };
 }
 
 function badKeyProvider(
@@ -976,7 +977,7 @@ async function speakStream(
   let end: { readonly usage: SpeechUsage | undefined } | undefined;
   try {
     for await (const chunk of stream) {
-      switch (chunk.type) {
+      switch (chunk.kind) {
         case "audio":
           if (end !== undefined) {
             throw new Error("audio after the end chunk");
@@ -2306,13 +2307,15 @@ function discoverLiveTargets(): LiveTargetConfig[] {
 }
 
 // Each loopback step answers in milliseconds. Bounding every call well inside the test's timeout makes a stall fail
-// with the step and phase it stopped at (`upstream_timeout`, an aborted fetch), not with the bare test timeout.
+// with the step and phase it stopped at (`upstream_timeout`, an aborted fetch), not with the bare test timeout. Nothing
+// is retried, or the retries of one stall would use up that timeout.
 const SELFTEST_STEP_MS = 5_000;
 const SELFTEST_OPTIONS: ClientOptions = {
   connectTimeoutMs: SELFTEST_STEP_MS,
   awaitingResponseMs: SELFTEST_STEP_MS,
   streamIdleMs: SELFTEST_STEP_MS,
   unaryDeadlineMs: SELFTEST_STEP_MS,
+  retryPolicy: new NoRetry(),
 };
 
 describe("@descoped/llm-client live smoke harness", () => {

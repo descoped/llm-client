@@ -54,18 +54,65 @@ func (c SpeechAudioChunk) String() string {
 
 func (c SpeechAudioChunk) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Type      string `json:"type"`
+		Kind      string `json:"kind"`
 		Data      []byte `json:"data"`
 		MediaType string `json:"media_type"`
-	}{Type: "audio", Data: c.Data, MediaType: c.MediaType})
+	}{Kind: "audio", Data: listOrEmpty(c.Data), MediaType: c.MediaType})
 }
 
 func (c SpeechEndChunk) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Type  string       `json:"type"`
+		Kind  string       `json:"kind"`
 		Model *string      `json:"model,omitempty"`
 		Usage *SpeechUsage `json:"usage,omitempty"`
-	}{Type: "end", Model: c.Model, Usage: c.Usage})
+	}{Kind: "end", Model: c.Model, Usage: c.Usage})
+}
+
+// UnmarshalSpeechChunk strictly decodes any SpeechChunk variant; a refusal is a configuration error (spec §1.5).
+func UnmarshalSpeechChunk(data []byte) (chunk SpeechChunk, err error) {
+	defer refuseAsConfiguration("SpeechChunk", &err)
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
+		return nil, err
+	}
+	switch kind {
+	case "audio":
+		return unmarshalSpeechAudioChunk(raw)
+	case "end":
+		return unmarshalSpeechEndChunk(raw)
+	default:
+		return nil, fmt.Errorf("unknown speech chunk kind %q", kind)
+	}
+}
+
+func unmarshalSpeechAudioChunk(raw map[string]json.RawMessage) (SpeechChunk, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "data", "media_type")); err != nil {
+		return nil, err
+	}
+	data, err := decodeBytes(raw, "data")
+	if err != nil {
+		return nil, err
+	}
+	mediaType, err := decodeRequired[string](raw, "media_type")
+	if err != nil {
+		return nil, err
+	}
+	return SpeechAudioChunk{Data: data, MediaType: mediaType}, nil
+}
+
+func unmarshalSpeechEndChunk(raw map[string]json.RawMessage) (SpeechChunk, error) {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "model", "usage")); err != nil {
+		return nil, err
+	}
+	model, err := decodeOptionalString(raw, "model")
+	if err != nil {
+		return nil, err
+	}
+	usage, err := decodeOptional[SpeechUsage](raw, "usage")
+	if err != nil {
+		return nil, err
+	}
+	return SpeechEndChunk{Model: model, Usage: usage}, nil
 }
 
 // isSpeechOutput is whether a chunk is output, for the time to the first one.
@@ -217,6 +264,17 @@ type SpeechUsage struct {
 	OutputTokens *uint64 `json:"output_tokens,omitempty"`
 }
 
+// UnmarshalJSON strictly decodes the JSON form, at least one count; a refusal is a configuration error (spec §1.5).
+func (u *SpeechUsage) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("SpeechUsage", &err)
+	in, out, err := decodeInputAndOutputTokens(data)
+	if err != nil {
+		return err
+	}
+	*u = SpeechUsage{InputTokens: in, OutputTokens: out}
+	return nil
+}
+
 // SpeechResponse is the audio of a SpeechRequest.
 type SpeechResponse struct {
 	// Audio is never empty.
@@ -227,6 +285,37 @@ type SpeechResponse struct {
 	Model *string `json:"model,omitempty"`
 	// Usage is nil when the provider reports no count.
 	Usage *SpeechUsage `json:"usage,omitempty"`
+}
+
+// MarshalJSON writes the JSON form, with the bytes as base64.
+func (r SpeechResponse) MarshalJSON() ([]byte, error) {
+	type form SpeechResponse
+	r.Audio = listOrEmpty(r.Audio)
+	return json.Marshal(form(r))
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *SpeechResponse) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("SpeechResponse", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("audio", "media_type", "model", "usage"))
+	if err != nil {
+		return err
+	}
+	var out SpeechResponse
+	if out.Audio, err = decodeBytes(raw, "audio"); err != nil {
+		return err
+	}
+	if out.MediaType, err = decodeRequired[string](raw, "media_type"); err != nil {
+		return err
+	}
+	if out.Model, err = decodeOptionalString(raw, "model"); err != nil {
+		return err
+	}
+	if out.Usage, err = decodeOptional[SpeechUsage](raw, "usage"); err != nil {
+		return err
+	}
+	*r = out
+	return nil
 }
 
 func (r SpeechResponse) String() string {

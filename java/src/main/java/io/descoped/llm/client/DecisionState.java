@@ -54,6 +54,23 @@ public sealed interface DecisionState
     }
 
     /**
+     * Serializes this state to its JSON form.
+     *
+     * @return JSON object
+     */
+    default JsonValue.JsonObject toJson() {
+        JsonWriter out = new JsonWriter();
+        switch (this) {
+            case Text(var text) -> out.put("kind", "text").put("text", text);
+            case Json(var value) -> out.put("kind", "json").put("value", value);
+            case Parts(var parts) ->
+                    out.put("kind", "parts")
+                            .put("parts", parts.stream().map(StatePart::toJson).toList());
+        }
+        return out.build();
+    }
+
+    /**
      * Strictly parses a state from JSON, refusing unknown fields and kinds, in a part too.
      *
      * @param value JSON object

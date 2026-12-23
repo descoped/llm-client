@@ -627,18 +627,18 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "required": ["type", "data", "media_type"],
+          "required": ["kind", "data", "media_type"],
           "properties": {
-            "type": { "const": "audio" },
+            "kind": { "const": "audio" },
             "data": { "type": "string", "minLength": 1 },
             "media_type": { "type": "string", "minLength": 1 }
           }
         },
         {
           "additionalProperties": false,
-          "required": ["type"],
+          "required": ["kind"],
           "properties": {
-            "type": { "const": "end" },
+            "kind": { "const": "end" },
             "model": { "type": "string" },
             "usage": { "$ref": "#/$defs/SpeechResponse/properties/usage" }
           }

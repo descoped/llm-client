@@ -43,6 +43,74 @@ public sealed interface StreamingChunk
     ToolUseStop TOOL_USE_STOP = new ToolUseStop();
 
     /**
+     * Serializes this chunk to its JSON form.
+     *
+     * @return JSON object
+     */
+    default JsonValue.JsonObject toJson() {
+        JsonValue.JsonObject.Builder out = JsonValue.objectBuilder();
+        switch (this) {
+            case TextDelta(var text, var phase) -> {
+                out.put("kind", "text_delta").put("text", text);
+                putPresent(out, TextDelta.PHASE_KEY, phase);
+            }
+            case TextSignature(var signature) ->
+                    out.put("kind", "text_signature").put(TextSignature.SIGNATURE_KEY, signature);
+            case TextStop() -> out.put("kind", "text_stop");
+            case CitationChunk(var citation) ->
+                    out.put("kind", "citation").put(CitationChunk.CITATION_KEY, citation.toJson());
+            case ThinkingDelta(var text) -> out.put("kind", "thinking_delta").put("text", text);
+            case ThinkingSignature(var provider, var signature) ->
+                    out.put("kind", "thinking_signature")
+                            .put(ProviderTool.PROVIDER_KEY, provider.wireValue())
+                            .put(ThinkingSignature.SIGNATURE_KEY, signature);
+            case ThinkingEncrypted(var provider, var encrypted) ->
+                    out.put("kind", "thinking_encrypted")
+                            .put(ProviderTool.PROVIDER_KEY, provider.wireValue())
+                            .put(ThinkingEncrypted.ENCRYPTED_KEY, encrypted);
+            case ThinkingStop() -> out.put("kind", "thinking_stop");
+            case RedactedThinking(var data) ->
+                    out.put("kind", "redacted_thinking").put("data", data);
+            case ProviderTool(var provider, var data) ->
+                    out.put("kind", "provider_tool")
+                            .put(ProviderTool.PROVIDER_KEY, provider.wireValue())
+                            .put("data", data);
+            case ToolUseStart(var id, var name, var toolset, var namespace) -> {
+                out.put("kind", "tool_use_start").put("id", id).put("name", name);
+                putPresent(out, ToolUseStart.TOOLSET_KEY, toolset);
+                putPresent(out, ToolUseStart.NAMESPACE_KEY, namespace);
+            }
+            case ToolUseDelta(var partialArgs) ->
+                    out.put("kind", "tool_use_delta").put("partial_args", partialArgs);
+            case ToolUseSignature(var signature) ->
+                    out.put("kind", "tool_use_signature")
+                            .put(ToolUseSignature.SIGNATURE_KEY, signature);
+            case ToolUseStop() -> out.put("kind", "tool_use_stop");
+            case MessageDelta(var finishReason, var usage) -> {
+                out.put("kind", "message_delta");
+                if (finishReason != null) {
+                    out.put("finish_reason", finishReason.toJson());
+                }
+                if (usage != null) {
+                    out.put("usage", usage.toJson());
+                }
+            }
+            case ModelId(var model) -> out.put("kind", "model_id").put(ModelId.MODEL_KEY, model);
+            case UpstreamRouteChunk(var route) ->
+                    out.put("kind", "upstream_route")
+                            .put(UpstreamRouteChunk.ROUTE_KEY, route.toJson());
+        }
+        return out.build();
+    }
+
+    private static void putPresent(
+            JsonValue.JsonObject.Builder out, String key, @Nullable String value) {
+        if (value != null) {
+            out.put(key, value);
+        }
+    }
+
+    /**
      * Strictly parses a {@link StreamingChunk} from JSON, refusing unknown fields.
      *
      * @param value JSON object

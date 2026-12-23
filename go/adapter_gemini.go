@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-const GeminiDefaultBaseURL = "https://generativelanguage.googleapis.com"
+const geminiDefaultBaseURL = "https://generativelanguage.googleapis.com"
 
 // GeminiProvider implements Google Gemini Developer API and Vertex AI (gcp_adc).
 type GeminiProvider struct {
@@ -171,7 +171,7 @@ func (p *GeminiProvider) endpointURL(model string, stream bool) string {
 			base, p.vertexProject, p.vertexLocation, encodedModel, action,
 		)
 	}
-	base := GeminiDefaultBaseURL
+	base := geminiDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}
@@ -179,7 +179,7 @@ func (p *GeminiProvider) endpointURL(model string, stream bool) string {
 }
 
 func (p *GeminiProvider) embeddingsURL(model string) (string, error) {
-	base := GeminiDefaultBaseURL
+	base := geminiDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}
@@ -187,7 +187,7 @@ func (p *GeminiProvider) embeddingsURL(model string) (string, error) {
 }
 
 func (p *GeminiProvider) modelsURL(pageToken string) string {
-	base := GeminiDefaultBaseURL
+	base := geminiDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}

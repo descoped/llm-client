@@ -734,6 +734,44 @@ func TestCancelledRetryKeepsTheTokensItTook(t *testing.T) {
 	}
 }
 
+func TestTheParametersOfAPolicyAndALimiterAreReadBack(t *testing.T) {
+	shared := RetryParams{
+		MaxRetries: 2, BackoffBase: 100 * time.Millisecond, BackoffCeiling: time.Second,
+		MaxRetryAfter: 30 * time.Second, Random: func() float64 { return 0.25 },
+	}
+	rate, err := NewRateLimitRetry(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := RetryBudgetParams{Capacity: 50, RetryCost: 10, SuccessCredit: 2}
+	resilient, err := NewResilientRetry(shared, 20*time.Second, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]RetryParams{"RateLimitRetry": rate.Params(), "ResilientRetry": resilient.Params()} {
+		if got.MaxRetries != 2 || got.BackoffBase != 100*time.Millisecond || got.BackoffCeiling != time.Second ||
+			got.MaxRetryAfter != 30*time.Second || got.Random == nil || got.Random() != 0.25 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if resilient.MaxElapsed() != 20*time.Second || resilient.BudgetParams() != budget {
+		t.Errorf("max elapsed %v, budget %+v", resilient.MaxElapsed(), resilient.BudgetParams())
+	}
+	params := DefaultAimdParams()
+	params.InitialLimit = 3
+	core, err := NewAimdCore(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limiter, err := NewAimdLimiter(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if core.Params() != params || limiter.Params() != params {
+		t.Errorf("core %+v, limiter %+v, want %+v", core.Params(), limiter.Params(), params)
+	}
+}
+
 func TestRateLimitPrintsTheTextOfTheProvider(t *testing.T) {
 	err := NewRateLimitedErrorWithReason(RateLimitReasonQuota, nil)
 	if got := err.Error(); got != "rate limited (quota)" {

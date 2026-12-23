@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use descoped_llm_client::{
-    CancellationToken, ContentBlock, LlmProviderError, LlmRequest, Message, Provider, ProviderTool,
-    RecordingProvider, Sampling, WebFetch, WebSearch, anthropic, openai_compatible, openrouter,
-    preflight_check, request_digest,
+    CancellationToken, Citation, ContentBlock, EmbeddingRequest, ImageRequest, LlmProviderError,
+    LlmRequest, Message, Provider, ProviderTool, RecordingProvider, Role, Sampling, WebFetch,
+    WebSearch, anthropic, openai_compatible, openrouter, preflight_check, request_digest,
 };
 
 #[test]
@@ -146,6 +146,71 @@ fn a_count_above_the_bound_is_refused_as_configuration() {
             ),
             "field {at} above the bound"
         );
+    }
+}
+
+/// The integers that an [`LlmRequest`] does not count by, and those of the other requests, set in code.
+#[tokio::test]
+async fn an_integer_of_a_citation_an_embedding_or_an_image_outside_its_range_is_refused() {
+    const COUNT: u32 = i32::MAX as u32;
+    const INTEGER: u64 = (1 << 53) - 1;
+    // Nothing listens there, so a request that passes the checks ends in a transport error.
+    let provider = openai_compatible("http://127.0.0.1:1", None).expect("loopback provider");
+    let cancel = CancellationToken::new();
+    let refused = |result: Result<(), LlmProviderError>| {
+        matches!(result, Err(LlmProviderError::Configuration { .. }))
+    };
+
+    let chat = provider.chat().expect("a chat provider");
+    let cited = |citation: Citation| {
+        let text = ContentBlock::Text {
+            text: "hi".into(),
+            citations: vec![citation],
+            phase: None,
+            signature: None,
+        };
+        let answer = Message {
+            role: Role::Assistant,
+            content: vec![text],
+        };
+        let request = LlmRequest::new("m", vec![Message::user("hi"), answer], 16);
+        let (kind, mode) = (provider.kind(), provider.auth_mode());
+        preflight_check(chat.as_ref(), kind, mode, &request, false, &cancel)
+    };
+    let sets: [fn(&mut Citation, u64); 3] = [
+        |c, n| c.page = Some(n),
+        |c, n| c.start = Some(n),
+        |c, n| c.end = Some(n),
+    ];
+    for (at, set) in sets.into_iter().enumerate() {
+        for (n, above) in [(INTEGER, false), (INTEGER + 1, true)] {
+            let mut citation = Citation::default();
+            set(&mut citation, n);
+            assert_eq!(refused(cited(citation)), above, "citation field {at}: {n}");
+        }
+    }
+
+    let embedder = provider.embedder().expect("an embedder");
+    for (n, above) in [(COUNT, false), (COUNT + 1, true)] {
+        let request = EmbeddingRequest::new("m", ["hi"]).with_dimensions(n);
+        let result = embedder.embed(request, &cancel).await.map(drop);
+        assert_eq!(refused(result), above, "dimensions: {n}");
+    }
+
+    let generator = provider.image_generator().expect("an image generator");
+    let image = || ImageRequest::new("m", "a circle");
+    for (request, above) in [
+        (image().with_count(COUNT), false),
+        (image().with_count(COUNT + 1), true),
+        (image().with_size(COUNT, COUNT), false),
+        (image().with_size(COUNT + 1, 1), true),
+        (image().with_size(1, COUNT + 1), true),
+        (image().with_seed(INTEGER), false),
+        (image().with_seed(INTEGER + 1), true),
+    ] {
+        let case = format!("{request:?}");
+        let result = generator.generate_image(request, &cancel).await.map(drop);
+        assert_eq!(refused(result), above, "{case}");
     }
 }
 

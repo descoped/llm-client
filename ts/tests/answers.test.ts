@@ -472,8 +472,7 @@ async function describeChunks(stream: Promise<AsyncIterable<StreamingChunk | Spe
   const kinds: string[] = [];
   try {
     for await (const chunk of await stream) {
-      const kind = "kind" in chunk ? chunk.kind : chunk.type;
-      kinds.push(kind === "message_delta" && "usage" in chunk ? "message_delta+usage" : kind);
+      kinds.push(chunk.kind === "message_delta" && "usage" in chunk ? "message_delta+usage" : chunk.kind);
     }
   } catch (err) {
     kinds.push(describeError(err));

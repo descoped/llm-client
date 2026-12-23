@@ -12,15 +12,13 @@ use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{check_json_depth, is_image_type};
 use crate::types::{
-    GeneratedImage, ImageFormat, ImageRequest, ImageResponse, ImageUsage, MediaSource,
+    GeneratedImage, ImageFormat, ImageRequest, ImageResponse, ImageUsage, MAX_COUNT, MAX_INTEGER,
+    MediaSource,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
-
-/// The largest integer that every JSON reader holds exactly (RFC 8259 §6).
-const MAX_SEED: u64 = (1 << 53) - 1;
 
 /// The checks before any HTTP call, in the spec's order.
 pub(crate) fn preflight(
@@ -42,8 +40,14 @@ pub(crate) fn preflight(
     if request.prompt.is_empty() {
         return refuse("request.prompt must not be empty".into());
     }
-    if request.size.is_some_and(|s| s.width == 0 || s.height == 0) {
-        return refuse("request.size must be at least 1 pixel each way".into());
+    let counts = 1..=MAX_COUNT;
+    if request
+        .size
+        .is_some_and(|s| !counts.contains(&s.width) || !counts.contains(&s.height))
+    {
+        return refuse(format!(
+            "request.size must be from 1 to {MAX_COUNT} pixels each way"
+        ));
     }
     for (name, value) in [
         ("aspect_ratio", &request.aspect_ratio),
@@ -54,11 +58,11 @@ pub(crate) fn preflight(
             return refuse(format!("request.{name} must not be empty"));
         }
     }
-    if request.count == Some(0) {
-        return refuse("request.count must be at least 1".into());
+    if request.count.is_some_and(|n| !counts.contains(&n)) {
+        return refuse(format!("request.count must be from 1 to {MAX_COUNT}"));
     }
-    if request.seed.is_some_and(|seed| seed > MAX_SEED) {
-        return refuse(format!("request.seed must be from 0 to {MAX_SEED}"));
+    if request.seed.is_some_and(|seed| seed > MAX_INTEGER) {
+        return refuse(format!("request.seed must be from 0 to {MAX_INTEGER}"));
     }
     // What the provider has no field for.
     let openai = matches!(kind, ProviderKind::Openai | ProviderKind::OpenaiCompatible);

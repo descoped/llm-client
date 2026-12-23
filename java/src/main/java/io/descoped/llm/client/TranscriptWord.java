@@ -1,6 +1,8 @@
 package io.descoped.llm.client;
 
+import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -13,8 +15,39 @@ import org.jspecify.annotations.Nullable;
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record TranscriptWord(String text, double start, double end, @Nullable String speaker) {
+    private static final Set<String> KNOWN_FIELDS = Set.of("text", "start", "end", "speaker");
+
     /** Compact constructor validating required components. */
     public TranscriptWord {
         Objects.requireNonNull(text, "text");
+    }
+
+    /**
+     * Serializes this word to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .put("text", text)
+                .put("start", start)
+                .put("end", end)
+                .put("speaker", speaker)
+                .build();
+    }
+
+    /**
+     * Strictly parses a word from its JSON form, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return the parsed word
+     */
+    public static TranscriptWord fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "TranscriptWord", KNOWN_FIELDS);
+        return new TranscriptWord(
+                fields.string("text"),
+                fields.number("start"),
+                fields.number("end"),
+                fields.optionalString("speaker"));
     }
 }

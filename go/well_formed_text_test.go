@@ -234,6 +234,54 @@ func TestPreflightRefusesACountAboveTheBound(t *testing.T) {
 	}
 }
 
+func TestAnIntegerOfACitationAnEmbeddingOrAnImageOutsideItsRangeIsRefused(t *testing.T) {
+	ctx := context.Background()
+	// Nothing listens there, so a request that passes the checks ends in a transport error.
+	provider := mustProvider(t)(OpenAICompatible(closedPort, ""))
+	embedder, _ := provider.Embedder()
+	generator, _ := provider.ImageGenerator()
+	cited := func(citation Citation) error {
+		text := TextBlock{Text: "hi", Citations: []Citation{citation}}
+		answer := Message{Role: RoleAssistant, Content: []ContentBlock{text}}
+		_, err := chatOf(t, provider).Dispatch(ctx, wellFormedRequest("m", UserMessage("hi"), answer))
+		return err
+	}
+	image := func(set func(*ImageRequest)) error {
+		req := ImageRequest{Model: "m", Prompt: "a circle"}
+		set(&req)
+		_, err := generator.GenerateImage(ctx, req)
+		return err
+	}
+	for name, call := range map[string]func(above uint32) error{
+		"page":  func(above uint32) error { n := maxInteger + uint64(above); return cited(Citation{Page: &n}) },
+		"start": func(above uint32) error { n := maxInteger + uint64(above); return cited(Citation{Start: &n}) },
+		"end":   func(above uint32) error { n := maxInteger + uint64(above); return cited(Citation{End: &n}) },
+		"dimensions": func(above uint32) error {
+			n := maxCount + above
+			_, err := embedder.Embed(ctx, EmbeddingRequest{Model: "m", Inputs: []string{"hi"}, Dimensions: &n})
+			return err
+		},
+		"count": func(above uint32) error { n := maxCount + above; return image(func(r *ImageRequest) { r.Count = &n }) },
+		"width": func(above uint32) error {
+			return image(func(r *ImageRequest) { r.Size = &ImageSize{maxCount + above, 1} })
+		},
+		"height": func(above uint32) error {
+			return image(func(r *ImageRequest) { r.Size = &ImageSize{1, maxCount + above} })
+		},
+		"seed": func(above uint32) error {
+			n := maxInteger + uint64(above)
+			return image(func(r *ImageRequest) { r.Seed = &n })
+		},
+	} {
+		if err := call(0); errorKind(t, err) == ErrKindConfiguration {
+			t.Errorf("%s at its limit: got %v", name, err)
+		}
+		if err := call(1); errorKind(t, err) != ErrKindConfiguration {
+			t.Errorf("%s above its limit: got %v", name, err)
+		}
+	}
+}
+
 // Arguments nested too deep are an error, never an overflow of the stack (spec §4.2).
 func TestDeeplyNestedToolArgsAreInvalid(t *testing.T) {
 	const depth = 1_000_000

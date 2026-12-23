@@ -7,7 +7,6 @@ import {
   createProvider,
   createRequest,
   LlmClientError,
-  MAX_ERROR_BODY_BYTES,
   parseLlmRequest,
   parseDelayHint,
   ProfileValidationError,
@@ -27,6 +26,7 @@ import {
   type TranscriptionRequest,
   type ChunkStream,
 } from "../src/index.js";
+import { MAX_ERROR_BODY_BYTES } from "../src/egress.js";
 
 interface CapturedRequest {
   method: string;

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { inspect } from "node:util";
+import { inspect, isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   ALL_AIMD_KEYS,
@@ -91,6 +91,28 @@ import {
   toolResultsMessage,
   userMessage,
   validateDialect,
+  decisionRequestToJson,
+  decisionResponseToJson,
+  embeddingRequestToJson,
+  embeddingResponseToJson,
+  imageRequestToJson,
+  imageResponseToJson,
+  modelInfoToJson,
+  modelSpecToJson,
+  parseDecisionResponse,
+  parseEmbeddingResponse,
+  parseImageResponse,
+  parseModelInfo,
+  parseSpeechChunk,
+  parseSpeechResponse,
+  parseTranscriptionResponse,
+  responseToJson,
+  speechChunkToJson,
+  speechRequestToJson,
+  speechResponseToJson,
+  streamingChunkToJson,
+  transcriptionRequestToJson,
+  transcriptionResponseToJson,
   type AimdParams,
   type AttemptOutcome,
   type CallInfo,
@@ -1290,6 +1312,106 @@ function runRequestDecodingVectors(passed: string[], failed: string[]): void {
   }
 }
 
+type JsonFormType =
+  | "llm_request"
+  | "embedding_request"
+  | "transcription_request"
+  | "image_request"
+  | "speech_request"
+  | "decision_request"
+  | "llm_response"
+  | "embedding_response"
+  | "transcription_response"
+  | "image_response"
+  | "speech_response"
+  | "decision_response"
+  | "streaming_chunk"
+  | "speech_chunk"
+  | "model_spec"
+  | "model_info"
+  | "llm_provider_error";
+
+/** Reads `json` and writes it; what was written must read back as an equal value. */
+function rewrite<T>(json: unknown, read: (value: unknown) => T, write: (value: T) => unknown): unknown {
+  const value = read(json);
+  const written: unknown = JSON.parse(JSON.stringify(write(value)));
+  const again = read(written);
+  if (!isDeepStrictEqual(again, value)) {
+    throw new Error(`${inspect(value)} reads back as ${inspect(again)}`);
+  }
+  return written;
+}
+
+function rewriteJsonForm(type: JsonFormType, json: unknown): unknown {
+  switch (type) {
+    case "llm_request":
+      return rewrite(json, parseLlmRequest, requestToJson);
+    case "embedding_request":
+      return rewrite(json, parseEmbeddingRequest, embeddingRequestToJson);
+    case "transcription_request":
+      return rewrite(json, parseTranscriptionRequest, transcriptionRequestToJson);
+    case "image_request":
+      return rewrite(json, parseImageRequest, imageRequestToJson);
+    case "speech_request":
+      return rewrite(json, parseSpeechRequest, speechRequestToJson);
+    case "decision_request":
+      return rewrite(json, parseDecisionRequest, decisionRequestToJson);
+    case "llm_response":
+      return rewrite(json, parseLlmResponse, responseToJson);
+    case "embedding_response":
+      return rewrite(json, parseEmbeddingResponse, embeddingResponseToJson);
+    case "transcription_response":
+      return rewrite(json, parseTranscriptionResponse, transcriptionResponseToJson);
+    case "image_response":
+      return rewrite(json, parseImageResponse, imageResponseToJson);
+    case "speech_response":
+      return rewrite(json, parseSpeechResponse, speechResponseToJson);
+    case "decision_response":
+      return rewrite(json, parseDecisionResponse, decisionResponseToJson);
+    case "streaming_chunk":
+      return rewrite(json, parseStreamingChunk, streamingChunkToJson);
+    case "speech_chunk":
+      return rewrite(json, parseSpeechChunk, speechChunkToJson);
+    case "model_spec":
+      return rewrite(json, parseModelSpec, modelSpecToJson);
+    case "model_info":
+      return rewrite(json, parseModelInfo, modelInfoToJson);
+    case "llm_provider_error":
+      return JSON.parse(JSON.stringify(new LlmClientError(json as LlmProviderError)));
+    default:
+      return assertNever(type, "unknown type in json-forms.json");
+  }
+}
+
+function runJsonFormVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/json-forms.json")) as {
+    cases: Array<{ id: string; type: JsonFormType; json: unknown; written?: unknown; expected: { ok: boolean } }>;
+  };
+  for (const c of doc.cases) {
+    let problem: string | undefined;
+    try {
+      const written = rewriteJsonForm(c.type, c.json);
+      if (!c.expected.ok) {
+        problem = `read, and wrote ${JSON.stringify(written)}`;
+      } else if (!deepEqual(written, c.written ?? c.json)) {
+        problem = `wrote ${JSON.stringify(written)}`;
+      }
+    } catch (err) {
+      if (c.expected.ok) {
+        problem = String(err);
+      } else if (!(err instanceof LlmClientError) || err.kind !== "configuration") {
+        throw err;
+      }
+    }
+    if (problem === undefined) {
+      passed.push(c.id);
+    } else {
+      console.error(`FAIL ${c.id}: ${problem}`);
+      failed.push(c.id);
+    }
+  }
+}
+
 interface CassetteReplayStep {
   op: "dispatch" | "dispatch_stream" | "list_models" | "embedder" | "decider" | "close";
   request?: unknown;
@@ -2374,31 +2496,16 @@ async function executeWireScenario(
   }
   // The pieces a reader gets from a body depend on the transport (spec §8.2): adjacent audio of one
   // media type is joined before it is compared.
-  const joined: Array<Record<string, unknown>> = [];
+  const joined: SpeechChunk[] = [];
   for (const chunk of heard) {
     const last = joined.at(-1);
-    switch (chunk.type) {
-      case "audio": {
-        const data = Buffer.from(chunk.data);
-        if (last?.["type"] === "audio" && last["media_type"] === chunk.media_type) {
-          last["data"] = Buffer.concat([last["data"] as Buffer, data]);
-        } else {
-          joined.push({ type: "audio", data, media_type: chunk.media_type });
-        }
-        break;
-      }
-      case "end":
-        joined.push({ ...chunk });
-        break;
-      default:
-        assertNever(chunk);
+    if (chunk.kind === "audio" && last?.kind === "audio" && last.media_type === chunk.media_type) {
+      joined[joined.length - 1] = { ...last, data: Buffer.concat([last.data, chunk.data]) };
+    } else {
+      joined.push(chunk);
     }
   }
-  const gotSpeech = joined.map((chunk) =>
-    chunk["type"] === "audio"
-      ? { ...chunk, data: (chunk["data"] as Buffer).toString("base64") }
-      : chunk,
-  );
+  const gotSpeech = joined.map(speechChunkToJson);
   const expSpeech = (exp["speech_chunks"] as unknown[] | undefined) ?? [];
   if (!deepEqual(gotSpeech, expSpeech)) {
     throw new Error(
@@ -2623,6 +2730,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       runSafeHeaderVectors(passed, failed, notApplicable);
       runCassetteVectors(passed, failed);
       runRequestDecodingVectors(passed, failed);
+      runJsonFormVectors(passed, failed);
       runDecisionVectors(passed, failed);
       await runCassetteReplayVectors(passed, failed);
       runResponseHelperVectors(passed, failed);

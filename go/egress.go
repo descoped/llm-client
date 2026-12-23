@@ -23,15 +23,15 @@ import (
 // headerContentType is the Content-Type header of a request body or an answer (RFC 9110, section 8.3).
 const headerContentType = "Content-Type"
 
-// MaxErrorBodyBytes caps error response body reads (1 MiB) so oversized error bodies never exhaust memory.
-const MaxErrorBodyBytes = 1_048_576
+// maxErrorBodyBytes caps error response body reads (1 MiB) so oversized error bodies never exhaust memory.
+const maxErrorBodyBytes = 1_048_576
 
-// MaxResponseBodyBytes caps a unary response body (32 MiB, spec §6.1); a larger one fails closed as parse.
-const MaxResponseBodyBytes = 33_554_432
+// maxResponseBodyBytes caps a unary response body (32 MiB, spec §6.1); a larger one fails closed as parse.
+const maxResponseBodyBytes = 33_554_432
 
-// MaxDataResponseBodyBytes caps the answer of an Embed call, whose content is data (spec §6.1): the vectors
+// maxDataResponseBodyBytes caps the answer of an Embed call, whose content is data (spec §6.1): the vectors
 // of one full OpenAI call are 118 MiB as JSON numbers.
-const MaxDataResponseBodyBytes = 268_435_456
+const maxDataResponseBodyBytes = 268_435_456
 
 // parseUnsignedOWS parses an unsigned decimal integer trimmed of ASCII space and tab only (RFC 9110 OWS,
 // never Unicode whitespace); one beyond 64 bits saturates.
@@ -607,11 +607,11 @@ func decideCall(model string, readUsage usageReader) *callSpec {
 func (c *callSpec) bodyLimit() int64 {
 	switch c.operation {
 	case OperationDispatch, OperationDispatchStream, OperationListModels, OperationTranscribe, OperationDecide:
-		return MaxResponseBodyBytes
+		return maxResponseBodyBytes
 	case OperationEmbed, OperationGenerateImage, OperationGenerateSpeech, OperationGenerateSpeechStream:
-		return MaxDataResponseBodyBytes
+		return maxDataResponseBodyBytes
 	}
-	return MaxResponseBodyBytes
+	return maxResponseBodyBytes
 }
 
 // errorResponse is a non-2xx response as an adapter's classifier sees it: the adapter owns the vendor's
@@ -1228,7 +1228,7 @@ func checkDecision(decision RetryDecision) (*RetryDecisionRetry, *LlmProviderErr
 	return nil, NewInternalError(fmt.Sprintf("retry policy returned a decision of type %T, which is neither RetryDecisionStop nor RetryDecisionRetry", decision))
 }
 
-// readErrorBody reads a non-2xx body, truncated at MaxErrorBodyBytes, within a unary call's deadline or
+// readErrorBody reads a non-2xx body, truncated at maxErrorBodyBytes, within a unary call's deadline or
 // what the wait for the head left of a stream attempt's awaiting_response. The status has already decided
 // the error, so a body that breaks off or is not there in time is what arrived of it, and one with a
 // content coding is not read, as if there were none; only a cancellation fails (spec §6.1).
@@ -1253,7 +1253,7 @@ func (e *httpEgress) readErrorBody(
 	if !b.deadline.IsZero() {
 		timeout = max(time.Until(b.deadline), 0)
 	}
-	body, err := e.readBody(ctx, resp, cancelReq, timeout, b.phase, MaxErrorBodyBytes)
+	body, err := e.readBody(ctx, resp, cancelReq, timeout, b.phase, maxErrorBodyBytes)
 	if err != nil && err.Kind == ErrKindCancelled {
 		return nil, err
 	}

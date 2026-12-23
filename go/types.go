@@ -362,8 +362,15 @@ func (s ChatCapabilitySet) Sorted() []ChatCapability {
 	return out
 }
 
+// MarshalJSON writes the set as a list in the order of AllChatCapabilities.
 func (s ChatCapabilitySet) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.Sorted())
+	list := make([]ChatCapability, 0, len(s))
+	for _, capability := range AllChatCapabilities() {
+		if s.Has(capability) {
+			list = append(list, capability)
+		}
+	}
+	return json.Marshal(list)
 }
 
 func (s *ChatCapabilitySet) UnmarshalJSON(data []byte) error {
@@ -668,7 +675,7 @@ func (b ProviderToolBlock) MarshalJSON() ([]byte, error) {
 	return marshalProviderToolData(b.Provider, b.Data)
 }
 
-// decodeMediaBlocks decodes the media of a tool result; absent or null is none.
+// decodeMediaBlocks decodes the media of a tool result; absent, null or empty is nil.
 func decodeMediaBlocks(data json.RawMessage) ([]MediaBlock, error) {
 	if len(data) == 0 || isJSONNull(data) {
 		return nil, nil
@@ -677,7 +684,7 @@ func decodeMediaBlocks(data json.RawMessage) ([]MediaBlock, error) {
 	if err := json.Unmarshal(data, &items); err != nil {
 		return nil, err
 	}
-	media := make([]MediaBlock, 0, len(items))
+	var media []MediaBlock
 	for _, item := range items {
 		block, err := UnmarshalContentBlock(item)
 		if err != nil {
@@ -1776,16 +1783,16 @@ func (u *TokenUsage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var out TokenUsage
-	if out.InputTokens, err = decodeOptional[uint64](raw, "input_tokens"); err != nil {
+	if out.InputTokens, err = decodeOptionalInteger(raw, "input_tokens"); err != nil {
 		return err
 	}
-	if out.OutputTokens, err = decodeOptional[uint64](raw, "output_tokens"); err != nil {
+	if out.OutputTokens, err = decodeOptionalInteger(raw, "output_tokens"); err != nil {
 		return err
 	}
-	if out.CachedTokens, err = decodeOptional[uint64](raw, "cached_tokens"); err != nil {
+	if out.CachedTokens, err = decodeOptionalInteger(raw, "cached_tokens"); err != nil {
 		return err
 	}
-	if out.WebSearchRequests, err = decodeOptional[uint64](raw, "web_search_requests"); err != nil {
+	if out.WebSearchRequests, err = decodeOptionalInteger(raw, "web_search_requests"); err != nil {
 		return err
 	}
 	if out == (TokenUsage{}) {
@@ -1981,7 +1988,9 @@ func (r LlmResponse) MarshalJSON() ([]byte, error) {
 	})
 }
 
-func (r *LlmResponse) UnmarshalJSON(data []byte) error {
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *LlmResponse) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("LlmResponse", &err)
 	raw, err := decodeStrictObject(data, allowedKeys(
 		"content",
 		"finish_reason",
@@ -2061,132 +2070,129 @@ type ModelSpec struct {
 	SupportedReasoning []ReasoningEffort
 }
 
-func (m *ModelSpec) UnmarshalJSON(data []byte) error {
-	raw, err := decodeStrictObject(data, allowedKeys(
-		"provider",
-		"id",
-		"aliases",
-		"display_name",
-		"context_window",
-		"max_output",
-		"capabilities",
-		"supported_reasoning",
-	))
+// MarshalJSON writes the JSON form.
+func (m ModelSpec) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Provider           string            `json:"provider"`
+		ID                 string            `json:"id"`
+		Aliases            []string          `json:"aliases"`
+		DisplayName        *string           `json:"display_name,omitempty"`
+		ContextWindow      uint64            `json:"context_window"`
+		MaxOutput          uint64            `json:"max_output"`
+		Capabilities       ChatCapabilitySet `json:"capabilities"`
+		SupportedReasoning []ReasoningEffort `json:"supported_reasoning"`
+	}{
+		Provider: m.Provider, ID: m.ID, Aliases: listOrEmpty(m.Aliases), DisplayName: m.DisplayName,
+		ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput, Capabilities: m.Capabilities,
+		SupportedReasoning: listOrEmpty(m.SupportedReasoning),
+	})
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (m *ModelSpec) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ModelSpec", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("provider", "id", "aliases", "display_name", "context_window",
+		"max_output", "capabilities", "supported_reasoning"))
 	if err != nil {
 		return err
 	}
 	var out ModelSpec
-	v, ok := raw["provider"]
-	if !ok {
-		return fmt.Errorf("model_spec missing required field \"provider\"")
-	}
-	if out.Provider, err = decodeExactString(v); err != nil {
+	if out.Provider, err = decodeRequired[string](raw, "provider"); err != nil {
 		return err
 	}
-	v, ok = raw["id"]
-	if !ok {
-		return fmt.Errorf("model_spec missing required field \"id\"")
-	}
-	if out.ID, err = decodeExactString(v); err != nil {
+	if out.ID, err = decodeRequired[string](raw, "id"); err != nil {
 		return err
 	}
-	if v, ok := raw["aliases"]; ok && !isJSONNull(v) {
-		if out.Aliases, err = decodeModelSpecAliases(v); err != nil {
-			return err
-		}
-	}
-	if v, ok := raw["display_name"]; ok && !isJSONNull(v) {
-		s, err := decodeExactString(v)
-		if err != nil {
-			return err
-		}
-		out.DisplayName = &s
-	}
-	v, ok = raw["context_window"]
-	if !ok || isJSONNull(v) {
-		return fmt.Errorf("model_spec missing required field \"context_window\"")
-	}
-	if err := json.Unmarshal(v, &out.ContextWindow); err != nil {
+	if out.Aliases, err = decodeStringsOrEmpty(raw, "aliases"); err != nil {
 		return err
 	}
-	v, ok = raw["max_output"]
-	if !ok || isJSONNull(v) {
-		return fmt.Errorf("model_spec missing required field \"max_output\"")
-	}
-	if err := json.Unmarshal(v, &out.MaxOutput); err != nil {
+	if out.DisplayName, err = decodeOptionalString(raw, "display_name"); err != nil {
 		return err
 	}
-	v, ok = raw["capabilities"]
-	if !ok {
-		return fmt.Errorf("model_spec missing required field \"capabilities\"")
-	}
-	if err := json.Unmarshal(v, &out.Capabilities); err != nil {
+	if out.ContextWindow, err = decodeInteger(raw, "context_window"); err != nil {
 		return err
 	}
-	if v, ok := raw["supported_reasoning"]; ok && !isJSONNull(v) {
-		if out.SupportedReasoning, err = decodeModelSpecReasoning(v); err != nil {
-			return err
-		}
+	if out.MaxOutput, err = decodeInteger(raw, "max_output"); err != nil {
+		return err
+	}
+	if out.Capabilities, err = decodeRequired[ChatCapabilitySet](raw, "capabilities"); err != nil {
+		return err
+	}
+	if out.SupportedReasoning, err = decodeListOrEmpty[ReasoningEffort](raw, "supported_reasoning"); err != nil {
+		return err
 	}
 	*m = out
 	return nil
-}
-
-// decodeModelSpecAliases decodes the aliases of a model spec: a list of strings.
-func decodeModelSpecAliases(v json.RawMessage) ([]string, error) {
-	var rawItems []json.RawMessage
-	if err := json.Unmarshal(v, &rawItems); err != nil {
-		return nil, err
-	}
-	aliases := make([]string, 0, len(rawItems))
-	for _, item := range rawItems {
-		s, err := decodeExactString(item)
-		if err != nil {
-			return nil, fmt.Errorf("model_spec aliases entries must be strings: %w", err)
-		}
-		aliases = append(aliases, s)
-	}
-	return aliases, nil
-}
-
-// decodeModelSpecReasoning decodes the supported_reasoning of a model spec: a list of reasoning efforts.
-func decodeModelSpecReasoning(v json.RawMessage) ([]ReasoningEffort, error) {
-	var rawItems []json.RawMessage
-	if err := json.Unmarshal(v, &rawItems); err != nil {
-		return nil, err
-	}
-	efforts := make([]ReasoningEffort, 0, len(rawItems))
-	for _, item := range rawItems {
-		var re ReasoningEffort
-		if err := json.Unmarshal(item, &re); err != nil {
-			return nil, err
-		}
-		efforts = append(efforts, re)
-	}
-	return efforts, nil
 }
 
 // ModelInfo is one model as its provider publishes it in the model list (spec §2.5). A nil field
 // means the provider does not publish the fact, never that the model lacks it.
 // An empty, non-nil slice is a published fact: the provider lists none.
 type ModelInfo struct {
-	ID            string
-	DisplayName   *string
-	ContextWindow *uint64
-	MaxOutput     *uint64
+	ID            string  `json:"id"`
+	DisplayName   *string `json:"display_name,omitempty"`
+	ContextWindow *uint64 `json:"context_window,omitempty"`
+	MaxOutput     *uint64 `json:"max_output,omitempty"`
 	// InputModalities names the kinds of data the model takes: "text", "image", "audio", "video",
 	// "document", or the provider's own name for anything else.
-	InputModalities []string
+	InputModalities []string `json:"input_modalities,omitzero"`
 	// OutputModalities names the kinds of data the model gives, as InputModalities does.
-	OutputModalities []string
+	OutputModalities []string `json:"output_modalities,omitzero"`
 	// ReasoningEfforts holds the published levels that LlmRequest.Reasoning can set on this model.
-	ReasoningEfforts  []ReasoningEffort
-	ToolUse           *bool
-	StructuredOutputs *bool
+	ReasoningEfforts  []ReasoningEffort `json:"reasoning_efforts,omitzero"`
+	ToolUse           *bool             `json:"tool_use,omitempty"`
+	StructuredOutputs *bool             `json:"structured_outputs,omitempty"`
 	// WebSearch is whether the model can use the provider's web search.
-	WebSearch *bool
+	WebSearch *bool `json:"web_search,omitempty"`
 	// CodeExecution is whether the model can use the provider's code execution.
-	CodeExecution *bool
+	CodeExecution *bool `json:"code_execution,omitempty"`
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (m *ModelInfo) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ModelInfo", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("id", "display_name", "context_window", "max_output",
+		"input_modalities", "output_modalities", "reasoning_efforts", "tool_use", "structured_outputs", "web_search",
+		"code_execution"))
+	if err != nil {
+		return err
+	}
+	var out ModelInfo
+	if out.ID, err = decodeRequired[string](raw, "id"); err != nil {
+		return err
+	}
+	if out.DisplayName, err = decodeOptionalString(raw, "display_name"); err != nil {
+		return err
+	}
+	for key, target := range map[string]**uint64{"context_window": &out.ContextWindow, "max_output": &out.MaxOutput} {
+		if *target, err = decodeOptionalInteger(raw, key); err != nil {
+			return err
+		}
+	}
+	for key, target := range map[string]*[]string{
+		"input_modalities": &out.InputModalities, "output_modalities": &out.OutputModalities,
+	} {
+		if *target, err = decodeOptionalStrings(raw, key); err != nil {
+			return err
+		}
+	}
+	efforts, err := decodeOptional[[]ReasoningEffort](raw, "reasoning_efforts")
+	if err != nil {
+		return err
+	}
+	if efforts != nil {
+		out.ReasoningEfforts = *efforts
+	}
+	for key, target := range map[string]**bool{
+		"tool_use": &out.ToolUse, "structured_outputs": &out.StructuredOutputs, "web_search": &out.WebSearch,
+		"code_execution": &out.CodeExecution,
+	} {
+		if *target, err = decodeOptional[bool](raw, key); err != nil {
+			return err
+		}
+	}
+	*m = out
+	return nil
 }
 
 // StreamingChunk is a closed sum type (17 variants) sealed by an unexported marker method.
@@ -2411,8 +2417,9 @@ func (c UpstreamRouteChunk) MarshalJSON() ([]byte, error) {
 	}{Kind: "upstream_route", Route: c.Route})
 }
 
-// UnmarshalStreamingChunk strictly decodes any StreamingChunk variant.
-func UnmarshalStreamingChunk(data []byte) (StreamingChunk, error) {
+// UnmarshalStreamingChunk strictly decodes any StreamingChunk variant; a refusal is a configuration error (spec §1.5).
+func UnmarshalStreamingChunk(data []byte) (chunk StreamingChunk, err error) {
+	defer refuseAsConfiguration("StreamingChunk", &err)
 	kind, raw, err := decodeTaggedObject(data)
 	if err != nil {
 		return nil, err

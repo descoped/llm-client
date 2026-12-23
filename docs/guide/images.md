@@ -86,9 +86,9 @@ because the provider lacks that wire field. Individual models may still reject f
 HTTP `400` (`status`), while `openrouter` may ignore unsupported fields or coerce them to the nearest supported value.
 Verify output dimensions when exact sizing is required.
 
-Preflight also rejects unknown keys, a blank `model`, empty `prompt`, zero `size` or `count`, `seed` above 2^53 − 1,
-blank `aspect_ratio`, `resolution`, or `quality`, and images with missing data, invalid base64, or non-`image/*` media
-types with `configuration`.
+Preflight also rejects unknown keys, a blank `model`, empty `prompt`, zero `size` or `count` or one above 2147483647,
+`seed` above 2^53 − 1, blank `aspect_ratio`, `resolution`, or `quality`, and images with missing data, invalid base64,
+or non-`image/*` media types with `configuration`.
 
 Omitted fields defer to the provider's defaults. For `quality` and `size`, defaults directly affect billing.
 

@@ -135,6 +135,10 @@ tuples on construction.
 `LlmResponse` exposes `text`, `thinking`, and `tool_uses` as properties, plus `parse_json()` and
 `to_assistant_message()`.
 
+`to_dict()` writes the [JSON form](responses.md#json-form) of a request, a response, a `ModelSpec` or a `ModelInfo`, and
+`from_dict` reads it. For the chunk unions these are the functions `streaming_chunk_to_dict`,
+`streaming_chunk_from_dict`, `speech_chunk_to_dict` and `speech_chunk_from_dict`.
+
 ```python
 import asyncio
 from typing import Any
@@ -678,7 +682,8 @@ budgets, AIMD admission control, and a Python limiter example.
 
 `RateLimitRetry` and `ResilientRetry` take keyword-only arguments with `float` second durations; `NoRetry()` takes
 none. Pass a policy via `ClientOptions(retry_policy=...)`; inspect a `ResilientRetry` instance's budget through its
-`budget_tokens` property. Pass `AimdLimiter(AimdParams(...))` via `ClientOptions(limiter=...)`. A single policy or
+`budget_tokens` property. Every parameter of a policy is a property with the name of its argument, and a limiter has
+its `AimdParams` in `params`. Pass `AimdLimiter(AimdParams(...))` via `ClientOptions(limiter=...)`. A single policy or
 limiter instance can be shared across multiple providers, event loops, and threads:
 
 ```python

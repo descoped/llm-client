@@ -117,7 +117,7 @@ func TestUnknownReasoningFieldIsRefused(t *testing.T) {
 }
 
 func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
-	// 1. Oversized non-2xx streaming error body is capped at MaxErrorBodyBytes (1 MiB).
+	// 1. Oversized non-2xx streaming error body is capped at maxErrorBodyBytes (1 MiB).
 	bigSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		chunk := strings.Repeat("x", 64*1024)
@@ -153,7 +153,7 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 	if !errors.As(err, &pe) || pe.Kind != ErrKindStatus || pe.Status != 400 {
 		t.Fatalf("expected Status(400), got %v", err)
 	}
-	if len(pe.Message) > MaxErrorBodyBytes {
+	if len(pe.Message) > maxErrorBodyBytes {
 		t.Fatalf("error body exceeded 1 MiB cap: %d", len(pe.Message))
 	}
 
@@ -2166,5 +2166,33 @@ func TestAnthropicEventTypeIsReadFromItsData(t *testing.T) {
 	chunks, err = tr.translate(SSEEvent{Event: &event, Data: `{"index":0,"content_block":{"type":"tool_use","id":"t","name":"f"}}`})
 	if err != nil || len(chunks) != 1 {
 		t.Errorf("no type: %v, %v", chunks, err)
+	}
+}
+
+// The project and the location of a gcp_adc credential are no secret: they are read, also after a close, and no other
+// kind has them.
+func TestACredentialSaysItsProjectItsLocationAndWhetherItIsClosed(t *testing.T) {
+	token := "t"
+	adc, err := NewGCPADCCredential("project-1", "europe-west4", &token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, closed := range []bool{false, true} {
+		project, hasProject := adc.GCPProject()
+		location, hasLocation := adc.GCPLocation()
+		if project != "project-1" || !hasProject || location != "europe-west4" || !hasLocation || adc.IsClosed() != closed {
+			t.Errorf("closed %v: %q %q %v", closed, project, location, adc.IsClosed())
+		}
+		_ = adc.Close()
+	}
+	key, err := NewAPIKeyCredential("k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := key.GCPProject(); has {
+		t.Error("an api_key has a project")
+	}
+	if _, has := key.GCPLocation(); has {
+		t.Error("an api_key has a location")
 	}
 }

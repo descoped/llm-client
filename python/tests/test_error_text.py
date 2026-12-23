@@ -24,7 +24,6 @@ from descoped_llm_client import (
     ProviderProfileParams,
     SpeechFormat,
     SpeechRequest,
-    credential_from_dict,
     openai_compatible,
 )
 from descoped_llm_client.adapters._models import parse_openai_models_list
@@ -92,7 +91,6 @@ def test_header_secret_with_edge_space_is_refused_without_echo(key: str) -> None
         ApiKeyCredential,
         OauthBearerCredential,
         lambda secret: GcpAdcCredential("demo-proj", "us-central1", access_token=secret),
-        lambda secret: credential_from_dict({"kind": "api_key", "key": secret}),
     ],
 )
 def test_header_secret_with_lone_surrogate_is_refused_without_echo(

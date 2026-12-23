@@ -3,6 +3,7 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -36,62 +37,96 @@ public sealed interface Answer
      * @return JSON object
      */
     default JsonValue.JsonObject toJson() {
-        JsonValue.JsonObject.Builder out = JsonValue.objectBuilder();
+        JsonWriter out = new JsonWriter();
         switch (this) {
-            case YesNo(var id, var probability, var confidence, _) -> {
-                out.put("kind", "yes_no").put("id", id);
-                putNumber(out, "probability", probability);
-                putNumber(out, "confidence", confidence);
-            }
-            case Choice(var id, var choice, var probabilities, var confidence, _) -> {
-                out.put("kind", "choice").put("id", id);
-                if (choice != null) {
-                    out.put("choice", choice);
-                }
-                if (probabilities != null) {
-                    out.put(
-                            "probabilities",
-                            JsonValue.array(
-                                    probabilities.stream()
-                                            .map(
-                                                    p ->
-                                                            (JsonValue)
-                                                                    JsonValue.objectBuilder()
-                                                                            .put("name", p.name())
-                                                                            .put(
-                                                                                    "probability",
-                                                                                    p.probability())
-                                                                            .build())
-                                            .toList()));
-                }
-                putNumber(out, "confidence", confidence);
-            }
-            case Score(var id, var score, var probabilities, var confidence, _) -> {
-                out.put("kind", "score").put("id", id);
-                putNumber(out, "score", score);
-                if (probabilities != null) {
-                    out.put(
-                            "probabilities",
-                            JsonValue.array(
-                                    probabilities.stream()
-                                            .map(p -> (JsonValue) JsonValue.of(p))
-                                            .toList()));
-                }
-                putNumber(out, "confidence", confidence);
-            }
+            case YesNo(var id, var probability, var confidence, _) ->
+                    out.put("kind", "yes_no")
+                            .put("id", id)
+                            .put("probability", probability)
+                            .put("confidence", confidence);
+            case Choice(var id, var choice, var probabilities, var confidence, _) ->
+                    out.put("kind", "choice")
+                            .put("id", id)
+                            .put("choice", choice)
+                            .put(
+                                    "probabilities",
+                                    probabilities == null
+                                            ? null
+                                            : probabilities.stream()
+                                                    .map(ChoiceProbability::toJson)
+                                                    .toList())
+                            .put("confidence", confidence);
+            case Score(var id, var score, var probabilities, var confidence, _) ->
+                    out.put("kind", "score")
+                            .put("id", id)
+                            .put("score", score)
+                            .put("probabilities", probabilities)
+                            .put("confidence", confidence);
             case Refused(var id, _) -> out.put("kind", "refused").put("id", id);
         }
-        if (!vendor().isEmpty()) {
-            out.put("vendor", vendor());
-        }
-        return out.build();
+        return out.nonEmpty("vendor", vendor()).build();
     }
 
-    private static void putNumber(
-            JsonValue.JsonObject.Builder out, String key, @Nullable Double value) {
-        if (value != null) {
-            out.put(key, (double) value);
-        }
+    /**
+     * Strictly parses an answer from its JSON form, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return the parsed answer
+     */
+    static Answer fromJson(JsonValue value) {
+        String kind =
+                value.asObject()
+                        .flatMap(object -> object.getString("kind"))
+                        .orElseThrow(
+                                () ->
+                                        JsonFields.refused(
+                                                "Answer must be a JSON object with a string kind"));
+        return switch (kind) {
+            case "yes_no" -> {
+                JsonFields fields =
+                        JsonFields.of(
+                                value,
+                                "Answer",
+                                Set.of("kind", "id", "probability", "confidence", "vendor"));
+                yield new YesNo(
+                        fields.string("id"),
+                        fields.optionalNumber("probability"),
+                        fields.optionalNumber("confidence"),
+                        fields.objectOrEmpty("vendor"));
+            }
+            case "choice" -> {
+                JsonFields fields =
+                        JsonFields.of(
+                                value,
+                                "Answer",
+                                Set.of("kind", "id", "choice", "probabilities", "confidence", "vendor"));
+                yield new Choice(
+                        fields.string("id"),
+                        fields.optionalString("choice"),
+                        fields.optionalList("probabilities", ChoiceProbability::fromJson),
+                        fields.optionalNumber("confidence"),
+                        fields.objectOrEmpty("vendor"));
+            }
+            case "score" -> {
+                JsonFields fields =
+                        JsonFields.of(
+                                value,
+                                "Answer",
+                                Set.of("kind", "id", "score", "probabilities", "confidence", "vendor"));
+                yield new Score(
+                        fields.string("id"),
+                        fields.optionalNumber("score"),
+                        fields.optionalNumbers("probabilities"),
+                        fields.optionalNumber("confidence"),
+                        fields.objectOrEmpty("vendor"));
+            }
+            case "refused" -> {
+                JsonFields fields =
+                        JsonFields.of(value, "Answer", Set.of("kind", "id", "vendor"));
+                yield new Refused(fields.string("id"), fields.objectOrEmpty("vendor"));
+            }
+            default -> throw JsonFields.refused("unknown Answer kind '" + kind + "'");
+        };
     }
 
     /**

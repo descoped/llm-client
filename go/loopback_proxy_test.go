@@ -138,8 +138,8 @@ func TestDefaultHosts(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("hosts:\ngot:  %q\nwant: %q", got, want)
 	}
-	if OpenRouterDefaultBaseURL != "https://openrouter.ai/api/v1" {
-		t.Fatalf("OpenRouterDefaultBaseURL = %q", OpenRouterDefaultBaseURL)
+	if openRouterDefaultBaseURL != "https://openrouter.ai/api/v1" {
+		t.Fatalf("openRouterDefaultBaseURL = %q", openRouterDefaultBaseURL)
 	}
 }
 
