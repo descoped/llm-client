@@ -3308,6 +3308,554 @@
       }
     },
     {
+      "id": "wire/anthropic/later-system-message",
+      "description": "A system message after the first user message stays in its place, and nothing goes to the top-level field",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 64,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Hi" }] },
+                { "role": "assistant", "content": [{ "type": "text", "text": "Hello." }] },
+                { "role": "user", "content": [{ "type": "text", "text": "Who are you?" }] },
+                {
+                  "role": "system",
+                  "content": [{ "type": "text", "text": "From now on, answer in Norwegian." }]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-5-6",
+              "content": [{ "type": "text", "text": "Ja." }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 20, "output_tokens": 3 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Ja." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "claude-opus-5-6"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/opening-and-later-system-messages",
+      "description": "The opening system message goes to the top-level field and the later one stays in its place, one part for each text block",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Be brief." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          {
+            "role": "system",
+            "content": [{ "kind": "text", "text": "From now on, " }, { "kind": "text", "text": "answer in Norwegian." }]
+          },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 64,
+              "system": "Be brief.",
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Hi" }] },
+                {
+                  "role": "system",
+                  "content": [
+                    { "type": "text", "text": "From now on, " },
+                    { "type": "text", "text": "answer in Norwegian." }
+                  ]
+                },
+                { "role": "assistant", "content": [{ "type": "text", "text": "Hello." }] },
+                { "role": "user", "content": [{ "type": "text", "text": "Who are you?" }] }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-5-6",
+              "content": [{ "type": "text", "text": "Ja." }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 20, "output_tokens": 3 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Ja." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "claude-opus-5-6"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/two-later-system-messages",
+      "description": "Two later system messages are each sent as their own, also next to each other",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "Keep it to one word." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 64,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Hi" }] },
+                {
+                  "role": "system",
+                  "content": [{ "type": "text", "text": "From now on, answer in Norwegian." }]
+                },
+                { "role": "system", "content": [{ "type": "text", "text": "Keep it to one word." }] }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-5-6",
+              "content": [{ "type": "text", "text": "Ja." }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 20, "output_tokens": 3 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Ja." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "claude-opus-5-6"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/later-system-message-after-tool-results",
+      "description": "A system message after the tool results is sent after them",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo?" }] },
+          {
+            "role": "assistant",
+            "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }]
+          },
+          {
+            "role": "user",
+            "content": [{ "kind": "tool_result", "tool_use_id": "call_1", "output": "Sunny", "is_error": false }]
+          },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 64,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Weather in Oslo?" }] },
+                {
+                  "role": "assistant",
+                  "content": [{ "type": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }]
+                },
+                {
+                  "role": "user",
+                  "content": [{ "type": "tool_result", "tool_use_id": "call_1", "content": "Sunny", "is_error": false }]
+                },
+                {
+                  "role": "system",
+                  "content": [{ "type": "text", "text": "From now on, answer in Norwegian." }]
+                }
+              ],
+              "tools": [
+                {
+                  "name": "get_weather",
+                  "description": "Get the weather in a city",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": { "city": { "type": "string" } },
+                    "required": ["city"],
+                    "additionalProperties": false
+                  }
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-5-6",
+              "content": [{ "type": "text", "text": "Ja." }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 20, "output_tokens": 3 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Ja." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "claude-opus-5-6"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/later-system-message-after-paused-answer",
+      "description": "A paused answer is continued also with a system message after it",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Search the web for the fjord." }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "anthropic",
+                "data": {
+                  "type": "server_tool_use",
+                  "id": "srvtoolu_1",
+                  "name": "web_search",
+                  "input": { "query": "longest fjord in Norway" }
+                }
+              },
+              {
+                "kind": "provider_tool",
+                "provider": "anthropic",
+                "data": { "type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [] }
+              }
+            ]
+          },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 64,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Search the web for the fjord." }] },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "server_tool_use",
+                      "id": "srvtoolu_1",
+                      "name": "web_search",
+                      "input": { "query": "longest fjord in Norway" }
+                    },
+                    { "type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [] }
+                  ]
+                },
+                {
+                  "role": "system",
+                  "content": [{ "type": "text", "text": "From now on, answer in Norwegian." }]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-5-6",
+              "content": [{ "type": "text", "text": "Ja." }],
+              "stop_reason": "end_turn",
+              "usage": { "input_tokens": 20, "output_tokens": 3 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Ja." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "claude-opus-5-6"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/later-system-message-stream",
+      "description": "A stream sends a later system message in its place, as dispatch does",
+      "mode": "stream",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-opus-5-6",
+              "max_tokens": 64,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Hi" }] },
+                { "role": "assistant", "content": [{ "type": "text", "text": "Hello." }] },
+                { "role": "user", "content": [{ "type": "text", "text": "Who are you?" }] },
+                {
+                  "role": "system",
+                  "content": [{ "type": "text", "text": "From now on, answer in Norwegian." }]
+                }
+              ],
+              "stream": true
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-opus-5-6\", \"content\": [], \"stop_reason\": null, \"usage\": {\"input_tokens\": 20, \"output_tokens\": 1}}}\n\n"
+              },
+              {
+                "data": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Ja.\"}}\n\n"
+              },
+              {
+                "data": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+              },
+              {
+                "data": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 3}}\n\n"
+              },
+              { "data": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Ja." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 20, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "claude-opus-5-6"
+        },
+        "chunks": [
+          { "kind": "model_id", "model": "claude-opus-5-6" },
+          { "kind": "model_id", "model": "claude-opus-5-6" },
+          { "kind": "text_delta", "text": "Ja." },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 20, "output_tokens": 3, "cached_tokens": 0 }
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/anthropic/err-400-later-system-message",
+      "description": "A model that takes no later system message answers 400, which is passed on",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-haiku-4-5",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages",
+            "body": {
+              "model": "claude-haiku-4-5",
+              "max_tokens": 64,
+              "messages": [
+                { "role": "user", "content": [{ "type": "text", "text": "Hi" }] },
+                { "role": "assistant", "content": [{ "type": "text", "text": "Hello." }] },
+                { "role": "user", "content": [{ "type": "text", "text": "Who are you?" }] },
+                {
+                  "role": "system",
+                  "content": [{ "type": "text", "text": "From now on, answer in Norwegian." }]
+                }
+              ]
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "type": "error",
+              "error": { "type": "invalid_request_error", "message": "role 'system' is not supported on this model" }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "invalid_request_error: role 'system' is not supported on this model"
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-later-system-message-after-assistant",
+      "description": "A system message at the end does not make up for a missing user turn",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-opus-5-6",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
       "id": "wire/anthropic/request-tool-strict",
       "description": "A tool carries the strict its caller set, on and off",
       "mode": "unary",

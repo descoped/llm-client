@@ -6410,6 +6410,172 @@
       }
     },
     {
+      "id": "wire/gemini/err-later-system-message",
+      "description": "Gemini's contents have no role for a later system message: configuration, and nothing is sent",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/err-stream-later-system-message",
+      "description": "A stream refuses a later system message as dispatch does",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/err-vertex-later-system-message",
+      "description": "Vertex AI refuses a later system message too",
+      "mode": "unary",
+      "profile": { "id": "gemini-vertex", "kind": "gemini" },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "tck-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.tck-vertex-token"
+      },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/err-opening-and-later-system-messages",
+      "description": "An opening system message does not make room for a later one",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Be brief." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          {
+            "role": "system",
+            "content": [{ "kind": "text", "text": "From now on, " }, { "kind": "text", "text": "answer in Norwegian." }]
+          },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/err-later-system-message-after-tool-results",
+      "description": "A system message after the tool results is a later one: configuration, and nothing is sent",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Weather in Oslo?" }] },
+          {
+            "role": "assistant",
+            "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }]
+          },
+          {
+            "role": "user",
+            "content": [{ "kind": "tool_result", "tool_use_id": "call_1", "output": "Sunny", "is_error": false }]
+          },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather in a city",
+            "input_schema": {
+              "type": "object",
+              "properties": { "city": { "type": "string" } },
+              "required": ["city"],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
+        }
+      }
+    },
+    {
       "id": "wire/gemini/request-tool-strict-off",
       "description": "strict: false asks for what Gemini does anyway, and nothing is sent for it",
       "mode": "unary",
