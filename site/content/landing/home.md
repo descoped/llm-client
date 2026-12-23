@@ -104,9 +104,9 @@ Opaque vendor state required across turns, including Anthropic and Gemini
 preserved verbatim. `to_assistant_message()` appends the turn back into history, `Message.tool_results()` returns tool
 outputs, and `parse_json()` parses structured output strictly.
 
-Conversations are portable across providers, including after reasoning and tool calls: each adapter omits opaque state
-issued by another provider. A mid-conversation `system` message keeps its position in `messages`, or fails preflight
-where the vendor's API does not support one.
+Switch model or provider at any turn, including after reasoning and tool calls. The new model continues with the same
+history, and each adapter omits opaque state that only another provider can read. Route a difficult turn to a larger
+model, or continue with another provider when one is rate limited.
 
 [Responses and projections](/docs/guide/responses/) and
 [switching models during a conversation](/docs/guide/models-and-routing/#switch-models-during-a-conversation)

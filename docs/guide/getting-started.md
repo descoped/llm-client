@@ -96,5 +96,7 @@ For Anthropic, Gemini, Vertex AI, OpenRouter, Azure OpenAI, and credential rules
 - [How it works](../how-it-works.md) traces request lifecycle, egress, and response flow.
 - [Providers and endpoints](providers.md) covers provider kinds, profiles, and endpoint validation.
 - [Streaming](streaming.md) covers chunk streams and `collect_stream`.
+- [Models and routing](models-and-routing.md#switch-models-during-a-conversation) covers switching models during a
+  conversation.
 - Language guides cover native idioms for [Rust](rust.md), [TypeScript](typescript.md), [Python](python.md),
   [Java and Kotlin](java.md), and [Go](go.md).
