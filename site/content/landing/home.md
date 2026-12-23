@@ -228,7 +228,7 @@ Timeouts, retries, concurrency limits and cancellation behave identically across
 
 ### Per-phase timeouts
 
-Separate timeouts bound the TCP connect, the unary call, the wait for streaming response headers and the idle time
+Separate timeouts bound the connection setup, the unary call, the wait for streaming response headers and the idle time
 between raw stream bytes. A slow consumer does not trigger the idle timeout while buffered bytes are pending.
 
 [Retries and timeouts](/docs/guide/retries-and-timeouts/)

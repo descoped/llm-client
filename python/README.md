@@ -18,8 +18,8 @@ configuration-file loaders.
   bearer token; `list_models()` fails with `configuration` on Vertex)
 - **`anthropic(...)` / `ProviderKind.ANTHROPIC`**: Anthropic Messages API (`/v1/messages`, `ApiKeyCredential` or
   `OauthBearerCredential`, paginated `GET /v1/models`)
-- **`openrouter(...)` / `ProviderKind.OPENROUTER`**: OpenRouter Chat Completions dialect (`/api/v1/chat/completions`,
-  live `GET /models`) and its decision route (`/api/v1/decisions`) through `decider()`
+- **`openrouter(...)` / `ProviderKind.OPENROUTER`**: OpenRouter Chat Completions (`/api/v1/chat/completions`, live
+  `GET /api/v1/models`) and OpenRouter's decision models (`/api/v1/decisions`) through `decider()`
 - **`system_one(...)` / `ProviderKind.SYSTEM_ONE`**: TypeSafe's System One decision protocol (`POST /v1/systemone`, live
   `GET /v1/models`) at `https://api.typesafe.ai`, or at any compatible server (`base_url`; keyless on loopback only). It
   supports decisions through `decider()` but not chat
