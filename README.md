@@ -39,7 +39,8 @@ suite ([`tck/`](tck/README.md)), so behaviour is identical in every language.
 - **Decisions.** Probabilities for yes/no, choice and score questions about a text or JSON state, and on OpenAI
   about images.
 - **Typed responses and verbatim replay.** Structured text, reasoning, tool calls, normalized token usage and finish
-  reasons, preserving opaque reasoning signatures and hosted tool state across turns.
+  reasons, preserving opaque reasoning signatures and hosted tool state across turns. A conversation can
+  [switch models or providers](docs/guide/models-and-routing.md#switch-models-during-a-conversation) between requests.
 - **Preflight validation and secret safety.** Unknown fields, incompatible credentials, duplicate tool names,
   unadvertised capabilities and non-loopback `http://` URLs fail closed before any network call. Secrets are redacted
   everywhere, and each provider owns an isolated copy of the secret bytes and wipes it on close.
