@@ -81,6 +81,7 @@ class ChatCapability(StrEnum):
     MCP = "mcp"
     TOOL_SEARCH = "tool_search"
     COMPUTER_USE = "computer_use"
+    LATER_SYSTEM_MESSAGE = "later_system_message"
 
 
 _E = TypeVar("_E", bound=StrEnum)

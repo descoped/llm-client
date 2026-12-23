@@ -10,6 +10,7 @@ import unicodedata
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import dropwhile
 from typing import Any, Self, assert_never
 
 from descoped_llm_client.aggregator import StreamAggregator
@@ -549,6 +550,11 @@ def _check_capabilities(
     ):
         raise LlmProviderError.capability_unsupported(ChatCapability.COMPUTER_USE)
 
+    if _has_later_system_message(request.messages) and not (
+        ChatCapability.LATER_SYSTEM_MESSAGE in caps and _takes_later_system_message(kind)
+    ):
+        raise LlmProviderError.capability_unsupported(ChatCapability.LATER_SYSTEM_MESSAGE)
+
 
 def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> None:
     """Refuse sampling and reasoning settings this provider kind cannot take (§2.5, steps 6
@@ -595,6 +601,31 @@ def _check_reasoning_blocks(request: LlmRequest) -> None:
                 raise LlmProviderError.configuration(
                     "a thinking block with a signature or encrypted value needs its provider"
                 )
+
+
+def _has_later_system_message(messages: Sequence[Message]) -> bool:
+    """Whether a ``system`` message stands after the first ``user`` or ``assistant`` message
+    (§2.4)."""
+    conversation = dropwhile(lambda message: message.role is Role.SYSTEM, messages)
+    return any(message.role is Role.SYSTEM for message in conversation)
+
+
+def _takes_later_system_message(kind: ProviderKind) -> bool:
+    """Whether the provider's wire has a form for a later ``system`` message, whatever the
+    caller's capabilities say."""
+    match kind:
+        case (
+            ProviderKind.OPENAI
+            | ProviderKind.OPENAI_COMPATIBLE
+            | ProviderKind.OPENROUTER
+            | ProviderKind.ANTHROPIC
+        ):
+            return True
+        case ProviderKind.GEMINI | ProviderKind.SYSTEM_ONE:
+            # Gemini's ``contents`` has only the roles ``user`` and ``model``.
+            return False
+        case _:
+            assert_never(kind)
 
 
 def _has_computer_use(kind: ProviderKind) -> bool:

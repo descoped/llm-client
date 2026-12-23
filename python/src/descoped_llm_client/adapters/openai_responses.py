@@ -171,6 +171,7 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.TOOL_SEARCH,
         ChatCapability.COMPUTER_USE,
         ChatCapability.FILE_SEARCH,
+        ChatCapability.LATER_SYSTEM_MESSAGE,
     }
 )
 

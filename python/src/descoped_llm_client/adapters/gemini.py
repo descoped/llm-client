@@ -630,11 +630,8 @@ def _gemini_role(role: Role) -> str:
         case Role.ASSISTANT:
             return "model"
         case Role.SYSTEM:
-            # Never moved to `systemInstruction`, which holds from the start (spec §7).
-            raise LlmProviderError.configuration(
-                "Gemini takes a system message only before the first user or assistant message: "
-                "contents has only the roles user and model"
-            )
+            # Refused pre-flight (spec §2.5 step 5): `contents` has no role for a later one.
+            raise LlmProviderError.capability_unsupported(ChatCapability.LATER_SYSTEM_MESSAGE)
         case _:
             assert_never(role)
 
