@@ -40,7 +40,7 @@ func NewGeminiProvider(
 	if profile == nil || profile.Kind() != ProviderKindGemini {
 		return nil, NewConfigurationError("GeminiProvider requires ProviderKindGemini")
 	}
-	client, err := newHTTPClient(options, profile)
+	transport, err := newTransport(options, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func NewGeminiProvider(
 		isVertex:         isVertex,
 		vertexProject:    vertexProject,
 		vertexLocation:   vertexLocation,
-		egress:           newHTTPEgress(options, profile, cred, client),
+		egress:           newHTTPEgress(options, profile, cred, transport),
 		chatCapabilities: advertisedCapabilities(options, defaults...),
 	}, nil
 }

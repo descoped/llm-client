@@ -35,7 +35,7 @@ func NewOpenAIResponsesProvider(
 	if profile == nil || profile.Kind() != ProviderKindOpenAI {
 		return nil, NewConfigurationError("OpenAIResponsesProvider requires ProviderKindOpenAI")
 	}
-	client, err := newHTTPClient(options, profile)
+	transport, err := newTransport(options, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func NewOpenAIResponsesProvider(
 		profile:          profile,
 		authMode:         cred.AuthMode(),
 		authHeader:       newSecretBytes(authHeader),
-		egress:           newHTTPEgress(options, profile, cred, client),
+		egress:           newHTTPEgress(options, profile, cred, transport),
 		chatCapabilities: caps,
 	}, nil
 }

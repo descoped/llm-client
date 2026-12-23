@@ -144,6 +144,10 @@ All notable changes to `descoped/llm-client` are documented here.
   `RecursionError`. Reading a stream while another task closes it is `cancelled` and no longer an error of `httpx`.
 - **Rust: `on_call_end` comes after the stream is torn down.** For a stream dropped early it came before the connection
   was closed and the limiter's permit was released.
+- **TypeScript: a stream that is garbage-collected closes its connection.** A caller that dropped a stream without
+  closing it left the connection open. Its place at the limiter was already given back.
+- **Go: the `Usage` of a stream's last chunk is a copy.** On the `openai` provider, a caller that changed it also
+  changed the counts that the observer and the limiter get.
 - **Java: numbers of JSON are equal by their exact value.** Two large numbers with the same nearest `double` were equal.
 
 ## 0.3.2 - 2026-12-23

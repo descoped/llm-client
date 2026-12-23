@@ -62,7 +62,7 @@ func NewOpenAICompatibleProvider(
 	if profile == nil || profile.Kind() != ProviderKindOpenAICompatible {
 		return nil, NewConfigurationError("NewOpenAICompatibleProvider requires ProviderKindOpenAICompatible")
 	}
-	client, err := newHTTPClient(options, profile)
+	transport, err := newTransport(options, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func NewOpenAICompatibleProvider(
 		authHeader:       newSecretBytes(authHeader),
 		hasAuth:          hasAuth,
 		dialect:          dialect,
-		egress:           newHTTPEgress(options, profile, cred, client),
+		egress:           newHTTPEgress(options, profile, cred, transport),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -126,7 +126,7 @@ func NewOpenRouterProvider(
 	if profile == nil || profile.Kind() != ProviderKindOpenRouter {
 		return nil, NewConfigurationError("NewOpenRouterProvider requires ProviderKindOpenRouter")
 	}
-	client, err := newHTTPClient(options, profile)
+	transport, err := newTransport(options, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func NewOpenRouterProvider(
 		authHeader:       newSecretBytes(authHeader),
 		hasAuth:          true,
 		dialect:          chatDialectOpenRouter,
-		egress:           newHTTPEgress(options, profile, cred, client),
+		egress:           newHTTPEgress(options, profile, cred, transport),
 		chatCapabilities: caps,
 	}, nil
 }

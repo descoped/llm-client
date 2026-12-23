@@ -349,6 +349,15 @@
       ],
       "why": "Python only: the other languages have no task cancellation of their own to pass on."
     },
+    "a-call-of-an-observer-is-its-own": {
+      "in": [
+        "rust/tests/retry_limiter.rs::a_call_of_an_observer_is_no_attempt_of_the_call_it_reports",
+        "ts/tests/retry-limiter.test.ts::a call an observer makes itself is no attempt of the call it reports",
+        "python/tests/test_retry_limiter.py::test_a_call_of_an_observer_is_no_attempt_of_the_call_it_reports",
+        "java/src/test/java/io/descoped/llm/client/RetryLimiterTest.java::aCallOfAnObserverIsNoAttemptOfTheCallItReports",
+        "go/transport_options_test.go::TestACallOfAnObserverIsNoAttemptOfTheCallItReports"
+      ]
+    },
     "a-call-of-a-limiter-is-its-own": {
       "in": [
         "rust/tests/retry_limiter.rs::a_call_of_a_limiter_is_no_attempt_of_the_call_it_admits",
@@ -2045,7 +2054,8 @@
       {"rule": "is reported as `AttemptEndEvent.queued_ms` (§6.5).", "cases": ["wire/openai-responses/recording-limiter-acquire-and-release"]}
     ] },
     { "section": "6.2.5", "digest": "e934095b046f", "text": "- A call that `acquire` makes itself, with another provider, is no part of the call", "rules": [
-      {"rule": "A call that `acquire` makes itself, with another provider, is no part", "tests": ["a-call-of-a-limiter-is-its-own"]}
+      {"rule": "A call that `acquire` makes itself, with another provider, is no part", "tests": ["a-call-of-a-limiter-is-its-own"]},
+      {"rule": "The same holds for a call that an observer's callback makes (§6.5).", "tests": ["a-call-of-an-observer-is-its-own"]}
     ] },
     { "section": "6.2.5", "digest": "d55ec8535e30", "text": "- `usage` is read as `CallEndEvent.usage` is (§6.5), also with an `error`. An at", "rules": [
       {"rule": "is read as `CallEndEvent.usage` is (§6.5), also with an `error`", "cases": ["wire/anthropic/stream-abandoned-after-usage", "wire/anthropic/err-stream-cancelled-after-usage", "wire/anthropic/err-stream-idle-after-usage", "wire/anthropic/resilient-no-retry-after-2xx-head"]},

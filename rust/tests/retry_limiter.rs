@@ -12,6 +12,7 @@ use descoped_llm_client::{
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -333,6 +334,47 @@ async fn a_call_of_a_limiter_is_no_attempt_of_the_call_it_admits() {
     })
     .await;
     assert_eq!(attempts.len(), 1);
+}
+
+/// Makes a call of its own, once, when an attempt ends.
+struct CallingObserver {
+    inner: Arc<dyn Provider>,
+    attempts: AtomicUsize,
+}
+
+impl std::fmt::Debug for CallingObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallingObserver")
+    }
+}
+
+impl LlmObserver for CallingObserver {
+    fn on_attempt_end(&self, _event: &AttemptEndEvent) {
+        if self.attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+            let chat = self.inner.chat().expect("a chat provider");
+            tokio::task::block_in_place(|| {
+                let _ = tokio::runtime::Handle::current()
+                    .block_on(chat.dispatch(request(), &CancellationToken::new()));
+            });
+        }
+    }
+    fn on_call_end(&self, _event: &CallEndEvent) {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_of_an_observer_is_no_attempt_of_the_call_it_reports() {
+    let observer = Arc::new(CallingObserver {
+        inner: unreachable_provider(ClientOptions::default()),
+        attempts: AtomicUsize::new(0),
+    });
+    let provider = unreachable_provider(ClientOptions {
+        observer: Some(observer.clone()),
+        ..ClientOptions::default()
+    });
+    let chat = provider.chat().expect("a chat provider");
+    let result = chat.dispatch(request(), &CancellationToken::new()).await;
+    assert!(result.is_err());
+    assert_eq!(observer.attempts.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
