@@ -104,12 +104,7 @@ Opaque vendor state required across turns, including Anthropic and Gemini
 preserved verbatim. `to_assistant_message()` appends the turn back into history, `Message.tool_results()` returns tool
 outputs, and `parse_json()` parses structured output strictly.
 
-Switch model or provider at any turn, including after reasoning and tool calls. The new model continues with the same
-history, and each adapter omits opaque state that only another provider can read. Route a difficult turn to a larger
-model, or continue with another provider when one is rate limited.
-
-[Responses and projections](/docs/guide/responses/) and
-[switching models during a conversation](/docs/guide/models-and-routing/#switch-models-during-a-conversation)
+[Responses and projections](/docs/guide/responses/) and [reasoning](/docs/guide/reasoning/)
 
 ```python
 import asyncio, os
@@ -145,6 +140,56 @@ thinking: Short greeting.
 finish: end_turn
 out: 42
 replay blocks: 2
+```
+
+## Switch models mid-conversation
+
+You can change model or provider between any two requests. The new model gets the messages, tool calls and tool results
+so far, and continues from there.
+
+Use a small model for simple questions and a larger model for difficult ones, or continue with another provider when you
+hit a rate limit. Your code keeps the conversation and chooses the model for each request.
+
+Reasoning that only the previous provider can read is left out of the request. The messages you have stored stay
+unchanged.
+
+[Switch models during a conversation](/docs/guide/models-and-routing/#switch-models-during-a-conversation)
+
+```python
+import asyncio, os
+from descoped_llm_client import LlmRequest, Message, anthropic, gemini
+
+async def main() -> None:
+    async with (
+        anthropic(os.environ["ANTHROPIC_API_KEY"]) as first,
+        gemini(os.environ["GEMINI_API_KEY"]) as second,
+    ):
+        claude, google = first.chat(), second.chat()
+        assert claude is not None and google is not None
+
+        messages = [Message.user(
+            "My ship Aurora sails from Bergen. "
+            "Which country is that? One word."
+        )]
+        reply = await claude.dispatch(LlmRequest(
+            model="claude-haiku-5-5", messages=messages, max_tokens=1024,
+        ))
+        print("claude:", reply.text)
+
+        messages.append(reply.to_assistant_message())
+        messages.append(Message.user("What is my ship called? One word."))
+        reply = await google.dispatch(LlmRequest(
+            model="gemini-3.8-flash", messages=messages, max_tokens=1024,
+        ))
+        print("gemini:", reply.text)
+
+asyncio.run(main())
+```
+
+<!-- label: Observed with the hosted APIs -->
+```text
+claude: Norway
+gemini: Aurora
 ```
 
 ## Streaming with unary parity

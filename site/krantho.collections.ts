@@ -38,6 +38,7 @@ const landing = defineCollection({
     'Request lifecycle and architecture',
     'Preflight validation and secret safety',
     'Typed responses and verbatim multi-turn replay',
+    'Switch models mid-conversation',
     'Streaming with unary parity',
     'Embeddings, transcription, speech and images',
     'Provider-hosted tools and computer use',
