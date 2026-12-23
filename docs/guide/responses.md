@@ -17,7 +17,7 @@ model ID, and optional routing metadata.
 | --- | --- | --- |
 | `content` | `ContentBlock[]` | Ordered output blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`, `provider_tool`); see [Requests](requests.md) |
 | `finish_reason` | `FinishReason` | Closed stop reason explaining why generation ended |
-| `usage` | `TokenUsage` | Normalized `input_tokens`, `output_tokens`, `cached_tokens`, and optional `web_search_requests` |
+| `usage` | `TokenUsage?` | Normalized [token counts](#token-usage-accounting), absent when the provider reports none |
 | `model_id` | `string` | Wire-reported model identifier, falling back to the requested `model` when absent |
 | `upstream_route` | `UpstreamRoute?` | Routing receipt and settled cost when reported by an aggregator (`openrouter`) |
 
@@ -100,10 +100,15 @@ request; sending it again can succeed.
 
 ## Token usage accounting
 
-`TokenUsage` reports `input_tokens`, `output_tokens`, and `cached_tokens` as non-negative integers, defaulting to `0`
-when omitted. Values that are negative, non-integer, formatted with fractional or exponent notation (`12.0`, `1e2`), or
-greater than `2^53 - 1` are treated as unreported; summed counts saturate at `2^53 - 1`. `cached_tokens` is a subset
-of `input_tokens`, never additive.
+`TokenUsage` has `input_tokens`, `output_tokens`, `cached_tokens` and `web_search_requests` as non-negative integers.
+Each one is absent when the provider does not report it, so a `0` is a `0` the provider sent. `usage` as a whole is
+absent when no count is reported. A sum in the table adds the counts that are reported. A missing `cached_tokens` does
+not mean that nothing was cached: vLLM, for one, reports it only when it is started with
+`--enable-prompt-tokens-details`.
+
+Values that are negative, non-integer, formatted with fractional or exponent notation (`12.0`, `1e2`), or greater than
+`2^53 - 1` are treated as unreported; summed counts saturate at `2^53 - 1`. `cached_tokens` is a subset of
+`input_tokens`, never additive.
 
 | Dialect | `input_tokens` | `output_tokens` | `cached_tokens` |
 | --- | --- | --- | --- |

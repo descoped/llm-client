@@ -284,7 +284,9 @@ try (var provider = LlmProviders.anthropic(
                     ContentBlock.Thinking _, ContentBlock.RedactedThinking _ -> {}
         }
     }
-    System.out.println("searches=" + reply.usage().webSearchRequests());
+    if (reply.usage() != null) {
+        System.out.println("searches=" + reply.usage().webSearchRequests());
+    }
 }
 ```
 
@@ -654,8 +656,10 @@ try (var stream = chat.dispatchStream(request)) {
         }
     });
     System.out.println();
-    System.out.println("assembled=" + reply.text()
-            + " out=" + reply.usage().outputTokens());
+    System.out.println("assembled=" + reply.text());
+    if (reply.usage() != null) {
+        System.out.println("out=" + reply.usage().outputTokens());
+    }
 }
 ```
 
@@ -663,7 +667,8 @@ Output recorded against the local loopback test server (`tck/server`).
 
 ```text
 PONG
-assembled=PONG out=2
+assembled=PONG
+out=2
 ```
 
 When pulling frames manually with `stream.next()`, feed each frame into `StreamAggregator` and finish with
@@ -688,7 +693,7 @@ See [Errors](errors.md) for the closed error variants and retry classification.
 
 Error types live in `io.descoped.llm.client.error`. Provider operations throw unchecked `LlmProviderException`, which
 wraps the sealed interface `LlmProviderError`. Switch on `e.error()` without a `default` branch so the compiler checks
-every variant.
+every variant. `status()` of `Status` and `Transient` is an `Integer`, and `null` when the provider states none.
 
 ```java
 import io.descoped.llm.client.error.*;
@@ -878,7 +883,7 @@ Output recorded against the local loopback test server (`tck/server`).
 
 ```text
 attempt={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","attempt":1,"http_status":200,"duration_ms":21,"safe_headers":{}}
-call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":115,"attempts":1,"usage":{"input_tokens":3,"output_tokens":2,"cached_tokens":0}}
+call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":115,"attempts":1,"usage":{"input_tokens":3,"output_tokens":2}}
 replayed=PONG
 ```
 

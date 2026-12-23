@@ -87,7 +87,7 @@ hits without inspecting the response.
 | `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (stream closed or dropped before finishing) |
 | `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
 | `attempts` | integer | HTTP attempts made; `0` when refused before any network call |
-| `usage` | `TokenUsage` or absent | `input_tokens`, `output_tokens`, `cached_tokens`, and `web_search_requests` on `ok` outcomes when reported; absent on errors, abandoned streams, and `list_models`. Reports `input_tokens` only on `embed`, and token counts on `transcribe`, `generate_image`, `generate_speech`, `generate_speech_stream`, and `decide` when the provider reports them |
+| `usage` | `TokenUsage` or absent | On `ok` outcomes, the counts the provider reports, each absent when it does not; absent as a whole when it reports none, on errors, abandoned streams, and `list_models`. Has `input_tokens` only on `embed` |
 | `audio_seconds` | `float` or absent | Transcribed audio duration in seconds on `ok` `transcribe` calls, when reported by the provider |
 | `ttft_ms` | integer or absent | Streaming only; milliseconds to first `text_delta`, `thinking_delta`, `tool_use_start`, `redacted_thinking`, or `provider_tool`, or to the first `audio` chunk of `generate_speech_stream` |
 | `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |
@@ -209,6 +209,6 @@ In this run against the local loopback test server (`tck/server`), attempt 1 ret
 ```text
 {"event": "attempt_end", "call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "attempt": 1, "duration_ms": 12, "safe_headers": {"retry-after": "1", "retry-after-ms": "250", "x-ratelimit-remaining-requests": "0"}, "model": "gpt-6.2-sol", "http_status": 429, "retry": {"delay_ms": 250, "source": "retry_after"}}
 {"event": "attempt_end", "call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "attempt": 2, "duration_ms": 4, "safe_headers": {"x-request-id": "req_demo_2"}, "model": "gpt-6.2-sol", "http_status": 200}
-{"event": "call_end", "call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 269, "attempts": 2, "model": "gpt-6.2-sol", "usage": {"input_tokens": 3, "output_tokens": 2, "cached_tokens": 0}}
+{"event": "call_end", "call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 269, "attempts": 2, "model": "gpt-6.2-sol", "usage": {"input_tokens": 3, "output_tokens": 2}}
 reply=Pong observed_attempts=2
 ```

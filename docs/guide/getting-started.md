@@ -56,10 +56,9 @@ async def main() -> None:
         assert chat is not None
         response = await chat.dispatch(request)
         print(response.text)
-        print(
-            f"model={response.model_id} finish={response.finish_reason.kind} "
-            f"in={response.usage.input_tokens} out={response.usage.output_tokens}"
-        )
+        print(f"model={response.model_id} finish={response.finish_reason.kind}")
+        if response.usage is not None:
+            print(f"in={response.usage.input_tokens} out={response.usage.output_tokens}")
 
 
 asyncio.run(main())
@@ -72,7 +71,8 @@ Observed output from `tck/server` with `OPENAI_API_KEY=test-key` and `OPENAI_BAS
 
 ```text
 RFC 8785 defines canonical JSON serialization for deterministic hashing.
-model=gpt-6-luna finish=end_turn in=18 out=12
+model=gpt-6-luna finish=end_turn
+in=18 out=12
 ```
 
 ## Keyless local loopback requests

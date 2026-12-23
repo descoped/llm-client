@@ -631,11 +631,11 @@ def describe_error(err: LlmProviderError) -> str:
         case RateLimitedErrorDetail(retry_after_seconds=wait, message=message):
             return f"rate limited (retry_after={wait}): {message}"
         case TransientErrorDetail(status=status):
-            return f"transient HTTP {status}"
+            return f"transient, status {status}"
         case UpstreamTimeoutErrorDetail(phase=phase):
             return f"timeout during {phase.value}"
         case StatusErrorDetail(status=status, message=msg):
-            return f"HTTP {status}: {msg}"
+            return f"status {status}: {msg}"
         case ParseErrorDetail(detail=msg):
             return f"parse error: {msg}"
         case HttpErrorDetail(detail=msg):
@@ -906,7 +906,7 @@ Observed output against `tck/server` returning `429` (`Retry-After: 0`) then `20
 
 ```text
 attempts: [{"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "attempt": 1, "duration_ms": 14, "safe_headers": {"retry-after": "0"}, "model": "gpt-6.2-sol", "http_status": 429, "retry": {"delay_ms": 0, "source": "retry_after"}}, {"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "attempt": 2, "duration_ms": 1, "safe_headers": {}, "model": "gpt-6.2-sol", "http_status": 200}]
-calls: [{"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 17, "attempts": 2, "model": "gpt-6.2-sol", "usage": {"input_tokens": 3, "output_tokens": 2, "cached_tokens": 0}}]
+calls: [{"call_id": 1, "operation": "dispatch", "provider": "openai", "provider_kind": "openai", "outcome": "ok", "duration_ms": 17, "attempts": 2, "model": "gpt-6.2-sol", "usage": {"input_tokens": 3, "output_tokens": 2}}]
 replayed: Pong
 ```
 

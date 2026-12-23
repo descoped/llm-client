@@ -252,9 +252,9 @@ pointer fields (for example, `MaxUses: new(uint32(2))`). Non-nil empty domain li
 
 Responses include `ProviderToolBlock` values (`Provider`, `Data`) and per-`TextBlock` `Citations` (with nil fields when
 omitted). `Citation.Start` and `End` are rune offsets, so slice `[]rune(block.Text)` rather than the byte string.
-`reply.ContainerID()` returns a `*string` for `CodeExecutionTool.Container` on subsequent requests, and
-`reply.Usage.WebSearchRequests` is a `*uint64`. On a paused turn (`FinishReasonPaused`), append
-`reply.ToAssistantMessage()` and re-dispatch the request.
+`reply.ContainerID()` returns a `*string` for `CodeExecutionTool.Container` on subsequent requests. `reply.Usage` is a
+`*TokenUsage` whose counts are `*uint64`, `WebSearchRequests` included; what the provider does not report is `nil`. On a
+paused turn (`FinishReasonPaused`), append `reply.ToAssistantMessage()` and re-dispatch the request.
 
 ```go
 reply, err := chat.Dispatch(ctx, llmclient.LlmRequest{
@@ -285,8 +285,8 @@ for _, block := range reply.Content {
         fmt.Printf("tool: %v\n", b.Data["type"])
     }
 }
-if n := reply.Usage.WebSearchRequests; n != nil {
-    fmt.Printf("searches=%d\n", *n)
+if u := reply.Usage; u != nil && u.WebSearchRequests != nil {
+    fmt.Printf("searches=%d\n", *u.WebSearchRequests)
 }
 ```
 
@@ -708,15 +708,18 @@ reply, err := llmclient.CollectStream(stream, func(chunk llmclient.StreamingChun
 if err != nil {
     return err
 }
-fmt.Printf("\ncollect: model=%s in=%d out=%d\n",
-    reply.ModelID, reply.Usage.InputTokens, reply.Usage.OutputTokens)
+fmt.Printf("\ncollect: model=%s\n", reply.ModelID)
+if u := reply.Usage; u != nil && u.InputTokens != nil && u.OutputTokens != nil {
+    fmt.Printf("in=%d out=%d\n", *u.InputTokens, *u.OutputTokens)
+}
 ```
 
 Output recorded against `tck/server` (scenario `smoke/openai`):
 
 ```text
 PONG
-collect: model=gpt-6-luna in=12 out=2
+collect: model=gpt-6-luna
+in=12 out=2
 ```
 
 When you consume chunks directly, range over `stream.All()` (`iter.Seq2[StreamingChunk, error]`, which closes the stream
@@ -833,7 +836,7 @@ See [Errors](errors.md) for the closed error vocabulary and retry guidance.
 Provider calls return `*llmclient.LlmProviderError`. Unwrap with `errors.As` and switch on `pe.Kind` using the
 `ErrKind...` constants. Profile parsing, routing, stream aggregation, coercion, and SSE line and event limits return
 `*ProfileError`, `*ModelRouteError`, `*AggregatorError`, `*CoercionError`, and `ErrSSELineTooLong` or
-`ErrSSEEventTooLarge`.
+`ErrSSEEventTooLarge`. `Status` is `0` when the provider states none.
 
 ```go
 var pe *llmclient.LlmProviderError
