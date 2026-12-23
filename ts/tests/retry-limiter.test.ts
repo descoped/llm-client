@@ -7,6 +7,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
+  AimdCore,
   AimdLimiter,
   anthropic,
   collectStream,
@@ -21,6 +22,7 @@ import {
   ProviderCredential,
   ProviderProfile,
   rateLimitReason,
+  RateLimitRetry,
   ResilientRetry,
   type AttemptEndEvent,
   type AttemptOutcome,
@@ -665,4 +667,31 @@ describe("a cancelled retry", () => {
     await expect(call).rejects.toMatchObject({ error: { kind: "cancelled" } });
     expect(retryPolicy.budgetTokens).toBe(6);
   });
+});
+
+it("the parameters of a policy and a limiter are read back", () => {
+  const shared = {
+    maxRetries: 2,
+    backoffBaseMs: 100,
+    backoffCeilingMs: 1_000,
+    maxRetryAfterMs: 30_000,
+    random: () => 0.25,
+  };
+  expect(new RateLimitRetry(shared).params).toEqual(shared);
+  expect(new RateLimitRetry().params).toMatchObject({ maxRetries: 6, backoffBaseMs: 500, random: Math.random });
+  const budget = { budgetCapacity: 50, budgetRetryCost: 10, budgetSuccessCredit: 2 };
+  const resilient = { ...shared, ...budget, maxElapsedMs: 20_000 };
+  expect(new ResilientRetry(resilient).params).toEqual(resilient);
+  const aimd = {
+    key: "provider_model",
+    initialLimit: 3,
+    minLimit: 2,
+    maxLimit: 64,
+    decreaseFactor: 0.7,
+    hintedDecreaseFactor: 0.5,
+    maxPauseMs: 60_000,
+    maxQueueWaitMs: 60_000,
+  };
+  expect(new AimdCore({ initialLimit: 3 }).params).toEqual(aimd);
+  expect(new AimdLimiter({ initialLimit: 3 }).params).toEqual(aimd);
 });

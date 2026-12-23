@@ -3,7 +3,7 @@
 // data: the adapter has already read the vendor's error and delay hint.
 
 import { LlmClientError, type LlmProviderError, type RateLimitReason } from "./error.js";
-import { assertNever } from "./exhaustive.js";
+import { allOf, assertNever } from "./exhaustive.js";
 import type { CallInfo } from "./limiter.js";
 import type { Operation } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
@@ -37,6 +37,8 @@ export interface RetryContext {
 
 /** Where a retry's delay came from. */
 export type RetrySource = "retry_after" | "backoff";
+
+export const ALL_RETRY_SOURCES = allOf<RetrySource>({ retry_after: true, backoff: true });
 
 /**
  * A policy's answer. A `retry` whose `delay_ms` is negative, not an integer or not finite ends the
@@ -153,85 +155,66 @@ function countParam(value: unknown, defaultValue: number, owner: string, field: 
   return value;
 }
 
-class SharedParams {
-  readonly maxRetries: number;
-  readonly backoffBaseMs: number;
-  readonly backoffCeilingMs: number;
-  readonly maxRetryAfterMs: number;
-  readonly random: () => number;
-
-  constructor(params: Record<string, unknown>, owner: string) {
-    this.maxRetries = countParam(params["maxRetries"], DEFAULT_MAX_RETRIES, owner, "maxRetries");
-    this.backoffBaseMs = durationMsParam(
-      params["backoffBaseMs"],
-      DEFAULT_BACKOFF_BASE_MS,
-      owner,
-      "backoffBaseMs",
-    );
-    this.backoffCeilingMs = durationMsParam(
-      params["backoffCeilingMs"],
-      DEFAULT_BACKOFF_CEILING_MS,
-      owner,
-      "backoffCeilingMs",
-    );
-    this.maxRetryAfterMs = durationMsParam(
-      params["maxRetryAfterMs"],
-      DEFAULT_MAX_RETRY_AFTER_MS,
-      owner,
-      "maxRetryAfterMs",
-    );
-    if (this.backoffCeilingMs < this.backoffBaseMs) {
-      throw LlmClientError.configuration(
-        `${owner}.backoffCeilingMs must not be below backoffBaseMs`,
-      );
-    }
-    const random = params["random"] === undefined ? Math.random : params["random"];
-    if (typeof random !== "function") {
-      throw LlmClientError.configuration(`${owner}.random must be a function`);
-    }
-    this.random = random as () => number;
+/** The shared parameters, checked, with their defaults. */
+function sharedParams(params: Record<string, unknown>, owner: string): Required<RetryParams> {
+  const duration = (field: "backoffBaseMs" | "backoffCeilingMs" | "maxRetryAfterMs", defaultValue: number): number =>
+    durationMsParam(params[field], defaultValue, owner, field);
+  const maxRetries = countParam(params["maxRetries"], DEFAULT_MAX_RETRIES, owner, "maxRetries");
+  const backoffBaseMs = duration("backoffBaseMs", DEFAULT_BACKOFF_BASE_MS);
+  const backoffCeilingMs = duration("backoffCeilingMs", DEFAULT_BACKOFF_CEILING_MS);
+  const maxRetryAfterMs = duration("maxRetryAfterMs", DEFAULT_MAX_RETRY_AFTER_MS);
+  if (backoffCeilingMs < backoffBaseMs) {
+    throw LlmClientError.configuration(`${owner}.backoffCeilingMs must not be below backoffBaseMs`);
   }
-
-  /** Steps 2 and 3 of §6.2.3: the attempt budget, then the delay. */
-  delay(context: RetryContext): { delayMs: number; source: RetrySource } | undefined {
-    if (context.attempt > this.maxRetries) {
-      return undefined;
-    }
-    if (context.retry_after_ms !== undefined) {
-      return context.retry_after_ms > this.maxRetryAfterMs
-        ? undefined
-        : { delayMs: context.retry_after_ms, source: "retry_after" };
-    }
-    return { delayMs: this.equalJitter(context.attempt), source: "backoff" };
+  const random = params["random"] === undefined ? Math.random : params["random"];
+  if (typeof random !== "function") {
+    throw LlmClientError.configuration(`${owner}.random must be a function`);
   }
+  return { maxRetries, backoffBaseMs, backoffCeilingMs, maxRetryAfterMs, random: random as () => number };
+}
 
-  /** `cap = min(base * 2^(attempt - 1), ceiling)`, `delay = floor(cap / 2 + r * cap / 2)`. */
-  equalJitter(attempt: number): number {
-    const exponent = Math.min(Math.max(attempt - 1, 0), 1023);
-    const cap = Math.min(this.backoffBaseMs * 2 ** exponent, this.backoffCeilingMs);
-    const drawn = this.random();
-    // A value outside [0, 1), or not a number, is r = 0 (§6.2.3).
-    const r = typeof drawn === "number" && drawn >= 0 && drawn < 1 ? drawn : 0;
-    return Math.floor(cap / 2 + (r * cap) / 2);
+/** Steps 2 and 3 of §6.2.3: the attempt budget, then the delay. */
+function nextDelay(
+  params: Required<RetryParams>,
+  context: RetryContext,
+): { delayMs: number; source: RetrySource } | undefined {
+  if (context.attempt > params.maxRetries) {
+    return undefined;
   }
+  if (context.retry_after_ms !== undefined) {
+    return context.retry_after_ms > params.maxRetryAfterMs
+      ? undefined
+      : { delayMs: context.retry_after_ms, source: "retry_after" };
+  }
+  return { delayMs: equalJitter(params, context.attempt), source: "backoff" };
+}
+
+/** `cap = min(base * 2^(attempt - 1), ceiling)`, `delay = floor(cap / 2 + r * cap / 2)`. */
+function equalJitter(params: Required<RetryParams>, attempt: number): number {
+  const exponent = Math.min(Math.max(attempt - 1, 0), 1023);
+  const cap = Math.min(params.backoffBaseMs * 2 ** exponent, params.backoffCeilingMs);
+  const { random } = params;
+  const drawn = random();
+  // A value outside [0, 1), or not a number, is r = 0 (§6.2.3).
+  const r = typeof drawn === "number" && drawn >= 0 && drawn < 1 ? drawn : 0;
+  return Math.floor(cap / 2 + (r * cap) / 2);
 }
 
 /** The default policy: retries `rate_limited` with reason `rate` only. */
 export class RateLimitRetry implements RetryPolicy {
-  readonly #params: SharedParams;
+  /** The parameters in use, the defaults included. */
+  readonly params: Required<RetryParams>;
 
   constructor(params: RetryParams = {}) {
-    this.#params = new SharedParams(
-      requireParamsObject(params, RETRY_PARAM_KEYS, "RateLimitRetry"),
-      "RateLimitRetry",
-    );
+    const owner = "RateLimitRetry";
+    this.params = Object.freeze(sharedParams(requireParamsObject(params, RETRY_PARAM_KEYS, owner), owner));
   }
 
   decide(context: RetryContext): RetryDecision {
     if (!retriedBy(context.error, false)) {
       return STOP;
     }
-    const next = this.#params.delay(context);
+    const next = nextDelay(this.params, context);
     return next === undefined
       ? STOP
       : { kind: "retry", delay_ms: next.delayMs, source: next.source };
@@ -244,42 +227,25 @@ export class RateLimitRetry implements RetryPolicy {
  * the instance and is shared by every call that uses it.
  */
 export class ResilientRetry implements RetryPolicy {
-  readonly #params: SharedParams;
-  readonly #maxElapsedMs: number;
-  readonly #budgetCapacity: number;
-  readonly #budgetRetryCost: number;
-  readonly #budgetSuccessCredit: number;
+  /** The parameters in use, the defaults included. */
+  readonly params: Required<ResilientRetryParams>;
   #budgetTokens: number;
 
   constructor(params: ResilientRetryParams = {}) {
     const owner = "ResilientRetry";
     const checked = requireParamsObject(params, RESILIENT_PARAM_KEYS, owner);
-    this.#params = new SharedParams(checked, owner);
-    this.#maxElapsedMs = durationMsParam(
-      checked["maxElapsedMs"],
-      DEFAULT_MAX_ELAPSED_MS,
-      owner,
-      "maxElapsedMs",
-    );
-    this.#budgetCapacity = countParam(
-      checked["budgetCapacity"],
-      DEFAULT_BUDGET_CAPACITY,
-      owner,
-      "budgetCapacity",
-    );
-    this.#budgetRetryCost = countParam(
-      checked["budgetRetryCost"],
-      DEFAULT_BUDGET_RETRY_COST,
-      owner,
-      "budgetRetryCost",
-    );
-    this.#budgetSuccessCredit = countParam(
-      checked["budgetSuccessCredit"],
-      DEFAULT_BUDGET_SUCCESS_CREDIT,
-      owner,
-      "budgetSuccessCredit",
-    );
-    this.#budgetTokens = this.#budgetCapacity;
+    const count = (
+      field: "budgetCapacity" | "budgetRetryCost" | "budgetSuccessCredit",
+      defaultValue: number,
+    ): number => countParam(checked[field], defaultValue, owner, field);
+    this.params = Object.freeze({
+      ...sharedParams(checked, owner),
+      maxElapsedMs: durationMsParam(checked["maxElapsedMs"], DEFAULT_MAX_ELAPSED_MS, owner, "maxElapsedMs"),
+      budgetCapacity: count("budgetCapacity", DEFAULT_BUDGET_CAPACITY),
+      budgetRetryCost: count("budgetRetryCost", DEFAULT_BUDGET_RETRY_COST),
+      budgetSuccessCredit: count("budgetSuccessCredit", DEFAULT_BUDGET_SUCCESS_CREDIT),
+    });
+    this.#budgetTokens = this.params.budgetCapacity;
   }
 
   /** The tokens the retry budget holds now. */
@@ -291,8 +257,8 @@ export class ResilientRetry implements RetryPolicy {
     if (!retriedBy(context.error, true)) {
       return STOP;
     }
-    const next = this.#params.delay(context);
-    if (next === undefined || context.elapsed_ms + next.delayMs > this.#maxElapsedMs) {
+    const next = nextDelay(this.params, context);
+    if (next === undefined || context.elapsed_ms + next.delayMs > this.params.maxElapsedMs) {
       return STOP;
     }
     if (budgeted(context.error) && !this.#takeBudget()) {
@@ -302,10 +268,8 @@ export class ResilientRetry implements RetryPolicy {
   }
 
   onSuccess(_info: CallInfo): void {
-    this.#budgetTokens = Math.min(
-      this.#budgetTokens + this.#budgetSuccessCredit,
-      this.#budgetCapacity,
-    );
+    const { budgetCapacity, budgetSuccessCredit } = this.params;
+    this.#budgetTokens = Math.min(this.#budgetTokens + budgetSuccessCredit, budgetCapacity);
   }
 
   /**
@@ -313,7 +277,7 @@ export class ResilientRetry implements RetryPolicy {
    * one thread, so concurrent calls never take more than the budget holds.
    */
   #takeBudget(): boolean {
-    const cost = this.#budgetRetryCost;
+    const cost = this.params.budgetRetryCost;
     if (cost === 0) {
       return true;
     }

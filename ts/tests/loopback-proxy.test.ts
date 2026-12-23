@@ -12,11 +12,11 @@ import {
   openai,
   openaiCompatible,
   openrouter,
-  OPENROUTER_DEFAULT_BASE_URL,
   systemOne,
   userMessage,
   type ClientOptions,
 } from "../src/index.js";
+import { OPENROUTER_DEFAULT_BASE_URL } from "../src/adapters/index.js";
 
 // A plain http:// request (loopback only) goes direct, never through a proxy (spec §6.1). Node
 // gives `http.globalAgent` a proxy from HTTP_PROXY under NODE_USE_ENV_PROXY=1 or --use-env-proxy;

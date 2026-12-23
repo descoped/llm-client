@@ -34,8 +34,10 @@ it.each([
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const outcomes: AttemptOutcome[] = [];
+  const onCallEnd = vi.fn();
   using provider = openaiCompatible(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, undefined, {
     limiter: { acquire: async () => ({ release: (outcome) => outcomes.push(outcome) }) },
+    observer: { onAttemptEnd: () => {}, onCallEnd },
   });
   try {
     await openAndDrop(provider, signal);
@@ -48,6 +50,7 @@ it.each([
       { timeout: 4000, interval: 50 },
     );
     expect(outcomes[0]!.error?.kind).toBe("cancelled");
+    expect(onCallEnd).not.toHaveBeenCalled();
     if (signal !== undefined) {
       expect(getEventListeners(signal, "abort")).toEqual([]);
     }

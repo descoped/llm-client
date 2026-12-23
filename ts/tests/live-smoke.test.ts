@@ -976,7 +976,7 @@ async function speakStream(
   let end: { readonly usage: SpeechUsage | undefined } | undefined;
   try {
     for await (const chunk of stream) {
-      switch (chunk.type) {
+      switch (chunk.kind) {
         case "audio":
           if (end !== undefined) {
             throw new Error("audio after the end chunk");

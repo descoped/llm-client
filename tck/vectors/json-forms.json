@@ -374,7 +374,7 @@
       "description": "Every field; a number has the fewest digits that read back as the same binary32 value",
       "type": "embedding_response",
       "json": {
-        "embeddings": [[0.1, -0.25, 1e-07, 0.33333334], [0, 16777216, 3.4028235e+38, 1e-45]],
+        "embeddings": [[0.1, -0.25, 1e-07, 0.33333334], [0, 16777216, 3.4028235e+38, 1e-45, 1.2621775e-29]],
         "model": "m",
         "usage": { "input_tokens": 9007199254740991 },
         "upstream_route": { "settled_cost_usd": "0.0001", "provider_receipt": "gen-1" }

@@ -190,13 +190,13 @@ export function reportAttemptEnd(
 
 /** Whether a chunk of `generate_speech_stream` is output, for the time to the first one. */
 function isSpeechOutput(chunk: SpeechChunk): boolean {
-  switch (chunk.type) {
+  switch (chunk.kind) {
     case "audio":
       return true;
     case "end":
       return false;
     default:
-      return assertNever(chunk, "unhandled SpeechChunk type");
+      return assertNever(chunk, "unhandled SpeechChunk");
   }
 }
 

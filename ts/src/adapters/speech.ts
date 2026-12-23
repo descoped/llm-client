@@ -383,7 +383,7 @@ export class AudioDecoder implements StreamDecoder<SpeechChunk> {
     }
     this.#heard = true;
     // A copy: the egress may hand out a view of memory that others share.
-    const chunk = { type: "audio", data: new Uint8Array(bytes), media_type: this.#mediaType } as const;
+    const chunk = { kind: "audio", data: new Uint8Array(bytes), media_type: this.#mediaType } as const;
     out.push({ chunk, usage: undefined });
   }
 
@@ -391,7 +391,7 @@ export class AudioDecoder implements StreamDecoder<SpeechChunk> {
     if (!this.#heard) {
       throw LlmClientError.parse("the answer has no audio");
     }
-    out.push({ chunk: { type: "end" }, usage: undefined });
+    out.push({ chunk: { kind: "end" }, usage: undefined });
   }
 
   /** Audio states no usage. */
@@ -435,7 +435,7 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
       throw noAnswer("speech", "finishReason");
     }
     const chunk = {
-      type: "end",
+      kind: "end",
       ...defined("model", this.#model),
       ...defined("usage", speechUsage({ usageMetadata: this.#usage })),
     } as const;
@@ -476,7 +476,7 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     this.#heard ||= files.length > 0;
     const usage = this.usage();
     for (const { mediaType, audio } of files) {
-      out.push({ chunk: { type: "audio", data: audio, media_type: mediaType }, usage });
+      out.push({ chunk: { kind: "audio", data: audio, media_type: mediaType }, usage });
     }
   }
 }

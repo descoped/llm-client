@@ -124,17 +124,6 @@ const AIMD_PARAM_KEYS: ReadonlySet<string> = new Set([
   "maxQueueWaitMs",
 ]);
 
-interface ResolvedAimdParams {
-  readonly key: AimdKey;
-  readonly initialLimit: number;
-  readonly minLimit: number;
-  readonly maxLimit: number;
-  readonly decreaseFactor: number;
-  readonly hintedDecreaseFactor: number;
-  readonly maxPauseMs: number;
-  readonly maxQueueWaitMs: number;
-}
-
 function refuse(rule: string): never {
   throw LlmClientError.configuration(`AimdParams: ${rule}`);
 }
@@ -169,7 +158,7 @@ function keyParam(value: unknown): AimdKey {
   return refuse("key must be 'provider_model' or 'provider'");
 }
 
-function resolveAimdParams(params: AimdParams): ResolvedAimdParams {
+function resolveAimdParams(params: AimdParams): Required<AimdParams> {
   const raw = requireParamsObject(params, AIMD_PARAM_KEYS, "AimdParams");
   const minLimit = limitParam(raw["minLimit"], DEFAULT_MIN_LIMIT, "minLimit");
   const maxLimit = limitParam(raw["maxLimit"], DEFAULT_MAX_LIMIT, "maxLimit");
@@ -295,23 +284,19 @@ function classify(outcome: AttemptOutcome): Answer {
  * a caller-given clock in integer milliseconds (§6.2.6).
  */
 export class AimdCore {
-  readonly #params: ResolvedAimdParams;
+  /** The parameters in use, the defaults included. */
+  readonly params: Required<AimdParams>;
   /** Keyed by `JSON.stringify([provider, model])`. */
   readonly #keys = new Map<string, KeyState>();
   /** Admitted ids with their key and the epoch they were admitted in. */
   readonly #admitted = new Map<number, { readonly state: KeyState; readonly epoch: number }>();
 
   constructor(params: AimdParams = {}) {
-    this.#params = resolveAimdParams(params);
-  }
-
-  /** The longest an attempt waits for admission, in milliseconds. */
-  get maxQueueWaitMs(): number {
-    return this.#params.maxQueueWaitMs;
+    this.params = Object.freeze(resolveAimdParams(params));
   }
 
   #keyOf(info: CallInfo): { provider: string; model: string | undefined } {
-    switch (this.#params.key) {
+    switch (this.params.key) {
       case "provider_model":
         switch (info.operation) {
           case "dispatch":
@@ -331,7 +316,7 @@ export class AimdCore {
       case "provider":
         return { provider: info.provider, model: undefined };
       default:
-        return assertNever(this.#params.key, "unhandled AimdKey");
+        return assertNever(this.params.key, "unhandled AimdKey");
     }
   }
 
@@ -348,7 +333,7 @@ export class AimdCore {
       state = {
         provider,
         model,
-        limit: this.#params.initialLimit,
+        limit: this.params.initialLimit,
         inFlight: 0,
         good: 0,
         pausedUntilMs: undefined,
@@ -371,7 +356,7 @@ export class AimdCore {
   tryAcquire(info: CallInfo, id: number, nowMs: number): Admission {
     const state = this.#stateOf(info);
     const until = pausedAt(state, nowMs);
-    if (until !== undefined && until - nowMs > this.#params.maxQueueWaitMs) {
+    if (until !== undefined && until - nowMs > this.params.maxQueueWaitMs) {
       return { kind: "refused", retry_after_seconds: ceilSeconds(until - nowMs) };
     }
     if (state.waiting.length === 0 && hasRoom(state, nowMs)) {
@@ -397,7 +382,7 @@ export class AimdCore {
       case "good":
         state.good += 1;
         if (state.good >= Math.floor(state.limit)) {
-          state.limit = Math.min(state.limit + 1, this.#params.maxLimit);
+          state.limit = Math.min(state.limit + 1, this.params.maxLimit);
           state.good = 0;
         }
         break;
@@ -405,13 +390,13 @@ export class AimdCore {
         const hint = outcome.retry_after_ms;
         if (admitted.epoch === state.epoch) {
           const factor =
-            hint !== undefined ? this.#params.hintedDecreaseFactor : this.#params.decreaseFactor;
-          state.limit = Math.max(state.limit * factor, this.#params.minLimit);
+            hint !== undefined ? this.params.hintedDecreaseFactor : this.params.decreaseFactor;
+          state.limit = Math.max(state.limit * factor, this.params.minLimit);
           state.good = 0;
           state.epoch += 1;
         }
         if (hint !== undefined) {
-          const until = nowMs + Math.min(hint, this.#params.maxPauseMs);
+          const until = nowMs + Math.min(hint, this.params.maxPauseMs);
           state.pausedUntilMs =
             state.pausedUntilMs === undefined ? until : Math.max(state.pausedUntilMs, until);
         }
@@ -451,7 +436,7 @@ export class AimdCore {
       const until = pausedAt(state, nowMs);
       const retryAfterSeconds = until !== undefined ? ceilSeconds(until - nowMs) : undefined;
       state.waiting = state.waiting.filter(({ id, queuedAtMs }) => {
-        if (nowMs - queuedAtMs >= this.#params.maxQueueWaitMs) {
+        if (nowMs - queuedAtMs >= this.params.maxQueueWaitMs) {
           refused.push({
             id,
             ...(retryAfterSeconds !== undefined ? { retry_after_seconds: retryAfterSeconds } : {}),
@@ -476,7 +461,7 @@ export class AimdCore {
   snapshot(info: CallInfo): AimdSnapshot {
     const state = this.#find(info);
     if (state === undefined) {
-      return { limit: this.#params.initialLimit, in_flight: 0, waiting: 0 };
+      return { limit: this.params.initialLimit, in_flight: 0, waiting: 0 };
     }
     return {
       limit: state.limit,
@@ -511,6 +496,11 @@ export class AimdLimiter implements Limiter {
 
   constructor(params: AimdParams = {}) {
     this.#core = new AimdCore(params);
+  }
+
+  /** The parameters in use, the defaults included. */
+  get params(): Required<AimdParams> {
+    return this.#core.params;
   }
 
   /** The key's current state. */
@@ -591,7 +581,7 @@ export class AimdLimiter implements Limiter {
     queuedAtMs: number,
     signal: AbortSignal | undefined,
   ): Promise<Permit> {
-    const queueEndMs = queuedAtMs + this.#core.maxQueueWaitMs;
+    const queueEndMs = queuedAtMs + this.#core.params.maxQueueWaitMs;
     return new Promise<Permit>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settle = (): void => {

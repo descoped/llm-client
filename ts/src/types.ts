@@ -936,7 +936,15 @@ function requireBoolean(obj: Record<string, unknown>, field: string, label: stri
   return v;
 }
 
-function requireNonNegInt(obj: Record<string, unknown>, field: string, label: string): number {
+export function optionalBoolean(
+  obj: Record<string, unknown>,
+  field: string,
+  label: string,
+): boolean | undefined {
+  return optionalField(obj, field, () => requireBoolean(obj, field, label));
+}
+
+export function requireNonNegInt(obj: Record<string, unknown>, field: string, label: string): number {
   const v = obj[field];
   if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
     throw LlmClientError.configuration(`${label}.${field} must be a non-negative integer`);
@@ -963,7 +971,7 @@ function optionalCount(
   return checkedCount(optionalNonNegInt(obj, field, label), field, label);
 }
 
-function optionalFiniteNumber(
+export function optionalFiniteNumber(
   obj: Record<string, unknown>,
   field: string,
   label: string,
@@ -978,7 +986,15 @@ function optionalFiniteNumber(
   return v;
 }
 
-function optionalNonNegInt(
+export function requireFiniteNumber(obj: Record<string, unknown>, field: string, label: string): number {
+  const v = optionalFiniteNumber(obj, field, label);
+  if (v === undefined) {
+    throw LlmClientError.configuration(`${label}.${field} must be a finite number`);
+  }
+  return v;
+}
+
+export function optionalNonNegInt(
   obj: Record<string, unknown>,
   field: string,
   label: string,
@@ -993,7 +1009,7 @@ function optionalNonNegInt(
   return v;
 }
 
-function optionalArray(
+export function optionalArray(
   obj: Record<string, unknown>,
   field: string,
   label: string,
@@ -1009,7 +1025,7 @@ function optionalArray(
 }
 
 /** A field that may be absent or `null`, parsed when it is given. */
-function optionalField<T>(
+export function optionalField<T>(
   obj: Record<string, unknown>,
   field: string,
   parse: (value: unknown) => T,
@@ -1040,7 +1056,7 @@ function isJson(value: unknown): boolean {
   return false;
 }
 
-function requireJsonObject(obj: Record<string, unknown>, field: string, label: string): JsonObject {
+export function requireJsonObject(obj: Record<string, unknown>, field: string, label: string): JsonObject {
   const v = obj[field];
   if (!isPlainObject(v) || !isJsonValue(v)) {
     throw LlmClientError.configuration(`${label}.${field} must be a JSON object`);
@@ -1368,7 +1384,7 @@ function parseUserLocation(value: unknown): UserLocation {
   };
 }
 
-function parseStrings(
+export function parseStrings(
   obj: Record<string, unknown>,
   field: string,
   label: string,
@@ -1586,9 +1602,7 @@ export function parseLlmRequest(value: unknown): LlmRequest {
   const sampling: Sampling = optionalField(obj, "sampling", parseSampling) ?? {};
   const reasoning = optionalField(obj, "reasoning", parseReasoningEffort);
   const prompt_caching =
-    optionalField(obj, "prompt_caching", () =>
-      requireBoolean(obj, "prompt_caching", "LlmRequest"),
-    ) ?? false;
+    optionalBoolean(obj, "prompt_caching", "LlmRequest") ?? false;
 
   return {
     model,
@@ -1708,25 +1722,11 @@ export function parseTranscriptionRequest(value: unknown): TranscriptionRequest 
   const obj = assertObject(value, label);
   rejectUnknownKeys(obj, TRANSCRIPTION_REQUEST_KEYS, label);
   const texts = (field: "languages" | "vocabulary"): Partial<TranscriptionRequest> => {
-    const list = obj[field] ?? undefined;
-    if (list === undefined) {
-      return {};
-    }
-    if (!Array.isArray(list) || !list.every((text) => typeof text === "string")) {
-      throw LlmClientError.configuration(`${label}.${field} must be an array of strings`);
-    }
-    return { [field]: list };
+    const list = parseStrings(obj, field, label) ?? [];
+    return list.length > 0 ? { [field]: list } : {};
   };
-  const flag = (field: "word_timestamps" | "speakers"): Partial<TranscriptionRequest> => {
-    const on = obj[field] ?? undefined;
-    if (on === undefined) {
-      return {};
-    }
-    if (typeof on !== "boolean") {
-      throw LlmClientError.configuration(`${label}.${field} must be a boolean`);
-    }
-    return { [field]: on };
-  };
+  const flag = (field: "word_timestamps" | "speakers"): Partial<TranscriptionRequest> =>
+    optionalBoolean(obj, field, label) === true ? { [field]: true } : {};
   const prompt = optionalString(obj, "prompt", label);
   return {
     model: requireString(obj, "model", label),
@@ -1843,10 +1843,7 @@ export function parseImageRequest(value: unknown): ImageRequest {
     }
     return match;
   };
-  const images = obj["images"] ?? undefined;
-  if (images !== undefined && !Array.isArray(images)) {
-    throw LlmClientError.configuration("ImageRequest.images must be an array");
-  }
+  const images = (optionalArray(obj, "images", label) ?? []).map(parseMediaSource);
   const size = obj["size"] ?? undefined;
   const background = oneOf("background", ALL_IMAGE_BACKGROUNDS);
   const output_format = oneOf("output_format", ALL_IMAGE_FORMATS);
@@ -1855,7 +1852,7 @@ export function parseImageRequest(value: unknown): ImageRequest {
   return {
     model: requireString(obj, "model", label),
     prompt: requireString(obj, "prompt", label),
-    ...(images !== undefined ? { images: images.map(parseMediaSource) } : {}),
+    ...(images.length > 0 ? { images } : {}),
     ...(size !== undefined ? { size: parseImageSize(size) } : {}),
     ...text("aspect_ratio"),
     ...text("resolution"),
@@ -1918,14 +1915,14 @@ export interface SpeechResponse {
 export type SpeechChunk =
   /** A piece of the audio, never empty; the pieces joined in order are the audio. */
   | {
-      readonly type: "audio";
+      readonly kind: "audio";
       readonly data: Uint8Array;
       /** As the provider states it for this piece, with its parameters. */
       readonly media_type: string;
     }
   /** The last chunk of a stream that ended well, after at least one `audio` chunk. */
   | {
-      readonly type: "end";
+      readonly kind: "end";
       /** The model the provider names in its answer; absent when it names none. */
       readonly model?: string;
       /** Absent when the provider reports no count. */
