@@ -11,6 +11,7 @@ use crate::sse::{SseEvent, SseParser};
 use crate::types::{
     LlmRequest, ProviderTool, SpeechChunk, SpeechUsage, StreamingChunk, TokenUsage,
 };
+use crate::{tls, trace_context};
 use futures_core::{Future, Stream};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, HeaderMap, HeaderValue};
 use reqwest::{Client, Response};
@@ -735,7 +736,7 @@ impl HttpEgress {
     /// An egress for a provider's profile. A plain `http://` base URL (loopback only, §2.3)
     /// is sent direct: environment proxy variables are ignored for it (spec §6.1).
     pub(crate) fn new(
-        options: ClientOptions,
+        mut options: ClientOptions,
         profile: &ProviderProfile,
         credential: Option<&ProviderCredential>,
     ) -> Result<Self, LlmProviderError> {
@@ -745,6 +746,9 @@ impl HttpEgress {
                 "an observer is attached by create_provider or a direct vendor factory, not by a concrete adapter",
             ));
         }
+        // Read once, here: the options the provider keeps hold neither (spec §6.6).
+        let trust_anchors_pem = options.trust_anchors_pem.take();
+        let client_identity = options.client_identity.take();
         // Every request asks for a body as it is (spec §6.1). No cookie store: none is kept or sent.
         let identity =
             HeaderMap::from_iter([(ACCEPT_ENCODING, HeaderValue::from_static("identity"))]);
@@ -758,7 +762,17 @@ impl HttpEgress {
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
         {
             builder = builder.no_proxy();
+            if trust_anchors_pem.is_some() || client_identity.is_some() {
+                return Err(LlmProviderError::configuration(
+                    "ClientOptions.trust_anchors_pem and client_identity have no effect on an http:// base URL",
+                ));
+            }
         }
+        builder = tls::configure(
+            builder,
+            trust_anchors_pem.as_deref(),
+            client_identity.as_ref(),
+        )?;
         let client = builder.build().map_err(|e| {
             LlmProviderError::configuration(format!("build HTTP client failed: {e}"))
         })?;
@@ -897,6 +911,10 @@ impl HttpEgress {
         }
     }
 
+    fn traced(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        trace_context::add_headers(self.options.trace_context.as_deref(), request)
+    }
+
     /// The attempt loop (spec §6.2.1): admit, send, classify, release, decide. Returns the first
     /// response with a `2xx` head and its still-held permit, or the call's error. A `2xx` answer with a content
     /// coding ends the call as `parse`.
@@ -919,7 +937,9 @@ impl HttpEgress {
             }
             let (mut permit, queued) = self.admit(cancel, call, bounds).await?;
             // Built only once admitted, so no request holding the key waits in the limiter.
-            let ready = self.remaining(bounds).and_then(|t| Ok((t, build_req()?)));
+            let ready = self
+                .remaining(bounds)
+                .and_then(|t| Ok((t, self.traced(build_req()?))));
             let (step_timeout, req) = match ready {
                 Ok(ready) => ready,
                 Err(e) => {

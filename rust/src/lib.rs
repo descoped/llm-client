@@ -18,6 +18,8 @@ pub mod retry;
 pub mod routing;
 pub mod schema;
 pub mod sse;
+pub mod tls;
+pub mod trace_context;
 pub mod types;
 
 pub use adapters::{
@@ -67,7 +69,9 @@ pub use schema::{
     validate_dialect,
 };
 pub use sse::{MAX_SSE_EVENT_BYTES, MAX_SSE_LINE_BYTES, SseEvent, SseParseError, SseParser};
+pub use tls::ClientIdentity;
 pub use tokio_util::sync::CancellationToken;
+pub use trace_context::{TraceContext, TraceContextSource};
 pub use types::{
     ChatCapability, Citation, CodeExecution, ComputerEnvironment, ComputerUse, ContentBlock,
     EmbeddingRequest, EmbeddingResponse, EmbeddingUsage, FileFilter, FileSearch, FinishReason,

@@ -1,0 +1,382 @@
+{
+  "suite": "client-tls",
+  "cases": [
+    {
+      "id": "vectors/client-tls/ok-identity-pkcs8",
+      "description": "A PKCS#8 key; the identity prints redacted",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": true,
+        "redacted_string": "<redacted:client_identity>",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/ok-identity-sec1",
+      "description": "A SEC1 key",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIM4mEp3+9d5DogoFC5CtKLw7eCG/a4t/mMM/LjmdNkBWoAoGCCqGSM49\nAwEHoUQDQgAEG6IOkTwl9o15Kro5OCaAxCv9kQV3Qmcb0YAO+h7McbfShwGABlfg\nYocSFX8uxZ5YtQuo15lhsINxlkqECYzA0Q==\n-----END EC PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/client-tls/ok-identity-sec1-with-parameters",
+      "description": "OpenSSL writes EC PARAMETERS before the key; the block is ignored",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n-----END EC PARAMETERS-----\n-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIM4mEp3+9d5DogoFC5CtKLw7eCG/a4t/mMM/LjmdNkBWoAoGCCqGSM49\nAwEHoUQDQgAEG6IOkTwl9o15Kro5OCaAxCv9kQV3Qmcb0YAO+h7McbfShwGABlfg\nYocSFX8uxZ5YtQuo15lhsINxlkqECYzA0Q==\n-----END EC PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/client-tls/ok-identity-pkcs1",
+      "description": "A PKCS#1 key",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIICnDCCAkKgAwIBAgIIQY5yR1uQ0REwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAkMSIwIAYDVQQDDBlsbG0tY2xpZW50IFRDSyBjbGllbnQtcnNh\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxBlYW8y+J11n/8t2MELg\nO57qTrkJI+PdpP5ldQuS6+1e9pw0MRO67QsFF4mR2I+S2GzriwpLF74jiy/ygpgS\nU+M3g0BUyHwqFCqgGF60lX/RLC3oMJF2FHMaQ036kVbLoIXxLua2xzDCdJ/ZvjzS\n0HRPIy6RVcz0msuXIS6Y7wo5WzvsOB5JJTWoBWGpwDva62mwoqCfViuaoqhHmUMa\nrfnTdCrSVTSj+7l/gfjl4zV/5S2q0CRJcFhMZnbByRsNKf3O+aZOXW9yjVlcRulR\nedI5K7hSIu/pI0DDWeU/4S6brPduAqOFcOjtm81DClkj0wYG+EhMcAjrLxW++Qly\nbwIDAQABo4GRMIGOMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1Ud\nJQQMMAoGCCsGAQUFBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1Ud\nDgQWBBSEouURuxU+NN8FTVaypxIr/hvgzDAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3\nfNbYEi1V/TaFFTAKBggqhkjOPQQDAgNIADBFAiEA+f7pnyatCw2ResshNrUWKPYa\nPXDdgKTPpNjxfouEoLECIHC5hTtKcxkWfoAt3pjktS7sixQB9W6YQfoIQ1RRrZ17\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAxBlYW8y+J11n/8t2MELgO57qTrkJI+PdpP5ldQuS6+1e9pw0\nMRO67QsFF4mR2I+S2GzriwpLF74jiy/ygpgSU+M3g0BUyHwqFCqgGF60lX/RLC3o\nMJF2FHMaQ036kVbLoIXxLua2xzDCdJ/ZvjzS0HRPIy6RVcz0msuXIS6Y7wo5Wzvs\nOB5JJTWoBWGpwDva62mwoqCfViuaoqhHmUMarfnTdCrSVTSj+7l/gfjl4zV/5S2q\n0CRJcFhMZnbByRsNKf3O+aZOXW9yjVlcRulRedI5K7hSIu/pI0DDWeU/4S6brPdu\nAqOFcOjtm81DClkj0wYG+EhMcAjrLxW++QlybwIDAQABAoIBAFdWxoDUdtjHhFts\nPi6OippjVA5N4WFHyt8CoyN3TS+hIEuMFL7K/9U1tEXgcsHWaFvWXy4lHn7ro58J\ncuRxYLBWIdJmY5yLmJ40wes4uwtey0X3CFQhZUsEXO0fHPuAgd7z6RCvlzauY91X\nmL5fDrHjK6AKzJY/W65aAOy5eUn1JnVY0603YKYTrjW4cHJqeuIVkArjp9YCC6W2\nbXBX4SkEsj6WtQfneX3e2V+DHSKW78PyPLlDCN+sWLfw+UC29HZDZXWtvmjjcssM\nL8YkfiA4k7ziG0bKVYXfFH/Wqu7oR47Pnrbg5FjWi3NARPsFYITtaLQQx/gCvsuA\nvZVWDikCgYEA9DVPSwwA6WyT1MGgoU4uXGf8ADIgTVIijGreQrvpgmo/Y0XewWpu\nSOtJVBeh1qKWPJFNNyyAHG+zCCSpffcC14JihLjarjitxBKYSyiqTdIEO1H/LJ6b\n1INYWsM3Yw0BwztJ5gm7hXRT2HbNa33zNtkroiOkHc+jWywZ+9iFccUCgYEAzZFZ\nzbwHOJMnOI9AwVhNqi9nZBSFCFIg2A3LsV0JLKBB7iOkOJJUU/LISLAaxBesIEg0\nC6lToIL44WTuGYYNmsacfni4/xPx5Thcudl5knMG3kFfndtaHuJdZx2p0AuVuhj7\nIJUF923YN7pltV4WT9DnlD1JK83mdFa6QVC0GqMCgYEArh4AXiq9z7B5qr0vkTMT\n/RCq7VzQCTEhrupXdE9Uy4aDkX10uITxAw63Jrz+x/D+m0qiOk+BPEUr6gdxzX07\nynqNUcIXMRb6Vg1IBnaFDp1KJR1uidrAkoHfkj8UE4xnkFKKevi/egSZ74GtLxIL\nQjUPVjiBQDwWZeAI2rbjVl0CgYAsMHqlhy3mM3vS5Lh+14SaeOY41VBjoYP97blD\nv0Qhm7GQh4jdwFbwVNhJB9I5JP2TUvIdL6ESeBUYHqIwSmjSRK+PYFQkQR1WsO79\n5IoFuURYsqTjQiv1R6Pcbrv6RQNCpewV7PMDZVF9aUxD2J3jOn0NmL8J85D+oUYY\nlEijEQKBgA/00Td0yc4Plgqk8p5plTrHoyUxc2Az/nYeeRv0+4NqwVGsda4spNOs\nTgD7eIyPZRSk+0jUmmpRy1MvhwjpgGgDHbOOQ57gyuqyKs4SxqYDfdV5CZqmEGXU\n7uBAK/6iIvSCSBugL3roUlvet+fBlpgkLwRsuJ5ERka8+vJ9k8ji\n-----END RSA PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/client-tls/ok-identity-chain",
+      "description": "A chain: the client's own certificate first, its authority after it",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBjDCCATKgAwIBAgIUVZoTJw+n8ZPQ5U9kqI25E1yMOZowCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjI1N1oYDzIxMjYxMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATLceeLSOSDOUcq\nmrqQcdNbAmuZMcBJDkicckcpzzxqQ4BUY73Qu6ue4GAtG0e5luTn6YQ4mvmUNNtF\nbLwr/n7Bo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/vcYaV83Lx0Dd3zW2BItVf02hRUwCgYIKoZIzj0EAwIDSAAwRQIhAIX1\n34tZyVzCxFgVNHY14LenmqL7rjYut1V0940T8dkrAiBo1WGh96rnJWvEWjjEnMH+\nP7eJWaJ+8H2AWRvB04gfbg==\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-empty-chain",
+      "description": "No certificate",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-empty-key",
+      "description": "No key",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": ""
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-not-pem-key",
+      "description": "A key that is not PEM",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-certificate-as-key",
+      "description": "A certificate where the key belongs",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-key-as-chain",
+      "description": "A key where the certificate belongs",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-key-beside-chain",
+      "description": "A key next to the certificate",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-two-keys",
+      "description": "Two keys",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-encrypted-key",
+      "description": "An encrypted PKCS#8 key",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBDln0DPVBxEW082qqli\ngciXAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQQ6m/nKJobv0rVvhc\neWQKqgSBkHQ+lgdjimHP8jhCrxGsY+m1Zhq4dEbhXs6GZHcT3PuggZVKZxnblAN8\njihE4kykFH+j87guvrq63Q/99whC3lw5YRxjeV81u5/6z6o1HHeDIge89futNSHP\n9jpLYhH/0Um0jaklRbCbaRMUyALFTLiLN7vjQcYrPicHBUvbsORKXIHWx2lqr7yv\n1D6eZ5SnQA==\n-----END ENCRYPTED PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-encrypted-sec1-key",
+      "description": "An encrypted key in the older form, which keeps the label EC PRIVATE KEY",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN EC PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,44FC31F25E5959215461C75ABD858D06\n\nDiY+GC2AxXgRG9Na0oKWF3TdtbBr4RIHrEgth8512ywVS09Msc9OY4uq5+bEqaVg\nwbm+pSIo6Ph0E9YnjIXBcbMgG5DUz8W8NlkquRj6CzC53phJMDgOHJ1mjpvuHv5W\nUz86KCMFyiw9BmdefY2+FurzJh1Uj2vST5X7kW6iD88=\n-----END EC PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-chain-one-unreadable",
+      "description": "One readable certificate does not excuse another",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-key-of-another-certificate",
+      "description": "A key that does not belong to the certificate",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIICnDCCAkKgAwIBAgIIQY5yR1uQ0REwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAkMSIwIAYDVQQDDBlsbG0tY2xpZW50IFRDSyBjbGllbnQtcnNh\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxBlYW8y+J11n/8t2MELg\nO57qTrkJI+PdpP5ldQuS6+1e9pw0MRO67QsFF4mR2I+S2GzriwpLF74jiy/ygpgS\nU+M3g0BUyHwqFCqgGF60lX/RLC3oMJF2FHMaQ036kVbLoIXxLua2xzDCdJ/ZvjzS\n0HRPIy6RVcz0msuXIS6Y7wo5WzvsOB5JJTWoBWGpwDva62mwoqCfViuaoqhHmUMa\nrfnTdCrSVTSj+7l/gfjl4zV/5S2q0CRJcFhMZnbByRsNKf3O+aZOXW9yjVlcRulR\nedI5K7hSIu/pI0DDWeU/4S6brPduAqOFcOjtm81DClkj0wYG+EhMcAjrLxW++Qly\nbwIDAQABo4GRMIGOMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1Ud\nJQQMMAoGCCsGAQUFBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1Ud\nDgQWBBSEouURuxU+NN8FTVaypxIr/hvgzDAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3\nfNbYEi1V/TaFFTAKBggqhkjOPQQDAgNIADBFAiEA+f7pnyatCw2ResshNrUWKPYa\nPXDdgKTPpNjxfouEoLECIHC5hTtKcxkWfoAt3pjktS7sixQB9W6YQfoIQ1RRrZ17\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-chain-in-the-wrong-order",
+      "description": "The authority first: the key does not belong to it",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBjDCCATKgAwIBAgIUVZoTJw+n8ZPQ5U9kqI25E1yMOZowCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjI1N1oYDzIxMjYxMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATLceeLSOSDOUcq\nmrqQcdNbAmuZMcBJDkicckcpzzxqQ4BUY73Qu6ue4GAtG0e5luTn6YQ4mvmUNNtF\nbLwr/n7Bo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/vcYaV83Lx0Dd3zW2BItVf02hRUwCgYIKoZIzj0EAwIDSAAwRQIhAIX1\n34tZyVzCxFgVNHY14LenmqL7rjYut1V0940T8dkrAiBo1WGh96rnJWvEWjjEnMH+\nP7eJWaJ+8H2AWRvB04gfbg==\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-unreadable-key",
+      "description": "A key block that holds no key",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-unreadable-certificate",
+      "description": "A certificate block that holds no certificate",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/ok-identity-crlf",
+      "description": "Lines that end in CR LF",
+      "base_url": "https://gateway.example",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\r\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\r\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\r\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\r\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\r\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\r\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\r\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\r\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\r\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\r\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\r\n-----END CERTIFICATE-----\r\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\r\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\r\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\r\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\r\n-----END PRIVATE KEY-----\r\n"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/client-tls/ok-anchors-non-ascii-comment",
+      "description": "Text outside the blocks is ignored, also when it is not ASCII",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "# Autorité privée\n-----BEGIN CERTIFICATE-----\nMIIBjDCCATKgAwIBAgIUVZoTJw+n8ZPQ5U9kqI25E1yMOZowCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjI1N1oYDzIxMjYxMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATLceeLSOSDOUcq\nmrqQcdNbAmuZMcBJDkicckcpzzxqQ4BUY73Qu6ue4GAtG0e5luTn6YQ4mvmUNNtF\nbLwr/n7Bo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/vcYaV83Lx0Dd3zW2BItVf02hRUwCgYIKoZIzj0EAwIDSAAwRQIhAIX1\n34tZyVzCxFgVNHY14LenmqL7rjYut1V0940T8dkrAiBo1WGh96rnJWvEWjjEnMH+\nP7eJWaJ+8H2AWRvB04gfbg==\n-----END CERTIFICATE-----\n",
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/client-tls/ok-anchors-bundle",
+      "description": "Two certificates with text around them",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "# first\n-----BEGIN CERTIFICATE-----\nMIIBjDCCATKgAwIBAgIUVZoTJw+n8ZPQ5U9kqI25E1yMOZowCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjI1N1oYDzIxMjYxMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATLceeLSOSDOUcq\nmrqQcdNbAmuZMcBJDkicckcpzzxqQ4BUY73Qu6ue4GAtG0e5luTn6YQ4mvmUNNtF\nbLwr/n7Bo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/vcYaV83Lx0Dd3zW2BItVf02hRUwCgYIKoZIzj0EAwIDSAAwRQIhAIX1\n34tZyVzCxFgVNHY14LenmqL7rjYut1V0940T8dkrAiBo1WGh96rnJWvEWjjEnMH+\nP7eJWaJ+8H2AWRvB04gfbg==\n-----END CERTIFICATE-----\n\n# second\n-----BEGIN CERTIFICATE-----\nMIIBmDCCAT6gAwIBAgIURMXvUUbyUOEfJ6RX/f0Ni4mHCDUwCgYIKoZIzj0EAwIw\nKTEnMCUGA1UEAwwebGxtLWNsaWVudCBUQ0sgb3RoZXItYXV0aG9yaXR5MCAXDTI2\nMTIyMzAyMjI1N1oYDzIxMjYxMTI5MDIyMjU3WjApMScwJQYDVQQDDB5sbG0tY2xp\nZW50IFRDSyBvdGhlci1hdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC\nAARmzUlTrwCCyQrDFcyXHbZ1CumEGP3avFwyMN0mpzHSO0+fd5xk9C+StmnnkCBC\nU5d7GbBMyUlrV1lNonxGWSOOo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB\n/wQEAwIBBjAdBgNVHQ4EFgQUY/TzGTeZOVW1Crat4oUt5A1JHc0wCgYIKoZIzj0E\nAwIDSAAwRQIgUQX8F8pgQIVCT4shxUNgoB0ZasfKZgBOP6KA3Bpi3JkCIQDs3YHy\n+JoS45RXP6aStIy09Yqdg90ELCPT6Z41U52fPw==\n-----END CERTIFICATE-----\n",
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-anchors-empty",
+      "description": "No certificate",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "",
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-anchors-not-pem",
+      "description": "Text that is not PEM",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "gateway authority",
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-anchors-key",
+      "description": "A key where a certificate belongs",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n",
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-anchors-unreadable",
+      "description": "A certificate block that holds no certificate",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-anchors-cut-off",
+      "description": "A certificate without its last line",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "-----BEGIN CERTIFICATE-----\nMIIBjDCCATKgAwIBAgIUVZoTJw+n8ZPQ5U9kqI25E1yMOZowCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjI1N1oYDzIxMjYxMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATLceeLSOSDOUcq\nmrqQcdNbAmuZMcBJDkicckcpzzxqQ4BUY73Qu6ue4GAtG0e5luTn6YQ4mvmUNNtF\nbLwr/n7Bo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/vcYaV83Lx0Dd3zW2BItVf02hRUwCgYIKoZIzj0EAwIDSAAwRQIhAIX1\n34tZyVzCxFgVNHY14LenmqL7rjYut1V0940T8dkrAiBo1WGh96rnJWvEWjjEnMH+\nP7eJWaJ+8H2AWRvB04gfbg==\n",
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-anchors-one-unreadable",
+      "description": "One readable certificate does not excuse another",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "-----BEGIN CERTIFICATE-----\nMIIBjDCCATKgAwIBAgIUVZoTJw+n8ZPQ5U9kqI25E1yMOZowCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjI1N1oYDzIxMjYxMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATLceeLSOSDOUcq\nmrqQcdNbAmuZMcBJDkicckcpzzxqQ4BUY73Qu6ue4GAtG0e5luTn6YQ4mvmUNNtF\nbLwr/n7Bo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/vcYaV83Lx0Dd3zW2BItVf02hRUwCgYIKoZIzj0EAwIDSAAwRQIhAIX1\n34tZyVzCxFgVNHY14LenmqL7rjYut1V0940T8dkrAiBo1WGh96rnJWvEWjjEnMH+\nP7eJWaJ+8H2AWRvB04gfbg==\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-anchors-on-http",
+      "description": "Trust anchors have no effect on a plain http:// base URL",
+      "base_url": "http://127.0.0.1:11434",
+      "trust_anchors_pem": "-----BEGIN CERTIFICATE-----\nMIIBjDCCATKgAwIBAgIUVZoTJw+n8ZPQ5U9kqI25E1yMOZowCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjI1N1oYDzIxMjYxMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATLceeLSOSDOUcq\nmrqQcdNbAmuZMcBJDkicckcpzzxqQ4BUY73Qu6ue4GAtG0e5luTn6YQ4mvmUNNtF\nbLwr/n7Bo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/vcYaV83Lx0Dd3zW2BItVf02hRUwCgYIKoZIzj0EAwIDSAAwRQIhAIX1\n34tZyVzCxFgVNHY14LenmqL7rjYut1V0940T8dkrAiBo1WGh96rnJWvEWjjEnMH+\nP7eJWaJ+8H2AWRvB04gfbg==\n-----END CERTIFICATE-----\n",
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-identity-on-http",
+      "description": "A client identity has no effect on a plain http:// base URL",
+      "base_url": "http://127.0.0.1:11434",
+      "client_identity": {
+        "certificate_chain_pem": "-----BEGIN CERTIFICATE-----\nMIIBzzCCAXagAwIBAgIII7yatVK5hzUwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY\nbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjI1N1oYDzIxMjYx\nMTI5MDIyMjU3WjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDRo4GRMIGO\nMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF\nBwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBTACAnvNvLn\ndawCqy9zemeXs1X89zAfBgNVHSMEGDAWgBT+9xhpXzcvHQN3fNbYEi1V/TaFFTAK\nBggqhkjOPQQDAgNHADBEAiAcHIsKun1z1d7V5WQt809mbmeY1h2YkdLNV4r2sqlb\nvwIgR8uH3CgNrEuQHP9g5P/UtLVat3jWXFq/UpaKv5swlAk=\n-----END CERTIFICATE-----\n",
+        "private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgziYSnf713kOiCgUL\nkK0ovDt4Ib9ri3+Ywz8uOZ02QFahRANCAAQbog6RPCX2jXkqujk4JoDEK/2RBXdC\nZxvRgA76Hsxxt9KHAYAGV+BihxIVfy7Fnli1C6jXmWGwg3GWSoQJjMDR\n-----END PRIVATE KEY-----\n"
+      },
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration"
+      }
+    }
+  ]
+}

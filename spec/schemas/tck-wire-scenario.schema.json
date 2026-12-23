@@ -119,6 +119,10 @@
             ]
           }
         },
+        "tls": {
+          "enum": ["server", "client_certificate", "client_certificate_other_names", "other_host", "intermediate"],
+          "description": "Serve the session over TLS with the certificates of `tck/tls` (spec §6.6): one for 127.0.0.1; the same and a client certificate asked for; the same with a request that names another authority; one for another host; one from an intermediate authority."
+        },
         "faulty_observer": {
           "type": "boolean",
           "description": "Install an observer that throws from every callback; the expected outcome is unchanged (spec §6.5)."
@@ -159,7 +163,40 @@
             "close_times": { "type": "integer", "minimum": 2, "description": "Spec §8.2: how many times in a row close_after_ms closes the provider; once when left out." },
             "openrouter_referer": { "type": "string" },
             "openrouter_title": { "type": "string" },
-            "openrouter_provider_preferences": { "type": "object" }
+            "openrouter_provider_preferences": { "type": "object" },
+            "trust_anchors": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "pattern": "^[a-z0-9.-]+\\.(pem|key)$" },
+              "description": "Files of `tck/tls` whose texts, joined, are `trust_anchors_pem` (spec §6.6)."
+            },
+            "client_identity": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["certificate_chain", "private_key"],
+              "properties": {
+                "certificate_chain": { "type": "string", "pattern": "^[a-z0-9.-]+\\.(pem|key)$" },
+                "private_key": { "type": "string", "pattern": "^[a-z0-9.-]+\\.(pem|key)$" }
+              },
+              "description": "Files of `tck/tls` that make the `client_identity` (spec §6.6)."
+            },
+            "trace_context": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "oneOf": [
+                  { "type": "null" },
+                  { "const": "fail" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["traceparent"],
+                    "properties": { "traceparent": { "type": "string" }, "tracestate": { "type": "string" } }
+                  }
+                ]
+              },
+              "description": "What the `trace_context` callback answers, one item for each HTTP attempt in order: nothing, a failure, or a trace context (spec §6.7). It is called exactly this many times."
+            }
           }
         },
         "request": { "type": "object" },

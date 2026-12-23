@@ -37,6 +37,7 @@ use descoped_llm_client::{
     RateLimitRetry, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
     RetryPolicy, RetrySource, TokenUsage,
 };
+use descoped_llm_client::{ClientIdentity, TraceContext, TraceContextSource};
 use descoped_llm_client::{
     body_delay_hint, capture_safe_headers, parse_delay_hint, rate_limit_reason,
 };
@@ -45,6 +46,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, UNIX_EPOCH};
 use tokio_stream::StreamExt;
@@ -295,6 +297,64 @@ fn run_credential_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
             eprintln!("FAIL {id}");
             failed.push(id);
         }
+    }
+}
+
+/// Trust anchors and client identity (spec §6.6): what a provider is built from, and what is refused.
+fn run_client_tls_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<String>) {
+    let doc = load_json(&root.join("tck/vectors/client-tls.json"));
+    for case in doc["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap().to_string();
+        match check_client_tls_case(case) {
+            Ok(()) => passed.push(id),
+            Err(message) => {
+                eprintln!("FAIL {id}: {message}");
+                failed.push(id);
+            }
+        }
+    }
+}
+
+fn check_client_tls_case(case: &Value) -> Result<(), String> {
+    let exp = &case["expected"];
+    let mut printed = String::new();
+    let built = (|| {
+        let mut options = ClientOptions {
+            trust_anchors_pem: case["trust_anchors_pem"].as_str().map(ToOwned::to_owned),
+            ..ClientOptions::default()
+        };
+        if let Some(pem) = case.get("client_identity") {
+            let identity = ClientIdentity::new(
+                pem["certificate_chain_pem"].as_str().unwrap(),
+                pem["private_key_pem"].as_str().unwrap(),
+            )?;
+            if let Some(redacted) = exp["redacted_string"].as_str() {
+                assert_eq!(identity.to_string(), redacted);
+            }
+            printed = format!("{identity} {identity:?}");
+            options.client_identity = Some(identity);
+        }
+        printed.push_str(&format!("{options:?}"));
+        let profile = ProviderProfile::new(
+            ProviderProfileParams::new("gateway", ProviderKind::OpenaiCompatible)
+                .with_base_url(case["base_url"].as_str().unwrap()),
+        )
+        .map_err(|e| LlmProviderError::internal(e.to_string()))?;
+        create_provider(profile, Some(ProviderCredential::api_key("key")?), options).map(|_| ())
+    })();
+    match built {
+        Ok(()) if exp["ok"] != true => return Err("expected an error".into()),
+        Ok(()) => {}
+        Err(e) => {
+            if exp["ok"] == true || e.kind_str() != exp["error_kind"].as_str().unwrap() {
+                return Err(format!("{e:?}"));
+            }
+            printed = format!("{e} {e:?}");
+        }
+    }
+    match exp["must_not_contain"].as_str() {
+        Some(secret) if printed.contains(secret) => Err("the secret shows".into()),
+        _ => Ok(()),
     }
 }
 
@@ -1659,6 +1719,52 @@ fn check_observer(
     Ok(())
 }
 
+/// The text of a file of `tck/tls`.
+fn tls_file(name: &Value) -> String {
+    let path = repo_root().join("tck/tls").join(name.as_str().unwrap());
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// Answers the `trace_context` callback from the scenario, one item for each attempt (spec §6.7).
+#[derive(Debug)]
+struct ScriptedTraceContext {
+    answers: Mutex<VecDeque<Value>>,
+    extra_calls: AtomicUsize,
+}
+
+impl ScriptedTraceContext {
+    /// The callback is asked once for each attempt, no more and no less.
+    fn check(&self) -> Result<(), String> {
+        let (left, extra) = (
+            self.answers.lock().unwrap().len(),
+            self.extra_calls.load(Ordering::SeqCst),
+        );
+        if left + extra == 0 {
+            return Ok(());
+        }
+        Err(format!(
+            "trace_context: {left} answers left, {extra} calls too many"
+        ))
+    }
+}
+
+impl TraceContextSource for ScriptedTraceContext {
+    fn trace_context(&self) -> Option<TraceContext> {
+        let Some(answer) = self.answers.lock().unwrap().pop_front() else {
+            self.extra_calls.fetch_add(1, Ordering::SeqCst);
+            return None;
+        };
+        assert!(answer != "fail", "the scenario makes the callback fail");
+        Some(TraceContext {
+            traceparent: answer.get("traceparent")?.as_str()?.to_owned(),
+            tracestate: answer
+                .get("tracestate")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned),
+        })
+    }
+}
+
 /// What a scenario's `chat_capabilities_override` and `client_options` set up: the options, and the
 /// parts the runner drives or checks afterwards.
 #[derive(Default)]
@@ -1667,6 +1773,7 @@ struct ScenarioClient {
     cancel_after_ms: Option<u64>,
     scripted_policy: Option<Arc<ScriptedPolicy>>,
     limiter_events: Option<Arc<Mutex<Vec<Value>>>>,
+    trace_contexts: Option<Arc<ScriptedTraceContext>>,
 }
 
 impl ScenarioClient {
@@ -1702,6 +1809,25 @@ impl ScenarioClient {
             client.set_limiter(limiter)?;
         }
         client.cancel_after_ms = co.get("cancel_after_ms").and_then(Value::as_u64);
+        if let Some(files) = co.get("trust_anchors").and_then(Value::as_array) {
+            client.options.trust_anchors_pem = Some(files.iter().map(tls_file).collect());
+        }
+        if let Some(files) = co.get("client_identity") {
+            let identity = ClientIdentity::new(
+                tls_file(&files["certificate_chain"]),
+                tls_file(&files["private_key"]),
+            );
+            client.options.client_identity =
+                Some(identity.map_err(|e| format!("client_identity: {e}"))?);
+        }
+        if let Some(answers) = co.get("trace_context").and_then(Value::as_array) {
+            let scripted = Arc::new(ScriptedTraceContext {
+                answers: Mutex::new(answers.iter().cloned().collect()),
+                extra_calls: AtomicUsize::new(0),
+            });
+            client.options.trace_context = Some(scripted.clone());
+            client.trace_contexts = Some(scripted);
+        }
         Ok(client)
     }
 
@@ -2315,6 +2441,9 @@ async fn execute_wire_scenario(
         client.scripted_policy.as_deref(),
         client.limiter_events.as_deref(),
     )?;
+    if let Some(trace_contexts) = client.trace_contexts {
+        trace_contexts.check()?;
+    }
     verify_session(http, server_url, &sid).await
 }
 
@@ -2583,6 +2712,7 @@ async fn tck_conformance_100_percent() {
 
     run_profile_vectors(&root, &mut passed, &mut failed);
     run_credential_vectors(&root, &mut passed, &mut failed);
+    run_client_tls_vectors(&root, &mut passed, &mut failed);
     run_routing_vectors(&root, &mut passed, &mut failed);
     run_reconcile_vectors(&root, &mut passed, &mut failed);
     run_sse_vectors(&root, &mut passed, &mut failed);
