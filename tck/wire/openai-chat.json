@@ -12293,7 +12293,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "He is 13 then." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 30 },
           "model_id": "mistral-small-latest"
         }
       }
@@ -12371,12 +12371,12 @@
           { "kind": "text_delta", "text": "He is 13 then." },
           { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
           { "kind": "model_id", "model": "mistral-small-latest" },
-          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 } }
+          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30 } }
         ],
         "response": {
           "content": [{ "kind": "text", "text": "He is 13 then." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 30 },
           "model_id": "mistral-small-latest"
         }
       }
@@ -12460,7 +12460,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "He is 13 then." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 30 },
           "model_id": "mistral-small-latest"
         }
       }
@@ -12529,7 +12529,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "He is 13 then." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 30 },
           "model_id": "mistral-small-latest"
         }
       }
@@ -12601,7 +12601,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "He is 13 then." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 30 },
           "model_id": "mistral-small-latest"
         }
       }

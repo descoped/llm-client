@@ -6218,7 +6218,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "En bot." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 3, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 3 },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": { "provider_receipt": "gen-1" }
         }
