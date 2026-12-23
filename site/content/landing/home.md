@@ -109,7 +109,7 @@ issued by another provider. A mid-conversation `system` message keeps its positi
 where the vendor's API does not support one.
 
 [Responses and projections](/docs/guide/responses/) and
-[continuing with another provider](/docs/guide/reasoning/#continue-with-another-provider)
+[switching models during a conversation](/docs/guide/models-and-routing/#switch-models-during-a-conversation)
 
 ```python
 import asyncio, os

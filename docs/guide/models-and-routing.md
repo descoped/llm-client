@@ -1,6 +1,8 @@
 ---
 title: Models and routing
-description: Multi-model dispatch, live model discovery, fail-closed catalog routing, and catalog reconciliation.
+description: >-
+  Multi-model dispatch, switching models during a conversation, live model discovery, fail-closed routing, and catalog
+  reconciliation.
 order: 12
 section: Core
 ---
@@ -21,6 +23,62 @@ Each `ProviderKind` maps to a catalog key via `catalog_provider()`. Both `openai
 `"openai"`, while `gemini`, `anthropic`, `openrouter`, and `system_one` map to their own names. A `ProviderProfile` with
 empty `serves` acts as a wildcard for every catalog entry matching its key, so one OpenRouter credential and profile can
 route `anthropic/...`, `openai/...`, and `google/...` models.
+
+## Switch models during a conversation
+
+The application owns the conversation history as `messages`, so any request can continue it with another model. Append
+each response with `to_assistant_message()`, then change `model`, or dispatch the same `messages` through another
+provider's chat. This example starts a conversation with Claude and continues it with Gemini:
+
+```python
+import asyncio
+import os
+
+from descoped_llm_client import LlmRequest, Message, anthropic, gemini
+
+
+async def main() -> None:
+    messages: list[Message] = []
+    async with (
+        anthropic(os.environ["ANTHROPIC_API_KEY"]) as first,
+        gemini(os.environ["GEMINI_API_KEY"]) as second,
+    ):
+        turns = [
+            (first, "claude-haiku-5-5", "My ship Aurora sails from Bergen. Which country is that? One word."),
+            (second, "gemini-3.8-flash", "What is my ship called? One word."),
+        ]
+        for provider, model, question in turns:
+            chat = provider.chat()
+            assert chat is not None
+            messages.append(Message.user(question))
+            response = await chat.dispatch(LlmRequest(model=model, messages=messages, max_tokens=1024))
+            messages.append(response.to_assistant_message())
+            print(f"{provider.name()}: {response.text.strip()}")
+
+
+asyncio.run(main())
+```
+
+Observed output:
+
+```text
+anthropic: Norway
+gemini: Aurora
+```
+
+- **Another model of the same provider kind** receives the complete history, including reasoning blocks.
+- **A provider of another kind** receives text, tool calls, and tool results. Signed and encrypted reasoning and the
+  blocks of provider-executed tools are omitted, because only the issuing provider can process them. See
+  [Continue with another provider](reasoning.md#continue-with-another-provider) for the rule of each block.
+- **Context window.** The history is never truncated. When it exceeds the new model's context window, the call fails
+  with `context_exceeded`.
+- **System messages.** `gemini` does not support a later [`system` message](requests.md#system-messages), so preflight
+  rejects such a history with `capability_unsupported`.
+- **Prompt cache.** Vendor prompt caches are not shared between models. The first request after a switch
+  usually has no cache hits.
+
+A switch takes effect at the next request, never within a response. llm-client has no automatic failover: the
+application selects the model for each request.
 
 ## Live model discovery
 

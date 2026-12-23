@@ -37,8 +37,8 @@ and coding assistants.
 - [Structured output](guide/structured-output.md): JSON that conforms to a schema, `validate_dialect`, `parse_json`, and
   opt-in tool coercion.
 - [Streaming](guide/streaming.md): `dispatch_stream`, chunk kinds, `StreamAggregator`, `collect_stream`, and SSE bounds.
-- [Models and routing](guide/models-and-routing.md): shared credentials across models, `list_models()`, fail-closed
-  routing, and `reconcile_catalog`.
+- [Models and routing](guide/models-and-routing.md): shared credentials across models, switching models during a
+  conversation, `list_models()`, fail-closed routing, and `reconcile_catalog`.
 - [Embeddings](guide/embeddings.md): text embeddings, input limits, and semantic similarity.
 - [Transcription](guide/transcription.md): audio transcription with word timestamps and speaker diarization.
 - [Images](guide/images.md): text-to-image generation and image editing.
