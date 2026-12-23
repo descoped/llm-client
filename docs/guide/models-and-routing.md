@@ -26,8 +26,9 @@ route `anthropic/...`, `openai/...`, and `google/...` models.
 
 ## Switch models during a conversation
 
-The application owns the conversation history as `messages`, so any request can continue it with another model. Append
-each response with `to_assistant_message()`, then change `model`, or dispatch the same `messages` through another
+The application owns the conversation history as `messages`, and every request replays it
+([multi-turn replay](reasoning.md#multi-turn-replay)), so any request can continue the conversation with another model.
+Append each response with `to_assistant_message()`, then change `model`, or dispatch the same `messages` through another
 provider's chat. This example starts a conversation with Claude and continues it with Gemini:
 
 ```python
@@ -66,16 +67,18 @@ anthropic: Norway
 gemini: Aurora
 ```
 
-- **Another model of the same provider kind** receives the complete history, including reasoning blocks.
-- **A provider of another kind** receives text, tool calls, and tool results. Signed and encrypted reasoning and the
-  blocks of provider-executed tools are omitted, because only the issuing provider can process them. See
+- **Another model of the same provider kind** receives the complete history. The adapter replays
+  reasoning blocks by the same rules as without a switch.
+- **A provider of another kind** receives text, tool calls, tool results, and unsigned reasoning where its API supports
+  it. Signed and encrypted reasoning and the blocks of provider-executed tools are omitted, because only the issuing
+  provider can process them. See
   [Continue with another provider](reasoning.md#continue-with-another-provider) for the rule of each block.
 - **Context window.** The history is never truncated. When it exceeds the new model's context window, the call fails
   with `context_exceeded`.
 - **System messages.** `gemini` does not support a later [`system` message](requests.md#system-messages), so preflight
   rejects such a history with `capability_unsupported`.
-- **Prompt cache.** Vendor prompt caches are not shared between models. The first request after a switch
-  usually has no cache hits.
+- **Prompt cache.** Vendor prompt caches are not shared between models. The first request after a switch usually has no
+  cache hits.
 
 A switch takes effect at the next request, never within a response. llm-client has no automatic failover: the
 application selects the model for each request.
