@@ -43,10 +43,8 @@ from descoped_llm_client.types import (
     ImageSize,
     ImageUsage,
     ProviderKind,
-    SafetyCategorySafety,
     UrlSource,
     _check_image_source,
-    _loads_strict_json,
 )
 
 
@@ -109,7 +107,7 @@ def _missing_fields(kind: ProviderKind) -> tuple[str, ...]:
         case ProviderKind.OPENROUTER:
             return ()
         case ProviderKind.GEMINI:
-            return ("size", "quality", "count", "seed")
+            return ("size", "quality", "seed")
         case ProviderKind.ANTHROPIC:
             raise LlmProviderError.configuration("anthropic makes no images")
         case ProviderKind.SYSTEM_ONE:
@@ -170,6 +168,8 @@ def _check_fields(kind: ProviderKind, req: ImageRequest) -> None:
             raise LlmProviderError.configuration(f"this provider has no field for request.{name}")
     if kind is ProviderKind.GEMINI and req.output_format is ImageFormat.WEBP:
         raise LlmProviderError.configuration("gemini makes no webp")
+    if kind is ProviderKind.GEMINI and req.count is not None and req.count > 1:
+        raise LlmProviderError.configuration("this provider has no field for request.count above 1")
 
 
 def _check_image(kind: ProviderKind, image: Any) -> None:
@@ -277,20 +277,6 @@ def gemini_body(request: ImageRequest) -> CallBody:
         config["responseFormat"] = {"image": {"mimeType": mime_type}}
     body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
     return json_call_body(body, request.provider_options)
-
-
-def refused_prompt(raw_body: bytes) -> LlmProviderError | None:
-    """The error of a prompt that OpenAI or Azure refuses, whatever the HTTP status."""
-    try:
-        val = _loads_strict_json(raw_body)
-    except (ValueError, RecursionError):
-        return None
-    error = val.get("error") if isinstance(val, dict) else None
-    match error.get("code") if isinstance(error, dict) else None:
-        case "moderation_blocked" | "content_policy_violation" | "contentFilter":
-            return LlmProviderError.filtered(SafetyCategorySafety())
-        case _:
-            return None
 
 
 def read_openai_images(val: dict[str, Any]) -> ImageResponse:

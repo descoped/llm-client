@@ -2726,7 +2726,7 @@ def test_review_regressions_fail_closed() -> None:
     assert trunc_unary.content == (TextBlock(text="Partial"),)
     assert isinstance(trunc_unary.finish_reason, FinishReasonMaxTokens)
 
-    chat_tr = _ChatStreamTranslator(is_openrouter=False, model="gpt-6-luna")
+    chat_tr = _ChatStreamTranslator(kind=ProviderKind.OPENAI_COMPATIBLE, model="gpt-6-luna")
     agg_trunc = StreamAggregator()
     for ev in [
         SseEvent(
@@ -2774,7 +2774,7 @@ def test_review_regressions_fail_closed() -> None:
     assert isinstance(trunc_stream_resp.finish_reason, FinishReasonMaxTokens)
 
     # Midstream error events in OpenAI Chat and OpenAI Responses translators.
-    chat_tr = _ChatStreamTranslator(is_openrouter=False, model="gpt-6-luna")
+    chat_tr = _ChatStreamTranslator(kind=ProviderKind.OPENAI_COMPATIBLE, model="gpt-6-luna")
     chat_event = SseEvent(
         event=None,
         data='{"error":{"type":"server_error","message":"upstream boom"}}',

@@ -59,10 +59,10 @@ from descoped_llm_client import (
     system_one,
 )
 from descoped_llm_client.adapters._common import json_body
+from descoped_llm_client.adapters._errors import openrouter_error_message
 from descoped_llm_client.adapters._openai_decisions import over_context, request_body
 from descoped_llm_client.adapters.openai_chat import (
     OpenAiChatProvider,
-    _error_message,
     parse_decision_answer,
 )
 from descoped_llm_client.adapters.openai_responses import OpenAiResponsesProvider
@@ -496,10 +496,10 @@ def test_the_openrouter_error_message_holds_the_provider_text() -> None:
         b'"{\\"error\\":{\\"message\\":\\"9 prompt tokens exceed max_num_batched_tokens=8\\"}}"}}}'
     )
     assert (
-        _error_message(raw)
+        openrouter_error_message(raw)
         == "Provider returned error: 9 prompt tokens exceed max_num_batched_tokens=8"
     )
-    assert _error_message(b"Bad Gateway") == "Bad Gateway"
+    assert openrouter_error_message(b"Bad Gateway") == "Bad Gateway"
 
 
 async def test_closing_openrouter_wipes_the_secret_and_ends_the_decider() -> None:

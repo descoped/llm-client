@@ -18,7 +18,7 @@ class RateLimitReason(StrEnum):
 
     #: The vendor's rate limit answered `429`; retrying later can succeed.
     RATE = "rate"
-    #: The `429` says the account's credit, spend or billing limit is reached; retrying cannot
+    #: The answer says the account's credit, spend or billing limit is reached; retrying cannot
     #: succeed until the account changes.
     QUOTA = "quota"
     #: The caller's `Limiter` refused to admit the attempt.

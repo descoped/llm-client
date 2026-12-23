@@ -7,17 +7,13 @@ from typing import Any, Literal, assert_never
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
-    NO_ERROR_MESSAGE,
     StreamBlocks,
     as_nonneg_int,
     as_token_count,
     citation_span,
     citations_in,
-    classify_generic_status,
     entries,
     extract_single_system_text,
-    is_openai_context_overflow,
-    is_openai_quota_code,
     json_body,
     json_entry,
     json_in_string,
@@ -26,9 +22,6 @@ from descoped_llm_client.adapters._common import (
     no_answer,
     no_open_call,
     non_empty_str,
-    openai_transient_status,
-    parse_openai_error,
-    parse_openai_models_list,
     read_answer,
     read_event,
     set_options,
@@ -43,22 +36,23 @@ from descoped_llm_client.adapters._embeddings import (
     EmbeddingConnection,
     HttpEmbedder,
     openai_body,
-    openai_text_too_long,
+    openai_embedding_error,
 )
+from descoped_llm_client.adapters._errors import error_after_head, openai_dialect_error
 from descoped_llm_client.adapters._images import (
     HttpImageGenerator,
     ImageConnection,
-    refused_prompt,
 )
 from descoped_llm_client.adapters._images import openai_body as openai_image_body
+from descoped_llm_client.adapters._models import parse_openai_models_list
 from descoped_llm_client.adapters._openai_decisions import (
     CAPABILITIES as _DECISION_CAPABILITIES,
 )
 from descoped_llm_client.adapters._openai_decisions import (
     check_state,
-    over_context,
     parse_openai_decision,
 )
+from descoped_llm_client.adapters._openai_decisions import classify_error as decision_error
 from descoped_llm_client.adapters._openai_decisions import request_body as decision_request_body
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._transcription import (
@@ -84,8 +78,8 @@ from descoped_llm_client.decision import (
     DecisionResponse,
     check_decision_request,
 )
-from descoped_llm_client.egress import CallSpec, ChunkStream, ErrorResponse, HttpEgress
-from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLimitReason
+from descoped_llm_client.egress import CallSpec, ChunkStream, HttpEgress
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import decision_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
@@ -278,10 +272,9 @@ class OpenAiResponsesProvider(Provider):
                 ),
                 headers=lambda: self._headers(stream=False),
                 body=lambda request: openai_body(request, "base64"),
-                text_too_long=openai_text_too_long,
-                classify_error=_classify_openai_error,
+                classify_error=openai_embedding_error,
                 read=lambda raw_body, request: parse_openai_embeddings(
-                    raw_body, request, is_openrouter=False
+                    self.kind(), raw_body, request
                 ),
             )
         )
@@ -299,10 +292,8 @@ class OpenAiResponsesProvider(Provider):
                 body=lambda request, audio: openai_transcription_body(
                     request, audio, "languages[]"
                 ),
-                classify_error=_classify_openai_error,
-                read=lambda raw_body, model: parse_openai_transcript(
-                    raw_body, model, is_openrouter=False
-                ),
+                classify_error=openai_dialect_error,
+                read=lambda raw_body, model: parse_openai_transcript(self.kind(), raw_body, model),
             )
         )
 
@@ -318,12 +309,8 @@ class OpenAiResponsesProvider(Provider):
                 ),
                 headers=self._auth_headers,
                 body=openai_image_body,
-                classify_error=lambda resp, model: (
-                    refused_prompt(resp.body) or _classify_openai_error(resp, model)
-                ),
-                read=lambda raw_body, model: parse_openai_images(
-                    raw_body, model, is_openrouter=False
-                ),
+                classify_error=openai_dialect_error,
+                read=lambda raw_body, model: parse_openai_images(self.kind(), raw_body, model),
             )
         )
 
@@ -348,7 +335,7 @@ class OpenAiResponsesProvider(Provider):
                 headers=self._headers(stream=False),
                 content=json_body(body),
             ),
-            lambda resp: _classify_openai_error(resp, model),
+            lambda resp: openai_dialect_error(resp, model),
             parse,
             lambda response: response.usage,
         )
@@ -366,7 +353,7 @@ class OpenAiResponsesProvider(Provider):
                 headers=self._headers(stream=True),
                 content=json_body(body),
             ),
-            lambda resp: _classify_openai_error(resp, req.model),
+            lambda resp: openai_dialect_error(resp, req.model),
         )
 
         initial = [ModelIdChunk(model=req.model)]
@@ -388,8 +375,8 @@ class OpenAiResponsesProvider(Provider):
             lambda client: client.build_request(
                 "GET", self._models_url(), headers=self._auth_headers()
             ),
-            lambda resp: _classify_openai_error(resp, ""),
-            lambda raw_body: parse_openai_models_list(raw_body, include_openrouter_fields=False),
+            lambda resp: openai_dialect_error(resp, ""),
+            lambda raw_body: parse_openai_models_list(self.kind(), raw_body),
             lambda _models: None,
         )
 
@@ -437,7 +424,7 @@ class _OpenAiDecider(Decider):
                 headers=provider._headers(stream=False),
                 content=body,
             ),
-            lambda resp: over_context(resp, req.model) or _classify_openai_error(resp, req.model),
+            lambda resp: decision_error(resp, req.model),
             lambda raw_body: parse_openai_decision(req, raw_body),
             decision_call_usage,
         )
@@ -819,35 +806,19 @@ def _parse_responses_usage(usage_val: Any) -> TokenUsage:
 _RESPONSE_FAILED = "response.failed"
 
 
-def _classify_error_object(error: dict[str, Any], model: str) -> LlmProviderError:
-    """The error an OpenAI error object gives outside an error response: a stream's `error` event,
-    or the `error` of a failed response (spec §7)."""
-    # An empty code or type counts as absent, and the event's own type is no error type.
-    code = non_empty_str(error.get("code"))
-    err_ty = non_empty_str(error.get("type"))
-    if err_ty == "error":
-        err_ty = None
-    raw_msg = error.get("message")
-    message = raw_msg if isinstance(raw_msg, str) else NO_ERROR_MESSAGE
-    if is_openai_context_overflow(code, err_ty, message):
-        return LlmProviderError.context_exceeded(model=model)
-    if is_openai_quota_code(code):
-        return LlmProviderError.rate_limited(RateLimitReason.QUOTA)
-    if code == "rate_limit_exceeded" or err_ty == "rate_limit_error":
-        return LlmProviderError.rate_limited(RateLimitReason.RATE)
-    status = openai_transient_status(code, err_ty)
-    if status is not None:
-        # The vendor's code (else type) names the error; the status is a field of its own.
-        return LlmProviderError.transient(status=status, detail=f"{code or err_ty}: {message}")
-    formatted = f"{code}: {message}" if code else message
-    return LlmProviderError.status_error(status=400, message=formatted)
+def _error_object(error: Mapping[str, Any], model: str) -> LlmProviderError:
+    """The error of an OpenAI error object after a ``2xx`` head: the ``error`` of an answer or of a
+    failed response, or a stream's `error` event."""
+    return error_after_head(
+        ProviderKind.OPENAI, error, lambda resp: openai_dialect_error(resp, model)
+    )
 
 
 def _failed_response_error(response: dict[str, Any], model: str) -> LlmProviderError:
     """A failed response is the error it names, never an answer (spec §7)."""
     error = response.get("error")
     if isinstance(error, dict):
-        return _classify_error_object(error, model)
+        return _error_object(error, model)
     return LlmProviderError.transient(status=500, detail=_RESPONSE_FAILED)
 
 
@@ -991,7 +962,7 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
         raise _failed_response_error(val, fallback_model)
     error = val.get("error")
     if isinstance(error, dict):
-        raise _classify_error_object(error, fallback_model)
+        raise _error_object(error, fallback_model)
     _check_ended(status)
     items = val.get("output")
     if not isinstance(items, list):
@@ -1105,7 +1076,10 @@ class _ResponsesStreamTranslator:
         match event_name:
             case "error":
                 error = val.get("error")
-                raise _classify_error_object(error if isinstance(error, dict) else val, self._model)
+                if not isinstance(error, dict):
+                    # The event is the error object, and its own type is no error type.
+                    error = {name: value for name, value in val.items() if name != "type"}
+                raise _error_object(error, self._model)
             case "response.created":
                 self._response_created(val, chunks)
             case "response.output_item.added":
@@ -1323,10 +1297,3 @@ class _ResponsesStreamTranslator:
         usage_val = resp.get("usage")
         usage = _parse_responses_usage(usage_val) if isinstance(usage_val, dict) else None
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
-
-
-def _classify_openai_error(resp: ErrorResponse, model: str) -> LlmProviderError:
-    classified = parse_openai_error(resp.status, resp.body, model)
-    if isinstance(classified, LlmProviderError):
-        return classified
-    return classify_generic_status(resp, classified)

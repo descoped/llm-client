@@ -30,11 +30,9 @@ from descoped_llm_client.types import (
     Message,
     MessageDeltaChunk,
     ModelIdChunk,
-    ModelInfo,
     ProviderKind,
     ProviderToolBlock,
     ProviderToolChunk,
-    ReasoningEffort,
     RedactedThinkingBlock,
     RedactedThinkingChunk,
     Role,
@@ -141,7 +139,7 @@ def extract_single_system_text(messages: Sequence[Message]) -> str | None:
         if msg.role is not Role.SYSTEM:
             continue
         if found is not None:
-            raise LlmProviderError.internal("at most one system message is allowed")
+            raise LlmProviderError.configuration("at most one system message is allowed")
         parts: list[str] = []
         for block in msg.content:
             match block:
@@ -156,7 +154,7 @@ def extract_single_system_text(messages: Sequence[Message]) -> str | None:
                     | RedactedThinkingBlock()
                     | ProviderToolBlock()
                 ):
-                    raise LlmProviderError.internal(
+                    raise LlmProviderError.configuration(
                         "system message may contain only text content blocks"
                     )
                 case _:
@@ -274,26 +272,6 @@ def merge_counts(held: Mapping[str, Any], later: Mapping[str, Any]) -> dict[str,
     return counts
 
 
-def is_openai_context_overflow(code: str | None, ty: str | None, message: str) -> bool:
-    """The spec §7 OpenAI context-overflow rule, shared by error bodies and mid-stream
-    Responses error events. ``BadRequestError`` is vLLM's type for every ``400``,
-    ``invalid_request_error`` older llama.cpp's, so there the message decides."""
-    if code == "context_length_exceeded" or ty == "exceed_context_size_error":
-        return True
-    # An empty code or type counts as absent.
-    if code or ty not in (None, "", "BadRequestError", "invalid_request_error"):
-        return False
-    lower = message.lower()
-    return (
-        "exceeds the available context size" in lower
-        or "maximum context length" in lower
-        or "maximum model length" in lower
-        or "longer than the model's context length" in lower
-        or "context window" in lower
-        or "n_ctx" in lower
-    )
-
-
 _OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
     {
         "insufficient_quota",
@@ -305,18 +283,6 @@ _OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
         "organization_usage_limit_exceeded",
     }
 )
-
-
-def openai_transient_status(code: str | None, error_type: str | None) -> int | None:
-    """The status of a server-side failure an OpenAI-family error object names by its code or its
-    type, None for any other error (spec §7)."""
-    if code == "overloaded" or error_type == "overloaded_error":
-        return 529
-    if code == "server_is_overloaded" or error_type == "service_unavailable_error":
-        return 503
-    if code == "server_error" or error_type in ("server_error", "api_error"):
-        return 500
-    return None
 
 
 def is_openai_quota_code(code: object) -> bool:
@@ -364,112 +330,14 @@ def rate_limit_reason(kind: ProviderKind, body: bytes) -> RateLimitReason:
 def classify_generic_status(resp: ErrorResponse, message: str) -> LlmProviderError:
     """Generic non-2xx HTTP status classification after provider-specific checks."""
     status = resp.status
-    if status == 429:
+    if status in (402, 429):
         return LlmProviderError.rate_limited(
-            rate_limit_reason(resp.kind, resp.body),
+            RateLimitReason.QUOTA if status == 402 else rate_limit_reason(resp.kind, resp.body),
             None if resp.retry_after_ms is None else ceil_seconds(resp.retry_after_ms),
         )
-    if 500 <= status <= 599:
+    if status == 408 or 500 <= status <= 599:
         return LlmProviderError.transient(status=status, detail=message)
     return LlmProviderError.status_error(status=status, message=message)
-
-
-def parse_openai_error(status: int, body: bytes, model: str) -> LlmProviderError | str:
-    """Classify OpenAI-family `{ error: { code, type, message } }` error bodies."""
-    raw = body.decode("utf-8", errors="replace")
-    try:
-        val = _loads_strict_json(raw)
-    except (ValueError, RecursionError):
-        return raw
-    if not isinstance(val, dict):
-        return raw
-
-    err_obj = val.get("error")
-    err_dict = err_obj if isinstance(err_obj, dict) else {}
-    raw_code = err_dict.get("code")
-    code = raw_code if isinstance(raw_code, str) else None
-    raw_ty = err_dict.get("type")
-    ty = raw_ty if isinstance(raw_ty, str) else None
-    raw_msg = err_dict.get("message")
-    message = raw_msg if isinstance(raw_msg, str) else raw
-
-    if status == 400 and is_openai_context_overflow(code, ty, message):
-        return LlmProviderError.context_exceeded(model=model)
-
-    if code:
-        return f"{code}: {message}"
-    return message
-
-
-def parse_openai_models_list(
-    raw_body: bytes,
-    *,
-    include_openrouter_fields: bool,
-) -> list[ModelInfo]:
-    """Parse an OpenAI-family `{ data: [{ id, ... }] }` model listing body (spec/v0.3.md §7.1)."""
-    try:
-        val = _loads_strict_json(raw_body)
-    except (ValueError, RecursionError) as exc:
-        raise LlmProviderError.parse(f"invalid models list JSON: {exc}") from exc
-    if not isinstance(val, dict):
-        raise LlmProviderError.parse("models list response missing 'data' array")
-    data = val.get("data")
-    if not isinstance(data, list):
-        raise LlmProviderError.parse("models list response missing 'data' array")
-
-    models: list[ModelInfo] = []
-    for item in data:
-        if not isinstance(item, dict):
-            raise LlmProviderError.parse("models list entry must be an object")
-        raw_id = item.get("id")
-        if not isinstance(raw_id, str) or not raw_id:
-            raise LlmProviderError.parse("models list entry missing non-empty 'id'")
-
-        models.append(
-            _openrouter_model(raw_id, item) if include_openrouter_fields else ModelInfo(id=raw_id)
-        )
-    return models
-
-
-def _openrouter_model(model_id: str, item: Mapping[str, Any]) -> ModelInfo:
-    """The facts OpenRouter publishes about a model (spec/v0.3.md §7.1)."""
-
-    def part(key: str) -> dict[str, Any]:
-        value = item.get(key)
-        return value if isinstance(value, dict) else {}
-
-    name = item.get("name")
-    levels = part("reasoning").get("supported_efforts")
-    parameters = item.get("supported_parameters")
-    return ModelInfo(
-        id=model_id,
-        display_name=name if isinstance(name, str) and name else None,
-        context_window=as_token_count_or_none(item.get("context_length")),
-        max_output=as_token_count_or_none(part("top_provider").get("max_completion_tokens")),
-        input_modalities=_openrouter_modalities(part("architecture").get("input_modalities")),
-        output_modalities=_openrouter_modalities(part("architecture").get("output_modalities")),
-        reasoning_efforts=tuple(
-            ReasoningEffort(level)
-            for level in levels
-            if isinstance(level, str) and level in _REASONING_EFFORTS
-        )
-        if isinstance(levels, list)
-        else None,
-        tool_use="tools" in parameters if isinstance(parameters, list) else None,
-        structured_outputs="structured_outputs" in parameters
-        if isinstance(parameters, list)
-        else None,
-    )
-
-
-_REASONING_EFFORTS = frozenset(effort.value for effort in ReasoningEffort)
-
-
-def _openrouter_modalities(names: Any) -> tuple[str, ...] | None:
-    """OpenRouter's kinds of data under their standard names, in its order."""
-    if not isinstance(names, list):
-        return None
-    return tuple("document" if n == "file" else n for n in names if isinstance(n, str))
 
 
 def set_options(**options: Any) -> dict[str, Any]:
@@ -673,10 +541,6 @@ def read_answer(raw_body: bytes, what: str) -> dict[str, Any]:
     if not isinstance(val, dict):
         raise LlmProviderError.parse(f"the {what} answer is not a JSON object")
     return val
-
-
-#: The error text of an error object after a ``2xx`` head that has no message (spec §7).
-NO_ERROR_MESSAGE = "upstream stream error"
 
 
 def read_event(data: str, what: str) -> dict[str, Any]:

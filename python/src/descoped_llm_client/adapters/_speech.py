@@ -19,6 +19,7 @@ from descoped_llm_client.adapters._common import (
     read_gemini_candidate,
     refuse_empty_texts,
 )
+from descoped_llm_client.adapters._errors import openai_dialect_error, refuse_upstream_error
 from descoped_llm_client.egress import (
     CallSpec,
     Decoder,
@@ -286,19 +287,21 @@ def audio_type(content_type: str | None, format: SpeechFormat) -> str | None:
 def read_audio(
     content_type: str | None,
     raw: bytes,
-    format: SpeechFormat,
-    upstream_error: Callable[[dict[str, Any]], LlmProviderError],
+    request: SpeechRequest,
+    kind: ProviderKind,
 ) -> SpeechResponse:
     """Reads an answer of OpenAI's dialect: the body is the audio, and its ``Content-Type`` says
     what it is. A body not stated as audio that is a JSON object with a top-level ``error``
-    object is the upstream failure of spec §7, which ``upstream_error`` classifies as on every
-    other call of the dialect."""
+    object is the upstream failure of spec §7, classified as on every other call of the
+    dialect."""
     essence = _essence(content_type)
     if not essence.startswith("audio/"):
-        error = _json_object(raw).get("error")
-        if isinstance(error, dict):
-            raise upstream_error(error)
-    media_type = audio_type(content_type, format)
+        refuse_upstream_error(
+            kind,
+            _json_object(raw).get("error"),
+            lambda resp: openai_dialect_error(resp, request.model),
+        )
+    media_type = audio_type(content_type, request.format)
     if media_type is None:
         raise LlmProviderError.parse(f"the answer is {essence}, not audio")
     if not raw:
@@ -388,16 +391,16 @@ class GeminiSpeechEvents:
     audio, and the last ``modelVersion`` and the counts of all ``usageMetadata`` are the end
     chunk's.
 
-    ``finish_reason`` maps Gemini's reasons (spec §7); ``stream_error`` is the error of an
-    ``error`` event, given the object and the event's data."""
+    ``finish_reason`` maps Gemini's reasons (spec §7); ``refuse_error`` refuses an event whose
+    ``error`` is an object."""
 
     def __init__(
         self,
         finish_reason: Callable[[str], FinishReason],
-        stream_error: Callable[[dict[str, Any]], LlmProviderError],
+        refuse_error: Callable[[object], None],
     ) -> None:
         self._finish_reason = finish_reason
-        self._stream_error = stream_error
+        self._refuse_error = refuse_error
         self._model: str | None = None
         self._usage: dict[str, Any] = {}
         self._heard = False
@@ -416,9 +419,7 @@ class GeminiSpeechEvents:
             raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
             raise LlmProviderError.parse("a Gemini SSE event is not a JSON object")
-        error = val.get("error")
-        if isinstance(error, dict):
-            raise self._stream_error(error)
+        self._refuse_error(val.get("error"))
         model = non_empty_str(val.get("modelVersion"))
         if model is not None:
             self._model = model

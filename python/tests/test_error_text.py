@@ -27,7 +27,7 @@ from descoped_llm_client import (
     credential_from_dict,
     openai_compatible,
 )
-from descoped_llm_client.adapters._common import parse_openai_models_list
+from descoped_llm_client.adapters._models import parse_openai_models_list
 from descoped_llm_client.egress import _transport_error_text
 from descoped_llm_client.error import ParseErrorDetail
 
@@ -111,7 +111,7 @@ def test_header_secret_with_lone_surrogate_is_refused_without_echo(
 @pytest.mark.parametrize("body", [b"\xff\xfe\x00not-utf8", b"[" * 100_000])
 def test_undecodable_success_body_maps_to_parse(body: bytes) -> None:
     with pytest.raises(LlmProviderError) as info:
-        parse_openai_models_list(body, include_openrouter_fields=False)
+        parse_openai_models_list(ProviderKind.OPENAI, body)
     assert isinstance(info.value.detail, ParseErrorDetail)
 
 

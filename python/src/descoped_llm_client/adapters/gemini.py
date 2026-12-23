@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import json
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Literal, assert_never
 from urllib.parse import quote
 
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
-    NO_ERROR_MESSAGE,
     StreamBlocks,
     as_token_count,
     as_token_count_or_none,
@@ -37,6 +35,7 @@ from descoped_llm_client.adapters._embeddings import (
     gemini_text_too_long,
     read_gemini_embeddings,
 )
+from descoped_llm_client.adapters._errors import refuse_upstream_error
 from descoped_llm_client.adapters._images import (
     HttpImageGenerator,
     ImageConnection,
@@ -153,7 +152,8 @@ from descoped_llm_client.types import (
 
 GEMINI_DEFAULT_BASE_URL: str = "https://generativelanguage.googleapis.com"
 
-_DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
+#: Vertex AI (`gcp_adc`) has no MCP servers in ``generateContent`` (spec §2.5).
+_VERTEX_CAPABILITIES: frozenset[ChatCapability] = frozenset(
     {
         ChatCapability.STREAMING,
         ChatCapability.TOOL_USE,
@@ -162,11 +162,11 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.WEB_SEARCH,
         ChatCapability.WEB_FETCH,
         ChatCapability.CODE_EXECUTION,
-        ChatCapability.MCP,
         ChatCapability.COMPUTER_USE,
         ChatCapability.FILE_SEARCH,
     }
 )
+_DEFAULT_CAPABILITIES = _VERTEX_CAPABILITIES | {ChatCapability.MCP}
 
 
 class GeminiProvider(Provider):
@@ -215,6 +215,8 @@ class GeminiProvider(Provider):
                 capabilities=(
                     opts.chat_capabilities_override
                     if opts.chat_capabilities_override is not None
+                    else _VERTEX_CAPABILITIES
+                    if isinstance(cloned, GcpAdcCredential)
                     else _DEFAULT_CAPABILITIES
                 ),
                 min_output_tokens=1,
@@ -306,10 +308,12 @@ class GeminiProvider(Provider):
                 url=self._embeddings_url,
                 headers=lambda: self._headers(stream=False),
                 body=gemini_body,
-                text_too_long=gemini_text_too_long,
-                classify_error=_classify_gemini_error,
+                classify_error=_classify_embedding_error,
                 read=lambda raw_body, request: read_gemini_embeddings(
-                    _read_gemini_answer(raw_body, "embeddings", request.model), request
+                    _read_gemini_answer(
+                        raw_body, "embeddings", request.model, _classify_embedding_error
+                    ),
+                    request,
                 ),
             )
         )
@@ -374,7 +378,7 @@ class GeminiProvider(Provider):
                     headers=lambda: {**self._auth_headers(), "accept": "text/event-stream"},
                     decoder=lambda _content_type, request: GeminiSpeechEvents(
                         _map_gemini_finish_reason,
-                        lambda error: _gemini_stream_error(error, request.model),
+                        lambda error: _refuse_gemini_error(error, request.model),
                     ).decoder(),
                 ),
             )
@@ -683,7 +687,9 @@ def _function_response(block: ToolResultBlock, id_to_name: Mapping[str, str]) ->
     """A tool's result, under the name of the call it answers."""
     tool_name = id_to_name.get(block.tool_use_id)
     if tool_name is None:
-        raise LlmProviderError.internal(f"unknown tool_use_id '{block.tool_use_id}' in tool_result")
+        raise LlmProviderError.configuration(
+            f"unknown tool_use_id '{block.tool_use_id}' in tool_result"
+        )
     fr: dict[str, Any] = {}
     real_id = _outbound_call_id(block.tool_use_id)
     if real_id is not None:
@@ -1170,9 +1176,7 @@ class _GeminiStreamTranslator:
             return []
         val = read_event(data, "Gemini")
 
-        err = val.get("error")
-        if isinstance(err, dict):
-            raise _gemini_stream_error(err, self._model)
+        _refuse_gemini_error(val.get("error"), self._model)
 
         chunks: list[StreamingChunk] = []
         mv = non_empty_str(val.get("modelVersion"))
@@ -1281,31 +1285,41 @@ class _GeminiStreamTranslator:
 
 def _parse_models_page(raw_body: bytes) -> object:
     try:
-        return _loads_strict_json(raw_body)
+        page = _loads_strict_json(raw_body)
     except (ValueError, RecursionError) as exc:
         raise LlmProviderError.parse(f"invalid Gemini models JSON: {exc}") from exc
+    if isinstance(page, dict):
+        _refuse_gemini_error(page.get("error"), "")
+    return page
 
 
-def _read_gemini_answer(raw_body: bytes, what: str, model: str) -> dict[str, Any]:
-    """The JSON object of a unary ``2xx`` body, or the error its ``error`` object is."""
+def _read_gemini_answer(
+    raw_body: bytes,
+    what: str,
+    model: str,
+    classify: Callable[[ErrorResponse, str], LlmProviderError] | None = None,
+) -> dict[str, Any]:
+    """The JSON object of a unary ``2xx`` body, or the error its ``error`` object is, by
+    ``classify`` when the operation has errors of its own."""
     val = read_answer(raw_body, what)
-    error = val.get("error")
-    if isinstance(error, dict):
-        raise _gemini_stream_error(error, model)
+    _refuse_gemini_error(val.get("error"), model, classify)
     return val
 
 
-def _gemini_stream_error(err: dict[str, Any], model: str) -> LlmProviderError:
-    """An ``error`` object after the 2xx head: it ends the call as that body would end a non-2xx
-    response whose status is its code (spec §7), without a delay hint; nothing is retried."""
-    code = err.get("code")
-    status = (
-        code if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599 else 500
-    )
-    if not isinstance(err.get("message"), str):
-        err = {**err, "message": NO_ERROR_MESSAGE}
-    body = json.dumps({"error": err}).encode()
-    return _classify_gemini_error(ErrorResponse(status, body, None, ProviderKind.GEMINI), model)
+def _refuse_gemini_error(
+    error: object,
+    model: str,
+    classify: Callable[[ErrorResponse, str], LlmProviderError] | None = None,
+) -> None:
+    """Refuses an answer, a page or an event whose ``error`` is an object."""
+    by = classify or _classify_gemini_error
+    refuse_upstream_error(ProviderKind.GEMINI, error, lambda resp: by(resp, model))
+
+
+def _classify_embedding_error(resp: ErrorResponse, model: str) -> LlmProviderError:
+    """The error of an embeddings answer: a text that is too long, then the errors of every other
+    operation."""
+    return gemini_text_too_long(resp, model) or _classify_gemini_error(resp, model)
 
 
 def _classify_gemini_error(resp: ErrorResponse, model: str) -> LlmProviderError:

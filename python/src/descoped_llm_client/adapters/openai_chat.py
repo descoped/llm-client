@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import json
 import math
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, ClassVar, assert_never
@@ -14,26 +13,20 @@ from descoped_llm_client.adapters._call_body import CallBody
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
-    NO_ERROR_MESSAGE,
     StreamBlocks,
     as_nonneg_int,
     as_token_count,
     as_token_count_or_none,
     citations_in,
-    classify_generic_status,
     encode_path_segment,
-    is_openai_context_overflow,
-    is_openai_quota_code,
     json_body,
+    json_entry,
     json_in_string,
     media_url,
     merge_counts,
     no_answer,
     no_open_call,
     non_empty_str,
-    openai_transient_status,
-    parse_openai_error,
-    parse_openai_models_list,
     read_answer,
     read_event,
     require_well_formed,
@@ -49,17 +42,22 @@ from descoped_llm_client.adapters._embeddings import (
     HttpEmbedder,
     embedding_usage,
     openai_body,
-    openai_text_too_long,
+    openai_embedding_error,
     vectors_in_order,
+)
+from descoped_llm_client.adapters._errors import (
+    openai_dialect_error,
+    openrouter_error_message,
+    refuse_upstream_error,
 )
 from descoped_llm_client.adapters._images import (
     HttpImageGenerator,
     ImageConnection,
     compat_body,
     read_openai_images,
-    refused_prompt,
 )
 from descoped_llm_client.adapters._images import openrouter_body as openrouter_image_body
+from descoped_llm_client.adapters._models import parse_openai_models_list
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters._speech import (
     HttpSpeechGenerator,
@@ -105,9 +103,8 @@ from descoped_llm_client.egress import (
     ChunkStream,
     ErrorResponse,
     HttpEgress,
-    ceil_seconds,
 )
-from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, RateLimitReason
+from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import decision_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import (
@@ -416,18 +413,6 @@ class OpenAiChatProvider(Provider):
             headers["accept"] = "text/event-stream"
         return headers
 
-    def _classify_error(self, resp: ErrorResponse, model: str) -> LlmProviderError:
-        body = resp.body
-        if self._dialect is _ChatDialect.OPENROUTER:
-            body = _with_provider_message(body)
-            or_err = _classify_openrouter_error(resp, body, model)
-            if or_err is not None:
-                return or_err
-        classified = parse_openai_error(resp.status, body, model)
-        if isinstance(classified, LlmProviderError):
-            return classified
-        return classify_generic_status(resp, classified)
-
     def name(self) -> str:
         return self._profile.id
 
@@ -440,11 +425,6 @@ class OpenAiChatProvider(Provider):
     def chat(self) -> Chat:
         return self._chat
 
-    def _text_too_long(self, resp: ErrorResponse, model: str) -> LlmProviderError | None:
-        if self._dialect is _ChatDialect.OPENROUTER:
-            resp = replace(resp, body=_with_provider_message(resp.body))
-        return openai_text_too_long(resp, model)
-
     def embedder(self) -> Embedder:
         return HttpEmbedder(
             EmbeddingConnection(
@@ -454,10 +434,9 @@ class OpenAiChatProvider(Provider):
                 url=lambda _model: self._endpoint_url("embeddings"),
                 headers=lambda: self._headers(stream=False),
                 body=self._embedding_body,
-                text_too_long=self._text_too_long,
-                classify_error=self._classify_error,
+                classify_error=openai_embedding_error,
                 read=lambda raw_body, request: parse_openai_embeddings(
-                    raw_body, request, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
+                    self.kind(), raw_body, request
                 ),
             )
         )
@@ -471,10 +450,8 @@ class OpenAiChatProvider(Provider):
                 url=lambda _model: self._endpoint_url("audio/transcriptions"),
                 headers=self._auth_and_vendor_headers,
                 body=self._transcription_body,
-                classify_error=self._classify_error,
-                read=lambda raw_body, model: parse_openai_transcript(
-                    raw_body, model, is_openrouter=self._dialect is _ChatDialect.OPENROUTER
-                ),
+                classify_error=openai_dialect_error,
+                read=lambda raw_body, model: parse_openai_transcript(self.kind(), raw_body, model),
             )
         )
 
@@ -490,7 +467,6 @@ class OpenAiChatProvider(Provider):
                 assert_never(self._dialect)
 
     def image_generator(self) -> ImageGenerator:
-        is_openrouter = self._dialect is _ChatDialect.OPENROUTER
         return HttpImageGenerator(
             ImageConnection(
                 kind=self.kind(),
@@ -499,12 +475,8 @@ class OpenAiChatProvider(Provider):
                 url=self._image_url,
                 headers=self._auth_and_vendor_headers,
                 body=self._image_body,
-                classify_error=lambda resp, model: (
-                    refused_prompt(resp.body) or self._classify_error(resp, model)
-                ),
-                read=lambda raw_body, model: parse_openai_images(
-                    raw_body, model, is_openrouter=is_openrouter
-                ),
+                classify_error=openai_dialect_error,
+                read=lambda raw_body, model: parse_openai_images(self.kind(), raw_body, model),
             )
         )
 
@@ -522,16 +494,9 @@ class OpenAiChatProvider(Provider):
                 url=lambda _request: self._endpoint_url("audio/speech"),
                 headers=self._auth_and_vendor_headers,
                 body=lambda request: openai_speech_body(request, preferences),
-                classify_error=self._classify_error,
+                classify_error=openai_dialect_error,
                 read=lambda content_type, raw_body, request: read_audio(
-                    content_type,
-                    raw_body,
-                    request.format,
-                    lambda error: _classify_chat_error_object(
-                        error,
-                        model=request.model,
-                        is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
-                    ),
+                    content_type, raw_body, request, self.kind()
                 ),
                 streaming=SpeechStreaming(
                     url=lambda _request: self._endpoint_url("audio/speech"),
@@ -553,7 +518,6 @@ class OpenAiChatProvider(Provider):
         )
 
         model = req.model
-        is_openrouter = self._dialect is _ChatDialect.OPENROUTER
         return await self._egress.unary(
             cancel,
             CallSpec.dispatch(req),
@@ -564,8 +528,8 @@ class OpenAiChatProvider(Provider):
                 headers=self._headers(stream=False),
                 content=json_body(body),
             ),
-            lambda resp: self._classify_error(resp, model),
-            lambda raw_body: _read_chat_answer(raw_body, model, is_openrouter=is_openrouter),
+            lambda resp: openai_dialect_error(resp, model),
+            lambda raw_body: _read_chat_answer(self.kind(), raw_body, model),
             lambda response: response.usage,
         )
 
@@ -588,14 +552,11 @@ class OpenAiChatProvider(Provider):
                 headers=self._headers(stream=True),
                 content=json_body(body),
             ),
-            lambda resp: self._classify_error(resp, req.model),
+            lambda resp: openai_dialect_error(resp, req.model),
         )
 
         initial = [ModelIdChunk(model=req.model)]
-        translator = _ChatStreamTranslator(
-            is_openrouter=self._dialect is _ChatDialect.OPENROUTER,
-            model=req.model,
-        )
+        translator = _ChatStreamTranslator(kind=self.kind(), model=req.model)
         return self._egress.iter_sse_stream(head, initial, cancel, translator.translate)
 
     async def list_models(
@@ -613,10 +574,8 @@ class OpenAiChatProvider(Provider):
             lambda client: client.build_request(
                 "GET", self._models_url(), headers=self._auth_and_vendor_headers()
             ),
-            lambda resp: self._classify_error(resp, ""),
-            lambda raw_body: parse_openai_models_list(
-                raw_body, include_openrouter_fields=self._dialect is _ChatDialect.OPENROUTER
-            ),
+            lambda resp: openai_dialect_error(resp, ""),
+            lambda raw_body: parse_openai_models_list(self.kind(), raw_body),
             lambda _models: None,
         )
 
@@ -663,134 +622,46 @@ class _OpenRouterDecider(Decider):
             lambda client: client.build_request(
                 "POST", url, headers=provider._headers(stream=False), content=body
             ),
-            lambda resp: _decision_error(provider, resp, req.model),
+            lambda resp: _decision_error(resp, req.model),
             lambda raw_body: parse_decision_answer(req, raw_body),
             decision_call_usage,
         )
 
 
-def _decision_error(
-    provider: OpenAiChatProvider, resp: ErrorResponse, model: str
-) -> LlmProviderError:
+def _decision_error(resp: ErrorResponse, model: str) -> LlmProviderError:
     """An error of the decision route: System One's over-context phrases in OpenRouter's message
     first, then the errors of its chat."""
-    over_context = _context_exceeded(resp.status, _error_message(resp.body), model)
-    return over_context if over_context is not None else provider._classify_error(resp, model)
+    over_context = _context_exceeded(resp.status, openrouter_error_message(resp.body), model)
+    return over_context if over_context is not None else openai_dialect_error(resp, model)
 
 
 def parse_decision_answer(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
     """The answer to ``request`` in the body of a ``2xx`` answer from OpenRouter's decision route:
     System One's, with the cost and the receipt in ``upstream_route`` as on its chat."""
     body = _read_body(raw_body)
+    refuse_upstream_error(
+        ProviderKind.OPENROUTER,
+        body.get("error"),
+        lambda resp: _decision_error(resp, request.model),
+    )
     upstream_route = _parse_openrouter_route(body)
     return replace(_read_decision(request, body), upstream_route=upstream_route)
 
 
-def _error_message(body: bytes) -> str:
-    """The message of an OpenRouter error body: ``error.message`` with the provider's text after
-    it, or the body's own text when it has no ``error.message`` string."""
-    named = _with_provider_message(body)
-    try:
-        val = _loads_strict_json(named)
-    except (ValueError, RecursionError):
-        val = None
-    error = val.get("error") if isinstance(val, dict) else None
-    message = error.get("message") if isinstance(error, dict) else None
-    return message if isinstance(message, str) else named.decode("utf-8", errors="replace")
-
-
-def _read_chat_answer(raw_body: bytes, model: str, *, is_openrouter: bool) -> LlmResponse:
+def _read_chat_answer(kind: ProviderKind, raw_body: bytes, model: str) -> LlmResponse:
     """One Chat Completions answer, or the error it carries."""
     val = read_answer(raw_body, "Chat Completions")
-    err_obj = val.get("error")
-    if not isinstance(err_obj, dict) and is_openrouter:
+
+    def refuse(error: object) -> None:
+        refuse_upstream_error(kind, error, lambda resp: openai_dialect_error(resp, model))
+
+    refuse(val.get("error"))
+    is_openrouter = kind is ProviderKind.OPENROUTER
+    choice = _first_choice(val)
+    if is_openrouter and choice is not None:
         # A provider that failed after part of the answer: the error is on the choice.
-        choices = val.get("choices")
-        choice = choices[0] if isinstance(choices, list) and choices else None
-        err_obj = choice.get("error") if isinstance(choice, dict) else None
-    if isinstance(err_obj, dict):
-        raise _classify_chat_error_object(err_obj, model=model, is_openrouter=is_openrouter)
+        refuse(choice.get("error"))
     return _parse_chat_body(val, model, is_openrouter=is_openrouter)
-
-
-def _provider_message(err_obj: dict[str, Any]) -> str | None:
-    """OpenRouter's message followed by the provider's own (spec §7, Provider errors), or None."""
-    message = err_obj.get("message")
-    metadata = err_obj.get("metadata")
-    raw = metadata.get("raw") if isinstance(metadata, dict) else None
-    if not isinstance(message, str) or not isinstance(raw, str):
-        return None
-    try:
-        payload = _loads_strict_json(raw)
-    except (ValueError, RecursionError):
-        payload = None
-    text = raw
-    if isinstance(payload, dict):
-        inner = payload.get("error")
-        nested = inner.get("message") if isinstance(inner, dict) else None
-        for candidate in (nested, payload.get("message")):
-            if isinstance(candidate, str):
-                text = candidate
-                break
-    return f"{message}: {text}"
-
-
-def _with_provider_message(body: bytes) -> bytes:
-    """The error body with the provider's own message in it, or as it came."""
-    try:
-        val = _loads_strict_json(body)
-    except (ValueError, RecursionError):
-        return body
-    err_obj = val.get("error") if isinstance(val, dict) else None
-    if not isinstance(err_obj, dict) or (message := _provider_message(err_obj)) is None:
-        return body
-    return json.dumps({"error": {**err_obj, "message": message}}).encode()
-
-
-def _classify_openrouter_error(
-    resp: ErrorResponse, raw_body: bytes, model: str
-) -> LlmProviderError | None:
-    raw = raw_body.decode("utf-8", errors="replace")
-    try:
-        val = _loads_strict_json(raw)
-    except (ValueError, RecursionError):
-        val = None
-    err_obj = val.get("error") if isinstance(val, dict) else None
-    err_dict = err_obj if isinstance(err_obj, dict) else {}
-    return _classify_openrouter_error_object(resp.status, err_dict, raw, model, resp.retry_after_ms)
-
-
-def _classify_openrouter_error_object(
-    status: int | None,
-    err_dict: dict[str, Any],
-    raw: str,
-    model: str,
-    retry_after_ms: int | None = None,
-) -> LlmProviderError | None:
-    raw_msg = err_dict.get("message")
-    msg = raw_msg if isinstance(raw_msg, str) else raw
-    meta_obj = err_dict.get("metadata")
-    meta = meta_obj if isinstance(meta_obj, dict) else {}
-    error_type = meta.get("error_type")
-    if error_type == "context_length_exceeded":
-        return LlmProviderError.context_exceeded(model=model)
-
-    if status == 402 and meta.get("limit_source") == "openrouter_in_flight_budget":
-        # The account's other calls hold its budget for now: the credit is not spent (spec §7).
-        seconds = None if retry_after_ms is None else ceil_seconds(retry_after_ms)
-        return LlmProviderError.rate_limited(RateLimitReason.RATE, seconds)
-    if status == 402:
-        return LlmProviderError.configuration(msg)
-    if status == 403:
-        if meta.get("reasons") is not None or error_type in (
-            "content_policy_violation",
-            "refusal",
-        ):
-            return LlmProviderError.filtered(SafetyCategorySafety())
-        return None
-    if status == 408:
-        return LlmProviderError.transient(status=408, detail=msg)
-    return None
 
 
 def _openrouter_tool(tool: ProviderTool) -> dict[str, Any]:
@@ -869,7 +740,7 @@ def _system_message(msg: Message) -> dict[str, Any]:
                 | RedactedThinkingBlock()
                 | ProviderToolBlock()
             ):
-                raise LlmProviderError.internal(
+                raise LlmProviderError.configuration(
                     "system message may contain only text content blocks"
                 )
             case _:
@@ -902,7 +773,7 @@ def _user_messages(msg: Message, dialect: _ChatDialect) -> list[dict[str, Any]]:
                 media_parts.append(_media_part(block, dialect))
             case ToolUseBlock() | ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
                 raise LlmProviderError.internal(
-                    "user message may contain only text, image, document or tool_result blocks"
+                    "a user message with a block of another role passed the pre-flight"
                 )
             case _:
                 assert_never(block)
@@ -947,7 +818,7 @@ def _assistant_message(
                 pass
             case ImageBlock() | DocumentBlock() | ToolResultBlock():
                 raise LlmProviderError.internal(
-                    "assistant message cannot contain image, document or tool_result blocks"
+                    "an assistant message with a block of another role passed the pre-flight"
                 )
             case _:
                 assert_never(block)
@@ -1274,18 +1145,42 @@ def _minted_call_id() -> str:
     return f"chat-call:{uuid.uuid4()}"
 
 
+def _content_text(message: dict[str, Any]) -> str | None:
+    """The text of a message or a delta. Its ``content`` is a string, or null or absent when there
+    is none; the library has no block for anything else (spec §7)."""
+    content = message.get("content")
+    if content is not None and not isinstance(content, str):
+        raise LlmProviderError.parse("the content of a Chat Completions message is not a string")
+    return content or None
+
+
+def _called_function(call: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``function`` of an entry of ``tool_calls``, which must be a function call (spec §7)."""
+    type_ = non_empty_str(call.get("type"))
+    if type_ not in (None, "function"):
+        raise LlmProviderError.parse(
+            f"a Chat Completions tool call has the type {type_}, which the client does not know"
+        )
+    function = call.get("function")
+    if function is not None and not isinstance(function, dict):
+        raise LlmProviderError.parse(
+            "the function of a Chat Completions tool call is not a JSON object"
+        )
+    return function
+
+
 def _tool_calls(tcs: Any, *, is_cut_off: bool) -> list[ContentBlock]:
     """The tool calls of a message; the last one is dropped when the answer cut it off."""
     if not isinstance(tcs, list):
         return []
     blocks: list[ContentBlock] = []
-    for i, tc in enumerate(tcs):
-        if not isinstance(tc, dict):
-            continue
-        func = tc.get("function")
-        func_dict = func if isinstance(func, dict) else {}
-        name = _str_or_empty(func_dict.get("name"))
-        args = tool_arguments(func_dict.get("arguments"))
+    for i, entry in enumerate(tcs):
+        tc = json_entry(entry, "a Chat Completions tool call")
+        func = _called_function(tc)
+        if func is None:
+            raise LlmProviderError.parse("a Chat Completions tool call has no function")
+        name = _str_or_empty(func.get("name"))
+        args = tool_arguments(func.get("arguments"))
         if not name:
             if args:
                 raise no_open_call()
@@ -1346,8 +1241,8 @@ def _message_content(
     refusal = _refusal(msg)
     if refusal is not None:
         content.append(TextBlock(text=refusal))
-    text = msg.get("content")
-    if isinstance(text, str) and text:
+    text = _content_text(msg)
+    if text is not None:
         content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
     content.extend(_tool_calls(msg.get("tool_calls"), is_cut_off=is_cut_off))
     if is_openrouter:
@@ -1361,7 +1256,7 @@ def _parse_chat_body(
     *,
     is_openrouter: bool,
 ) -> LlmResponse:
-    if not isinstance(val.get("choices"), list):
+    if not isinstance(val.get("choices"), list) or not val["choices"]:
         raise no_answer("Chat Completions", "choices")
     choice = _first_choice(val)
     raw_fr = non_empty_str(choice.get("finish_reason")) if choice is not None else None
@@ -1397,134 +1292,45 @@ def _parse_chat_body(
 
 
 def parse_openai_transcript(
-    raw_body: bytes, model: str, *, is_openrouter: bool
+    kind: ProviderKind, raw_body: bytes, model: str
 ) -> TranscriptionResponse:
     """Reads a `transcribe` answer of OpenAI's dialect (spec §7.3)."""
     val = read_answer(raw_body, "transcription")
-    error = val.get("error")
-    if isinstance(error, dict):
-        raise _classify_chat_error_object(error, model=model, is_openrouter=is_openrouter)
+    refuse_upstream_error(kind, val.get("error"), lambda resp: openai_dialect_error(resp, model))
     transcript = read_openai_transcript(val)
-    route = _parse_openrouter_route(val) if is_openrouter else None
+    route = _parse_openrouter_route(val) if kind is ProviderKind.OPENROUTER else None
     return replace(transcript, upstream_route=route)
 
 
-def parse_openai_images(raw_body: bytes, model: str, *, is_openrouter: bool) -> ImageResponse:
+def parse_openai_images(kind: ProviderKind, raw_body: bytes, model: str) -> ImageResponse:
     """Reads a `generate_image` answer of OpenAI's dialect (spec §7.4)."""
     val = read_answer(raw_body, "image")
-    error = val.get("error")
-    if isinstance(error, dict):
-        raise refused_prompt(raw_body) or _classify_chat_error_object(
-            error, model=model, is_openrouter=is_openrouter
-        )
-    route = _parse_openrouter_route(val) if is_openrouter else None
+    refuse_upstream_error(kind, val.get("error"), lambda resp: openai_dialect_error(resp, model))
+    route = _parse_openrouter_route(val) if kind is ProviderKind.OPENROUTER else None
     return replace(read_openai_images(val), upstream_route=route)
 
 
 def parse_openai_embeddings(
-    raw_body: bytes, request: EmbeddingRequest, *, is_openrouter: bool
+    kind: ProviderKind, raw_body: bytes, request: EmbeddingRequest
 ) -> EmbeddingResponse:
     """Reads an `embed` answer of OpenAI's dialect (spec §7.2)."""
     val = read_answer(raw_body, "embeddings")
-    error = val.get("error")
-    if isinstance(error, dict):
-        raise _classify_chat_error_object(error, model=request.model, is_openrouter=is_openrouter)
+    refuse_upstream_error(
+        kind, val.get("error"), lambda resp: openai_embedding_error(resp, request.model)
+    )
     model = val.get("model")
     return EmbeddingResponse(
         embeddings=vectors_in_order(val.get("data"), "embedding", request),
         model=model if isinstance(model, str) and model else None,
         usage=embedding_usage(val.get("usage"), "prompt_tokens"),
-        upstream_route=_parse_openrouter_route(val) if is_openrouter else None,
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class _ErrorFields:
-    """The fields of an ``error`` object, each kept only when it has the vendors' type."""
-
-    code: str | None
-    #: A number in ``code`` is the HTTP status of the failure, when it is an error status.
-    status: int | None
-    error_type: str | None
-    message: str
-
-    @classmethod
-    def read(cls, err_obj: dict[str, Any]) -> _ErrorFields:
-        raw_code = err_obj.get("code")
-        is_status = (
-            isinstance(raw_code, int) and not isinstance(raw_code, bool) and 400 <= raw_code <= 599
-        )
-        raw_ty = err_obj.get("type")
-        raw_msg = err_obj.get("message")
-        return cls(
-            code=non_empty_str(raw_code),
-            status=raw_code if is_status else None,
-            error_type=non_empty_str(raw_ty),
-            message=raw_msg if isinstance(raw_msg, str) else NO_ERROR_MESSAGE,
-        )
-
-
-def _rate_limit(fields: _ErrorFields, *, is_openrouter: bool) -> LlmProviderError | None:
-    """A rate limit, or the account's quota, which no retry overcomes (spec §6.2.4)."""
-    if not is_openrouter and is_openai_quota_code(fields.code):
-        return LlmProviderError.rate_limited(RateLimitReason.QUOTA)
-    if (
-        fields.status == 429
-        or fields.error_type == "rate_limit_error"
-        or fields.code == "rate_limit_exceeded"
-    ):
-        return LlmProviderError.rate_limited(RateLimitReason.RATE)
-    return None
-
-
-def _server_error(fields: _ErrorFields) -> LlmProviderError | None:
-    """A failure of the server, which is transient: by its status, or else by the vendor's type."""
-    # The vendor's code (else type) names the error; the status is a field of its own.
-    name = fields.code or fields.error_type
-    detail = f"{name}: {fields.message}" if name else fields.message
-    if fields.status is not None and fields.status >= 500:
-        return LlmProviderError.transient(status=fields.status, detail=detail)
-    status = openai_transient_status(fields.code, fields.error_type)
-    return None if status is None else LlmProviderError.transient(status=status, detail=detail)
-
-
-def _classify_chat_error_object(
-    err_obj: dict[str, Any], *, model: str, is_openrouter: bool
-) -> LlmProviderError:
-    """Classify a top-level ``error`` object sent in place of a completion.
-
-    It arrives as a mid-stream error chunk or as a unary ``2xx`` body (OpenRouter sends one
-    when the upstream provider fails after the headers went out). Both forms of one failure
-    get one kind (spec §7, Chat Completions).
-    """
-    if not isinstance(err_obj.get("message"), str):
-        err_obj = {**err_obj, "message": NO_ERROR_MESSAGE}
-    if is_openrouter and (message := _provider_message(err_obj)) is not None:
-        err_obj = {**err_obj, "message": message}
-    fields = _ErrorFields.read(err_obj)
-    if is_openrouter:
-        or_err = _classify_openrouter_error_object(fields.status, err_obj, fields.message, model)
-        if or_err is not None:
-            return or_err
-    if (fields.status is None or fields.status == 400) and is_openai_context_overflow(
-        fields.code, fields.error_type, fields.message
-    ):
-        return LlmProviderError.context_exceeded(model=model)
-    rate_limited = _rate_limit(fields, is_openrouter=is_openrouter)
-    if rate_limited is not None:
-        return rate_limited
-    transient = _server_error(fields)
-    if transient is not None:
-        return transient
-    return LlmProviderError.status_error(
-        status=fields.status if fields.status is not None else 400,
-        message=f"{fields.code}: {fields.message}" if fields.code else fields.message,
+        upstream_route=_parse_openrouter_route(val) if kind is ProviderKind.OPENROUTER else None,
     )
 
 
 class _ChatStreamTranslator:
-    def __init__(self, *, is_openrouter: bool, model: str) -> None:
-        self._is_openrouter = is_openrouter
+    def __init__(self, *, kind: ProviderKind, model: str) -> None:
+        self._kind = kind
+        self._is_openrouter = kind is ProviderKind.OPENROUTER
         self._model = model
         self._open_tool: tuple[int, str] | None = None
         self._open_tool_args: list[str] = []
@@ -1553,11 +1359,9 @@ class _ChatStreamTranslator:
             return self._done()
         val = read_event(data, "Chat")
 
-        err_obj = val.get("error")
-        if isinstance(err_obj, dict):
-            raise _classify_chat_error_object(
-                err_obj, model=self._model, is_openrouter=self._is_openrouter
-            )
+        refuse_upstream_error(
+            self._kind, val.get("error"), lambda resp: openai_dialect_error(resp, self._model)
+        )
 
         chunks = self._names(val)
         choice = _first_choice(val)
@@ -1616,15 +1420,14 @@ class _ChatStreamTranslator:
         if refusal is not None:
             self._saw_refusal = True
             self._blocks.push(chunks, "refusal", refusal)
-        text = delta.get("content")
-        if isinstance(text, str) and text:
+        text = _content_text(delta)
+        if text is not None:
             self._blocks.push(chunks, "content", text)
         chunks.extend(CitationChunk(citation=c) for c in _annotation_citations(delta))
         tcs = delta.get("tool_calls")
         if isinstance(tcs, list):
             for tc in tcs:
-                if isinstance(tc, dict):
-                    chunks.extend(self._tool_call_delta(tc))
+                chunks.extend(self._tool_call_delta(json_entry(tc, "a Chat Completions tool call")))
         self._blocks.after(chunks, 0)
         return chunks
 
@@ -1633,8 +1436,7 @@ class _ChatStreamTranslator:
         arguments continue the open call, which must have the same index."""
         chunks: list[StreamingChunk] = []
         idx = as_nonneg_int(tc.get("index"))
-        func = tc.get("function")
-        func_dict = func if isinstance(func, dict) else {}
+        func_dict = _called_function(tc) or {}
         raw_name = func_dict.get("name")
         explicit_id = non_empty_str(tc.get("id"))
         if isinstance(raw_name, str) and raw_name:

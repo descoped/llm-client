@@ -15,6 +15,7 @@ from descoped_llm_client.adapters._common import (
     decode_base64,
     json_body,
 )
+from descoped_llm_client.adapters._errors import openai_dialect_error, with_provider_message
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
@@ -40,8 +41,6 @@ class EmbeddingConnection:
     url: Callable[[str], str]
     headers: Callable[[], dict[str, str]]
     body: Callable[[EmbeddingRequest], dict[str, Any]]
-    #: The error of a refused text that is too long, or None for every other failure.
-    text_too_long: Callable[[ErrorResponse, str], LlmProviderError | None]
     classify_error: Callable[[ErrorResponse, str], LlmProviderError]
     read: Callable[[bytes, EmbeddingRequest], EmbeddingResponse]
 
@@ -68,10 +67,7 @@ class HttpEmbedder(Embedder):
                 headers=connection.headers(),
                 content=json_body(body),
             ),
-            lambda resp: (
-                connection.text_too_long(resp, req.model)
-                or connection.classify_error(resp, req.model)
-            ),
+            lambda resp: connection.classify_error(resp, req.model),
             lambda raw_body: connection.read(raw_body, req),
             embed_call_usage,
         )
@@ -122,11 +118,19 @@ def _has_input_type(kind: ProviderKind) -> bool:
             assert_never(kind)
 
 
-def openai_text_too_long(resp: ErrorResponse, model: str) -> LlmProviderError | None:
+def openai_embedding_error(resp: ErrorResponse, model: str) -> LlmProviderError:
+    """The error of an embeddings answer in OpenAI's dialect: a text that is too long, then the
+    errors of every other operation of it."""
+    return _openai_text_too_long(resp, model) or openai_dialect_error(resp, model)
+
+
+def _openai_text_too_long(resp: ErrorResponse, model: str) -> LlmProviderError | None:
     """A text too long for the model, refused in OpenAI's dialect. ``type`` is absent (OpenRouter)
     or names only a bad request, and ``code`` is absent or the number of the status (OpenRouter), so
-    the message decides."""
-    error = _error_object(resp)
+    the message decides, OpenRouter's with the provider's."""
+    error: Mapping[str, Any] = _error_object(resp)
+    if resp.kind is ProviderKind.OPENROUTER:
+        error = with_provider_message(error)
     code, type_, message = error.get("code"), error.get("type"), error.get("message")
     named_code = isinstance(code, str) and code != ""
     named_type = type_ if isinstance(type_, str) and type_ else None
