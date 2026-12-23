@@ -6,3 +6,4 @@ publish = false
 description = "Shared loopback HTTP/SSE mock vendor server for the descoped/llm-client conformance TCK."
 
 [dependencies]
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

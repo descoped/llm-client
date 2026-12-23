@@ -1,5 +1,6 @@
 mod json;
 mod multipart;
+mod tls;
 
 use json::{JsonValue, assert_contains};
 use std::collections::BTreeMap;
@@ -11,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+use tls::TlsMode;
 
 #[derive(Debug, Clone)]
 struct ExpectRequest {
@@ -66,6 +68,8 @@ struct ExchangeSpec {
 #[derive(Debug, Clone)]
 struct Scenario {
     id: String,
+    /// How the session is served: plain HTTP when `None`.
+    tls: Option<TlsMode>,
     exchanges: Vec<ExchangeSpec>,
 }
 
@@ -81,6 +85,7 @@ struct ServerState {
     sessions: Mutex<BTreeMap<String, SessionState>>,
     next_id: AtomicU64,
     addr: SocketAddr,
+    tls_addrs: BTreeMap<TlsMode, SocketAddr>,
 }
 
 struct ParsedHttpRequest {
@@ -260,7 +265,12 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             },
         });
     }
-    Ok(Scenario { id, exchanges })
+    let tls = val
+        .get("tls")
+        .map(|mode| TlsMode::parse(mode.as_str()))
+        .transpose()
+        .map_err(|e| format!("scenario {id}: {e}"))?;
+    Ok(Scenario { tls, id, exchanges })
 }
 
 /// One of a response's `stream_chunks`: its delay, and its bytes as text or as base64.
@@ -361,7 +371,7 @@ fn string_list(val: Option<&JsonValue>, lower: bool) -> Result<Vec<String>, Stri
     Ok(list)
 }
 
-fn read_http_request(stream: &TcpStream) -> Result<Option<ParsedHttpRequest>, String> {
+fn read_http_request(stream: impl Read) -> Result<Option<ParsedHttpRequest>, String> {
     let mut reader = BufReader::new(stream);
     let mut request_line = String::new();
     let n = reader
@@ -547,7 +557,7 @@ fn status_reason(code: u16) -> &'static str {
     }
 }
 
-fn write_json_response(stream: &mut TcpStream, status: u16, body: &JsonValue) {
+fn write_json_response(stream: &mut impl Write, status: u16, body: &JsonValue) {
     let bytes = body.to_json_string().into_bytes();
     let head = format!(
         "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -714,14 +724,14 @@ fn body_has_path(body: &JsonValue, path: &str) -> bool {
 }
 
 /// Answers with `{"error": message}`.
-fn write_error(stream: &mut TcpStream, status: u16, message: String) {
+fn write_error(stream: &mut impl Write, status: u16, message: String) {
     let mut m = BTreeMap::new();
     m.insert("error".into(), JsonValue::String(message));
     write_json_response(stream, status, &JsonValue::Object(m));
 }
 
 /// `POST /__tck/session`: a session for the scenario the body names, with its base URL.
-fn begin_session(stream: &mut TcpStream, state: &ServerState, req: &ParsedHttpRequest) {
+fn begin_session(stream: &mut impl Write, state: &ServerState, req: &ParsedHttpRequest) {
     let body_str = String::from_utf8_lossy(&req.body);
     let parsed = match json::parse(&body_str) {
         Ok(v) => v,
@@ -732,6 +742,10 @@ fn begin_session(stream: &mut TcpStream, state: &ServerState, req: &ParsedHttpRe
     };
     let Some(scenario) = state.scenarios.get(scenario_id).cloned() else {
         return write_error(stream, 404, format!("unknown scenario_id: {scenario_id}"));
+    };
+    let origin = match scenario.tls {
+        None => format!("http://{}", state.addr),
+        Some(mode) => format!("https://{}", state.tls_addrs[&mode]),
     };
     let sid = format!("sess-{}", state.next_id.fetch_add(1, Ordering::Relaxed) + 1);
     state.sessions.lock().unwrap().insert(
@@ -746,14 +760,14 @@ fn begin_session(stream: &mut TcpStream, state: &ServerState, req: &ParsedHttpRe
     m.insert("session_id".into(), JsonValue::String(sid.clone()));
     m.insert(
         "base_url".into(),
-        JsonValue::String(format!("http://{}/s/{sid}", state.addr)),
+        JsonValue::String(format!("{origin}/s/{sid}")),
     );
     write_json_response(stream, 200, &JsonValue::Object(m));
 }
 
 /// `POST /__tck/session/{sid}/verify`: ends the session, with what went wrong in it, a missing
 /// exchange too.
-fn verify_session(stream: &mut TcpStream, state: &ServerState, sid: &str) {
+fn verify_session(stream: &mut impl Write, state: &ServerState, sid: &str) {
     let mut sessions = state.sessions.lock().unwrap();
     let Some(mut sess) = sessions.remove(sid) else {
         return write_error(stream, 404, format!("unknown session_id: {sid}"));
@@ -782,7 +796,7 @@ fn verify_session(stream: &mut TcpStream, state: &ServerState, sid: &str) {
 /// `/s/{sid}/...`: the session's next exchange. The request is checked against what the exchange
 /// expects, and the exchange's response is returned; `None` once an error answer went out.
 fn next_exchange(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     state: &ServerState,
     req: &ParsedHttpRequest,
     rest: &str,
@@ -824,7 +838,7 @@ fn push_header_lines(head: &mut String, headers: &BTreeMap<String, Vec<String>>)
 
 /// Sends a scripted response after its delay: chunked when it streams, with a `Content-Length`
 /// otherwise, and broken off where it says (RFC 9112 section 8).
-fn send_response(stream: &mut TcpStream, response_spec: ResponseSpec) {
+fn send_response(stream: &mut impl Write, response_spec: ResponseSpec) {
     if response_spec.delay_headers_ms > 0 {
         thread::sleep(Duration::from_millis(response_spec.delay_headers_ms));
     }
@@ -882,12 +896,11 @@ fn send_response(stream: &mut TcpStream, response_spec: ResponseSpec) {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let req = match read_http_request(&stream) {
+fn handle_connection(stream: &mut (impl Read + Write), state: &ServerState) {
+    let req = match read_http_request(&mut *stream) {
         Ok(Some(r)) => r,
         Ok(None) => return,
-        Err(e) => return write_error(&mut stream, 400, e),
+        Err(e) => return write_error(stream, 400, e),
     };
 
     if req.method == "GET" && req.path == "/__tck/health" {
@@ -897,21 +910,35 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) {
             "scenarios".into(),
             JsonValue::Number(state.scenarios.len().to_string()),
         );
-        write_json_response(&mut stream, 200, &JsonValue::Object(m));
+        write_json_response(stream, 200, &JsonValue::Object(m));
     } else if req.method == "POST" && req.path == "/__tck/session" {
-        begin_session(&mut stream, &state, &req);
+        begin_session(stream, state, &req);
     } else if req.method == "POST"
         && let Some(rest) = req.path.strip_prefix("/__tck/session/")
         && let Some(sid) = rest.strip_suffix("/verify")
     {
-        verify_session(&mut stream, &state, sid);
+        verify_session(stream, state, sid);
     } else if let Some(rest) = req.path.strip_prefix("/s/") {
         // The session's lock is let go before the response's delays.
-        if let Some(response_spec) = next_exchange(&mut stream, &state, &req, rest) {
-            send_response(&mut stream, response_spec);
+        if let Some(response_spec) = next_exchange(stream, state, &req, rest) {
+            send_response(stream, response_spec);
         }
     } else {
-        write_error(&mut stream, 404, "not found".into());
+        write_error(stream, 404, "not found".into());
+    }
+}
+
+/// Accepts connections for good, each on a thread of its own.
+fn serve(listener: &TcpListener, handle: impl Fn(TcpStream) + Clone + Send + 'static) {
+    for incoming in listener.incoming() {
+        match incoming {
+            Ok(stream) => {
+                let handle = handle.clone();
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+                thread::spawn(move || handle(stream));
+            }
+            Err(e) => eprintln!("accept error: {e}"),
+        }
     }
 }
 
@@ -922,12 +949,38 @@ fn start_server(wire_dir: &Path, port: u16) -> Result<(TcpListener, Arc<ServerSt
     let addr = listener
         .local_addr()
         .map_err(|e| format!("local_addr failed: {e}"))?;
+    let mut tls_listeners = Vec::new();
+    let mut tls_addrs = BTreeMap::new();
+    for mode in TlsMode::ALL {
+        let config = tls::server_config(mode)?;
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("bind for {mode:?}: {e}"))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|e| format!("local_addr for {mode:?}: {e}"))?;
+        tls_addrs.insert(mode, addr);
+        tls_listeners.push((listener, config));
+    }
     let state = Arc::new(ServerState {
         scenarios,
         sessions: Mutex::new(BTreeMap::new()),
         next_id: AtomicU64::new(0),
         addr,
+        tls_addrs,
     });
+    for (listener, config) in tls_listeners {
+        let state = Arc::clone(&state);
+        thread::spawn(move || {
+            serve(&listener, move |stream| {
+                // A handshake that fails shows as a missing exchange, or as none when none is expected.
+                if let Ok(mut stream) = tls::accept(stream, &config) {
+                    handle_connection(&mut stream, &state);
+                    stream.conn.send_close_notify();
+                    let _ = stream.flush();
+                }
+            });
+        });
+    }
     Ok((listener, state))
 }
 
@@ -961,17 +1014,9 @@ fn main() {
     println!("TCK_SERVER_URL=http://{}", state.addr);
     let _ = std::io::stdout().flush();
 
-    for incoming in listener.incoming() {
-        match incoming {
-            Ok(stream) => {
-                let st = Arc::clone(&state);
-                thread::spawn(move || handle_connection(stream, st));
-            }
-            Err(e) => {
-                eprintln!("accept error: {e}");
-            }
-        }
-    }
+    serve(&listener, move |mut stream| {
+        handle_connection(&mut stream, &state)
+    });
 }
 
 #[cfg(test)]
@@ -1023,9 +1068,9 @@ mod tests {
 
         let st = Arc::clone(&state);
         thread::spawn(move || {
-            for incoming in listener.incoming().flatten() {
+            for mut incoming in listener.incoming().flatten() {
                 let s = Arc::clone(&st);
-                thread::spawn(move || handle_connection(incoming, s));
+                thread::spawn(move || handle_connection(&mut incoming, &s));
             }
         });
 
