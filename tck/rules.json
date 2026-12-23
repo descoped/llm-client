@@ -91,6 +91,15 @@
         "go/unit_test.go::TestErrorWithoutAStatusPrintsNoNumber"
       ]
     },
+    "a-limiter-that-refuses-answers-before-the-build": {
+      "in": [
+        "ts/tests/well-formed-text.test.ts::%s: a limiter that refuses answers first",
+        "python/tests/test_well_formed_text.py::test_a_limiter_that_refuses_answers_before_the_text_is_encoded",
+        "java/src/test/java/io/descoped/llm/client/WellFormedTextTest.java::textThatIsNotWellFormedFailsAfterAdmissionOnEveryOperation",
+        "go/build_in_attempt_test.go::TestIllFormedTextWaitsForTheLimitersRefusal"
+      ],
+      "why": "In Rust only a closed credential makes a build fail; the closed MCP credential cases hold it."
+    },
     "answers": {
       "in": [
         "rust/tests/answers.rs::answers_are_read_by_the_common_rules",
@@ -298,15 +307,6 @@
       ],
       "why": "A Rust string is always well-formed text."
     },
-    "lone-surrogate-in-the-body-is-configuration-2": {
-      "in": [
-        "ts/tests/well-formed-text.test.ts::refuses a lone surrogate in the body, unary and streamed",
-        "python/tests/test_well_formed_text.py::test_lone_surrogate_in_the_body_is_configuration",
-        "java/src/test/java/io/descoped/llm/client/WellFormedTextTest.java::loneSurrogateInTheBodyIsConfiguration",
-        "go/well_formed_text_test.go::TestWellFormedTextRefusesInvalidUTF8"
-      ],
-      "why": "In Rust only a closed credential makes a build fail; the closed MCP credential cases hold it."
-    },
     "loopback-http-request-bypasses-environment-proxy": {
       "in": [
         "rust/tests/loopback_proxy.rs::loopback_http_request_bypasses_environment_proxy",
@@ -465,6 +465,24 @@
         "go/unit_test.go::TestClientOptionsValidation"
       ]
     },
+    "transport-error-does-not-echo-the-request-url": {
+      "in": [
+        "rust/tests/error_text.rs::transport_error_does_not_echo_the_request_url",
+        "ts/tests/error-text.test.ts::do not echo the request URL",
+        "python/tests/test_error_text.py::test_transport_failure_does_not_echo_the_request_url",
+        "java/src/test/java/io/descoped/llm/client/ErrorTextTest.java::transportFailureDoesNotEchoTheRequestUrl",
+        "go/tck_test.go::TestTransportErrorDoesNotEchoTheRequestURL"
+      ]
+    },
+    "trust-anchors-replace-the-default-roots": {
+      "in": [
+        "rust/tests/tck.rs::trust_anchors_replace_the_default_roots",
+        "ts/tests/transport-options.test.ts::replaces the default roots with the trust anchors",
+        "python/tests/test_transport_options.py::test_the_anchors_replace_the_roots_the_environment_adds",
+        "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java::trustAnchorsReplaceTheDefaultRoots",
+        "go/transport_options_test.go::TestOptionsOfAProviderHoldNoTLSMaterial"
+      ]
+    },
     "verification-stays-on-whatever-the-process-says": {
       "in": [
         "ts/tests/transport-options.test.ts::verifies the server also when the process turned verification off",
@@ -551,9 +569,9 @@
       {"rule": "and refuse every later call with `LlmProviderError.configuration`", "cases": ["wire/speech/err-stream-closed"]}
     ] },
     { "section": "1.6", "digest": "7d90e38d198e", "text": "The closed-provider check runs after cancellation and before pre-flight validati", "rules": [
-      {"rule": "The closed-provider check runs after cancellation and before pre-flight validation.", "cases": ["wire/preflight/order-cancelled-before-closed"]},
+      {"rule": "The closed-provider check runs after cancellation and before pre-flight validation.", "cases": ["wire/preflight/order-cancelled-before-closed", "wire/preflight/order-closed-before-capability"]},
       {"rule": "closed-provider check runs after cancellation and before pre-flight validation. Each", "cases": ["wire/decisions/err-cancelled-before-closed", "wire/embeddings/err-cancelled-before-closed", "wire/images/err-cancelled-before-closed", "wire/list-models/err-cancelled-before-closed", "wire/speech/err-cancelled-before-closed", "wire/transcription/err-cancelled-before-closed", "wire/preflight/order-cancelled-before-closed"]},
-      {"rule": "before pre-flight validation. Each language wipes secret memory using its", "reason": "Both checks give `configuration`, so no caller can tell them apart."}
+      {"rule": "before pre-flight validation. Each language wipes secret memory using its", "cases": ["wire/preflight/order-closed-before-capability"]}
     ] },
     { "section": "1.6", "digest": "70f409259117", "text": "- **Rust:** wraps secrets in `zeroize::Zeroizing` and wipes on drop.", "rules": [
       {"rule": "**Rust:** wraps secrets in `zeroize::Zeroizing` and wipes on drop.", "reason": "How memory is wiped cannot be seen from outside."}
@@ -1247,7 +1265,7 @@
     ] },
     { "section": "2.6", "digest": "75cb9238d52f", "text": "| `http` | `detail` | Caller decides | Transport-level failure (DNS, TLS handsha", "rules": [
       {"rule": "Transport-level failure (DNS, TLS handshake, connection reset). The detail text", "cases": ["wire/openai-responses/err-connection-closed-before-head", "wire/openai-responses/err-body-cut-off"]},
-      {"rule": "The detail text MUST NOT contain the request URL. |", "tests": ["malformed-base-url-error-does-not-echo-the-url"]}
+      {"rule": "The detail text MUST NOT contain the request URL. |", "tests": ["transport-error-does-not-echo-the-request-url"]}
     ] },
     { "section": "2.6", "digest": "6a5455b5d14f", "text": "| `internal` | `detail` | No | A broken invariant, such as an invalid decision o", "rules": [
       {"rule": "A broken invariant, such as an invalid decision", "cases": ["vectors/cassette/replay-miss-internal", "wire/openai-responses/scripted-invalid-decision-is-internal"]}
@@ -1815,7 +1833,7 @@
     { "section": "6.2.1", "digest": "4d20b633d662", "text": "2. **Send** the request by re-invoking the caller's send closure. The closure bu", "rules": [
       {"rule": "by re-invoking the caller's send closure. The closure builds the", "cases": ["wire/anthropic/retry-429-resends-the-request", "wire/openai-chat/retry-429-resends-the-request", "wire/gemini/retry-429-resends-the-request", "wire/openai-responses/stream-retry-429-resends-the-request", "wire/transcription/openai-429-retried"]},
       {"rule": "Any build that fails, such as one whose text is not well-formed", "tests": ["lone-surrogate-in-the-body-is-configuration"]},
-      {"rule": "A limiter that refuses the attempt therefore answers before the build", "tests": ["lone-surrogate-in-the-body-is-configuration-2"]},
+      {"rule": "A limiter that refuses the attempt therefore answers before the build", "tests": ["a-limiter-that-refuses-answers-before-the-build"]},
       {"rule": "A provider closed just as the attempt was admitted, or an MCP server's credential closed while it waited, fails with `configuration`, sends nothing, and the permit is released with that error.", "cases": ["wire/openai-responses/err-closed-while-waiting-for-admission", "wire/anthropic/err-mcp-authorization-closed-before-retry", "wire/anthropic/err-mcp-authorization-closed-before-retry-stream", "wire/gemini/err-mcp-authorization-closed-before-retry", "wire/gemini/err-mcp-authorization-closed-before-retry-stream", "wire/openai-responses/err-mcp-authorization-closed-before-retry", "wire/openai-responses/err-mcp-authorization-closed-before-retry-stream"]}
     ] },
     { "section": "6.2.1", "digest": "3da64fc73c48", "text": "3. **Classify** the outcome into the typed `LlmProviderError` the call would ret", "rules": [
@@ -2086,7 +2104,7 @@
       {"rule": "Loading a cassette refuses any document that is not this shape", "cases": ["vectors/cassette/err-negative-usage", "vectors/cassette/err-unknown-capability", "vectors/cassette/err-unknown-finish-reason", "vectors/cassette/err-unknown-key-in-cassette", "vectors/cassette/err-unknown-key-in-entry", "vectors/cassette/err-unknown-key-in-response"]}
     ] },
     { "section": "6.4", "digest": "aa27da20b2b0", "text": "- **Cross-language `request_digest`:** Lowercase hex SHA-256 over the **RFC 8785", "rules": [
-      {"rule": "(object keys sorted by UTF-16 code unit, no insignificant whitespace,", "cases": ["vectors/cassette/jcs-code-execution-and-file-search-request", "vectors/cassette/jcs-computer-use-request", "vectors/cassette/jcs-float-and-utf16-key-order", "vectors/cassette/jcs-mcp-request", "vectors/cassette/jcs-mcp-request-with-authorization", "vectors/cassette/jcs-minimal-request", "vectors/cassette/jcs-numbers-above-2-pow-53", "vectors/cassette/jcs-prompt-caching-request", "vectors/cassette/jcs-provider-options-request", "vectors/cassette/jcs-provider-tools-request", "vectors/cassette/jcs-small-numbers", "vectors/cassette/jcs-string-escapes", "vectors/cassette/jcs-tool-and-reasoning-request", "vectors/cassette/jcs-tool-result-media-request", "vectors/cassette/jcs-tool-search-request"]},
+      {"rule": "(object keys sorted by UTF-16 code unit, no insignificant whitespace,", "cases": ["vectors/cassette/jcs-code-execution-and-file-search-request", "vectors/cassette/jcs-computer-use-request", "vectors/cassette/jcs-float-and-utf16-key-order", "vectors/cassette/jcs-mcp-request", "vectors/cassette/jcs-mcp-request-with-authorization", "vectors/cassette/jcs-minimal-request", "vectors/cassette/jcs-numbers-above-2-pow-53", "vectors/cassette/jcs-opaque-values-request", "vectors/cassette/jcs-prompt-caching-request", "vectors/cassette/jcs-provider-options-request", "vectors/cassette/jcs-provider-tools-request", "vectors/cassette/jcs-small-numbers", "vectors/cassette/jcs-string-escapes", "vectors/cassette/jcs-tool-and-reasoning-request", "vectors/cassette/jcs-tool-result-media-request", "vectors/cassette/jcs-tool-search-request"]},
       {"rule": "so two requests that differ only in it have one digest", "cases": ["vectors/cassette/jcs-mcp-request", "vectors/cassette/jcs-mcp-request-with-authorization"]},
       {"rule": "has no digest: `LlmProviderError.internal`. JSON numbers MUST be formatted as", "tests": ["a-recorder-refuses-with-the-error-of-its-provider"]},
       {"rule": "so integers above `2^53` print as shortest round-trip digits padded", "cases": ["vectors/cassette/jcs-numbers-above-2-pow-53", "vectors/cassette/jcs-small-numbers", "vectors/cassette/jcs-float-and-utf16-key-order"]}
@@ -2196,7 +2214,7 @@
       {"rule": "text outside the blocks is ignored", "cases": ["vectors/client-tls/ok-anchors-bundle", "vectors/client-tls/ok-anchors-commented-out", "vectors/client-tls/ok-anchors-non-ascii-comment", "wire/transport/two-trust-anchors"]},
       {"rule": "and so is a byte order mark", "cases": ["vectors/client-tls/ok-anchors-byte-order-mark", "vectors/client-tls/ok-identity-byte-order-mark"]},
       {"rule": "Each is the certificate of an authority, a root or an intermediate", "cases": ["wire/transport/trust-anchor", "wire/transport/trust-anchor-stream", "wire/transport/intermediate-trust-anchor", "wire/transport/trust-anchor-above-intermediate"]},
-      {"rule": "They **replace** the default roots", "cases": ["wire/transport/err-other-authority", "wire/transport/err-untrusted-authority"]}
+      {"rule": "They **replace** the default roots", "tests": ["trust-anchors-replace-the-default-roots"]}
     ] },
     { "section": "6.6", "digest": "7dd5b7bf990d", "text": "- **`client_identity`:** a `ClientIdentity` made of `certificate_chain_pem`, one", "rules": [
       {"rule": "`PRIVATE KEY` (PKCS#8), `RSA PRIVATE KEY` (PKCS#1) or `EC PRIVATE KEY` (SEC1)", "cases": ["vectors/client-tls/ok-identity-pkcs8", "vectors/client-tls/ok-identity-pkcs1", "vectors/client-tls/ok-identity-sec1", "vectors/client-tls/ok-identity-crlf", "wire/transport/client-identity-pkcs8", "wire/transport/client-identity-pkcs1", "wire/transport/client-identity-sec1"]},
@@ -2488,11 +2506,15 @@
       {"rule": "two halves of a pair in two events are two lone surrogates", "cases": ["wire/openai-chat/err-stream-text-pair-split-over-events"]},
       {"rule": "A key that appears twice in an object of a vendor's JSON", "cases": ["wire/openai-chat/unary-tool-args-repeated-key"]}
     ] },
-    { "section": "7", "digest": "f9753554f603", "text": "- **An answer is a JSON object with an answer in it:** The `2xx` body of a chat ", "rules": [
+    { "section": "7", "digest": "fd8aed4c5ba1", "text": "- **An answer is a JSON object with an answer in it:** The `2xx` body of a chat ", "rules": [
       {"rule": "whose JSON is not an object (`null`, a list, a string) fails", "tests": ["answers"]},
       {"rule": "So does a unary `2xx` object without the field its answer is in", "cases": ["wire/openai-chat/err-200-body-without-choices"]},
       {"rule": "so an empty `choices` in a unary body is `parse`", "cases": ["wire/openai-chat/err-empty-choices"]},
-      {"rule": "A stream sends chunks with empty `choices`", "cases": ["wire/openai-chat/streaming-usage-and-done"]}
+      {"rule": "A stream sends chunks with empty `choices`", "cases": ["wire/openai-chat/streaming-usage-and-done"]},
+      {"rule": "so is a first entry without a `message` that is an object", "tests": ["answers"]}
+    ] },
+    { "section": "7", "digest": "cfda93e438dc", "text": "- **A text is a string:** In a unary body, an Anthropic `text` block or an OpenA", "rules": [
+      {"rule": "whose `text` is not a string is `parse`", "tests": ["answers"]}
     ] },
     { "section": "7", "digest": "6e24ef844596", "text": "- **Errors of every kind:** A `402` is `rate_limited` with `reason: \"quota\"` (§6", "rules": [
       {"rule": "A `402` is `rate_limited` with `reason: \"quota\"`", "cases": ["wire/anthropic/err-402-billing-error", "wire/gemini/err-402-prepaid-credits", "wire/openai-responses/err-402-spent-credit", "wire/openai-chat/err-402-insufficient-balance", "wire/openrouter/err-402-insufficient-credits", "wire/decisions/err-402", "wire/decisions/err-openrouter-402", "wire/embeddings/err-402", "wire/embeddings/err-gemini-402", "wire/images/err-402", "wire/images/err-gemini-402", "wire/transcription/err-402", "wire/speech/err-402", "wire/list-models/err-402"]},
@@ -2504,6 +2526,7 @@
     ] },
     { "section": "7", "digest": "6feddca69586", "text": "- **Errors after a `2xx` head:** A JSON object whose top-level `error` is an obj", "rules": [
       {"rule": "`decide` and `list_models` included", "cases": ["wire/decisions/err-200-error-body", "wire/decisions/err-200-error-body-402", "wire/decisions/err-200-error-body-408", "wire/decisions/err-openrouter-error-in-200", "wire/decisions/err-openai-error-in-200", "wire/decisions/err-openai-server-error-in-200", "wire/list-models/err-openai-error-in-200", "wire/list-models/err-openrouter-error-in-200", "wire/list-models/err-gemini-error-in-200", "wire/list-models/err-anthropic-error-on-second-page"]},
+      {"rule": "an event of a stream", "cases": ["wire/openai-responses/err-stream-error-object-without-type", "wire/anthropic/streaming-error-object-without-type", "wire/openai-chat/err-stream-error-code-402", "wire/gemini/streaming-error-event-402"]},
       {"rule": "The call fails as it fails on an answer with that object as its body", "cases": ["wire/openai-chat/err-200-error-body-api-error-transient", "wire/openai-chat/err-200-error-body-overloaded-transient", "wire/openai-chat/err-200-error-body-server-error-transient", "wire/openai-chat/err-200-error-body-status-field-ignored", "wire/openrouter/err-200-error-body-402-quota", "wire/openrouter/err-200-error-body-408", "wire/openrouter/err-200-error-body-context-exceeded", "wire/openrouter/err-200-error-body-upstream-transient", "wire/anthropic/err-200-error-body-billing-error", "wire/decisions/err-200-error-body-over-context", "wire/embeddings/err-openai-text-too-long-in-200", "wire/embeddings/err-gemini-text-too-long-in-200"]},
       {"rule": "An `error` that is `null` or absent is none.", "cases": ["wire/openai-chat/streaming-null-error-field-not-an-error"]}
     ] },
@@ -3767,7 +3790,7 @@
     { "section": "8.2", "digest": "7768545ef01f", "text": "- `mode: \"generate_speech\"` calls `generate_speech` of the provider's `speech_ge" },
     { "section": "8.2", "digest": "06445237061a", "text": "- `mode: \"generate_speech_stream\"` calls `generate_speech_stream` in the same wa" },
     { "section": "8.2", "digest": "b402da7221d3", "text": "- `mode: \"decide\"` calls `decide` of the provider's `decider` with `request`, a " },
-    { "section": "8.2", "digest": "1497a7b39eb3", "text": "- A `unary` scenario whose `expected.outcome` is `\"absent\"` states that the prov" },
+    { "section": "8.2", "digest": "1b883724d169", "text": "- A `unary` scenario whose `expected.outcome` is `\"absent\"` states that the prov" },
     { "section": "8.2", "digest": "c2e577266957", "text": "- `expected.chunks` lists exactly the chunks a streaming scenario delivers to th", "rules": [
       {"rule": "A scenario without it asserts that none is delivered.", "reason": "A rule for the runners."}
     ] },

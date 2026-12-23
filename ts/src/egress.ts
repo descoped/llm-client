@@ -407,13 +407,14 @@ function sendNodeHttpRequest(
       signal?.removeEventListener("abort", onExternalAbort);
     };
 
+    const agent = isHttps ? (httpsAgent ?? defaultAgent()) : DIRECT_HTTP_AGENT;
     let clientReq: http.ClientRequest;
     try {
       const httpOpts = urlToHttpOptions(parsedUrl);
       clientReq = transport.request({
         ...httpOpts,
         // Said on each request, so that NODE_TLS_REJECT_UNAUTHORIZED never turns it off (spec §6.6).
-        ...(isHttps ? { agent: httpsAgent ?? defaultAgent(), rejectUnauthorized: true } : { agent: DIRECT_HTTP_AGENT }),
+        ...(isHttps ? { agent, rejectUnauthorized: true } : { agent }),
         path: extractRawRequestTarget(req.url, parsedUrl),
         method: req.method,
         headers,
@@ -423,10 +424,22 @@ function sendNodeHttpRequest(
       return;
     }
 
+    // Called wherever the request ends: one that is destroyed while its agent still opens a proxy's tunnel emits
+    // neither `error` nor `close`.
+    const fail = (err: unknown): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanupPreResponse();
+      reject(transportStepFailure(err, signal, timedOut, timeoutPhase));
+    };
+
     const onExternalAbort = (): void => {
+      const reason = new Error("cancelled");
       controller.abort(CANCEL_SENTINEL);
-      clientReq.destroy(new Error("cancelled"));
-      activeRes?.destroy();
+      clientReq.destroy(reason);
+      fail(reason);
     };
     signal?.addEventListener("abort", onExternalAbort, { once: true });
 
@@ -440,43 +453,45 @@ function sendNodeHttpRequest(
     );
 
     const triggerTimeout = (): void => {
+      const reason = new Error("timeout");
       timedOut = true;
       controller.abort(TIMEOUT_SENTINEL);
-      clientReq.destroy(new Error("timeout"));
+      clientReq.destroy(reason);
+      fail(reason);
     };
 
     stepTimer = setTimeout(triggerTimeout, Math.min(stepTimeoutMs, MAX_TIMER_MS));
+
+    const startConnectTimer = (): void => {
+      connectTimer ??= setTimeout(triggerTimeout, Math.min(connectTimeoutMs, MAX_TIMER_MS));
+    };
+    const clearConnectTimer = (): void => {
+      clearTimeout(connectTimer);
+      connectTimer = undefined;
+    };
+    // An agent opens a proxy's tunnel, TLS included, before it hands over the socket. A request that waits for one of
+    // the sockets an application allows its agent (`maxSockets`) connects nothing yet.
+    if (!Object.values(agent.requests).some((waiting) => waiting?.includes(clientReq))) {
+      startConnectTimer();
+    }
 
     clientReq.on("socket", (socket) => {
       if (settled) {
         return;
       }
-      if (socket.connecting) {
-        const clearConnectTimer = (): void => {
-          if (connectTimer !== undefined) {
-            clearTimeout(connectTimer);
-            connectTimer = undefined;
-          }
-        };
-        connectTimer = setTimeout(triggerTimeout, Math.min(connectTimeoutMs, MAX_TIMER_MS));
-        if (isHttps) {
-          socket.once("secureConnect", clearConnectTimer);
-        } else {
-          socket.once("connect", clearConnectTimer);
-        }
-        socket.once("close", clearConnectTimer);
-        socket.once("error", clearConnectTimer);
-      }
-    });
-
-    clientReq.on("error", (err) => {
-      if (settled) {
+      if (!socket.connecting) {
+        clearConnectTimer();
         return;
       }
-      settled = true;
-      cleanupPreResponse();
-      reject(transportStepFailure(err, signal, timedOut, timeoutPhase));
+      startConnectTimer();
+      socket.once(isHttps ? "secureConnect" : "connect", clearConnectTimer);
+      socket.once("close", clearConnectTimer);
+      socket.once("error", clearConnectTimer);
     });
+
+    clientReq.on("error", fail);
+    // After `101 Switching Protocols` Node closes the connection and emits neither `response` nor `error`.
+    clientReq.on("close", () => fail(new Error("the connection closed without an answer")));
 
     clientReq.on("response", (res) => {
       if (settled) {

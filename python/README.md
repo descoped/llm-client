@@ -204,7 +204,7 @@ Every attempt goes through one loop: an optional `limiter` admits it, then a fai
 
 ### Observing calls (`ClientOptions.observer`)
 
-Pass an object with `on_attempt_end(event)` and `on_call_end(event)` as `ClientOptions(observer=...)` (both synchronous). `on_attempt_end` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` fires once per `dispatch`, `dispatch_stream` and `list_models` call (outcome, attempts, time to first output chunk, error kind). An `Exception` inside a callback is contained and never changes the call; `asyncio.CancelledError` still propagates.
+Pass an object with `on_attempt_end(event)` and `on_call_end(event)` as `ClientOptions(observer=...)` (both synchronous). `on_attempt_end` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` fires once per call: `dispatch`, `dispatch_stream`, `list_models`, and the calls of the other interfaces a provider gives out, `decide` among them (outcome, attempts, time to first output chunk, error kind). An `Exception` inside a callback is contained and never changes the call; `asyncio.CancelledError` still propagates.
 
 ### Private authorities, client certificates and trace context
 

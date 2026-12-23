@@ -933,6 +933,11 @@ public final class AdapterSupport {
         return reported(new TokenUsage(inputTokens, outputTokens, null));
     }
 
+    /** The {@code text} of a part or a block, which must be a string (spec §7). */
+    static String stringText(JsonValue.JsonObject part, String what) {
+        return part.getString("text").orElseThrow(() -> malformed(what + " has no string text"));
+    }
+
     static LlmProviderException malformed(String message) {
         return new LlmProviderError.Parse(message).toException();
     }

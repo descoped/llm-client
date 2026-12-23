@@ -217,11 +217,17 @@ func readmeQuickstartDecide(ctx context.Context, prov llmclient.Provider) error 
 	for _, answer := range resp.Answers {
 		switch a := answer.(type) {
 		case llmclient.YesNoAnswer:
-			fmt.Println(a.ID, *a.Probability)
+			if a.Probability != nil {
+				fmt.Println(a.ID, *a.Probability)
+			}
 		case llmclient.ChoiceAnswer:
-			fmt.Println(a.ID, *a.Choice, a.Probabilities)
+			if a.Choice != nil {
+				fmt.Println(a.ID, *a.Choice, a.Probabilities)
+			}
 		case llmclient.ScoreAnswer:
-			fmt.Println(a.ID, *a.Score, a.Probabilities)
+			if a.Score != nil {
+				fmt.Println(a.ID, *a.Score, a.Probabilities)
+			}
 		case llmclient.RefusedAnswer:
 			fmt.Println(a.ID, "refused")
 		}

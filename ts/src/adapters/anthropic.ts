@@ -4,7 +4,13 @@ import {
   type ProviderAuthMode,
   type ProviderCredential,
 } from "../credential.js";
-import { CallSpec, classifyGenericStatus, HttpEgress, type ErrorResponse } from "../egress.js";
+import {
+  CallSpec,
+  classifyGenericStatus,
+  HttpEgress,
+  type ClassifyError,
+  type ErrorResponse,
+} from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind, ProviderProfile } from "../profile.js";
@@ -827,8 +833,11 @@ function parseContentBlock(raw: unknown): ContentBlock | undefined {
   const [b, type] = typedEntry(raw, "an Anthropic block");
   switch (type) {
     case "text": {
-      const t = asNonEmptyString(b["text"]);
-      return t === undefined ? undefined : citedText(t, citationsIn(b["citations"], parseCitation));
+      const t = asString(b["text"]);
+      if (t === undefined) {
+        throw LlmClientError.parse("an Anthropic text block has no string text");
+      }
+      return t === "" ? undefined : citedText(t, citationsIn(b["citations"], parseCitation));
     }
     case "thinking": {
       const text = asString(b["thinking"]) ?? "";
@@ -877,6 +886,20 @@ function parseToolUse(b: Record<string, unknown>): Extract<ContentBlock, { kind:
   };
 }
 
+/** Whether a block is a call: a tool use, or one of a tool Anthropic runs, which has an input. */
+function isCall(block: Record<string, unknown>): boolean {
+  switch (block["type"]) {
+    case "text":
+    case "thinking":
+    case "redacted_thinking":
+      return false;
+    case "tool_use":
+      return true;
+    default:
+      return "input" in block;
+  }
+}
+
 function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
   refuseUpstreamError("anthropic", root["error"], (resp) => classifyAnthropicError(resp, fallbackModel));
 
@@ -902,8 +925,7 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
     finishReason = { kind: "tool_use" };
   }
   // A call cut off by the token limit: a stream never closes its block (spec §7).
-  const last = asRecord(blocks.at(-1)) ?? {};
-  if (finishReason.kind === "max_tokens" && (last["type"] === "tool_use" || "input" in last)) {
+  if (finishReason.kind === "max_tokens" && isCall(asRecord(blocks.at(-1)) ?? {})) {
     content.pop();
   }
   const container = asRecord(root["container"]);
@@ -982,6 +1004,8 @@ class AnthropicStreamTranslator {
       return [];
     }
     const root = eventObject(data, "Anthropic");
+    const classify: ClassifyError = (resp) => classifyAnthropicError(resp, this.#model);
+    refuseUpstreamError("anthropic", root["error"], classify);
 
     const ty = asString(root["type"]) ?? ev.event ?? "";
     const chunks: StreamingChunk[] = [];
@@ -1003,9 +1027,7 @@ class AnthropicStreamTranslator {
         this.#messageDelta(root, chunks);
         break;
       case "error":
-        throw errorAfterHead("anthropic", asRecord(root["error"]) ?? {}, (resp) =>
-          classifyAnthropicError(resp, this.#model),
-        );
+        throw errorAfterHead("anthropic", {}, classify);
       default:
         break;
     }

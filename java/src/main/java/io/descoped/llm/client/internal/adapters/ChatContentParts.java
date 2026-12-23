@@ -66,11 +66,7 @@ final class ChatContentParts {
         String type = AdapterSupport.entryType(part, A_PART);
         if (type.equals("text")) {
             return new Piece.Text(
-                    part.getString("text")
-                            .orElseThrow(
-                                    () ->
-                                            AdapterSupport.malformed(
-                                                    "a Chat Completions text part has no string text")));
+                    AdapterSupport.stringText(part, "a Chat Completions text part"));
         }
         Optional<String> thinking = type.equals("thinking") ? thinkingText(part) : Optional.empty();
         if (thinking.isEmpty()) {

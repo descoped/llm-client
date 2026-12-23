@@ -114,6 +114,7 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
           ? { citations: block.citations.map(serializeCitation) }
           : {}),
         ...defined("phase", block.phase),
+        ...defined("signature", block.signature),
       };
     case "image":
       return { kind: "image", source: serializeMediaSource(block.source) };
@@ -150,6 +151,7 @@ function serializeContentBlock(block: ContentBlock): JsonObject {
         text: block.text,
         ...defined("signature", block.signature),
         ...defined("encrypted", block.encrypted),
+        ...defined("provider", block.provider),
       };
     case "redacted_thinking":
       return { kind: "redacted_thinking", data: block.data };

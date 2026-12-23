@@ -815,7 +815,9 @@ def _content_block(raw: Any) -> ContentBlock | None:
     b, btype = typed_entry(raw, "an Anthropic block")
     if btype == "text":
         t = b.get("text")
-        if not isinstance(t, str) or not t:
+        if not isinstance(t, str):
+            raise LlmProviderError.parse("an Anthropic text block has no string text")
+        if not t:
             return None
         return TextBlock(text=t, citations=citations_in(b.get("citations"), _parse_citation))
     if btype == "thinking":
@@ -855,7 +857,10 @@ def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:
 
 def _is_call(block: dict[str, Any]) -> bool:
     """A block whose input comes in pieces: a tool use, or a call of a tool Anthropic runs."""
-    return block.get("type") == "tool_use" or "input" in block
+    kind = block.get("type")
+    if kind in ("text", "thinking", "redacted_thinking"):
+        return False
+    return kind == "tool_use" or "input" in block
 
 
 def _is_anthropic_context_overflow(lower: str) -> bool:
@@ -935,6 +940,11 @@ class _AnthropicStreamTranslator:
             return []
         val = read_event(data, "Anthropic")
 
+        def classify(resp: ErrorResponse) -> LlmProviderError:
+            return _classify_anthropic_error(resp, self._model)
+
+        refuse_upstream_error(ProviderKind.ANTHROPIC, val.get("error"), classify)
+
         raw_ty = val.get("type")
         ty = raw_ty if isinstance(raw_ty, str) else (ev.event or "")
         chunks: list[StreamingChunk] = []
@@ -950,12 +960,7 @@ class _AnthropicStreamTranslator:
         elif ty == "message_delta":
             self._message_delta(val, chunks)
         elif ty == "error":
-            error = val.get("error")
-            raise error_after_head(
-                ProviderKind.ANTHROPIC,
-                error if isinstance(error, dict) else {},
-                lambda resp: _classify_anthropic_error(resp, self._model),
-            )
+            raise error_after_head(ProviderKind.ANTHROPIC, {}, classify)
         self._blocks.after(chunks, as_nonneg_int(val.get("index")))
         return chunks
 

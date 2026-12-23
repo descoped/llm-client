@@ -4,7 +4,7 @@ import math
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Context, Decimal
 from enum import StrEnum
 from typing import Any, ClassVar, assert_never
 from urllib.parse import quote, quote_plus
@@ -617,14 +617,14 @@ class _OpenRouterDecider(Decider):
         )
         check_decision_request(req, _DECISION_CAPABILITIES)
         preferences = provider._egress.options.openrouter_provider_preferences
-        body = json_body(_request_body(req, preferences))
+        body = _request_body(req, preferences)
         url = provider._endpoint_url("decisions")
         return await provider._egress.unary(
             cancel,
             CallSpec.decide(req.model),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
-                "POST", url, headers=provider._headers(stream=False), content=body
+                "POST", url, headers=provider._headers(stream=False), content=json_body(body)
             ),
             lambda resp: _decision_error(resp, req.model),
             lambda raw_body: parse_decision_answer(req, raw_body),
@@ -1109,7 +1109,8 @@ def _format_decimal_cost(cost: Any) -> str | None:
     if isinstance(cost, (int, float)) and not isinstance(cost, bool):
         if isinstance(cost, float) and not math.isfinite(cost):
             raise LlmProviderError.parse("OpenRouter usage.cost is not a finite number")
-        return format(Decimal(str(cost)).normalize(), "f")
+        # A context of its own: the caller's may round. A float needs 17 digits at most.
+        return format(Decimal(str(cost)).normalize(Context()), "f")
     return None
 
 
@@ -1376,14 +1377,13 @@ def _parse_chat_body(
 ) -> LlmResponse:
     if not isinstance(val.get("choices"), list) or not val["choices"]:
         raise no_answer("Chat Completions", "choices")
-    choice = _first_choice(val)
-    raw_fr = non_empty_str(choice.get("finish_reason")) if choice is not None else None
-    msg = choice.get("message") if choice is not None else None
-    content: list[ContentBlock] = []
-    saw_refusal = False
-    if isinstance(msg, dict):
-        content = _message_content(msg, kind, is_cut_off=raw_fr in _ENDS_MID_CALL)
-        saw_refusal = _refusal(msg) is not None
+    choice = _first_choice(val) or {}
+    raw_fr = non_empty_str(choice.get("finish_reason"))
+    msg = choice.get("message")
+    if not isinstance(msg, dict):
+        raise no_answer("Chat Completions", "message")
+    content = _message_content(msg, kind, is_cut_off=raw_fr in _ENDS_MID_CALL)
+    saw_refusal = _refusal(msg) is not None
 
     finish_reason: FinishReason
     if saw_refusal:

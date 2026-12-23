@@ -1529,15 +1529,34 @@ mod tests {
     use tokio_stream::StreamExt;
     use tokio_util::sync::CancellationToken;
 
+    /// `client-ec` of `tck/tls`, public test data, as text: the published crate does not hold that folder.
+    const CERTIFICATE: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIB0DCCAXagAwIBAgIIYpUMBZ3BHRwwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAwwY
+bGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAyMjcwM1oYDzIxMjYx
+MTI5MDIyNzAzWjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRDSyBjbGllbnQtZWMw
+WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATU7ANf8lyrDziRyyNxXr8CO/MQxsuz
+NUIPTKLVZfQ6VGpLcGto2ULHVLOS43n0KhkXlKMUAlo3k5PQou11k09Lo4GRMIGO
+MAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUF
+BwMCMBkGA1UdEQQSMBCCDmNsaWVudC5leGFtcGxlMB0GA1UdDgQWBBT2auiSLPNA
+9/5vzuw7uE65tyffOzAfBgNVHSMEGDAWgBT+4U4zSaUxe/3h+khzXeIFq6O3aDAK
+BggqhkjOPQQDAgNIADBFAiBWvUuotqf1E3l95tS//Aog6aOzPcqoGrNw0LxD/MgF
+lwIhAIDa72exUHJgTUaFyxuHcHwpTQVPGGZDrtxVAPxBmYQO
+-----END CERTIFICATE-----
+";
+    const KEY: &str = "\
+-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrZi94koZEQtAdBep
+g7Xmi9xD9qb0ZYfQICssDHQwfH6hRANCAATU7ANf8lyrDziRyyNxXr8CO/MQxsuz
+NUIPTKLVZfQ6VGpLcGto2ULHVLOS43n0KhkXlKMUAlo3k5PQou11k09L
+-----END PRIVATE KEY-----
+";
+
     #[test]
     fn the_options_of_a_provider_hold_no_tls_material() {
-        let identity = ClientIdentity::new(
-            include_str!("../../tck/tls/client-ec.pem"),
-            include_str!("../../tck/tls/client-ec.pkcs8.key"),
-        )
-        .unwrap();
+        let identity = ClientIdentity::new(CERTIFICATE, KEY).unwrap();
         let options = ClientOptions {
-            trust_anchors_pem: Some(include_str!("../../tck/tls/authority.pem").to_owned()),
+            trust_anchors_pem: Some(CERTIFICATE.to_owned()),
             client_identity: Some(identity),
             ..ClientOptions::default()
         };

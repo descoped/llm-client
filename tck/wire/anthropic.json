@@ -2524,6 +2524,99 @@
       }
     },
     {
+      "id": "wire/anthropic/streaming-error-object-without-type",
+      "description": "An event that is only an error object, without a type, is the error it names",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient"
+        }
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Ping"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_rl\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "data: {\"error\":{\"type\":\"rate_limit_error\",\"message\":\"This request would exceed your organization's rate limit.\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-sonnet-4-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-sonnet-4-5"
+          }
+        ],
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "message": "rate_limit_error: This request would exceed your organization's rate limit."
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      }
+    },
+    {
       "id": "wire/anthropic/streaming-error-event-context-exceeded",
       "description": "The same refusal as an event of a stream whose headers are out",
       "mode": "stream",

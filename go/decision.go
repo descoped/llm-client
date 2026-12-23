@@ -1010,7 +1010,7 @@ func ParseDecision(kind ProviderKind, req DecisionRequest, body []byte) (*Decisi
 	case ProviderKindOpenAI:
 		return parseOpenAIDecision(req, body)
 	case ProviderKindOpenAICompatible, ProviderKindGemini, ProviderKindAnthropic:
-		return nil, NewConfigurationError(fmt.Sprintf("a %s provider has no decider", kind))
+		return nil, NewConfigurationError(fmt.Sprintf("provider kind %s has no decider", kind))
 	}
 	return nil, NewConfigurationError(fmt.Sprintf("unknown provider kind %q", kind))
 }

@@ -20,6 +20,7 @@
    - `retry-policy.json` — delay hints (`retry-after-ms`, `Retry-After` delta-seconds and HTTP-date), the `429` reason per provider kind, and the shipped policies' decisions with equal-jitter backoff
    - `limiter-aimd.json` — `AimdCore` sequences on a fixed clock: admission, growth, one cut per epoch, pauses and refusals
    - `cassette-digest.json` — RFC 8785 (JCS) canonical JSON SHA-256 request digests
+   - `client-tls.json` — trust anchors and client identities: what is accepted, and what is refused without a network call
    - `response-helpers.json` — `LlmResponse` projections (`text`, `thinking`, `tool_uses`, verbatim `to_assistant_message`, strict `parse_json`)
    - `message-helpers.json` — `Message` tool-result constructors (`tool_result`, `tool_error`, `tool_results` including empty refusal)
 
@@ -27,6 +28,7 @@
    One standalone Rust loopback HTTP/1.1 + raw-TCP SSE mock vendor server driven directly by `tck/wire/*.json`:
    - `GET /__tck/health` → `200 {"ok":true,"scenarios":N}`
    - `POST /__tck/session` with `{"scenario_id":"..."}` → `200 {"session_id":"...","base_url":"http://127.0.0.1:<port>/s/<session_id>"}`
+   - A scenario with a `tls` is served over TLS, with a certificate of `tck/tls`; its `base_url` is then an `https://` one
    - The client under test configures `ProviderProfile.base_url` to `<base_url>` (plus optional `profile.base_url_suffix`) and executes a real HTTP unary, streaming, or `list_models` call (including `wire/list-models.json` pagination, cycle/cap, Vertex refusal, `429` retry, and `302` refusal scenarios).
    - `tck/server` verifies the outbound HTTP method, path, query parameters, `required_headers`, `forbidden_headers`, and the exact JSON `body` (the live runners' self-test in `tck/smoke-selftest` uses the partial checks `body_contains` and `body_absent_keys` instead), and replays scripted status codes, `delay_headers_ms`, JSON/text bodies, and chunked `stream_chunks` with exact per-chunk `delay_ms`.
    - `POST /__tck/session/<session_id>/verify` → `200 {"ok":true,"exchanges_completed":N}` or `200 {"ok":false,"errors":[...]}`.

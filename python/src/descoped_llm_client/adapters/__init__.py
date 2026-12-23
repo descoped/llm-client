@@ -89,7 +89,7 @@ def parse_decision(kind: ProviderKind, request: DecisionRequest, body: bytes) ->
             return parse_openai_decision(request, body)
         case ProviderKind.OPENAI_COMPATIBLE | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
             raise LlmProviderError.configuration(
-                f"a {kind.catalog_provider()} provider has no decider"
+                f"provider kind {kind.catalog_provider()} has no decider"
             )
         case _:
             assert_never(kind)

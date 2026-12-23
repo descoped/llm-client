@@ -1146,101 +1146,98 @@ public final class OpenAiChatProvider implements Provider {
                         .orElse(null);
         boolean isCutOff = endsMidCall(rawFinish);
 
-        if (choiceOpt.isPresent()) {
-            Optional<JsonValue.JsonObject> msgOpt = choiceOpt.get().getObject("message");
-            if (msgOpt.isPresent()) {
-                JsonValue.JsonObject msg = msgOpt.get();
-                reasoningText(msg)
-                        .ifPresent(t -> content.add(new ContentBlock.Thinking(t, null, null, null)));
-                String refusal = msg.getString("refusal").orElse("");
-                if (!refusal.isEmpty()) {
-                    sawRefusal = true;
-                    content.add(ContentBlock.text(refusal));
-                }
-                ChatContentParts.join(
-                        content, ChatContentParts.read(msg), kind, annotationCitations(msg));
-                Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
-                if (tcsOpt.isPresent()) {
-                    List<JsonValue> tcs = tcsOpt.get().elements();
-                    for (int i = 0; i < tcs.size(); i++) {
-                        // Only the last call can be cut off (spec §7).
-                        boolean cutOff = isCutOff && i == tcs.size() - 1;
-                        JsonValue.JsonObject tc = AdapterSupport.jsonEntry(tcs.get(i), A_TOOL_CALL);
-                        JsonValue.JsonObject func =
-                                calledFunction(tc)
-                                        .orElseThrow(
-                                                () ->
-                                                        AdapterSupport.malformed(
-                                                                A_TOOL_CALL + " has no function"));
-                        String name = func.getString("name").orElse("");
-                        String argsStr = AdapterSupport.toolArguments(func.get("arguments"));
-                        if (name.isEmpty()) {
-                            if (argsStr.isEmpty()) {
-                                continue;
-                            }
-                            throw AdapterSupport.noOpenCall();
-                        }
-                        JsonValue.JsonObject input;
-                        if (argsStr.isEmpty() && !cutOff) {
-                            input = JsonValue.emptyObject();
-                        } else {
-                            JsonValue parsed;
-                            try {
-                                parsed = AdapterSupport.parseModelJson(argsStr);
-                            } catch (IllegalArgumentException ex) {
-                                if (cutOff) {
-                                    continue;
-                                }
-                                throw new LlmProviderError.Parse(
-                                                "Chat Completions tool arguments must be a JSON object")
-                                        .toException();
-                            }
-                            if (parsed.isNull() && !cutOff) { // no arguments (spec §7)
-                                parsed = JsonValue.emptyObject();
-                            }
-                            if (!(parsed instanceof JsonValue.JsonObject m)) {
-                                if (cutOff) {
-                                    continue;
-                                }
-                                throw new LlmProviderError.Parse(
-                                                "Chat Completions tool arguments must be a JSON object")
-                                        .toException();
-                            }
-                            input = m;
-                        }
-                        sawToolCall = true;
-                        String id =
-                                AdapterSupport.nonEmpty(tc, "id")
-                                        .orElseGet(OpenAiChatProvider::mintedCallId);
-                        content.add(new ContentBlock.ToolUse(id, name, input, null));
+        JsonValue.JsonObject msg =
+                choiceOpt
+                        .flatMap(c -> c.getObject("message"))
+                        .orElseThrow(() -> AdapterSupport.noAnswer("Chat Completions", "message"));
+        reasoningText(msg)
+                .ifPresent(t -> content.add(new ContentBlock.Thinking(t, null, null, null)));
+        String refusal = msg.getString("refusal").orElse("");
+        if (!refusal.isEmpty()) {
+            sawRefusal = true;
+            content.add(ContentBlock.text(refusal));
+        }
+        ChatContentParts.join(
+                content, ChatContentParts.read(msg), kind, annotationCitations(msg));
+        Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
+        if (tcsOpt.isPresent()) {
+            List<JsonValue> tcs = tcsOpt.get().elements();
+            for (int i = 0; i < tcs.size(); i++) {
+                // Only the last call can be cut off (spec §7).
+                boolean cutOff = isCutOff && i == tcs.size() - 1;
+                JsonValue.JsonObject tc = AdapterSupport.jsonEntry(tcs.get(i), A_TOOL_CALL);
+                JsonValue.JsonObject func =
+                        calledFunction(tc)
+                                .orElseThrow(
+                                        () ->
+                                                AdapterSupport.malformed(
+                                                        A_TOOL_CALL + " has no function"));
+                String name = func.getString("name").orElse("");
+                String argsStr = AdapterSupport.toolArguments(func.get("arguments"));
+                if (name.isEmpty()) {
+                    if (argsStr.isEmpty()) {
+                        continue;
                     }
+                    throw AdapterSupport.noOpenCall();
                 }
-                if (isOpenRouter) {
-                    String replay = ReasoningDetails.encode(ReasoningDetails.itemsOf(msg));
-                    if (replay != null) {
-                        // As the stream aggregator does (spec §7): on the thinking block when
-                        // nothing follows it. A tool call ends that block even when it is dropped
-                        // as truncated.
-                        boolean called =
-                                msg.getArray("tool_calls").stream()
-                                        .flatMap(a -> a.elements().stream())
-                                        .anyMatch(OpenAiChatProvider::isNamedCall);
-                        if (!called
-                                && !content.isEmpty()
-                                && content.getLast()
-                                        instanceof ContentBlock.Thinking(var t, var signature, _, _)) {
-                            content.removeLast();
-                            content.add(
-                                    new ContentBlock.Thinking(
-                                            t, signature, replay, ProviderKind.OPENROUTER));
-                        } else {
-                            content.add(new ContentBlock.Thinking("", null, replay, ProviderKind.OPENROUTER));
+                JsonValue.JsonObject input;
+                if (argsStr.isEmpty() && !cutOff) {
+                    input = JsonValue.emptyObject();
+                } else {
+                    JsonValue parsed;
+                    try {
+                        parsed = AdapterSupport.parseModelJson(argsStr);
+                    } catch (IllegalArgumentException ex) {
+                        if (cutOff) {
+                            continue;
                         }
+                        throw new LlmProviderError.Parse(
+                                        "Chat Completions tool arguments must be a JSON object")
+                                .toException();
                     }
+                    if (parsed.isNull() && !cutOff) { // no arguments (spec §7)
+                        parsed = JsonValue.emptyObject();
+                    }
+                    if (!(parsed instanceof JsonValue.JsonObject m)) {
+                        if (cutOff) {
+                            continue;
+                        }
+                        throw new LlmProviderError.Parse(
+                                        "Chat Completions tool arguments must be a JSON object")
+                                .toException();
+                    }
+                    input = m;
+                }
+                sawToolCall = true;
+                String id =
+                        AdapterSupport.nonEmpty(tc, "id")
+                                .orElseGet(OpenAiChatProvider::mintedCallId);
+                content.add(new ContentBlock.ToolUse(id, name, input, null));
+            }
+        }
+        if (isOpenRouter) {
+            String replay = ReasoningDetails.encode(ReasoningDetails.itemsOf(msg));
+            if (replay != null) {
+                // As the stream aggregator does (spec §7): on the thinking block when
+                // nothing follows it. A tool call ends that block even when it is dropped
+                // as truncated.
+                boolean called =
+                        msg.getArray("tool_calls").stream()
+                                .flatMap(a -> a.elements().stream())
+                                .anyMatch(OpenAiChatProvider::isNamedCall);
+                if (!called
+                        && !content.isEmpty()
+                        && content.getLast()
+                                instanceof ContentBlock.Thinking(var t, var signature, _, _)) {
+                    content.removeLast();
+                    content.add(
+                            new ContentBlock.Thinking(
+                                    t, signature, replay, ProviderKind.OPENROUTER));
+                } else {
+                    content.add(new ContentBlock.Thinking("", null, replay, ProviderKind.OPENROUTER));
                 }
             }
         }
-
         FinishReason finishReason =
                 sawRefusal
                         ? FinishReason.filtered(SafetyCategory.SAFETY)

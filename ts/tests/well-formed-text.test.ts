@@ -8,6 +8,7 @@ import {
   type AttemptOutcome,
   type ClientOptions,
   createRequest,
+  type DecisionRequest,
   gemini,
   type Limiter,
   LlmClientError,
@@ -17,6 +18,7 @@ import {
   openaiCompatible,
   openrouter,
   parseLlmRequest,
+  systemOne,
   userMessage,
 } from "../src/index.js";
 
@@ -241,6 +243,12 @@ describe("well-formed text is checked once an attempt is admitted", () => {
     { role: "user", content: [{ kind: "tool_result", tool_use_id: "c1", output: "ok", is_error: false }] },
   ]);
 
+  const decision: DecisionRequest = {
+    model: "m",
+    state: { kind: "text", text: LONE },
+    questions: [{ kind: "yes_no", id: "q", instructions: "Is it?" }],
+  };
+
   // Every operation of the attempt loop, each with one string that is not well-formed.
   const operations: ReadonlyArray<readonly [string, (options: ClientOptions) => Promise<unknown>]> = [
     ["dispatch", (o) => compat(o).chat!.dispatch(chat)],
@@ -259,6 +267,9 @@ describe("well-formed text is checked once an attempt is admitted", () => {
       "dispatch, the model in the URL",
       (o) => gemini("key", { base_url: base, ...o }).chat!.dispatch(request(`g-${LONE}`, [userMessage("hi")])),
     ],
+    ["decide, system_one", (o) => systemOne("key", { base_url: base, ...o }).decider!.decide(decision)],
+    ["decide, openai", (o) => openai("key", { base_url: base, ...o }).decider!.decide(decision)],
+    ["decide, openrouter", (o) => openrouter("key", { base_url: base, ...o }).decider!.decide(decision)],
   ];
 
   it.each(operations)("%s: a limiter that refuses answers first", async (_name, call) => {

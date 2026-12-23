@@ -27,6 +27,9 @@ before any network call.
 | `openrouter_provider_preferences` | None | JSON value | Forwarded as the `provider` body field on OpenRouter requests |
 | `chat_capabilities_override` | None | `ChatCapability` set | Replaces the capabilities the provider's chat advertises before preflight; an empty set advertises none; see [Requests](requests.md) |
 | `observer` | None | `LlmObserver` | Receives per-attempt and per-call events through provider factories; see [Observer](observer.md) |
+| `trust_anchors_pem` | None | PEM certificates | Replaces the default root certificates; see [Certificates of one provider](providers.md#certificates-of-one-provider) |
+| `client_identity` | None | `ClientIdentity` | The client certificate and its private key; see [Certificates of one provider](providers.md#certificates-of-one-provider) |
+| `trace_context` | None | Callback | Joins the caller's trace; see [Observer](observer.md#joining-the-callers-trace) |
 
 `openrouter_referer` and `openrouter_title` require single-line printable ASCII (`0x20..0x7E`) without a space at
 either end. Built-in retry policies and limiters validate their parameters at construction and fail with

@@ -29,6 +29,7 @@
         "vectors/cassette/err-unknown-capability",
         "vectors/cassette/jcs-provider-tools-request",
         "vectors/cassette/jcs-text-phase-request",
+        "vectors/cassette/jcs-opaque-values-request",
         "vectors/cassette/jcs-tool-result-media-request",
         "vectors/cassette/jcs-code-execution-and-file-search-request",
         "vectors/cassette/jcs-computer-use-request",
@@ -1105,6 +1106,7 @@
         "wire/anthropic/err-429-spend-limit-not-retried",
         "wire/anthropic/resilient-no-retry-after-2xx-head",
         "wire/anthropic/streaming-error-event-rate-limit",
+        "wire/anthropic/streaming-error-object-without-type",
         "wire/anthropic/streaming-error-event-context-exceeded",
         "wire/anthropic/streaming-error-event-timeout",
         "wire/anthropic/streaming-error-event-permission-error",
@@ -1862,6 +1864,7 @@
         "wire/openai-responses/recording-limiter-stream-abandoned-before-error-read",
         "wire/openai-responses/err-stream-error-event-server-error",
         "wire/openai-responses/err-stream-error-event-overloaded",
+        "wire/openai-responses/err-stream-error-object-without-type",
         "wire/openai-responses/err-stream-error-event-server-is-overloaded",
         "wire/openai-responses/err-stream-error-event-api-error-type",
         "wire/openai-responses/err-stream-error-event-status-field-ignored",
@@ -2080,6 +2083,7 @@
         "wire/preflight/tool-name-unit-separator-not-blank",
         "wire/preflight/err-closed-provider",
         "wire/preflight/order-cancelled-before-closed",
+        "wire/preflight/order-closed-before-capability",
         "wire/preflight/err-closed-provider-stream",
         "wire/preflight/order-cancelled-before-model",
         "wire/preflight/order-tool-names-before-capability",
@@ -2686,6 +2690,11 @@
     },
     {
       "case": "wire/preflight/err-closed-provider",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
+    },
+    {
+      "case": "wire/preflight/order-closed-before-capability",
       "languages": ["rust"],
       "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },

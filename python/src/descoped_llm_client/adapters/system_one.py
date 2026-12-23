@@ -227,7 +227,7 @@ class _SystemOneDecider(Decider):
             request if isinstance(request, DecisionRequest) else DecisionRequest.from_dict(request)
         )
         check_decision_request(req, _CAPABILITIES)
-        body = json_body(_request_body(req))
+        body = _request_body(req)
         url = connection.url("/v1/systemone")
         return await connection.egress.unary(
             cancel,
@@ -237,7 +237,7 @@ class _SystemOneDecider(Decider):
                 "POST",
                 url,
                 headers={"content-type": "application/json", **connection.auth_headers()},
-                content=body,
+                content=json_body(body),
             ),
             lambda resp: _classify_error(resp, req.model),
             lambda raw_body: parse_answer(req, raw_body),

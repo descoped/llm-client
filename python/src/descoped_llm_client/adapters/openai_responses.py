@@ -39,7 +39,11 @@ from descoped_llm_client.adapters._embeddings import (
     openai_body,
     openai_embedding_error,
 )
-from descoped_llm_client.adapters._errors import error_after_head, openai_dialect_error
+from descoped_llm_client.adapters._errors import (
+    error_after_head,
+    openai_dialect_error,
+    refuse_upstream_error,
+)
 from descoped_llm_client.adapters._images import (
     HttpImageGenerator,
     ImageConnection,
@@ -415,7 +419,7 @@ class _OpenAiDecider(Decider):
         )
         check_decision_request(req, _DECISION_CAPABILITIES)
         check_state(req)
-        body = json_body(decision_request_body(req))
+        body = decision_request_body(req)
         return await provider._egress.unary(
             cancel,
             CallSpec.decide(req.model),
@@ -424,7 +428,7 @@ class _OpenAiDecider(Decider):
                 "POST",
                 provider._decisions_url(),
                 headers=provider._headers(stream=False),
-                content=body,
+                content=json_body(body),
             ),
             lambda resp: decision_error(resp, req.model),
             lambda raw_body: parse_openai_decision(req, raw_body),
@@ -864,7 +868,10 @@ class _ResponseOutput:
         for raw_part in parts if isinstance(parts, list) else []:
             part, part_type = typed_entry(raw_part, "a part of an OpenAI message")
             if part_type == "output_text":
-                if (text := non_empty_str(part.get("text"))) is not None:
+                text = part.get("text")
+                if not isinstance(text, str):
+                    raise LlmProviderError.parse("an OpenAI output_text part has no string text")
+                if text:
                     citations = citations_in(part.get("annotations"), _parse_annotation)
                     self.content.append(TextBlock(text=text, citations=citations, phase=phase))
             elif part_type == "refusal":
@@ -1058,6 +1065,11 @@ class _ResponsesStreamTranslator:
         if not data or data == "[DONE]":
             return []
         val = read_event(data, "Responses")
+        refuse_upstream_error(
+            ProviderKind.OPENAI,
+            val.get("error"),
+            lambda resp: openai_dialect_error(resp, self._model),
+        )
         # The SSE event name, else the type the data names.
         event_name = ev.event
         if event_name is None:
@@ -1069,10 +1081,8 @@ class _ResponsesStreamTranslator:
         chunks: list[StreamingChunk] = []
         match event_name:
             case "error":
-                error = val.get("error")
-                if not isinstance(error, dict):
-                    # The event is the error object, and its own type is no error type.
-                    error = {name: value for name, value in val.items() if name != "type"}
+                # The event is the error object, and its own type is no error type.
+                error = {name: value for name, value in val.items() if name != "type"}
                 raise _error_object(error, self._model)
             case "response.created":
                 self._response_created(val, chunks)

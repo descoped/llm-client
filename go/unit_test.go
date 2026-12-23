@@ -1969,7 +1969,7 @@ func TestCassetteResponsesAreCopies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RequestDigest: %v", err)
 	}
-	sig, cost := "sig", "0.01"
+	sig, textSig, cost := "sig", "text-sig", "0.01"
 	source := LlmCassette{
 		Scenario:     "copies",
 		Capabilities: NewChatCapabilitySet(),
@@ -1977,7 +1977,7 @@ func TestCassetteResponsesAreCopies(t *testing.T) {
 			Content: []ContentBlock{ToolUseBlock{
 				ID: "t1", Name: "get_weather", Signature: &sig,
 				Input: map[string]any{"city": "Oslo", "days": []any{"mon"}},
-			}},
+			}, TextBlock{Text: "done", Signature: &textSig}},
 			FinishReason:  FinishReasonToolUse{},
 			ModelID:       "gpt-test",
 			UpstreamRoute: &UpstreamRoute{SettledCostUSD: &cost},
@@ -1993,11 +1993,15 @@ func TestCassetteResponsesAreCopies(t *testing.T) {
 	got.Input["city"] = "Bergen"
 	got.Input["days"].([]any)[0] = "tue"
 	*got.Signature = "changed"
+	*resp.Content[1].(TextBlock).Signature = "changed"
 	*resp.UpstreamRoute.SettledCostUSD = "9.99"
 
 	check := func(where string, r LlmResponse) {
 		t.Helper()
 		b := r.Content[0].(ToolUseBlock)
+		if signature := *r.Content[1].(TextBlock).Signature; signature != "text-sig" {
+			t.Fatalf("%s changed with the caller's response: %s", where, signature)
+		}
 		if b.Input["city"] != "Oslo" || b.Input["days"].([]any)[0] != "mon" || *b.Signature != "sig" ||
 			*r.UpstreamRoute.SettledCostUSD != "0.01" {
 			t.Fatalf("%s changed with the caller's response: %+v %+v %s %s",

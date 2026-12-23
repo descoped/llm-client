@@ -1286,6 +1286,61 @@
       }
     },
     {
+      "id": "wire/preflight/order-closed-before-capability",
+      "description": "A call on a closed provider that asks for a capability its chat lacks is a closed provider: that is checked first",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": []
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "client_options": {
+        "close_after_ms": 0
+      },
+      "request": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [
+          {
+            "name": "ping",
+            "description": "Ping",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        ],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration",
+          "message": "provider has been closed"
+        }
+      }
+    },
+    {
       "id": "wire/preflight/err-closed-provider-stream",
       "description": "A stream opened on a closed provider fails closed as configuration with zero outbound HTTP requests",
       "mode": "stream",

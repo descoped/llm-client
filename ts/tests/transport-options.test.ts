@@ -7,7 +7,7 @@ import net, { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { TLSSocket } from "node:tls";
+import tls, { type TLSSocket } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -294,6 +294,36 @@ describe("trustAnchorsPem and clientIdentity", () => {
     const other = build(baseUrl, { trustAnchorsPem: pem("other-authority.pem"), clientIdentity: identity() });
     expect((await failure(() => other.chat!.dispatch(REQUEST))).kind).toBe("http");
     expect(tunnels).toEqual([baseUrl.slice(8), baseUrl.slice(8)]);
+  });
+
+  // `tls.setDefaultCACertificates` came with Node 24.5.
+  it.skipIf(!("setDefaultCACertificates" in tls))("replaces the default roots with the trust anchors", async () => {
+    const roots = tls.getCACertificates("default");
+    onTestFinished(() => tls.setDefaultCACertificates(roots));
+    tls.setDefaultCACertificates([AUTHORITY]);
+    const baseUrl = await serveTls(answer);
+    await build(baseUrl, {}).chat!.dispatch(REQUEST);
+    const other = build(baseUrl, { trustAnchorsPem: pem("other-authority.pem") });
+    expect((await failure(() => other.chat!.dispatch(REQUEST))).kind).toBe("http");
+  });
+
+  it("does not count the wait for a socket of the global agent as connecting", async () => {
+    const original = https.globalAgent;
+    onTestFinished(() => {
+      https.globalAgent = original;
+    });
+    https.globalAgent = new https.Agent({ ca: AUTHORITY, maxSockets: 1 });
+    const waiting: http.ServerResponse[] = [];
+    const baseUrl = await serveTls((_req, res) => void waiting.push(res));
+    const first = build(baseUrl, {}).chat!.dispatch(REQUEST);
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    const second = build(baseUrl, { connectTimeoutMs: 200 }).chat!.dispatch(REQUEST);
+    await sleep(400);
+    waiting[0]!.end(ANSWER);
+    await first;
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1]!.end(ANSWER);
+    expect((await second).content).toHaveLength(1);
   });
 
   // Both settings are those of the whole process, so a process of its own has them. A plain request of that process

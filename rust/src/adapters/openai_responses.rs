@@ -1,4 +1,4 @@
-use crate::adapters::errors::error_after_head;
+use crate::adapters::errors::{error_after_head, upstream_error};
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, StreamBlocks, canonical_json, citation_span, embeddings, event_object,
@@ -849,9 +849,10 @@ fn message_content(
             let (_, kind) = typed_entry(Some(p), "a part of an OpenAI message")?;
             match kind {
                 "output_text" => {
-                    if let Some(t) = p.get("text").and_then(Value::as_str)
-                        && !t.is_empty()
-                    {
+                    let t = p.get("text").and_then(Value::as_str).ok_or_else(|| {
+                        LlmProviderError::parse("an OpenAI output_text part has no string text")
+                    })?;
+                    if !t.is_empty() {
                         let citations = p
                             .get("annotations")
                             .and_then(Value::as_array)
@@ -1456,6 +1457,9 @@ impl ResponsesStreamTranslator {
             return Ok(Vec::new());
         }
         let val = event_object(data, "Responses")?;
+        upstream_error(ProviderKind::Openai, val.get("error"), |resp| {
+            openai_dialect_error(resp, &self.model)
+        })?;
         let Some(event_name) = ev
             .event
             .as_deref()
@@ -1516,15 +1520,12 @@ impl ResponsesStreamTranslator {
                 self.finish(event_name, &val, &mut chunks)?;
             }
             "error" => {
-                let error = match val.get("error").and_then(Value::as_object) {
-                    Some(error) => error.clone(),
-                    // The event is the error object, and its own type is no error type.
-                    None => json_entry(Some(&val), "an OpenAI error event")?
-                        .iter()
-                        .filter(|(key, _)| *key != "type")
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect(),
-                };
+                // The event is the error object, and its own type is no error type.
+                let error = json_entry(Some(&val), "an OpenAI error event")?
+                    .iter()
+                    .filter(|(key, _)| *key != "type")
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
                 return Err(error_object(&error, &self.model));
             }
             _ => {}

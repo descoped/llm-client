@@ -93,9 +93,8 @@ wherever that word stands in the error; leave the key out when the server needs 
 `http` transport errors strip request URLs so endpoint paths and `list_models` pagination cursors do not leak into logs.
 In Python, `httpx.LocalProtocolError` maps to a fixed message so rejected header values cannot escape the HTTP parser.
 
-Diagnostic `detail` text on vendor error events (for example, Anthropic `overloaded_error` mapped to `transient` with
-status `529`) is not normalized verbatim across languages. Match on the closed error `kind` and typed fields rather than
-message text.
+The `message` of a `status` error and the `detail` of a `transient` one hold the provider's own text, which the provider
+can change. Match on the closed error `kind` and the typed fields, not on this text.
 
 ## Exhaustive matching across languages
 

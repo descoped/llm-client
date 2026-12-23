@@ -921,14 +921,18 @@ public final class AnthropicProvider implements Provider {
 
     /** Whether a block is a call: a tool use, or one of a tool Anthropic runs, which has an input. */
     private static boolean isCall(JsonValue.JsonObject block) {
-        return TOOL_USE.equals(block.getString("type").orElse("")) || block.containsKey(INPUT);
+        return switch (block.getString("type").orElse("")) {
+            case "text", "thinking", "redacted_thinking" -> false;
+            case TOOL_USE -> true;
+            default -> block.containsKey(INPUT);
+        };
     }
 
     /** One block of an answer as a content block; empty for one that holds nothing. */
     private static Optional<ContentBlock> parseBlock(JsonValue.JsonObject b) {
         return switch (AdapterSupport.entryType(b, A_BLOCK)) {
             case "text" -> {
-                String t = b.getString("text").orElse("");
+                String t = AdapterSupport.stringText(b, "an Anthropic text block");
                 yield t.isEmpty()
                         ? Optional.empty()
                         : Optional.of(
@@ -1079,6 +1083,8 @@ public final class AnthropicProvider implements Provider {
                 return List.of();
             }
             JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Anthropic");
+            HttpEgress.ErrorClassifier classify = resp -> classifyError(resp, requestedModel);
+            VendorErrors.refuse(ProviderKind.ANTHROPIC, val, classify);
 
             String ty =
                     val.getString("type").orElse(ev.event() == null ? "" : ev.event());
@@ -1101,8 +1107,8 @@ public final class AnthropicProvider implements Provider {
                 case "error" ->
                         throw VendorErrors.afterHead(
                                         ProviderKind.ANTHROPIC,
-                                        val.getObject("error").orElseGet(JsonValue::emptyObject),
-                                        resp -> classifyError(resp, requestedModel))
+                                        JsonValue.emptyObject(),
+                                        classify)
                                 .toException();
                 default -> {
                     // Other events (ping) carry nothing the stream reports.

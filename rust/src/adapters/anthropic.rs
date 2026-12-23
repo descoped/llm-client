@@ -906,9 +906,10 @@ fn parse_anthropic_body(
         let (block, kind) = typed_entry(Some(b), "an Anthropic block")?;
         match kind {
             "text" => {
-                if let Some(t) = b.get("text").and_then(Value::as_str)
-                    && !t.is_empty()
-                {
+                let t = b.get("text").and_then(Value::as_str).ok_or_else(|| {
+                    LlmProviderError::parse("an Anthropic text block has no string text")
+                })?;
+                if !t.is_empty() {
                     let citations = b
                         .get("citations")
                         .and_then(Value::as_array)
@@ -988,9 +989,10 @@ fn parse_anthropic_body(
         finish_reason = FinishReason::ToolUse;
     }
     // A call cut off by the token limit: a stream never closes its block (spec §7).
-    let is_call = |block: &Value| {
-        block.get("type").and_then(Value::as_str) == Some("tool_use")
-            || block.get("input").is_some()
+    let is_call = |block: &Value| match block.get("type").and_then(Value::as_str) {
+        Some("text" | "thinking" | "redacted_thinking") => false,
+        Some("tool_use") => true,
+        _ => block.get("input").is_some(),
     };
     if finish_reason == FinishReason::MaxTokens && blocks.last().is_some_and(is_call) {
         content.pop();
@@ -1248,6 +1250,9 @@ impl AnthropicStreamTranslator {
             return Ok(Vec::new());
         }
         let val = event_object(data, "Anthropic")?;
+        upstream_error(ProviderKind::Anthropic, val.get("error"), |resp| {
+            classify_anthropic_error(resp, &self.model)
+        })?;
         let ty = val
             .get("type")
             .and_then(Value::as_str)
@@ -1303,10 +1308,9 @@ impl AnthropicStreamTranslator {
                 });
             }
             "error" => {
-                let error = val.get("error").and_then(Value::as_object);
                 return Err(error_after_head(
                     ProviderKind::Anthropic,
-                    error.unwrap_or(&Map::new()),
+                    &Map::new(),
                     |resp| classify_anthropic_error(resp, &self.model),
                 ));
             }
