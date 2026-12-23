@@ -28,7 +28,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-pub const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
+pub(crate) const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 pub const ANTHROPIC_OAUTH_BETA: &str = "oauth-2025-04-20";
 /// The beta of Anthropic's MCP connector, sent when a request has MCP servers (spec §7).

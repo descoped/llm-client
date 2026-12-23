@@ -50,7 +50,6 @@ fn unit_variants_refuse_unknown_keys() {
         refused::<FinishReason>(json!({ "kind": kind, "x": 1 }));
     }
     refused::<StreamingChunk>(json!({ "kind": "tool_use_stop", "id": "call_1" }));
-    refused::<LlmProviderError>(json!({ "kind": "cancelled", "x": 1 }));
 }
 
 #[test]
@@ -91,9 +90,5 @@ fn unit_variants_still_decode_and_serialize_as_kind_only() {
     assert_eq!(
         serde_json::from_value::<StreamingChunk>(json!({ "kind": "tool_use_stop" })).unwrap(),
         StreamingChunk::ToolUseStop
-    );
-    assert_eq!(
-        serde_json::from_value::<LlmProviderError>(json!({ "kind": "cancelled" })).unwrap(),
-        LlmProviderError::Cancelled
     );
 }

@@ -36,7 +36,7 @@ use tokio_util::sync::CancellationToken;
 use url::form_urlencoded;
 use zeroize::Zeroizing;
 
-pub const OPENROUTER_DEFAULT_BASE_URL: &str = "https://openrouter.ai/api/v1";
+pub(crate) const OPENROUTER_DEFAULT_BASE_URL: &str = "https://openrouter.ai/api/v1";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChatDialect {
@@ -1871,6 +1871,11 @@ mod tests {
             DecisionState::text("s"),
             vec![crate::decision::Question::yes_no("q", "Q?")],
         )
+    }
+
+    #[test]
+    fn the_default_base_url_of_openrouter_is_its_own() {
+        assert_eq!(OPENROUTER_DEFAULT_BASE_URL, "https://openrouter.ai/api/v1");
     }
 
     #[test]

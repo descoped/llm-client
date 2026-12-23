@@ -1,0 +1,2100 @@
+{
+  "suite": "json-forms",
+  "cases": [
+    {
+      "id": "vectors/json-forms/llm-request-minimal",
+      "description": "tools, response_format and sampling are written at their defaults",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64
+      },
+      "written": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-request-every-block",
+      "description": "Every role, content block and media source with every optional field",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Be brief." }] },
+          {
+            "role": "user",
+            "content": [
+              { "kind": "text", "text": "Look" },
+              {
+                "kind": "image",
+                "source": { "kind": "base64", "media_type": "image/png", "data": "iVBORw0KGgo=" }
+              },
+              { "kind": "image", "source": { "kind": "url", "url": "https://files.example/a.png" } },
+              {
+                "kind": "document",
+                "source": { "kind": "base64", "media_type": "application/pdf", "data": "JVBERg==" },
+                "filename": "a.pdf"
+              },
+              {
+                "kind": "document",
+                "source": { "kind": "url", "url": "https://files.example/a.pdf" }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "hm",
+                "signature": "s1",
+                "encrypted": "e1",
+                "provider": "anthropic"
+              },
+              { "kind": "thinking", "text": "hm" },
+              { "kind": "redacted_thinking", "data": "r1" },
+              {
+                "kind": "provider_tool",
+                "provider": "openai",
+                "data": { "type": "web_search_call", "id": "w1", "action": null }
+              },
+              {
+                "kind": "text",
+                "text": "So",
+                "citations": [
+                  {
+                    "url": "https://a.example/",
+                    "file_id": "f1",
+                    "container_id": "c1",
+                    "title": "T",
+                    "cited_text": "said",
+                    "page": 3,
+                    "start": 0,
+                    "end": 9,
+                    "encrypted": "enc"
+                  },
+                  { "url": "https://b.example/" }
+                ],
+                "phase": "final_answer",
+                "signature": "s2"
+              },
+              {
+                "kind": "tool_use",
+                "id": "t1",
+                "name": "look",
+                "input": { "q": [1, null, { "deep": true }] },
+                "toolset": "srv",
+                "signature": "s3",
+                "namespace": "ns"
+              },
+              { "kind": "tool_use", "id": "t2", "name": "look", "input": {} }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "t1",
+                "output": "ok",
+                "is_error": false,
+                "media": [
+                  {
+                    "kind": "image",
+                    "source": { "kind": "base64", "media_type": "image/png", "data": "iVBORw0KGgo=" }
+                  }
+                ],
+                "data": { "a": 1 }
+              },
+              { "kind": "tool_result", "tool_use_id": "t2", "output": "no", "is_error": true }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-request-every-field",
+      "description": "Every optional field of a request, and every provider tool with every option",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "look",
+            "description": "Looks",
+            "input_schema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "strict": false,
+            "defer_loading": true
+          },
+          {
+            "name": "b",
+            "description": "",
+            "input_schema": { "type": "object", "properties": {}, "additionalProperties": false }
+          }
+        ],
+        "response_format": {
+          "kind": "json_schema",
+          "name": "reply",
+          "schema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        "sampling": { "temperature": 0.5, "top_p": 0.25, "top_k": 40 },
+        "provider_tools": [
+          {
+            "kind": "web_search",
+            "max_uses": 3,
+            "allowed_domains": ["a.example"],
+            "user_location": { "city": "Oslo", "region": "Oslo", "country": "NO", "timezone": "Europe/Oslo" },
+            "time_range": { "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z" }
+          },
+          {
+            "kind": "web_fetch",
+            "max_uses": 2,
+            "blocked_domains": ["b.example"],
+            "max_content_tokens": 1000
+          },
+          { "kind": "code_execution", "container": "c1" },
+          {
+            "kind": "file_search",
+            "stores": ["s1"],
+            "max_results": 4,
+            "filter": { "type": "eq", "key": "k", "value": "v" }
+          },
+          {
+            "kind": "mcp",
+            "servers": [
+              {
+                "name": "srv",
+                "url": "https://mcp.example/",
+                "allowed_tools": ["look"],
+                "defer_loading": true
+              },
+              { "name": "two", "url": "https://two.example/" }
+            ]
+          },
+          { "kind": "tool_search" }
+        ],
+        "computer_use": { "environment": "browser", "excluded_actions": ["drag"] },
+        "tool_choice": { "kind": "tool", "name": "look" },
+        "reasoning": "high",
+        "prompt_caching": true,
+        "provider_options": { "seed": 7, "nested": { "a": [null] } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-request-tool-choice-auto",
+      "description": "tool_choice auto has no field but kind",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "tool_choice": { "kind": "auto" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-request-tool-choice-none",
+      "description": "tool_choice none has no field but kind",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "tool_choice": { "kind": "none" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-request-tool-choice-required",
+      "description": "tool_choice required has no field but kind",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "tool_choice": { "kind": "required" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-request-provider-tools-without-options",
+      "description": "A provider tool without an option has only what it needs, and a filter can be a string",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "provider_tools": [
+          { "kind": "web_search" },
+          { "kind": "web_fetch" },
+          { "kind": "code_execution" },
+          { "kind": "file_search", "stores": ["s1"], "filter": "a = 1" }
+        ],
+        "computer_use": { "environment": "mobile" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-request-defaults-left-out",
+      "description": "An optional field that is null or holds its default is left out",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": [{ "kind": "text", "text": "Hi", "citations": [], "phase": null }]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "t",
+                "output": "",
+                "is_error": false,
+                "media": [],
+                "data": null
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": null,
+        "response_format": null,
+        "sampling": null,
+        "provider_tools": [],
+        "computer_use": null,
+        "tool_choice": null,
+        "reasoning": null,
+        "prompt_caching": false,
+        "provider_options": {}
+      },
+      "written": {
+        "model": "m",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          {
+            "role": "user",
+            "content": [{ "kind": "tool_result", "tool_use_id": "t", "output": "", "is_error": false }]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-request-empty-list-without-a-default",
+      "description": "An empty list of domains is not the same as none, and is written",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "provider_tools": [{ "kind": "web_search", "allowed_domains": [], "blocked_domains": [] }]
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-request-mcp-authorization",
+      "description": "The authorization of an MCP server is never in JSON, so its key is unknown",
+      "type": "llm_request",
+      "json": {
+        "model": "m",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "provider_tools": [
+          {
+            "kind": "mcp",
+            "servers": [{ "name": "srv", "url": "https://mcp.example/", "authorization": "token" }]
+          }
+        ]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/embedding-request",
+      "description": "Every field of an EmbeddingRequest",
+      "type": "embedding_request",
+      "json": {
+        "model": "m",
+        "inputs": ["a", "b"],
+        "dimensions": 256,
+        "input_type": "search_query",
+        "provider_options": { "truncate": null }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/embedding-request-minimal",
+      "description": "Absent optional fields are left out",
+      "type": "embedding_request",
+      "json": { "model": "m", "inputs": ["a"], "dimensions": null, "provider_options": {} },
+      "written": { "model": "m", "inputs": ["a"] },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/embedding-response",
+      "description": "Every field; a number has the fewest digits that read back as the same binary32 value",
+      "type": "embedding_response",
+      "json": {
+        "embeddings": [[0.1, -0.25, 1e-07, 0.33333334], [0, 16777216, 3.4028235e+38, 1e-45]],
+        "model": "m",
+        "usage": { "input_tokens": 9007199254740991 },
+        "upstream_route": { "settled_cost_usd": "0.0001", "provider_receipt": "gen-1" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/embedding-response-binary64-digits",
+      "description": "More digits than a binary32 value has are not kept",
+      "type": "embedding_response",
+      "json": { "embeddings": [[0.10000000149011612]] },
+      "written": { "embeddings": [[0.1]] },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/embedding-response-minimal",
+      "description": "null counts as absent, also in a response",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "model": null, "usage": null, "upstream_route": null },
+      "written": { "embeddings": [] },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-unknown-key",
+      "description": "An unknown key is refused",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "id": "x" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-without-embeddings",
+      "description": "A required field is missing",
+      "type": "embedding_response",
+      "json": { "model": "m" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-embeddings-null",
+      "description": "A required field is null",
+      "type": "embedding_response",
+      "json": { "embeddings": null },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-number-as-text",
+      "description": "A number is not a string",
+      "type": "embedding_response",
+      "json": { "embeddings": [["0.5"]] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-number-too-large",
+      "description": "1e39 is not finite as binary32",
+      "type": "embedding_response",
+      "json": { "embeddings": [[1e+39]] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-usage-without-a-count",
+      "description": "A usage without a count is refused",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "usage": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-usage-negative",
+      "description": "A count is not negative",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "usage": { "input_tokens": -1 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-usage-fractional",
+      "description": "A count is an integer",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "usage": { "input_tokens": 1.5 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-usage-as-list",
+      "description": "A list is no usage",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "usage": [3] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-usage-unknown-key",
+      "description": "An unknown key of the usage is refused",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "usage": { "input_tokens": 1, "total_tokens": 1 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-route-as-list",
+      "description": "A list is no upstream route",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "upstream_route": ["0.0001", "gen-1"] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-route-unknown-key",
+      "description": "An unknown key of the upstream route is refused",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "upstream_route": { "cost": "1" } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/transcription-request",
+      "description": "Every field of a TranscriptionRequest",
+      "type": "transcription_request",
+      "json": {
+        "model": "m",
+        "audio": { "kind": "base64", "media_type": "audio/wav", "data": "UklGRg==" },
+        "languages": ["en", "nb"],
+        "vocabulary": ["Krantho"],
+        "prompt": "A talk.",
+        "word_timestamps": true,
+        "speakers": true,
+        "provider_options": { "a": 1 }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/transcription-request-defaults-left-out",
+      "description": "Empty lists, false flags and empty options are left out",
+      "type": "transcription_request",
+      "json": {
+        "model": "m",
+        "audio": { "kind": "url", "url": "https://a.example/a.wav" },
+        "languages": [],
+        "vocabulary": [],
+        "prompt": null,
+        "word_timestamps": false,
+        "speakers": false,
+        "provider_options": {}
+      },
+      "written": { "model": "m", "audio": { "kind": "url", "url": "https://a.example/a.wav" } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/transcription-response",
+      "description": "Every field of a TranscriptionResponse",
+      "type": "transcription_response",
+      "json": {
+        "text": "Hi there",
+        "languages": ["en"],
+        "segments": [
+          { "text": "Hi", "start": 0, "end": 0.52, "speaker": "A", "language": "en" },
+          { "text": "there" }
+        ],
+        "words": [
+          { "text": "Hi", "start": 0, "end": 0.31, "speaker": "A" },
+          { "text": "there", "start": 0.4, "end": 0.52 }
+        ],
+        "model": "m",
+        "usage": { "audio_seconds": 1.25, "input_tokens": 12, "output_tokens": 3 },
+        "upstream_route": { "settled_cost_usd": "0.0001", "provider_receipt": "gen-1" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/transcription-response-minimal",
+      "description": "The three lists are always written",
+      "type": "transcription_response",
+      "json": { "text": "" },
+      "written": { "text": "", "languages": [], "segments": [], "words": [] },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/transcription-response-nulls",
+      "description": "null counts as absent",
+      "type": "transcription_response",
+      "json": {
+        "text": "a",
+        "languages": null,
+        "segments": null,
+        "words": null,
+        "model": null,
+        "usage": null,
+        "upstream_route": null
+      },
+      "written": { "text": "a", "languages": [], "segments": [], "words": [] },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/transcription-response-usage-in-seconds",
+      "description": "A usage has the counts the provider gave, one at least",
+      "type": "transcription_response",
+      "json": { "text": "a", "languages": [], "segments": [], "words": [], "usage": { "audio_seconds": 2 } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/transcription-response-usage-zero",
+      "description": "Zero is a count",
+      "type": "transcription_response",
+      "json": { "text": "a", "languages": [], "segments": [], "words": [], "usage": { "output_tokens": 0 } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-unknown-key",
+      "description": "An unknown key is refused",
+      "type": "transcription_response",
+      "json": { "text": "a", "duration": 1 },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-without-text",
+      "description": "A required field is missing",
+      "type": "transcription_response",
+      "json": { "languages": [] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-segment-as-list",
+      "description": "A list is no segment",
+      "type": "transcription_response",
+      "json": { "text": "a", "segments": [["a"]] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-segment-unknown-key",
+      "description": "An unknown key of a segment is refused",
+      "type": "transcription_response",
+      "json": { "text": "a", "segments": [{ "text": "a", "id": 1 }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-word-without-end",
+      "description": "A word has a start and an end",
+      "type": "transcription_response",
+      "json": { "text": "a", "words": [{ "text": "a", "start": 0 }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-word-unknown-key",
+      "description": "An unknown key of a word is refused",
+      "type": "transcription_response",
+      "json": { "text": "a", "words": [{ "text": "a", "start": 0, "end": 1, "score": 1 }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-language-not-text",
+      "description": "A language is a string",
+      "type": "transcription_response",
+      "json": { "text": "a", "languages": [1] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-usage-without-a-count",
+      "description": "A usage without a count is refused",
+      "type": "transcription_response",
+      "json": { "text": "a", "usage": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-usage-of-nulls",
+      "description": "A usage whose counts are all null has none",
+      "type": "transcription_response",
+      "json": { "text": "a", "usage": { "audio_seconds": null, "input_tokens": null } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/image-request",
+      "description": "Every field of an ImageRequest",
+      "type": "image_request",
+      "json": {
+        "model": "m",
+        "prompt": "A cat",
+        "images": [
+          { "kind": "base64", "media_type": "image/png", "data": "iVBORw0KGgo=" },
+          { "kind": "url", "url": "https://files.example/a.png" }
+        ],
+        "size": { "width": 1024, "height": 768 },
+        "aspect_ratio": "4:3",
+        "resolution": "2K",
+        "quality": "high",
+        "background": "transparent",
+        "output_format": "webp",
+        "count": 2,
+        "seed": 9007199254740991,
+        "provider_options": { "a": [] }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/image-request-minimal",
+      "description": "Absent and empty optional fields are left out",
+      "type": "image_request",
+      "json": { "model": "m", "prompt": "A cat", "images": [], "size": null, "provider_options": {} },
+      "written": { "model": "m", "prompt": "A cat" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/image-request-opaque-png",
+      "description": "The other background and format names",
+      "type": "image_request",
+      "json": { "model": "m", "prompt": "A cat", "background": "opaque", "output_format": "png" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/image-request-jpeg",
+      "description": "The jpeg format name",
+      "type": "image_request",
+      "json": { "model": "m", "prompt": "A cat", "output_format": "jpeg" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/image-response",
+      "description": "Every field of an ImageResponse; the bytes are base64 with padding and the characters + and /",
+      "type": "image_response",
+      "json": {
+        "images": [
+          { "media_type": "image/png", "data": "iVBORw0KGgo=" },
+          { "media_type": "image/webp", "data": "+/8=" }
+        ],
+        "model": "m",
+        "usage": { "input_tokens": 5, "output_tokens": 7 },
+        "upstream_route": { "settled_cost_usd": "0.0001", "provider_receipt": "gen-1" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/image-response-minimal",
+      "description": "Absent optional fields are left out",
+      "type": "image_response",
+      "json": {
+        "images": [{ "media_type": "image/png", "data": "" }],
+        "model": null,
+        "usage": null,
+        "upstream_route": null
+      },
+      "written": { "images": [{ "media_type": "image/png", "data": "" }] },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/image-response-one-count",
+      "description": "A usage with one count has only that",
+      "type": "image_response",
+      "json": { "images": [], "usage": { "output_tokens": 7 } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-unknown-key",
+      "description": "An unknown key is refused",
+      "type": "image_response",
+      "json": { "images": [], "created": 1 },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-without-images",
+      "description": "A required field is missing",
+      "type": "image_response",
+      "json": {},
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-image-as-list",
+      "description": "A list is no image",
+      "type": "image_response",
+      "json": { "images": [["image/png", "AA=="]] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-image-unknown-key",
+      "description": "An unknown key of an image is refused",
+      "type": "image_response",
+      "json": { "images": [{ "media_type": "image/png", "data": "AA==", "url": "x" }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-data-without-padding",
+      "description": "Base64 has its padding",
+      "type": "image_response",
+      "json": { "images": [{ "media_type": "image/png", "data": "AA" }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-data-with-bits-left-over",
+      "description": "An encoder leaves the last bits zero",
+      "type": "image_response",
+      "json": { "images": [{ "media_type": "image/png", "data": "AB==" }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-data-with-line-break",
+      "description": "A line break is not of the alphabet",
+      "type": "image_response",
+      "json": { "images": [{ "media_type": "image/png", "data": "iVBO\nRw==" }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-data-url-alphabet",
+      "description": "- and _ are of the URL-safe alphabet, which is another one",
+      "type": "image_response",
+      "json": { "images": [{ "media_type": "image/png", "data": "-_8=" }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-data-as-list",
+      "description": "Bytes are text, not a list of numbers",
+      "type": "image_response",
+      "json": { "images": [{ "media_type": "image/png", "data": [1, 2] }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-usage-without-a-count",
+      "description": "A usage without a count is refused",
+      "type": "image_response",
+      "json": { "images": [], "usage": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/speech-request",
+      "description": "Every field of a SpeechRequest",
+      "type": "speech_request",
+      "json": {
+        "model": "m",
+        "input": "Hi",
+        "format": "mp3",
+        "voice": "v",
+        "instructions": "Calm.",
+        "speed": 1.25,
+        "provider_options": { "a": { "b": null } }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-request-wav",
+      "description": "The format wav",
+      "type": "speech_request",
+      "json": { "model": "m", "input": "Hi", "format": "wav" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-request-pcm",
+      "description": "The format pcm",
+      "type": "speech_request",
+      "json": { "model": "m", "input": "Hi", "format": "pcm" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-request-opus",
+      "description": "The format opus",
+      "type": "speech_request",
+      "json": { "model": "m", "input": "Hi", "format": "opus" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-request-aac",
+      "description": "The format aac",
+      "type": "speech_request",
+      "json": { "model": "m", "input": "Hi", "format": "aac" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-request-flac",
+      "description": "The format flac",
+      "type": "speech_request",
+      "json": { "model": "m", "input": "Hi", "format": "flac" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-request-defaults-left-out",
+      "description": "null and an empty object are left out, and a whole speed is a number like any other",
+      "type": "speech_request",
+      "json": {
+        "model": "m",
+        "input": "Hi",
+        "format": "wav",
+        "voice": null,
+        "instructions": null,
+        "speed": 2,
+        "provider_options": null
+      },
+      "written": { "model": "m", "input": "Hi", "format": "wav", "speed": 2 },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-response",
+      "description": "Every field of a SpeechResponse",
+      "type": "speech_response",
+      "json": {
+        "audio": "AAEC",
+        "media_type": "audio/pcm;rate=24000",
+        "model": "m",
+        "usage": { "input_tokens": 3, "output_tokens": 40 }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-response-minimal",
+      "description": "Absent optional fields are left out",
+      "type": "speech_response",
+      "json": { "audio": "AAEC", "media_type": "audio/wav", "model": null, "usage": null },
+      "written": { "audio": "AAEC", "media_type": "audio/wav" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-response-unknown-key",
+      "description": "An unknown key is refused",
+      "type": "speech_response",
+      "json": { "audio": "AAEC", "media_type": "audio/wav", "upstream_route": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-response-without-media-type",
+      "description": "A required field is missing",
+      "type": "speech_response",
+      "json": { "audio": "AAEC" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-response-audio-not-base64",
+      "description": "Bytes are base64",
+      "type": "speech_response",
+      "json": { "audio": "AAE", "media_type": "audio/wav" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-response-usage-without-a-count",
+      "description": "A usage without a count is refused",
+      "type": "speech_response",
+      "json": { "audio": "AAEC", "media_type": "audio/wav", "usage": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/speech-chunk-audio",
+      "description": "An audio chunk",
+      "type": "speech_chunk",
+      "json": { "kind": "audio", "data": "AAEC", "media_type": "audio/mpeg" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-chunk-end",
+      "description": "The last chunk with its optional fields",
+      "type": "speech_chunk",
+      "json": { "kind": "end", "model": "m", "usage": { "output_tokens": 40 } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/speech-chunk-end-minimal",
+      "description": "The last chunk without them",
+      "type": "speech_chunk",
+      "json": { "kind": "end", "model": null, "usage": null },
+      "written": { "kind": "end" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-chunk-without-kind",
+      "description": "A variant names itself in kind",
+      "type": "speech_chunk",
+      "json": { "data": "AAEC", "media_type": "audio/mpeg" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-chunk-unknown-kind",
+      "description": "An unknown variant is refused",
+      "type": "speech_chunk",
+      "json": { "kind": "silence" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-chunk-audio-unknown-key",
+      "description": "An unknown key of the variant is refused",
+      "type": "speech_chunk",
+      "json": { "kind": "audio", "data": "AAEC", "media_type": "audio/mpeg", "model": "m" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-chunk-end-unknown-key",
+      "description": "A field of the other variant is unknown",
+      "type": "speech_chunk",
+      "json": { "kind": "end", "media_type": "audio/mpeg" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-chunk-usage-without-a-count",
+      "description": "A usage without a count is refused",
+      "type": "speech_chunk",
+      "json": { "kind": "end", "usage": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-chunk-audio-not-base64",
+      "description": "Bytes are base64",
+      "type": "speech_chunk",
+      "json": { "kind": "audio", "data": "?", "media_type": "audio/mpeg" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/decision-request-parts",
+      "description": "A state of parts, every kind of part and of question, and provider_options",
+      "type": "decision_request",
+      "json": {
+        "model": "m",
+        "state": {
+          "kind": "parts",
+          "parts": [
+            { "kind": "text", "text": "a" },
+            { "kind": "json", "value": { "b": [null, 1.5] } },
+            {
+              "kind": "image",
+              "source": { "kind": "base64", "media_type": "image/png", "data": "iVBORw0KGgo=" }
+            },
+            { "kind": "image", "source": { "kind": "url", "url": "https://files.example/a.png" } }
+          ]
+        },
+        "questions": [
+          {
+            "kind": "yes_no",
+            "id": "q1",
+            "instructions": "Is it?",
+            "true_means": "It is.",
+            "false_means": "It is not."
+          },
+          { "kind": "yes_no", "id": "q2", "instructions": "Is it?" },
+          {
+            "kind": "choice",
+            "id": "q3",
+            "instructions": "Which?",
+            "options": [{ "name": "a", "description": "The first" }, { "name": "b" }]
+          },
+          { "kind": "score", "id": "q4", "instructions": "How much?", "levels": ["low", "high"] }
+        ],
+        "provider_options": { "a": true }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/decision-request-text",
+      "description": "A text state; empty options are left out",
+      "type": "decision_request",
+      "json": {
+        "model": "m",
+        "state": { "kind": "text", "text": "a" },
+        "questions": [{ "kind": "yes_no", "id": "q2", "instructions": "Is it?" }],
+        "provider_options": {}
+      },
+      "written": {
+        "model": "m",
+        "state": { "kind": "text", "text": "a" },
+        "questions": [{ "kind": "yes_no", "id": "q2", "instructions": "Is it?" }]
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/decision-request-json",
+      "description": "A JSON state, a list too, keeps its null values",
+      "type": "decision_request",
+      "json": {
+        "model": "m",
+        "state": { "kind": "json", "value": [1, { "a": null }] },
+        "questions": [{ "kind": "yes_no", "id": "q2", "instructions": "Is it?" }]
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/decision-response",
+      "description": "Every kind of answer and every optional field",
+      "type": "decision_response",
+      "json": {
+        "model": "m",
+        "answers": [
+          {
+            "kind": "yes_no",
+            "id": "q1",
+            "probability": 0.875,
+            "confidence": 0.5,
+            "vendor": { "x": null }
+          },
+          { "kind": "yes_no", "id": "q2" },
+          {
+            "kind": "choice",
+            "id": "q3",
+            "choice": "a",
+            "probabilities": [{ "name": "a", "probability": 0.75 }, { "name": "b", "probability": 0.25 }],
+            "confidence": 0.5,
+            "vendor": { "x": 1 }
+          },
+          { "kind": "choice", "id": "q3b" },
+          {
+            "kind": "score",
+            "id": "q4",
+            "score": 0.5,
+            "probabilities": [0.5, 0.5],
+            "confidence": 1,
+            "vendor": { "x": [] }
+          },
+          { "kind": "score", "id": "q4b" },
+          { "kind": "refused", "id": "q5", "vendor": { "why": "policy" } },
+          { "kind": "refused", "id": "q6" }
+        ],
+        "usage": {
+          "input_tokens": 9,
+          "output_tokens": 2,
+          "cached_input_tokens": 4,
+          "vendor": { "cost": 0.25 }
+        },
+        "upstream_route": { "settled_cost_usd": "0.0001", "provider_receipt": "gen-1" },
+        "vendor": { "id": "d1" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/decision-response-empty-probabilities",
+      "description": "An empty list of probabilities is what the provider sent, and is written",
+      "type": "decision_response",
+      "json": {
+        "answers": [
+          { "kind": "choice", "id": "q3", "probabilities": [] },
+          { "kind": "score", "id": "q4", "probabilities": [] }
+        ]
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/decision-response-minimal",
+      "description": "null and an empty vendor are left out",
+      "type": "decision_response",
+      "json": {
+        "model": null,
+        "answers": [{ "kind": "yes_no", "id": "q1", "probability": null, "confidence": null, "vendor": {} }],
+        "usage": { "input_tokens": 0, "output_tokens": null, "vendor": null },
+        "upstream_route": null,
+        "vendor": null
+      },
+      "written": { "answers": [{ "kind": "yes_no", "id": "q1" }], "usage": { "input_tokens": 0 } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-unknown-key",
+      "description": "An unknown key is refused: a field the library does not name is in vendor",
+      "type": "decision_response",
+      "json": { "answers": [], "id": "d1" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-without-answers",
+      "description": "A required field is missing",
+      "type": "decision_response",
+      "json": { "model": "m" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-answer-unknown-kind",
+      "description": "An unknown variant is refused",
+      "type": "decision_response",
+      "json": { "answers": [{ "kind": "maybe", "id": "q1" }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-answer-unknown-key",
+      "description": "A field of another variant is unknown",
+      "type": "decision_response",
+      "json": { "answers": [{ "kind": "yes_no", "id": "q1", "score": 1 }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-answer-without-id",
+      "description": "An answer has the id of its question",
+      "type": "decision_response",
+      "json": { "answers": [{ "kind": "refused" }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-answer-as-list",
+      "description": "A list is no answer",
+      "type": "decision_response",
+      "json": { "answers": [["refused", "q1"]] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-probability-unknown-key",
+      "description": "An unknown key of a probability is refused",
+      "type": "decision_response",
+      "json": {
+        "answers": [
+          {
+            "kind": "choice",
+            "id": "q",
+            "probabilities": [{ "name": "a", "probability": 1, "rank": 1 }]
+          }
+        ]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-probability-as-list",
+      "description": "A list is no probability of an option",
+      "type": "decision_response",
+      "json": { "answers": [{ "kind": "choice", "id": "q", "probabilities": [["a", 1]] }] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-vendor-as-list",
+      "description": "vendor is an object",
+      "type": "decision_response",
+      "json": { "answers": [], "vendor": [] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-usage-without-input-tokens",
+      "description": "The input tokens of a decision are always there",
+      "type": "decision_response",
+      "json": { "answers": [], "usage": { "output_tokens": 1 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-usage-unknown-key",
+      "description": "An unknown key of the usage is refused",
+      "type": "decision_response",
+      "json": { "answers": [], "usage": { "input_tokens": 1, "cost": 1 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/llm-response",
+      "description": "Every field of an LlmResponse",
+      "type": "llm_response",
+      "json": {
+        "content": [
+          { "kind": "thinking", "text": "hm" },
+          { "kind": "text", "text": "Hi", "citations": [{ "title": "T" }] },
+          { "kind": "tool_use", "id": "t", "name": "n", "input": { "a": null } }
+        ],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": { "input_tokens": 10, "output_tokens": 4, "cached_tokens": 6, "web_search_requests": 1 },
+        "upstream_route": { "settled_cost_usd": "0.0001", "provider_receipt": "gen-1" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-minimal",
+      "description": "Absent optional fields are left out",
+      "type": "llm_response",
+      "json": {
+        "content": [],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": null,
+        "upstream_route": null
+      },
+      "written": { "content": [], "finish_reason": { "kind": "end_turn" }, "model_id": "m" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-max-tokens",
+      "description": "The finish reason max_tokens",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "max_tokens" },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-stop-sequence",
+      "description": "The finish reason stop_sequence",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "stop_sequence" },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-tool-use",
+      "description": "The finish reason tool_use",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "tool_use" },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-paused",
+      "description": "The finish reason paused",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "paused" },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-malformed-output",
+      "description": "The finish reason malformed_output",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "malformed_output" },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-safety",
+      "description": "The safety category safety",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-recitation",
+      "description": "The safety category recitation",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "recitation" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-blocklist",
+      "description": "The safety category blocklist",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "blocklist" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-prohibited-content",
+      "description": "The safety category prohibited_content",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "prohibited_content" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-sensitive-pii",
+      "description": "The safety category sensitive_pii",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "sensitive_pii" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-cyber",
+      "description": "The safety category cyber",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "cyber" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-bio",
+      "description": "The safety category bio",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "bio" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-frontier-llm",
+      "description": "The safety category frontier_llm",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "frontier_llm" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-general-harms",
+      "description": "The safety category general_harms",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "general_harms" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-filtered-other",
+      "description": "The safety category other keeps the provider's word",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "other", "reason": "IMAGE_SAFETY" } },
+        "model_id": "m"
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-empty-route",
+      "description": "An upstream route without a field is an empty object",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "upstream_route": {}
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-unknown-key",
+      "description": "An unknown key is refused",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "id": "x"
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-without-model-id",
+      "description": "A required field is missing",
+      "type": "llm_response",
+      "json": { "content": [], "finish_reason": { "kind": "end_turn" } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-finish-reason-as-list",
+      "description": "A list is no finish reason",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": ["end_turn"],
+        "model_id": "m"
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-finish-reason-as-text",
+      "description": "A finish reason is an object",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": "end_turn",
+        "model_id": "m"
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-finish-reason-unknown-key",
+      "description": "A variant without fields takes only kind",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn", "reason": null },
+        "model_id": "m"
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-filtered-without-reason",
+      "description": "filtered has a reason",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered" },
+        "model_id": "m"
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-safety-category-as-list",
+      "description": "A list is no safety category",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "filtered", "reason": ["safety"] },
+        "model_id": "m"
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-as-list",
+      "description": "A list is no usage",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": [1, 2]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-without-a-count",
+      "description": "A usage without a count is refused",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": {}
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-route-as-list",
+      "description": "A list is no upstream route",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "upstream_route": ["1"]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-text-delta",
+      "description": "The chunk text_delta",
+      "type": "streaming_chunk",
+      "json": { "kind": "text_delta", "text": "a", "phase": "commentary" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-text-delta-without-phase",
+      "description": "The chunk text_delta",
+      "type": "streaming_chunk",
+      "json": { "kind": "text_delta", "text": "" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-text-signature",
+      "description": "The chunk text_signature",
+      "type": "streaming_chunk",
+      "json": { "kind": "text_signature", "signature": "s" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-text-stop",
+      "description": "The chunk text_stop",
+      "type": "streaming_chunk",
+      "json": { "kind": "text_stop" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-citation",
+      "description": "The chunk citation",
+      "type": "streaming_chunk",
+      "json": {
+        "kind": "citation",
+        "citation": {
+          "url": "https://a.example/",
+          "file_id": "f1",
+          "container_id": "c1",
+          "title": "T",
+          "cited_text": "said",
+          "page": 3,
+          "start": 0,
+          "end": 9,
+          "encrypted": "enc"
+        }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-thinking-delta",
+      "description": "The chunk thinking_delta",
+      "type": "streaming_chunk",
+      "json": { "kind": "thinking_delta", "text": "a" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-thinking-signature",
+      "description": "The chunk thinking_signature",
+      "type": "streaming_chunk",
+      "json": { "kind": "thinking_signature", "provider": "anthropic", "signature": "s" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-thinking-encrypted",
+      "description": "The chunk thinking_encrypted",
+      "type": "streaming_chunk",
+      "json": { "kind": "thinking_encrypted", "provider": "openai", "encrypted": "e" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-thinking-stop",
+      "description": "The chunk thinking_stop",
+      "type": "streaming_chunk",
+      "json": { "kind": "thinking_stop" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-redacted-thinking",
+      "description": "The chunk redacted_thinking",
+      "type": "streaming_chunk",
+      "json": { "kind": "redacted_thinking", "data": "r" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-provider-tool",
+      "description": "The chunk provider_tool",
+      "type": "streaming_chunk",
+      "json": { "kind": "provider_tool", "provider": "gemini", "data": { "a": null } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-tool-use-start",
+      "description": "The chunk tool_use_start",
+      "type": "streaming_chunk",
+      "json": { "kind": "tool_use_start", "id": "t", "name": "n", "toolset": "srv", "namespace": "ns" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-tool-use-start-minimal",
+      "description": "The chunk tool_use_start",
+      "type": "streaming_chunk",
+      "json": { "kind": "tool_use_start", "id": "t", "name": "n" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-tool-use-delta",
+      "description": "The chunk tool_use_delta",
+      "type": "streaming_chunk",
+      "json": { "kind": "tool_use_delta", "partial_args": "{" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-tool-use-signature",
+      "description": "The chunk tool_use_signature",
+      "type": "streaming_chunk",
+      "json": { "kind": "tool_use_signature", "signature": "s" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-tool-use-stop",
+      "description": "The chunk tool_use_stop",
+      "type": "streaming_chunk",
+      "json": { "kind": "tool_use_stop" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-message-delta",
+      "description": "The chunk message_delta",
+      "type": "streaming_chunk",
+      "json": {
+        "kind": "message_delta",
+        "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
+        "usage": { "input_tokens": 10, "output_tokens": 4, "cached_tokens": 6, "web_search_requests": 1 }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-message-delta-empty",
+      "description": "The chunk message_delta",
+      "type": "streaming_chunk",
+      "json": { "kind": "message_delta" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-model-id",
+      "description": "The chunk model_id",
+      "type": "streaming_chunk",
+      "json": { "kind": "model_id", "model": "m" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-upstream-route",
+      "description": "The chunk upstream_route",
+      "type": "streaming_chunk",
+      "json": {
+        "kind": "upstream_route",
+        "route": { "settled_cost_usd": "0.0001", "provider_receipt": "gen-1" }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-nulls",
+      "description": "null counts as absent",
+      "type": "streaming_chunk",
+      "json": { "kind": "message_delta", "finish_reason": null, "usage": null },
+      "written": { "kind": "message_delta" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-unknown-kind",
+      "description": "An unknown variant is refused",
+      "type": "streaming_chunk",
+      "json": { "kind": "image_delta" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-without-kind",
+      "description": "A variant names itself in kind",
+      "type": "streaming_chunk",
+      "json": { "text": "a" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-unknown-key",
+      "description": "An unknown key of the variant is refused",
+      "type": "streaming_chunk",
+      "json": { "kind": "thinking_delta", "text": "a", "phase": "x" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-stop-unknown-key",
+      "description": "A variant without fields takes only kind",
+      "type": "streaming_chunk",
+      "json": { "kind": "tool_use_stop", "id": "t" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-citation-as-list",
+      "description": "A list is no citation",
+      "type": "streaming_chunk",
+      "json": { "kind": "citation", "citation": ["https://a.example/"] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-route-as-list",
+      "description": "A list is no upstream route",
+      "type": "streaming_chunk",
+      "json": { "kind": "upstream_route", "route": ["1"] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-finish-reason-as-list",
+      "description": "A list is no finish reason",
+      "type": "streaming_chunk",
+      "json": { "kind": "message_delta", "finish_reason": ["end_turn"] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-usage-without-a-count",
+      "description": "A usage without a count is refused",
+      "type": "streaming_chunk",
+      "json": { "kind": "message_delta", "usage": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/model-spec",
+      "description": "Every field, every capability and every reasoning effort",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": [
+          "streaming",
+          "tool_use",
+          "structured_outputs",
+          "prompt_caching",
+          "web_search",
+          "web_fetch",
+          "code_execution",
+          "file_search",
+          "mcp",
+          "tool_search",
+          "computer_use",
+          "multiple_opening_system_messages",
+          "later_system_message"
+        ],
+        "aliases": ["a", "b"],
+        "display_name": "M",
+        "supported_reasoning": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/model-spec-minimal",
+      "description": "aliases and supported_reasoning are always written, and so are the empty capabilities",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": []
+      },
+      "written": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": [],
+        "aliases": [],
+        "supported_reasoning": []
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/model-spec-nulls",
+      "description": "null counts as absent",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": [],
+        "aliases": null,
+        "display_name": null,
+        "supported_reasoning": null
+      },
+      "written": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": [],
+        "aliases": [],
+        "supported_reasoning": []
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/model-spec-capabilities-in-order",
+      "description": "The capabilities are read in any order and written in one",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": ["tool_use", "web_search", "streaming"],
+        "aliases": [],
+        "supported_reasoning": []
+      },
+      "written": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": ["streaming", "tool_use", "web_search"],
+        "aliases": [],
+        "supported_reasoning": []
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-unknown-key",
+      "description": "An unknown key is refused",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": [],
+        "price": 1
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-without-capabilities",
+      "description": "A required field is missing",
+      "type": "model_spec",
+      "json": { "provider": "openai", "id": "m", "context_window": 1, "max_output": 1 },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-unknown-capability",
+      "description": "The capabilities are a closed vocabulary",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": ["telepathy"]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-capabilities-as-object",
+      "description": "The capabilities are a list",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": {}
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-unknown-effort",
+      "description": "The reasoning efforts are a closed vocabulary",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 100,
+        "capabilities": [],
+        "supported_reasoning": ["huge"]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-negative-window",
+      "description": "A window is not negative",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": -1,
+        "max_output": 100,
+        "capabilities": []
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/model-info",
+      "description": "Every field of a ModelInfo",
+      "type": "model_info",
+      "json": {
+        "id": "m",
+        "display_name": "M",
+        "context_window": 9007199254740991,
+        "max_output": 100,
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"],
+        "reasoning_efforts": ["none", "high"],
+        "tool_use": true,
+        "structured_outputs": false,
+        "web_search": true,
+        "code_execution": false
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/model-info-minimal",
+      "description": "What the provider does not publish is left out",
+      "type": "model_info",
+      "json": { "id": "m", "display_name": null, "input_modalities": null, "tool_use": null },
+      "written": { "id": "m" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/model-info-empty-lists",
+      "description": "An empty list and false are published facts, and are written",
+      "type": "model_info",
+      "json": {
+        "id": "m",
+        "input_modalities": [],
+        "output_modalities": [],
+        "reasoning_efforts": [],
+        "tool_use": false,
+        "structured_outputs": false,
+        "web_search": false,
+        "code_execution": false
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-unknown-key",
+      "description": "An unknown key is refused",
+      "type": "model_info",
+      "json": { "id": "m", "owned_by": "x" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-without-id",
+      "description": "A required field is missing",
+      "type": "model_info",
+      "json": { "display_name": "M" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-id-null",
+      "description": "A required field is null",
+      "type": "model_info",
+      "json": { "id": null },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-unknown-effort",
+      "description": "The reasoning efforts are a closed vocabulary",
+      "type": "model_info",
+      "json": { "id": "m", "reasoning_efforts": ["huge"] },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-fractional-window",
+      "description": "A window is an integer",
+      "type": "model_info",
+      "json": { "id": "m", "context_window": 1.5 },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-flag-as-text",
+      "description": "A flag is a boolean",
+      "type": "model_info",
+      "json": { "id": "m", "tool_use": "true" },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-cancelled",
+      "description": "The error cancelled, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "cancelled" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-configuration",
+      "description": "The error configuration, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "configuration", "message": "a" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-capability-unsupported",
+      "description": "The error capability_unsupported, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "capability_unsupported", "capability": "tool_use" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-context-exceeded",
+      "description": "The error context_exceeded, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "context_exceeded", "model": "m" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-filtered",
+      "description": "The error filtered, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "filtered", "reason": { "kind": "other", "reason": "x" } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-rate-limited",
+      "description": "The error rate_limited, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "rate_limited", "reason": "rate", "retry_after_seconds": 3, "message": "slow down" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-rate-limited-minimal",
+      "description": "The error rate_limited, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "rate_limited", "reason": "limiter" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-transient",
+      "description": "The error transient, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "transient", "status": 503, "detail": "d" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-transient-without-status",
+      "description": "The error transient, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "transient", "detail": "d" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-upstream-timeout",
+      "description": "The error upstream_timeout, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "upstream_timeout", "phase": "stream_idle" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-status",
+      "description": "The error status, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "status", "status": 400, "message": "a" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-status-without-status",
+      "description": "The error status, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "status", "message": "a" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-parse",
+      "description": "The error parse, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "parse", "detail": "d" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-http",
+      "description": "The error http, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "http", "detail": "d" },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-provider-error-internal",
+      "description": "The error internal, which is only written",
+      "type": "llm_provider_error",
+      "json": { "kind": "internal", "detail": "d" },
+      "expected": { "ok": true }
+    }
+  ]
+}

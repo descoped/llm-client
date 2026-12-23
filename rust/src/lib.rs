@@ -38,10 +38,7 @@ pub use decision::{
     DecisionResponse, DecisionState, DecisionUsage, Question, QuestionType, StatePart,
     check_decision_request, parse_decision,
 };
-pub use egress::{
-    MAX_DATA_RESPONSE_BODY_BYTES, MAX_ERROR_BODY_BYTES, MAX_RESPONSE_BODY_BYTES,
-    capture_safe_headers, parse_delay_hint,
-};
+pub use egress::{capture_safe_headers, parse_delay_hint};
 pub use error::{
     AggregatorError, CoercionError, LlmProviderError, ModelRouteError, ProfileError,
     RateLimitReason, UpstreamTimeoutPhase,

@@ -3556,12 +3556,12 @@
         "outcome": "ok",
         "speech_chunks": [
           {
-            "type": "audio",
+            "kind": "audio",
             "data": "EAABAPP/wwDSAJJGyUjt/Tb+GgA=",
             "media_type": "audio/pcm;rate=24000;encoding=signed-int;bits=16"
           },
           {
-            "type": "end"
+            "kind": "end"
           }
         ]
       }

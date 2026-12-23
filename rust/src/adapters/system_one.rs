@@ -26,7 +26,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-pub const SYSTEM_ONE_DEFAULT_BASE_URL: &str = "https://api.typesafe.ai";
+pub(crate) const SYSTEM_ONE_DEFAULT_BASE_URL: &str = "https://api.typesafe.ai";
 
 /// How far the probabilities of one answer may add up away from 1: servers round each of them.
 const SUM_TOLERANCE: f64 = 0.02;

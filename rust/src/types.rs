@@ -72,12 +72,24 @@ where
 }
 
 /// An optional field whose value is a JSON object.
-fn optional_object<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+pub(crate) fn optional_object<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
     Ok(Option::deserialize(d)?.map(|Object(value)| value))
+}
+
+/// An optional `usage`, which has at least one count (`spec/v0.3.md` §1.5).
+fn optional_usage<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default + PartialEq,
+{
+    match optional_object(d)? {
+        Some(usage) if usage == T::default() => Err(D::Error::custom("usage must have a count")),
+        usage => Ok(usage),
+    }
 }
 
 /// An [`optional_object`] with a default.
@@ -100,13 +112,34 @@ where
 }
 
 /// An optional field that lists JSON objects.
+pub(crate) fn optional_objects<'de, D, T>(d: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let list: Option<Vec<Object<T>>> = Option::deserialize(d)?;
+    Ok(list.map(|list| list.into_iter().map(|Object(value)| value).collect()))
+}
+
+/// [`optional_objects`] with a default.
 fn objects_or_default<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
-    let list: Vec<Object<T>> = null_as_default(d)?;
-    Ok(list.into_iter().map(|Object(value)| value).collect())
+    Ok(optional_objects(d)?.unwrap_or_default())
+}
+
+/// The vectors of an [`EmbeddingResponse`]: a number too large for an `f32` is refused, not read as infinite.
+fn vectors<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<f32>>, D::Error> {
+    let vectors: Vec<Vec<f32>> = Vec::deserialize(d)?;
+    if vectors.iter().flatten().all(|value| value.is_finite()) {
+        Ok(vectors)
+    } else {
+        Err(D::Error::custom(
+            "a number of an embedding is not finite as binary32",
+        ))
+    }
 }
 
 /// A JSON Schema: a JSON object (`spec/v0.3.md` §2.4).
@@ -1033,51 +1066,25 @@ pub enum FinishReason {
     #[serde(deserialize_with = "no_fields")]
     MalformedOutput,
     Filtered {
+        #[serde(deserialize_with = "object")]
         reason: SafetyCategory,
     },
 }
 
 /// What the provider counted for one call; a count it does not report is `None`, never 0 (`spec/v0.3.md` §2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(try_from = "TokenCounts")]
+#[serde(deny_unknown_fields)]
 pub struct TokenUsage {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_tokens: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_tokens: Option<u64>,
     /// The part of `input_tokens` read from the provider's cache.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u64>,
     /// Searches the provider reports.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_search_requests: Option<u64>,
-}
-
-/// The JSON form of a [`TokenUsage`], which has at least one count.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TokenCounts {
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-    cached_tokens: Option<u64>,
-    web_search_requests: Option<u64>,
-}
-
-impl TryFrom<TokenCounts> for TokenUsage {
-    type Error = &'static str;
-
-    fn try_from(counts: TokenCounts) -> Result<Self, Self::Error> {
-        let usage = Self {
-            input_tokens: counts.input_tokens,
-            output_tokens: counts.output_tokens,
-            cached_tokens: counts.cached_tokens,
-            web_search_requests: counts.web_search_requests,
-        };
-        if usage == Self::default() {
-            return Err("TokenUsage must have a count");
-        }
-        Ok(usage)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1166,14 +1173,23 @@ impl From<EmbeddingUsage> for TokenUsage {
 #[serde(deny_unknown_fields)]
 pub struct EmbeddingResponse {
     /// One vector per text: `embeddings[i]` belongs to `inputs[i]`.
+    #[serde(deserialize_with = "vectors")]
     pub embeddings: Vec<Vec<f32>>,
     /// The model the provider names in its answer; `None` when it names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// `None` when the provider reports no count.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub usage: Option<EmbeddingUsage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub upstream_route: Option<UpstreamRoute>,
 }
 
@@ -1349,21 +1365,29 @@ pub struct TranscriptionResponse {
     /// The whole transcript; empty when nothing is said.
     pub text: String,
     /// The languages the provider found, as it names them.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub languages: Vec<String>,
     /// The parts the provider divides the transcript into; empty when it gives none.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "objects_or_default")]
     pub segments: Vec<TranscriptSegment>,
     /// The words with their times; empty when none were asked for or given.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "objects_or_default")]
     pub words: Vec<TranscriptWord>,
     /// The model the provider names in its answer; `None` when it names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// `None` when the provider reports no count.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_usage",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub usage: Option<TranscriptionUsage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub upstream_route: Option<UpstreamRoute>,
 }
 
@@ -1584,14 +1608,23 @@ impl ImageUsage {
 #[serde(deny_unknown_fields)]
 pub struct ImageResponse {
     /// Never empty. A provider may make fewer than `count`.
+    #[serde(deserialize_with = "objects")]
     pub images: Vec<GeneratedImage>,
     /// The model the provider names in its answer; `None` when it names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// `None` when the provider reports no count.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_usage",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub usage: Option<ImageUsage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub upstream_route: Option<UpstreamRoute>,
 }
 
@@ -1728,7 +1761,11 @@ pub struct SpeechResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// `None` when the provider reports no count.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_usage",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub usage: Option<SpeechUsage>,
 }
 
@@ -1746,7 +1783,7 @@ impl std::fmt::Debug for SpeechResponse {
 /// A chunk of `SpeechGenerator::generate_speech_stream` (`spec/v0.3.md` §7.5). Its JSON form has the
 /// bytes as base64.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpeechChunk {
     /// A piece of the audio, never empty; the pieces joined in order are the audio.
     Audio {
@@ -1761,7 +1798,11 @@ pub enum SpeechChunk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
         /// `None` when the provider reports no count.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional_usage",
+            skip_serializing_if = "Option::is_none"
+        )]
         usage: Option<SpeechUsage>,
     },
 }
@@ -1788,12 +1829,21 @@ impl std::fmt::Debug for SpeechChunk {
 pub struct LlmResponse {
     #[serde(deserialize_with = "objects")]
     pub content: Vec<ContentBlock>,
+    #[serde(deserialize_with = "object")]
     pub finish_reason: FinishReason,
     /// `None` when the provider reports no count.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_usage",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub usage: Option<TokenUsage>,
     pub model_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub upstream_route: Option<UpstreamRoute>,
 }
 
@@ -1985,14 +2035,14 @@ closed_names!(ChatCapability, "capability", {
 pub struct ModelSpec {
     pub provider: String,
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub aliases: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     pub context_window: u64,
     pub max_output: u64,
     pub capabilities: BTreeSet<ChatCapability>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub supported_reasoning: Vec<ReasoningEffort>,
 }
 
@@ -2003,21 +2053,31 @@ pub struct ModelSpec {
 #[serde(deny_unknown_fields)]
 pub struct ModelInfo {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output: Option<u64>,
     /// Kinds of data the model takes: `text`, `image`, `audio`, `video`, `document`, or the
     /// provider's own name for anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_modalities: Option<Vec<String>>,
     /// Kinds of data the model gives, named as in `input_modalities`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_modalities: Option<Vec<String>>,
     /// Published levels that `LlmRequest.reasoning` can set on this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_efforts: Option<Vec<ReasoningEffort>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_use: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structured_outputs: Option<bool>,
     /// Whether the model takes [`ProviderTool::WebSearch`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_search: Option<bool>,
     /// Whether the model takes [`ProviderTool::CodeExecution`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_execution: Option<bool>,
 }
 
@@ -2039,6 +2099,7 @@ pub enum StreamingChunk {
     TextStop,
     /// A source of the current text block, or of the last one when none is open.
     Citation {
+        #[serde(deserialize_with = "object")]
         citation: Citation,
     },
     ThinkingDelta {
@@ -2080,15 +2141,24 @@ pub enum StreamingChunk {
     #[serde(deserialize_with = "no_fields")]
     ToolUseStop,
     MessageDelta {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional_object",
+            skip_serializing_if = "Option::is_none"
+        )]
         finish_reason: Option<FinishReason>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional_usage",
+            skip_serializing_if = "Option::is_none"
+        )]
         usage: Option<TokenUsage>,
     },
     ModelId {
         model: String,
     },
     UpstreamRoute {
+        #[serde(deserialize_with = "object")]
         route: UpstreamRoute,
     },
 }

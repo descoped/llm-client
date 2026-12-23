@@ -32,7 +32,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-pub const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com";
+pub(crate) const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com";
 
 /// What every call needs: where the provider is, the credential and the egress. The provider and what it
 /// gives out share one, so there is one copy of the secret, wiped when the last of them is dropped.

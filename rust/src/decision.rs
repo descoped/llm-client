@@ -4,7 +4,9 @@
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{check_image_source, check_json_depth, depth_exceeds};
-use crate::types::{MediaSource, TokenUsage, UpstreamRoute, null_as_default};
+use crate::types::{
+    MediaSource, TokenUsage, UpstreamRoute, null_as_default, optional_object, optional_objects,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashSet};
@@ -283,14 +285,27 @@ pub struct DecisionResponse {
     /// The model the provider names in its answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(deserialize_with = "crate::types::objects")]
     pub answers: Vec<Answer>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub usage: Option<DecisionUsage>,
     /// OpenRouter's settled cost and receipt, read as on its chat; only the `openrouter` decider fills it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub upstream_route: Option<UpstreamRoute>,
     /// The fields of the answer's body that no field here names, as received.
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "Map::is_empty"
+    )]
     pub vendor: Map<String, Value>,
 }
 
@@ -311,7 +326,11 @@ pub struct DecisionUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_input_tokens: Option<u64>,
     /// The fields of the provider's `usage` that no count here names, as received: a cost, for one.
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "Map::is_empty"
+    )]
     pub vendor: Map<String, Value>,
 }
 
@@ -339,7 +358,11 @@ pub enum Answer {
         probability: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confidence: Option<f64>,
-        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Map::is_empty"
+        )]
         vendor: Map<String, Value>,
     },
     /// The option the provider picks, the probability of each option in the order of the question's options,
@@ -348,11 +371,19 @@ pub enum Answer {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         choice: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional_objects",
+            skip_serializing_if = "Option::is_none"
+        )]
         probabilities: Option<Vec<ChoiceProbability>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confidence: Option<f64>,
-        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Map::is_empty"
+        )]
         vendor: Map<String, Value>,
     },
     /// The provider's score, from 0 to the last level's index and possibly between two levels, the
@@ -365,13 +396,21 @@ pub enum Answer {
         probabilities: Option<Vec<f64>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confidence: Option<f64>,
-        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Map::is_empty"
+        )]
         vendor: Map<String, Value>,
     },
     /// The provider declined this question.
     Refused {
         id: String,
-        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Map::is_empty"
+        )]
         vendor: Map<String, Value>,
     },
 }

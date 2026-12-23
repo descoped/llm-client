@@ -6,9 +6,9 @@ use descoped_llm_client::{
     AimdCore, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome, CallEndEvent, CallInfo,
     CancellationToken, ChunkStream, ClientOptions, Limiter, LlmObserver, LlmProviderError,
     LlmRequest, Message, Operation, Permit, Provider, ProviderKind, ProviderProfile,
-    ProviderProfileParams, RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext,
-    RetryDecision, RetryParams, RetryPolicy, RetrySource, TraceContext, TraceContextSource,
-    collect_stream, create_provider, parse_delay_hint,
+    ProviderProfileParams, RateLimitReason, RateLimitRetry, ResilientRetry, RetryBudgetParams,
+    RetryContext, RetryDecision, RetryParams, RetryPolicy, RetrySource, TraceContext,
+    TraceContextSource, collect_stream, create_provider, parse_delay_hint,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -426,6 +426,45 @@ async fn an_admitted_attempt_reports_its_queue_time_and_releases_its_place() {
     assert!(attempts[0].queued_ms.is_some());
     let snapshot = limiter.snapshot(&call("m"));
     assert_eq!(snapshot.in_flight, 0);
+}
+
+/// A caller that reports or logs its settings reads them from the policy and the limiter it built.
+#[test]
+fn the_parameters_of_a_policy_and_a_limiter_are_read_back() {
+    let params = || RetryParams {
+        max_retries: 2,
+        backoff_base: Duration::from_millis(100),
+        backoff_ceiling: Duration::from_secs(1),
+        max_retry_after: Duration::from_secs(30),
+        random: Arc::new(|| 0.25),
+    };
+    let read = |params: &RetryParams| {
+        (
+            params.max_retries,
+            params.backoff_base,
+            params.backoff_ceiling,
+            params.max_retry_after,
+            (params.random)(),
+        )
+    };
+    let policy = RateLimitRetry::new(params()).unwrap();
+    assert_eq!(read(policy.params()), read(&params()));
+    let budget = RetryBudgetParams {
+        capacity: 50,
+        retry_cost: 10,
+        success_credit: 2,
+    };
+    let policy = ResilientRetry::new(params(), Duration::from_secs(20), budget).unwrap();
+    assert_eq!(read(policy.params()), read(&params()));
+    assert_eq!(policy.max_elapsed(), Duration::from_secs(20));
+    assert_eq!(policy.budget_params(), budget);
+    let params = AimdParams {
+        initial_limit: 3,
+        ..AimdParams::default()
+    };
+    let core = AimdCore::new(params.clone()).unwrap();
+    assert_eq!(core.params(), &params);
+    assert_eq!(AimdLimiter::new(params.clone()).unwrap().params(), params);
 }
 
 fn call(model: &str) -> CallInfo {
