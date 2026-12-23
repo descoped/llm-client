@@ -665,10 +665,10 @@ public sealed interface ContentBlock
     }
 
     /**
-     * What a provider did with a tool it runs itself, as its own JSON object. Send it back
-     * unchanged; only the same provider reads it.
+     * A piece of an answer in the provider's own JSON: what it did with a tool it runs itself, or a
+     * block that has no other kind here. Send it back unchanged; only the same provider reads it.
      *
-     * @param provider provider that ran the tool
+     * @param provider provider whose object it is
      * @param data the provider's own object
      */
     record ProviderTool(ProviderKind provider, JsonValue.JsonObject data) implements ContentBlock {
