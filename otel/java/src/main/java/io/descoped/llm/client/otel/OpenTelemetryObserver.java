@@ -27,6 +27,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import org.jspecify.annotations.Nullable;
 
@@ -133,7 +134,10 @@ public final class OpenTelemetryObserver implements LlmObserver {
      */
     public OpenTelemetryObserver(OpenTelemetry openTelemetry, Map<String, String> providerNames) {
         this.providerNames = Map.copyOf(providerNames);
-        String version = version(OpenTelemetryObserver.class, "version.properties");
+        String version =
+                Objects.requireNonNull(
+                        version(OpenTelemetryObserver.class, "version.properties"),
+                        "version.properties");
         // Maven writes this file into the client's jar. A client that was repackaged can be without it.
         requireSameMinor(
                 version,

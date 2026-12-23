@@ -13,7 +13,7 @@ application they do nothing.
 | Go | `github.com/descoped/llm-client/otel/go` | [`go/`](go/README.md) |
 
 A package works with the clients of its own minor version, and from 1.0 on of its own major version: upgrade both
-together. A client that does not fit never goes unseen:
+together. This is what another client gives:
 
 | Language | With another client |
 |---|---|
@@ -21,7 +21,7 @@ together. A client that does not fit never goes unseen:
 | TypeScript | The peer dependency does not match: npm refuses the installation, pnpm warns |
 | Python | The installer finds no versions that fit |
 | Java | The constructor of the observer throws an `IllegalStateException` that names both versions |
-| Go | The build fails when a field or type the package reads has changed |
+| Go | The build fails when a field or a type that the package reads has changed. Go has no upper limit for a version |
 
 A [Grafana dashboard](grafana/README.md) shows what they report.
 

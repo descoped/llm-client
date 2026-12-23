@@ -216,6 +216,8 @@ done <<< "$published"
 with_line="$published"
 while IFS= read -r earlier; do
   [[ "$(line_of "$earlier")" = "$(line_of "$version")" ]] || continue
+  # CHANGELOG.md is read from main, so it can hold releases after this one.
+  [[ "$(printf '%s\n' "$earlier" "$version" | sort -V | tail -n 1)" = "$version" ]] || continue
   with_line+=$'\n'"$(published_by "$earlier")"
 done < <(awk '$1 == "##" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ { print $2 }' CHANGELOG.md)
 while IFS= read -r name; do
