@@ -84,6 +84,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -201,6 +202,7 @@ final class TckConformanceTest {
                         HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
             runProfileVectors(root, passed, failed);
             runCredentialVectors(root, passed, failed);
+            runClientTlsVectors(root, passed, failed);
             runRoutingVectors(root, passed, failed);
             runReconcileVectors(root, passed, failed);
             runSseVectors(root, passed, failed);
@@ -397,6 +399,69 @@ final class TckConformanceTest {
             }
             (ok ? passed : failed).add(id);
         }
+    }
+
+    /** Trust anchors and client identity (spec section 6.6): what builds, and what is refused. */
+    private static void runClientTlsVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/client-tls.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            JsonValue.JsonObject exp = c.getObject("expected").orElseThrow();
+            boolean expectOk = exp.getBoolean("ok").orElseThrow();
+            ProviderProfile profile =
+                    ProviderProfile.of(
+                            ProviderProfileParams.builder("gateway", ProviderKind.OPENAI_COMPATIBLE)
+                                    .baseUrl(c.getString("base_url").orElseThrow())
+                                    .build());
+            boolean ok;
+            try (ProviderCredential cred = ProviderCredential.apiKey("key");
+                    ClientIdentity identity =
+                            c.getObject("client_identity")
+                                    .map(
+                                            pem ->
+                                                    ClientIdentity.of(
+                                                            pem.getString("certificate_chain_pem")
+                                                                    .orElseThrow(),
+                                                            pem.getString("private_key_pem")
+                                                                    .orElseThrow()))
+                                    .orElse(null)) {
+                ClientOptions options =
+                        ClientOptions.builder()
+                                .trustAnchorsPem(c.getString("trust_anchors_pem").orElse(null))
+                                .clientIdentity(identity)
+                                .build();
+                try (Provider _ = LlmProviders.create(profile, cred, options)) {
+                    ok = expectOk;
+                }
+                Optional<String> redacted = exp.getString("redacted_string");
+                if (redacted.isPresent()) {
+                    ok &=
+                            redacted.get().equals(identity.toString())
+                                    && redacted.get().equals(identity.redactedString());
+                }
+                String printed = identity + " " + options;
+                ok &= exp.getString("must_not_contain").filter(printed::contains).isEmpty();
+            } catch (LlmProviderException ex) {
+                ok =
+                        !expectOk
+                                && ex.error().kind().equals(exp.getString("error_kind").orElseThrow())
+                                && refusalHidesSecret(ex, exp);
+                if (!ok) {
+                    System.err.println(id + ": " + ex.error());
+                }
+            }
+            if (!ok) {
+                System.err.println("FAIL " + id);
+            }
+            (ok ? passed : failed).add(id);
+        }
+    }
+
+    /** The text of a file of {@code tck/tls}. */
+    static String tlsFile(String name) throws IOException {
+        return Files.readString(TckServerGuard.repoRoot().resolve("tck/tls").resolve(name));
     }
 
     /** A refused credential's error must not echo the secret in its message or string form. */
@@ -1948,6 +2013,7 @@ final class TckConformanceTest {
         Long cancelAfterMs = null;
         ScriptedPolicy scripted = null;
         RecordingLimiter recording = null;
+        ScriptedTraceContext traceContexts = null;
         Optional<JsonValue.JsonObject> coOpt = sc.getObject("client_options");
         if (coOpt.isPresent()) {
             JsonValue.JsonObject co = coOpt.get();
@@ -1993,6 +2059,26 @@ final class TckConformanceTest {
             if (co.containsKey("openrouter_provider_preferences")) {
                 optsBuilder.openrouterProviderPreferences(
                         co.get("openrouter_provider_preferences"));
+            }
+            Optional<JsonValue.JsonArray> anchors = co.getArray("trust_anchors");
+            if (anchors.isPresent()) {
+                StringBuilder pem = new StringBuilder();
+                for (JsonValue file : anchors.get().elements()) {
+                    pem.append(tlsFile(file.asString().orElseThrow()));
+                }
+                optsBuilder.trustAnchorsPem(pem.toString());
+            }
+            Optional<JsonValue.JsonObject> identity = co.getObject("client_identity");
+            if (identity.isPresent()) {
+                optsBuilder.clientIdentity(
+                        ClientIdentity.of(
+                                tlsFile(identity.get().getString("certificate_chain").orElseThrow()),
+                                tlsFile(identity.get().getString("private_key").orElseThrow())));
+            }
+            Optional<JsonValue.JsonArray> answers = co.getArray("trace_context");
+            if (answers.isPresent()) {
+                traceContexts = new ScriptedTraceContext(answers.get().elements());
+                optsBuilder.traceContext(traceContexts);
             }
         }
 
@@ -2134,7 +2220,7 @@ final class TckConformanceTest {
             }
 
             verifyObserver(recorder, expObserver, secret);
-            verifyRetryParts(exp, scripted, recording);
+            verifyCallerParts(exp, scripted, recording, traceContexts);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -2191,7 +2277,7 @@ final class TckConformanceTest {
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
-            verifyRetryParts(exp, scripted, recording);
+            verifyCallerParts(exp, scripted, recording, traceContexts);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -2248,7 +2334,7 @@ final class TckConformanceTest {
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
-            verifyRetryParts(exp, scripted, recording);
+            verifyCallerParts(exp, scripted, recording, traceContexts);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -2305,7 +2391,7 @@ final class TckConformanceTest {
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
-            verifyRetryParts(exp, scripted, recording);
+            verifyCallerParts(exp, scripted, recording, traceContexts);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -2367,7 +2453,7 @@ final class TckConformanceTest {
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
-            verifyRetryParts(exp, scripted, recording);
+            verifyCallerParts(exp, scripted, recording, traceContexts);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -2424,7 +2510,7 @@ final class TckConformanceTest {
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
-            verifyRetryParts(exp, scripted, recording);
+            verifyCallerParts(exp, scripted, recording, traceContexts);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -2479,7 +2565,7 @@ final class TckConformanceTest {
                 default -> throw new IllegalStateException("Unknown expected outcome: " + outcome);
             }
             verifyObserver(recorder, expObserver, secret);
-            verifyRetryParts(exp, scripted, recording);
+            verifyCallerParts(exp, scripted, recording, traceContexts);
             verifyServerSession(controlHttp, serverUrl, sid);
             return;
         }
@@ -2616,7 +2702,7 @@ final class TckConformanceTest {
         }
 
         verifyObserver(recorder, expObserver, secret);
-        verifyRetryParts(exp, scripted, recording);
+        verifyCallerParts(exp, scripted, recording, traceContexts);
         verifyServerSession(controlHttp, serverUrl, sid);
     }
 
@@ -2677,6 +2763,33 @@ final class TckConformanceTest {
         }
     }
 
+    /** Answers the {@code trace_context} callback from the scenario, one item for each attempt. */
+    private static final class ScriptedTraceContext implements TraceContextSource {
+        final List<JsonValue> answers;
+        final AtomicInteger asked = new AtomicInteger();
+
+        ScriptedTraceContext(List<JsonValue> answers) {
+            this.answers = answers;
+        }
+
+        @Override
+        public TraceContext traceContext() {
+            int attempt = asked.getAndIncrement();
+            if (attempt >= answers.size()) {
+                return null;
+            }
+            return switch (answers.get(attempt)) {
+                case JsonValue.JsonNull _ -> null;
+                case JsonValue.JsonObject given ->
+                        new TraceContext(
+                                given.getString("traceparent").orElseThrow(),
+                                given.getString("tracestate").orElse(null));
+                case JsonValue _ ->
+                        throw new IllegalStateException("the scenario makes the callback fail");
+            };
+        }
+    }
+
     /** Admits every attempt, after a wait when it has one, and records each acquire and release (spec section 8.2). */
     private static final class RecordingLimiter implements Limiter {
         final List<JsonValue> events = new CopyOnWriteArrayList<>();
@@ -2725,10 +2838,22 @@ final class TckConformanceTest {
 
     /**
      * {@code expected.policy_contexts}, {@code expected.policy_successes} and {@code
-     * expected.limiter_events} (spec section 8.2), each compared exactly.
+     * expected.limiter_events} (spec section 8.2), each compared exactly, and the {@code
+     * trace_context} callback, asked exactly as often as the scenario has answers.
      */
-    private static void verifyRetryParts(
-            JsonValue.JsonObject exp, ScriptedPolicy scripted, RecordingLimiter recording) {
+    private static void verifyCallerParts(
+            JsonValue.JsonObject exp,
+            ScriptedPolicy scripted,
+            RecordingLimiter recording,
+            ScriptedTraceContext traceContexts) {
+        if (traceContexts != null && traceContexts.asked.get() != traceContexts.answers.size()) {
+            throw new AssertionError(
+                    "trace_context: asked "
+                            + traceContexts.asked
+                            + " times, the scenario has "
+                            + traceContexts.answers.size()
+                            + " answers");
+        }
         if (exp.containsKey("policy_contexts")) {
             if (scripted == null) {
                 throw new AssertionError("policy_contexts without a scripted policy");

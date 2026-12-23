@@ -105,6 +105,9 @@ function refused(option: string, rule: string): LlmClientError {
   return LlmClientError.configuration(`${option} ${rule}`);
 }
 
+/** A byte order mark, as UTF-8. It would hide the first block. */
+const BYTE_ORDER_MARK = Buffer.from("\uFEFF", "utf8");
+
 /** One block of PEM text, its `BEGIN` and `END` lines included. */
 interface PemBlock {
   readonly label: string;
@@ -119,7 +122,8 @@ function readPemBlocks(pem: Buffer): readonly PemBlock[] | undefined {
   const blocks: PemBlock[] = [];
   let open: { readonly label: string; readonly start: number } | undefined;
   let end: number;
-  for (let start = 0; start < pem.length; start = end) {
+  const first = pem.subarray(0, BYTE_ORDER_MARK.length).equals(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.length : 0;
+  for (let start = first; start < pem.length; start = end) {
     const newline = pem.indexOf("\n", start);
     end = newline === -1 ? pem.length : newline + 1;
     const line = pem.subarray(start, end);

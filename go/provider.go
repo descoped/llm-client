@@ -48,6 +48,15 @@ type ClientOptions struct {
 	OpenRouterProviderPreferences any
 	// Observer, when set, receives every HTTP attempt and the end of every call (spec §6.5).
 	Observer LlmObserver
+	// TrustAnchorsPEM, when set, is PEM text with one or more certificates: the only authorities the provider
+	// trusts, in place of the system's (spec §6.6). An empty text is refused.
+	TrustAnchorsPEM *string
+	// ClientIdentity, when set, is presented to a server that asks for a client certificate (spec §6.6).
+	ClientIdentity *ClientIdentity
+	// TraceContext, when set, gives each HTTP attempt its traceparent and tracestate headers (spec §6.7). It gets
+	// the context the caller passed to the call and returns nil for neither header. It must not block, must be safe
+	// for concurrent use when calls are concurrent, and a panic inside it only leaves the headers out.
+	TraceContext func(ctx context.Context) *TraceContext
 }
 
 // DefaultClientOptions returns a ClientOptions populated with normative defaults.

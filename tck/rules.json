@@ -458,9 +458,10 @@
     },
     "verification-stays-on-whatever-the-process-says": {
       "in": [
-        "ts/tests/transport-options.test.ts::verifies the server also when the process turned verification off"
+        "ts/tests/transport-options.test.ts::verifies the server also when the process turned verification off",
+        "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java::theHostNameIsCheckedAlsoWhenAJvmPropertyTurnsThatOff"
       ],
-      "why": "Node is the only one of the five with such a setting."
+      "why": "The HTTP stacks of the other three languages have no such setting."
     }
   },
   "blocks": [
@@ -2145,8 +2146,9 @@
     { "section": "6.6", "digest": "856f3299a22f", "text": "A server with a certificate from a private authority, or one that asks its calle", "rules": [
       {"rule": "No option takes an HTTP client", "reason": "The absence of a feature."}
     ] },
-    { "section": "6.6", "digest": "e71d91bcd7f6", "text": "- **`trust_anchors_pem`:** PEM text with one or more `CERTIFICATE` blocks; text ", "rules": [
+    { "section": "6.6", "digest": "7c9600db8f11", "text": "- **`trust_anchors_pem`:** PEM text with one or more `CERTIFICATE` blocks; text ", "rules": [
       {"rule": "text outside the blocks is ignored", "cases": ["vectors/client-tls/ok-anchors-bundle", "vectors/client-tls/ok-anchors-commented-out", "vectors/client-tls/ok-anchors-non-ascii-comment", "wire/transport/two-trust-anchors"]},
+      {"rule": "and so is a byte order mark", "cases": ["vectors/client-tls/ok-anchors-byte-order-mark", "vectors/client-tls/ok-identity-byte-order-mark"]},
       {"rule": "Each is the certificate of an authority, a root or an intermediate", "cases": ["wire/transport/trust-anchor", "wire/transport/trust-anchor-stream", "wire/transport/intermediate-trust-anchor", "wire/transport/trust-anchor-above-intermediate"]},
       {"rule": "They **replace** the default roots", "cases": ["wire/transport/err-other-authority", "wire/transport/err-untrusted-authority"]}
     ] },
@@ -2167,7 +2169,7 @@
       {"rule": "either option on a provider whose base URL is `http://`", "cases": ["vectors/client-tls/err-anchors-on-http", "vectors/client-tls/err-identity-on-http"]},
       {"rule": "Checking a `ClientIdentity` reads no trust store", "tests": ["checking-an-identity-reads-no-trust-store"]}
     ] },
-    { "section": "6.6", "digest": "672e6da2094a", "text": "- **Verification stays on:** The certificate chain and the host name are always ", "rules": [
+    { "section": "6.6", "digest": "1477da99c631", "text": "- **Verification stays on:** The certificate chain and the host name are always ", "rules": [
       {"rule": "The certificate chain and the host name are always verified.", "cases": ["wire/transport/err-other-host", "wire/transport/err-untrusted-authority"]},
       {"rule": "has no effect", "tests": ["verification-stays-on-whatever-the-process-says"]},
       {"rule": "A handshake that fails, on either side, is `LlmProviderError.http`", "cases": ["wire/transport/err-other-authority", "wire/transport/err-no-client-identity"]}

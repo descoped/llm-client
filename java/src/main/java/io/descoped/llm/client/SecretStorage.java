@@ -4,8 +4,8 @@ import io.descoped.llm.client.error.LlmProviderError;
 import java.util.Locale;
 
 /**
- * Storage backend used to hold outbound secret bytes at rest in {@link ProviderCredential} and
- * provider-owned credential copies.
+ * Storage backend used to hold outbound secret bytes at rest in {@link ProviderCredential},
+ * provider-owned credential copies and {@link ClientIdentity}.
  *
  * <p>{@link #HEAP} is the default and requires no optional dependencies or JVM native-access flags.
  * {@link #SAFE_BUFFERS} is an opt-in hardened backend backed by the optional {@code
@@ -31,8 +31,8 @@ public enum SecretStorage {
     SAFE_BUFFERS;
 
     /**
-     * System property that opts default {@link ProviderCredential} factories into {@link
-     * #SAFE_BUFFERS} when set to {@code "true"} (case-insensitive).
+     * System property that opts default {@link ProviderCredential} and {@link ClientIdentity}
+     * factories into {@link #SAFE_BUFFERS} when set to {@code "true"} (case-insensitive).
      */
     public static final String SYSTEM_PROPERTY = "io.descoped.llm.client.safeBuffers";
 

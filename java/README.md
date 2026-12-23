@@ -52,7 +52,7 @@ If you want off-heap guarded native memory (`mlock` / guard pages via JDK FFM), 
 2. Grant JDK 25+ native access on the JVM command line:
    - **Module path:** `--enable-native-access=io.descoped.safe`, and resolve the optional module: add `requires io.descoped.safe;` to your application's `module-info.java` or pass `--add-modules io.descoped.safe` (the library's `requires static` never resolves it)
    - **Classpath:** `--enable-native-access=ALL-UNNAMED`
-3. Opt in either globally via `-Dio.descoped.llm.client.safeBuffers=true` or per credential via `ProviderCredential.apiKey(key, SecretStorage.SAFE_BUFFERS)` (and matching `oauthBearer` / `gcpAdc` overloads).
+3. Opt in either globally via `-Dio.descoped.llm.client.safeBuffers=true` or per credential via `ProviderCredential.apiKey(key, SecretStorage.SAFE_BUFFERS)` (and the matching overloads of `oauthBearer`, `gcpAdc` and `ClientIdentity.of`).
 
 Opting into `SecretStorage.SAFE_BUFFERS` without `io.descoped.safe:safe-buffers` on the module/classpath or without JDK native access **fails closed** immediately with `LlmProviderError.Configuration`.
 
@@ -224,6 +224,25 @@ ClientOptions options =
 try (Provider provider =
         LlmProviders.anthropic(System.getenv("ANTHROPIC_API_KEY"), null, options)) {
     System.out.println(provider.chat().orElseThrow().dispatch(request).text());
+}
+```
+
+### TLS and trace context (`ClientOptions.trustAnchorsPem`, `clientIdentity`, `traceContext`)
+
+`trustAnchorsPem` replaces the JDK's default roots with the PEM certificates of your own authorities, and `clientIdentity(ClientIdentity.of(certificateChainPem, privateKeyPem))` presents a client certificate to a server that asks for one; the provider reads the identity once, so it may be closed as soon as the provider is built. `traceContext` is a callback asked once for each HTTP attempt, on the thread that performs the call: it returns a `TraceContext` (`traceparent` and an optional `tracestate`) or `null`.
+
+```java
+import io.descoped.llm.client.*;
+
+Provider provider;
+try (ClientIdentity identity = ClientIdentity.of(certificateChainPem, privateKeyPem)) {
+    ClientOptions options =
+            ClientOptions.builder()
+                    .trustAnchorsPem(authorityPem)
+                    .clientIdentity(identity)
+                    .traceContext(() -> new TraceContext(currentTraceparent()))
+                    .build();
+    provider = LlmProviders.openaiCompatible("https://gateway.example", apiKey, options);
 }
 ```
 
