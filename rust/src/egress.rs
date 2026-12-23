@@ -761,7 +761,8 @@ impl HttpEgress {
             .and_then(|url| url.get(..7))
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
         {
-            builder = builder.no_proxy();
+            // No certificate is needed, so none of the machine's is read: it may have none.
+            builder = builder.no_proxy().tls_certs_only([]);
             if trust_anchors_pem.is_some() || client_identity.is_some() {
                 return Err(LlmProviderError::configuration(
                     "ClientOptions.trust_anchors_pem and client_identity have no effect on an http:// base URL",
@@ -774,7 +775,12 @@ impl HttpEgress {
             client_identity.as_ref(),
         )?;
         let client = builder.build().map_err(|e| {
-            LlmProviderError::configuration(format!("build HTTP client failed: {e}"))
+            // reqwest's own text is "builder error"; the cause says what is wrong.
+            let mut cause: &dyn std::error::Error = &e;
+            while let Some(next) = cause.source() {
+                cause = next;
+            }
+            LlmProviderError::configuration(format!("build HTTP client failed: {cause}"))
         })?;
         Ok(Self {
             client,

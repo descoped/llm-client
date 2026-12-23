@@ -120,22 +120,50 @@ fn tls_options_are_refused_on_an_http_base_url() {
     ));
 }
 
-/// A minimal container has no root certificates. The test runs itself in a process that finds none.
-#[test]
-fn checking_an_identity_reads_no_trust_store() {
-    const NAME: &str = "checking_an_identity_reads_no_trust_store";
+/// Runs the test `name` of this file again, in a process that finds no root certificates, as in a minimal
+/// container. True in that process.
+fn runs_without_roots(name: &str) -> bool {
     if std::env::var_os("LLM_CLIENT_TEST_NO_ROOTS").is_some() {
-        ClientIdentity::new(pem!("client-ec.pem"), pem!("client-ec.pkcs8.key")).unwrap();
-        return;
+        return true;
     }
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", NAME])
+        .args(["--exact", name])
         .env("LLM_CLIENT_TEST_NO_ROOTS", "1")
         .env("SSL_CERT_FILE", "/nonexistent")
         .env("SSL_CERT_DIR", "/nonexistent")
         .status()
         .unwrap();
     assert!(status.success());
+    false
+}
+
+#[test]
+fn checking_an_identity_reads_no_trust_store() {
+    if runs_without_roots("checking_an_identity_reads_no_trust_store") {
+        ClientIdentity::new(pem!("client-ec.pem"), pem!("client-ec.pkcs8.key")).unwrap();
+    }
+}
+
+#[test]
+fn a_provider_on_http_needs_no_root_certificates() {
+    if runs_without_roots("a_provider_on_http_needs_no_root_certificates") {
+        build("http://127.0.0.1:11434", ClientOptions::default()).unwrap();
+    }
+}
+
+/// macOS and Windows verify with the system's own store, which these variables do not hide.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_machine_without_root_certificates_is_named_in_the_error() {
+    if runs_without_roots("a_machine_without_root_certificates_is_named_in_the_error") {
+        let error = message(build("https://gateway.example", ClientOptions::default()));
+        assert!(error.contains("No CA certificates"), "{error}");
+        build(
+            "https://gateway.example",
+            with_anchors(pem!("authority.pem")),
+        )
+        .unwrap();
+    }
 }
 
 #[test]

@@ -13,6 +13,9 @@ All notable changes to `descoped/llm-client` are documented here.
   host name are always verified.
 - **Trace context.** `trace_context` is a callback that gives each HTTP attempt its W3C `traceparent` and `tracestate`,
   so a gateway or the Claude API can join the caller's trace.
+- **Rust: a local server needs no certificates.** On a machine without root certificates, such as a minimal container,
+  a provider on `http://127.0.0.1` could not be built. It reads no certificates now. For an `https://` provider on such
+  a machine, the error says that none were found.
 - **Rust: `preserve_order` is a feature of the crate.** The crate turned on `preserve_order` of `serde_json`, which
   Cargo then turns on for every crate of the build. It is now a feature that is on by default. With
   `default-features = false`, `serde_json` keeps the setting of the caller's build, and without it a schema goes out
