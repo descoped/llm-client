@@ -28,6 +28,11 @@ All notable changes to `descoped/llm-client` are documented here.
   so a gateway or the Claude API can join the caller's trace.
 - **Text-to-speech as Opus, AAC and FLAC.** `SpeechFormat` has `opus`, `aac` and `flac` next to `wav`, `pcm` and `mp3`.
   Gemini has no AAC and no FLAC, so a request for one is refused before the call.
+- **Go: a `Limiter` gets the context of the caller.** `Acquire` got the context of the running call, so a call the
+  limiter made with it was reported as an attempt of that call.
+- **Java: a JVM property no longer turns off the check of the host name.** The JDK property
+  `jdk.internal.httpclient.disableHostnameVerification` has no effect on a provider. In TypeScript the same holds for
+  `rejectUnauthorized: false` on Node's global agent.
 - **Rust: a local server needs no certificates.** On a machine without root certificates, such as a minimal container,
   a provider on `http://127.0.0.1` could not be built. It reads no certificates now. For an `https://` provider on such
   a machine, the error says that none were found.
