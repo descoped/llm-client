@@ -26,6 +26,14 @@ route `anthropic/...`, `openai/...`, and `google/...` models.
 
 ## Switch models during a conversation
 
+A conversation can change model or provider at any turn. The new model continues with the same history, including tool
+calls and their results. Typical uses:
+
+- **Cost and capability.** Handle routine turns with a small model and send a difficult turn to a larger one.
+- **Fallback.** Continue with another provider after `rate_limited` or `transient`, without restarting the conversation.
+- **Agent loops.** Plan with one model and execute the tool calls with another.
+- **Comparison and review.** Send the same history to several models, or let one model review the output of another.
+
 The application owns the conversation history as `messages`, and every request replays it
 ([multi-turn replay](reasoning.md#multi-turn-replay)), so any request can continue the conversation with another model.
 Append each response with `to_assistant_message()`, then change `model`, or dispatch the same `messages` through another
