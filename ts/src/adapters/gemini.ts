@@ -76,6 +76,7 @@ import {
   providerToolBlock,
   jsonAnswer,
   mergeCounts,
+  jsonEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -597,7 +598,7 @@ function wirePart(
       // The metadata of an answer is not a part, and Gemini refuses an MCP call back
       // (spec §7), so neither is sent.
       return block.provider === "gemini" &&
-        isProviderToolPart(block.data) &&
+        !isMetadata(block.data) &&
         !isUntypedToolPart(block.data)
         ? block.data
         : undefined;
@@ -818,17 +819,11 @@ function isUntypedToolPart(part: Record<string, unknown>): boolean {
   });
 }
 
-const PROVIDER_TOOL_PARTS = [
-  "toolCall",
-  "toolResponse",
-  "executableCode",
-  "codeExecutionResult",
-  "inlineData",
-];
-
-/** A part in which Gemini reports a call of its own tools, the answer to one, or a file one made. */
-function isProviderToolPart(part: object): boolean {
-  return PROVIDER_TOOL_PARTS.some((name) => name in part);
+/** Whether the data of a `provider_tool` block is the metadata of an answer, which is no part of it (spec §7). */
+function isMetadata(data: object): boolean {
+  return Object.keys(data).every(
+    (name) => name === "groundingMetadata" || name === "urlContextMetadata",
+  );
 }
 
 /** The source a grounding chunk names, a web page or text of a stored file, at `span`. */
@@ -980,7 +975,9 @@ function mapGeminiFinishReason(raw: string): FinishReason {
     case "SPII":
       return { kind: "filtered", reason: { kind: "sensitive_pii" } };
     case "MALFORMED_FUNCTION_CALL":
-      return { kind: "filtered", reason: { kind: "malformed_tool_call" } };
+    case "UNEXPECTED_TOOL_CALL":
+    case "MALFORMED_RESPONSE":
+      return { kind: "malformed_output" };
     default:
       return { kind: "filtered", reason: { kind: "other", reason: raw } };
   }
@@ -1015,16 +1012,43 @@ function firstCandidate(root: Record<string, unknown>): Record<string, unknown> 
   return Array.isArray(candidates) ? asRecord(candidates[0]) : undefined;
 }
 
-/** The parts of a candidate's content that are objects; anything else is skipped. */
+/** The parts of a candidate's content. */
 function candidateParts(cand: Record<string, unknown>): Record<string, unknown>[] {
   const parts = asRecord(cand["content"])?.["parts"];
-  if (!Array.isArray(parts)) {
-    return [];
+  return Array.isArray(parts) ? parts.map((part) => jsonEntry(part, "a Gemini part")) : [];
+}
+
+/** What a part of an answer is (spec §7); `whole` is one that no other kind of block holds. */
+type PartForm =
+  | { readonly kind: "thought"; readonly text: string }
+  | { readonly kind: "call"; readonly call: Record<string, unknown> }
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "whole" }
+  | { readonly kind: "empty" };
+
+/**
+ * Reads what `part` is. A field that is `null` counts as absent, and a part with no field but the marks of
+ * a thought holds nothing.
+ */
+function partForm(part: Record<string, unknown>): PartForm {
+  const text = asString(part["text"]);
+  const holdsMore = Object.entries(part).some(
+    ([name, value]) => value !== null && name !== "thought" && name !== "thoughtSignature",
+  );
+  if (part["thought"] === true) {
+    if (text !== undefined || !holdsMore) {
+      return { kind: "thought", text: text ?? "" };
+    }
+    return { kind: "whole" };
   }
-  return parts.flatMap((raw) => {
-    const part = asRecord(raw);
-    return part === undefined ? [] : [part];
-  });
+  const call = asRecord(part["functionCall"]);
+  if (call !== undefined) {
+    return { kind: "call", call };
+  }
+  if (text !== undefined) {
+    return { kind: "text", text };
+  }
+  return { kind: holdsMore ? "whole" : "empty" };
 }
 
 /** A call's id: Gemini's when it gave one, else `gemini:<name>:<uuid>`, minted here. */
@@ -1055,37 +1079,39 @@ function parseFunctionCall(fc: Record<string, unknown>, sig: string | undefined)
   };
 }
 
-/**
- * One part as a content block: a thought, a call, a text (whose place `grounding` keeps) or a
- * part of Gemini's own tools; `undefined` for an empty thought and any other part.
- */
+/** One part as a content block, or `undefined` for one that holds nothing; `grounding` keeps the place of a text. */
 function parsePart(p: Record<string, unknown>, grounding: Grounding): ContentBlock | undefined {
   const sig = asNonEmptyString(p["thoughtSignature"]);
-  if (p["thought"] === true) {
-    const text = asString(p["text"]) ?? "";
-    if (text.length === 0 && sig === undefined) {
+  const form = partForm(p);
+  switch (form.kind) {
+    case "thought":
+      if (form.text === "" && sig === undefined) {
+        return undefined;
+      }
+      return {
+        kind: "thinking",
+        text: form.text,
+        ...(sig !== undefined ? { signature: sig, provider: "gemini" } : {}),
+      };
+    case "call":
+      return parseFunctionCall(form.call, sig);
+    case "text":
+      if (form.text === "" && sig === undefined) {
+        return undefined;
+      }
+      grounding.addText(form.text);
+      // A signature ends the block, as in a thought.
+      if (sig !== undefined) {
+        grounding.closeText();
+      }
+      return citedText(form.text, [], undefined, sig);
+    case "whole":
+      return providerToolBlock("gemini", p);
+    case "empty":
       return undefined;
-    }
-    return {
-      kind: "thinking",
-      text,
-      ...(sig !== undefined ? { signature: sig, provider: "gemini" } : {}),
-    };
+    default:
+      return assertNever(form, "unhandled PartForm");
   }
-  const fc = asRecord(p["functionCall"]);
-  if (fc !== undefined) {
-    return parseFunctionCall(fc, sig);
-  }
-  const text = asString(p["text"]);
-  if (text !== undefined && (text !== "" || sig !== undefined)) {
-    grounding.addText(text);
-    // A signature ends the block, as in a thought.
-    if (sig !== undefined) {
-      grounding.closeText();
-    }
-    return citedText(text, [], undefined, sig);
-  }
-  return isProviderToolPart(p) ? providerToolBlock("gemini", p) : undefined;
 }
 
 /** Adds the block of one part: parts are pieces, so a text joins a text, and a thought a thought, without a signature. */
@@ -1262,37 +1288,49 @@ class GeminiStreamTranslator {
     return mapGeminiFinishReason(fr);
   }
 
-  /** One part as chunks: a thought, a whole call, a text fragment or a part of Gemini's own tools. */
+  /** One part as chunks. */
   #part(p: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const sig = asNonEmptyString(p["thoughtSignature"]);
-    if (p["thought"] === true) {
-      this.#thought(asNonEmptyString(p["text"]), sig, chunks);
-      return;
-    }
-    const fc = asRecord(p["functionCall"]);
-    if (fc !== undefined) {
-      this.#functionCall(fc, sig, chunks);
-      return;
-    }
-    const text = asString(p["text"]);
-    if (text !== undefined && (text !== "" || sig !== undefined)) {
-      this.#grounding.addText(text);
-      if (text !== "") {
-        chunks.push({ kind: "text_delta", text });
-      }
-      if (sig !== undefined) {
+    const form = partForm(p);
+    switch (form.kind) {
+      case "thought":
+        this.#thought(form.text, sig, chunks);
+        break;
+      case "call":
+        this.#functionCall(form.call, sig, chunks);
+        break;
+      case "text":
+        this.#text(form.text, sig, chunks);
+        break;
+      case "whole":
         this.#grounding.closeText();
-        chunks.push({ kind: "text_signature", signature: sig });
-      }
-    } else if (isProviderToolPart(p)) {
+        chunks.push(providerToolBlock("gemini", p));
+        break;
+      case "empty":
+        break;
+      default:
+        assertNever(form, "unhandled PartForm");
+    }
+  }
+
+  /** A text part: its text and its signature, each when present. */
+  #text(text: string, sig: string | undefined, chunks: StreamingChunk[]): void {
+    if (text === "" && sig === undefined) {
+      return;
+    }
+    this.#grounding.addText(text);
+    if (text !== "") {
+      chunks.push({ kind: "text_delta", text });
+    }
+    if (sig !== undefined) {
       this.#grounding.closeText();
-      chunks.push(providerToolBlock("gemini", p));
+      chunks.push({ kind: "text_signature", signature: sig });
     }
   }
 
   /** A thought part: its text and its signature, each when present. */
-  #thought(text: string | undefined, sig: string | undefined, chunks: StreamingChunk[]): void {
-    if (text !== undefined) {
+  #thought(text: string, sig: string | undefined, chunks: StreamingChunk[]): void {
+    if (text !== "") {
       this.#grounding.closeText();
       chunks.push({ kind: "thinking_delta", text });
     }

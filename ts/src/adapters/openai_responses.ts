@@ -81,6 +81,8 @@ import {
   toolArguments,
   urlCitation,
   wireLocation,
+  jsonEntry,
+  typedEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -432,17 +434,6 @@ function fileCitation(
     ? undefined
     : citation({ ...fields, file_id, title: asNonEmptyString(annotation["filename"]) });
 }
-
-/** Output items of the tools OpenAI runs itself, kept whole. */
-const PROVIDER_TOOL_ITEMS: ReadonlySet<unknown> = new Set([
-  "web_search_call",
-  "code_interpreter_call",
-  "file_search_call",
-  "mcp_list_tools",
-  "mcp_call",
-  "tool_search_call",
-  "tool_search_output",
-]);
 
 /** What OpenAI adds to its answer only when asked: what the tool found. */
 function includeOf(tool: ProviderTool): string[] {
@@ -801,7 +792,7 @@ function computerScreenshot(media: readonly MediaBlock[]): Record<string, unknow
   return { type: "computer_screenshot", image_url: mediaUrl(screenshot.source) };
 }
 
-/** A response's output items read in order, one method per item type; an item of another type is skipped. */
+/** A response's output items read in order, one method per item type; an item of another type is kept whole. */
 class ResponsesOutput {
   readonly content: ContentBlock[] = [];
   sawRefusal = false;
@@ -809,9 +800,9 @@ class ResponsesOutput {
   // A function_call cut off (incomplete, or arguments not an object): the stream leaves it open.
   sawCutCall = false;
 
-  add(item: Record<string, unknown>): void {
-    const ty = asString(item["type"]) ?? "";
-    switch (ty) {
+  add(rawItem: unknown): void {
+    const [item, type] = typedEntry(rawItem, "an OpenAI output item");
+    switch (type) {
       case "message":
         this.#message(item);
         break;
@@ -827,14 +818,16 @@ class ResponsesOutput {
       case "refusal":
         this.#refusal(item);
         break;
+      // Every other item is kept whole, whatever its type is (spec §7).
       default:
-        if (PROVIDER_TOOL_ITEMS.has(ty)) {
-          this.content.push(providerToolBlock("openai", item));
-        }
+        this.content.push(providerToolBlock("openai", item));
     }
   }
 
-  /** A `message` item: its output text with citations, and its refusals. */
+  /**
+   * A `message` item: its output text with citations, and its refusals. A part of another type cannot go
+   * back on its own, so it fails the call (spec §7).
+   */
   #message(item: Record<string, unknown>): void {
     const parts = item["content"];
     if (!Array.isArray(parts)) {
@@ -842,18 +835,18 @@ class ResponsesOutput {
     }
     const phase = asNonEmptyString(item["phase"]);
     for (const rawPart of parts) {
-      const p = asRecord(rawPart);
-      if (p === undefined) {
-        continue;
-      }
-      const pType = asString(p["type"]);
-      if (pType === "output_text") {
+      const [p, type] = typedEntry(rawPart, "a part of an OpenAI message");
+      if (type === "output_text") {
         const t = asNonEmptyString(p["text"]);
         if (t !== undefined) {
           this.content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation), phase));
         }
-      } else if (pType === "refusal") {
+      } else if (type === "refusal") {
         this.#refusal(p, phase);
+      } else {
+        throw LlmClientError.parse(
+          `an OpenAI message has a part of type ${type}, which the client does not know`,
+        );
       }
     }
   }
@@ -944,6 +937,7 @@ function checkCutCall(finishReason: FinishReason): void {
     case "tool_use":
     case "stop_sequence":
     case "paused":
+    case "malformed_output":
       throw LlmClientError.parse("OpenAI function_call cut off in a completed response");
     default:
       assertNever(finishReason, "unhandled FinishReason");
@@ -974,10 +968,7 @@ function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string
     throw noAnswer("Responses", "output");
   }
   for (const rawItem of outputs) {
-    const item = asRecord(rawItem);
-    if (item !== undefined) {
-      output.add(item);
-    }
+    output.add(rawItem);
   }
 
   let finishReason: FinishReason;
@@ -1175,18 +1166,23 @@ class ResponsesStreamTranslator {
       this.#sendBreaks(idx, chunks);
     }
     this.#heldBreaks.delete(idx);
-    const item = asRecord(root["item"]);
-    const kind = asNonEmptyString(open?.kind) ?? asString(item?.["type"]) ?? "";
-    if (kind === "function_call") {
-      this.#functionCallDone(item ?? {}, open?.args, chunks);
-    } else if (item === undefined) {
-      return;
-    } else if (kind === OPENAI_COMPUTER_CALL) {
-      this.#computerCallDone(item, chunks);
-    } else if (PROVIDER_TOOL_ITEMS.has(kind)) {
-      chunks.push(providerToolBlock("openai", item));
-    } else {
-      this.#contentDone(idx, { ...item, type: kind }, isStreamed, chunks);
+    const item = jsonEntry(root["item"], "an OpenAI output item");
+    const kind = asNonEmptyString(open?.kind) ?? asString(item["type"]);
+    switch (kind) {
+      case "function_call":
+        this.#functionCallDone(item, open?.args, chunks);
+        break;
+      case OPENAI_COMPUTER_CALL:
+        this.#computerCallDone(item, chunks);
+        break;
+      case "message":
+      case "refusal":
+      case "reasoning":
+        this.#contentDone(idx, { ...item, type: kind }, isStreamed, chunks);
+        break;
+      // Every other item is kept whole, whatever its type is (spec §7).
+      default:
+        chunks.push(providerToolBlock("openai", typedEntry(item, "an OpenAI output item")[0]));
     }
   }
 
