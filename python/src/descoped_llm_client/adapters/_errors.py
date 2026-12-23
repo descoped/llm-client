@@ -100,7 +100,13 @@ def _openai_transient_status(code: str | None, error_type: str | None) -> int | 
 
 #: The ``error.code`` values of OpenAI's dialect that say the content policy refused the prompt.
 _REFUSED_PROMPT_CODES = frozenset(
-    {"moderation_blocked", "content_policy_violation", "contentFilter", "content_filter"}
+    {
+        "moderation_blocked",
+        "content_policy_violation",
+        "image_content_policy_violation",
+        "contentFilter",
+        "content_filter",
+    }
 )
 
 #: What the servers of OpenAI's dialect say when the input does not fit and no code says it.
