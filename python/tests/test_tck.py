@@ -2298,7 +2298,9 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
 
     for rf in ReasoningField:
         match rf:
-            case ReasoningField.REASONING_CONTENT | ReasoningField.REASONING:
+            case (
+                ReasoningField.REASONING_CONTENT | ReasoningField.REASONING | ReasoningField.CONTENT
+            ):
                 pass
             case _:
                 assert_never(rf)

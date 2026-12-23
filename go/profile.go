@@ -88,18 +88,21 @@ type ReasoningField string
 const (
 	ReasoningFieldReasoningContent ReasoningField = "reasoning_content"
 	ReasoningFieldReasoning        ReasoningField = "reasoning"
+	// ReasoningFieldContent sends it as thinking parts of the message's content, as Mistral takes it.
+	ReasoningFieldContent ReasoningField = "content"
 )
 
 func AllReasoningFields() []ReasoningField {
 	return []ReasoningField{
 		ReasoningFieldReasoningContent,
 		ReasoningFieldReasoning,
+		ReasoningFieldContent,
 	}
 }
 
 func (f ReasoningField) IsValid() bool {
 	switch f {
-	case ReasoningFieldReasoningContent, ReasoningFieldReasoning:
+	case ReasoningFieldReasoningContent, ReasoningFieldReasoning, ReasoningFieldContent:
 		return true
 	}
 	return false

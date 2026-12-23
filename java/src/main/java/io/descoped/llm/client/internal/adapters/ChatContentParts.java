@@ -3,6 +3,8 @@ package io.descoped.llm.client.internal.adapters;
 import io.descoped.llm.client.Citation;
 import io.descoped.llm.client.ContentBlock;
 import io.descoped.llm.client.ProviderKind;
+import io.descoped.llm.client.ProviderProfile;
+import io.descoped.llm.client.ReasoningField;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayList;
 import java.util.List;
@@ -140,10 +142,14 @@ final class ChatContentParts {
     }
 
     /**
-     * The {@code content} of an assistant message as a list of parts, or empty when none of its blocks is of
-     * this provider {@code kind} and goes back only as a part.
+     * The {@code content} of an assistant message as a list of parts, or empty when nothing in it goes back
+     * as a part: a block of this provider kind that has no other form, or reasoning that the profile's
+     * {@code reasoning_field} sends in the {@code content}.
      */
-    static Optional<JsonValue> write(List<ContentBlock> blocks, ProviderKind kind) {
+    static Optional<JsonValue> write(List<ContentBlock> blocks, ProviderProfile profile) {
+        ProviderKind kind = profile.kind();
+        boolean reasoningInContent =
+                profile.reasoningField().filter(f -> f == ReasoningField.CONTENT).isPresent();
         List<JsonValue> parts = new ArrayList<>();
         boolean needsParts = false;
         for (ContentBlock block : blocks) {
@@ -158,6 +164,7 @@ final class ChatContentParts {
                         needsParts = true;
                         parts.add(thinkingPart(text, signature));
                     } else if (signature == null && encrypted == null && !text.isEmpty()) {
+                        needsParts |= reasoningInContent;
                         parts.add(thinkingPart(text, null));
                     }
                 }

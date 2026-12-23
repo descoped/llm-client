@@ -89,8 +89,9 @@ Always pass `response.to_assistant_message()` back in `messages` when continuing
   `thinking` block with empty `text`.
 - **OpenAI-compatible** servers receive plain thinking text on replay only when the profile sets `reasoning_field`,
   because vendors use incompatible field names and some reject unknown fields. DeepSeek, Moonshot, and Z.ai expect
-  `reasoning_content` (required by DeepSeek in multi-turn tool loops); Cerebras expects `reasoning`. Direct factories
-  omit this parameter; construct a `ProviderProfile` and pass it to `create_provider`.
+  `reasoning_content` (required by DeepSeek in multi-turn tool loops); Cerebras expects `reasoning`; Mistral expects
+  `content`, which sends the thinking as a part of the message's `content`. Direct factories omit this parameter;
+  construct a `ProviderProfile` and pass it to `create_provider`.
 - **Thinking parts in `content`**, on OpenAI-compatible servers and OpenRouter: a server can send reasoning as a
   `thinking` part of a `content` list, as [Mistral](https://docs.mistral.ai/capabilities/reasoning) does. It becomes a
   `thinking` block. A message with a block whose `signature` came from that provider kind, or with one of its

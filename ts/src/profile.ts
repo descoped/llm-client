@@ -56,9 +56,9 @@ export function catalogProviderForKind(kind: ProviderKind): string {
  * The assistant message field in which an `openai_compatible` server takes its reasoning text back.
  * Servers differ, and some refuse a field they do not know.
  */
-export type ReasoningField = "reasoning_content" | "reasoning";
+export type ReasoningField = "reasoning_content" | "reasoning" | "content";
 
-export const ALL_REASONING_FIELDS = allOf<ReasoningField>({ reasoning_content: true, reasoning: true });
+export const ALL_REASONING_FIELDS = allOf<ReasoningField>({ reasoning_content: true, reasoning: true, content: true });
 
 const REASONING_FIELD_SET: ReadonlySet<string> = new Set(ALL_REASONING_FIELDS);
 

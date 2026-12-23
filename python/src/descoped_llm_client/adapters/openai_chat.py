@@ -151,6 +151,7 @@ from descoped_llm_client.types import (
     ProviderTool,
     ProviderToolBlock,
     ProviderToolChunk,
+    ReasoningField,
     RedactedThinkingBlock,
     ResponseFormatAuto,
     ResponseFormatJsonSchema,
@@ -798,9 +799,11 @@ def _thinking_part(text: str, signature: str | None) -> dict[str, Any]:
     return part
 
 
-def _content_parts(msg: Message, kind: ProviderKind) -> list[dict[str, Any]] | None:
-    """The ``content`` of an assistant message as a list of parts, or None when no block of this
-    provider ``kind`` goes back only as a part (spec §7)."""
+def _content_parts(msg: Message, profile: ProviderProfile) -> list[dict[str, Any]] | None:
+    """The ``content`` of an assistant message as a list of parts, or None when nothing in it goes
+    back as a part: a block of this provider kind that has no other form, or reasoning that the
+    profile's ``reasoning_field`` sends in the ``content`` (spec §7)."""
+    kind = profile.kind
     parts: list[dict[str, Any]] = []
     needs_parts = False
     for block in msg.content:
@@ -812,6 +815,7 @@ def _content_parts(msg: Message, kind: ProviderKind) -> list[dict[str, Any]] | N
                     needs_parts = True
                     parts.append(_thinking_part(text, signature))
             case ThinkingBlock(text=text, encrypted=None) if text:
+                needs_parts = needs_parts or profile.reasoning_field is ReasoningField.CONTENT
                 parts.append(_thinking_part(text, None))
             case ProviderToolBlock(provider=provider, data=data):
                 if provider is kind:
@@ -867,7 +871,7 @@ def _assistant_message(
             case _:
                 assert_never(block)
     asst_text = "".join(asst_parts)
-    parts = _content_parts(msg, profile.kind)
+    parts = _content_parts(msg, profile)
     obj: dict[str, Any] = {"role": "assistant"}
     if parts is not None:
         obj["content"] = parts

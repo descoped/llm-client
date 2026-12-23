@@ -3101,6 +3101,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       switch (f) {
         case "reasoning_content":
         case "reasoning":
+        case "content":
           break;
         default:
           assertNever(f);

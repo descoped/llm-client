@@ -61,7 +61,7 @@
     },
     "ReasoningField": {
       "type": "string",
-      "enum": ["reasoning_content", "reasoning"]
+      "enum": ["reasoning_content", "reasoning", "content"]
     },
     "ChatCapability": {
       "type": "string",

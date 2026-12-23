@@ -342,8 +342,8 @@ selects from `ReasoningNone`, `ReasoningMinimal`, `ReasoningLow`, `ReasoningMedi
 and `ReasoningMax`. Responses contain `ThinkingBlock` (`Text`, `*string` `Signature` and `Encrypted`, and the `Provider`
 that can read them) and `RedactedThinkingBlock` (`Data`); `reply.Thinking()` concatenates the thinking text. For
 `openai_compatible` servers that accept replayed reasoning fields, set `ProviderProfileParams.ReasoningField` to
-`ReasoningFieldReasoningContent` or `ReasoningFieldReasoning` and construct the provider with `CreateProvider`
-(`OpenAICompatible` does not expose this option).
+`ReasoningFieldReasoningContent`, `ReasoningFieldReasoning` or `ReasoningFieldContent` and construct the provider with
+`CreateProvider` (`OpenAICompatible` does not expose this option).
 
 ```go
 req := llmclient.LlmRequest{

@@ -364,7 +364,7 @@ Set reasoning effort on the request builder with `reasoning(ReasoningEffort.MEDI
 `NONE` to `MAX`). Responses contain `ContentBlock.Thinking(text, signature, encrypted, provider)` and
 `ContentBlock.RedactedThinking(data)` blocks; `reply.thinking()` concatenates the thinking text. Replay
 `reply.toAssistantMessage()` in subsequent turns to preserve opaque signatures. For `openai_compatible` servers that
-accept replayed reasoning fields, set `reasoningField(ReasoningField.REASONING_CONTENT)` or `REASONING` on
+accept replayed reasoning fields, set `reasoningField(ReasoningField.REASONING_CONTENT)`, `REASONING` or `CONTENT` on
 `ProviderProfileParams.builder(...)` and construct the provider with `LlmProviders.create`.
 
 ```java
