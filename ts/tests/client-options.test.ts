@@ -199,14 +199,55 @@ describe("observer on a concrete adapter", () => {
 
 // What the chat of each kind advertises when the caller says nothing (spec §2.5).
 it.each([
-  ["openai", ["prompt_caching", "web_search", "code_execution", "file_search", "mcp", "tool_search", "computer_use"]],
-  ["openai_compatible", []],
-  ["gemini", ["prompt_caching", "web_search", "web_fetch", "code_execution", "file_search", "mcp", "computer_use"]],
-  ["anthropic", ["prompt_caching", "web_search", "web_fetch", "code_execution", "mcp", "tool_search", "computer_use"]],
-  ["openrouter", ["web_search", "web_fetch"]],
-] as const)("%s advertises its own capabilities", (kind, more) => {
+  [
+    "openai",
+    "api_key",
+    [
+      "prompt_caching",
+      "web_search",
+      "code_execution",
+      "file_search",
+      "mcp",
+      "tool_search",
+      "computer_use",
+      "later_system_message",
+    ],
+  ],
+  ["openai_compatible", "api_key", ["later_system_message"]],
+  [
+    "gemini",
+    "api_key",
+    [
+      "prompt_caching",
+      "web_search",
+      "web_fetch",
+      "code_execution",
+      "file_search",
+      "mcp",
+      "computer_use",
+    ],
+  ],
+  ["gemini", "gcp_adc", ["prompt_caching", "web_search", "web_fetch", "code_execution", "file_search", "computer_use"]],
+  [
+    "anthropic",
+    "api_key",
+    [
+      "prompt_caching",
+      "web_search",
+      "web_fetch",
+      "code_execution",
+      "mcp",
+      "tool_search",
+      "computer_use",
+      "later_system_message",
+    ],
+  ],
+  ["openrouter", "api_key", ["web_search", "web_fetch", "later_system_message"]],
+] as const)("%s advertises its own capabilities", (kind, auth, more) => {
   const base_url = kind === "openai_compatible" ? { base_url: "http://127.0.0.1:1" } : {};
-  using provider = createProvider(ProviderProfile.create({ id: "p", kind, ...base_url }), ProviderCredential.apiKey("k"));
+  using credential =
+    auth === "gcp_adc" ? ProviderCredential.gcpAdc("project", "global", "token") : ProviderCredential.apiKey("k");
+  using provider = createProvider(ProviderProfile.create({ id: "p", kind, ...base_url }), credential);
   const every = ["streaming", "tool_use", "structured_outputs"];
   expect([...provider.chat!.capabilities()].sort()).toEqual([...every, ...more].sort());
 });

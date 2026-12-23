@@ -108,6 +108,7 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ChatCapability[] = [
   "tool_search",
   "computer_use",
   "file_search",
+  "later_system_message",
 ];
 
 export class OpenAiResponsesProvider implements Provider {

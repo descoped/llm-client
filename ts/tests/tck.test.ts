@@ -3185,6 +3185,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "mcp":
         case "tool_search":
         case "computer_use":
+        case "later_system_message":
           break;
         default:
           assertNever(cap);

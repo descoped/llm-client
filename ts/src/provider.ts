@@ -564,6 +564,12 @@ function checkCapabilities(
   ) {
     throw LlmClientError.capabilityUnsupported("computer_use");
   }
+  if (
+    hasLaterSystemMessage(request.messages) &&
+    !(caps.has("later_system_message") && takesLaterSystemMessage(kind))
+  ) {
+    throw LlmClientError.capabilityUnsupported("later_system_message");
+  }
 }
 
 /** Refuses a non-finite temperature or top_p, and a sampling value the wire has no field for (§2.5, step 6). */
@@ -592,6 +598,29 @@ function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): vo
       return;
     default:
       assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+/** Whether a `system` message stands after the first `user` or `assistant` message (`spec/v0.3.md` §2.4). */
+function hasLaterSystemMessage(messages: readonly Message[]): boolean {
+  const start = messages.findIndex((message) => message.role !== "system");
+  return start !== -1 && messages.slice(start).some((message) => message.role === "system");
+}
+
+/** Whether the provider's wire has a form for a later `system` message, whatever the caller's capabilities say. */
+function takesLaterSystemMessage(kind: ProviderKind): boolean {
+  switch (kind) {
+    case "openai":
+    case "openai_compatible":
+    case "openrouter":
+    case "anthropic":
+      return true;
+    // Gemini's `contents` has only the roles `user` and `model`.
+    case "gemini":
+    case "system_one":
+      return false;
+    default:
+      return assertNever(kind, "unhandled ProviderKind");
   }
 }
 

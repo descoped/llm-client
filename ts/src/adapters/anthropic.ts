@@ -94,6 +94,7 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ChatCapability[] = [
   "mcp",
   "tool_search",
   "computer_use",
+  "later_system_message",
 ];
 
 export class AnthropicProvider implements Provider {
