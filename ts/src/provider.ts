@@ -7,6 +7,8 @@ import type { Limiter } from "./limiter.js";
 import type { LlmObserver } from "./observer.js";
 import type { ProviderKind } from "./profile.js";
 import { RateLimitRetry, type RetryPolicy } from "./retry.js";
+import { ClientIdentity } from "./tls.js";
+import type { TraceContext } from "./trace_context.js";
 import { MAX_COUNT } from "./types.js";
 import type {
   EmbeddingRequest,
@@ -64,6 +66,15 @@ export interface ClientOptions {
   readonly openrouterProviderPreferences?: JsonValue;
   /** Receives attempt and call events (`spec/v0.3.md` §6.5); absent reports nothing. */
   readonly observer?: LlmObserver;
+  /** PEM certificates of the only authorities the provider trusts, in place of Node's default roots (§6.6). */
+  readonly trustAnchorsPem?: string;
+  /** Presented to a server that asks for a client certificate (§6.6); it may be closed once the provider is built. */
+  readonly clientIdentity?: ClientIdentity;
+  /**
+   * Gives each HTTP attempt its `traceparent` and `tracestate` headers (§6.7); absent sends neither. It is called in
+   * the async context of the call and must not block; when it throws or returns a promise, the headers are left out.
+   */
+  readonly traceContext?: () => TraceContext | undefined | null;
 }
 
 export interface ResolvedClientOptions {
@@ -78,6 +89,9 @@ export interface ResolvedClientOptions {
   readonly openrouterTitle: string | undefined;
   readonly openrouterProviderPreferences: JsonValue | undefined;
   readonly observer: LlmObserver | undefined;
+  readonly trustAnchorsPem: string | undefined;
+  readonly clientIdentity: ClientIdentity | undefined;
+  readonly traceContext: (() => TraceContext | undefined | null) | undefined;
 }
 
 const KNOWN_CLIENT_OPTION_KEYS: ReadonlySet<string> = new Set([
@@ -92,6 +106,9 @@ const KNOWN_CLIENT_OPTION_KEYS: ReadonlySet<string> = new Set([
   "openrouterTitle",
   "openrouterProviderPreferences",
   "observer",
+  "trustAnchorsPem",
+  "clientIdentity",
+  "traceContext",
 ]);
 
 function validateNonNegFiniteNumber(value: unknown, defaultValue: number, field: string): number {
@@ -198,6 +215,28 @@ function validateChatCapabilitiesOverride(value: unknown): ReadonlySet<ChatCapab
   return value as ReadonlySet<ChatCapability>;
 }
 
+/** The text itself is read when the provider is built. */
+function validateTrustAnchorsPem(value: unknown): string | undefined {
+  if (value !== undefined && typeof value !== "string") {
+    throw LlmClientError.configuration("ClientOptions.trustAnchorsPem must be a string");
+  }
+  return value;
+}
+
+function validateClientIdentity(value: unknown): ClientIdentity | undefined {
+  if (value !== undefined && !(value instanceof ClientIdentity)) {
+    throw LlmClientError.configuration("ClientOptions.clientIdentity must be a ClientIdentity");
+  }
+  return value;
+}
+
+function validateTraceContext(value: unknown): ResolvedClientOptions["traceContext"] {
+  if (value !== undefined && typeof value !== "function") {
+    throw LlmClientError.configuration("ClientOptions.traceContext must be a function");
+  }
+  return value as ResolvedClientOptions["traceContext"];
+}
+
 export function resolveClientOptions(options: ClientOptions = {}): ResolvedClientOptions {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw LlmClientError.configuration("ClientOptions must be a plain object");
@@ -238,6 +277,9 @@ export function resolveClientOptions(options: ClientOptions = {}): ResolvedClien
     openrouterTitle: validatePrintableAsciiHeader(options.openrouterTitle, "openrouterTitle"),
     openrouterProviderPreferences: options.openrouterProviderPreferences,
     observer: validateObserver(options.observer),
+    trustAnchorsPem: validateTrustAnchorsPem(options.trustAnchorsPem),
+    clientIdentity: validateClientIdentity(options.clientIdentity),
+    traceContext: validateTraceContext(options.traceContext),
   };
 }
 

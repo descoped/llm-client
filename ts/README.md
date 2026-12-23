@@ -263,6 +263,10 @@ using provider = anthropic(process.env["ANTHROPIC_API_KEY"]!, {
 
 A caller's own policy implements `decide(context)` (synchronous, returning `{ kind: "stop" }` or `{ kind: "retry", delay_ms, source }`) and, optionally, `onSuccess(info)`, called once for each attempt that gets a `2xx` head; and its own limiter implements `acquire(info, signal)`, resolving to a permit whose `release(outcome)` is called exactly once per admitted attempt.
 
+## TLS and Trace Context
+
+For a server with a certificate from a private authority, `trustAnchorsPem` in `ClientOptions` is PEM text with the only authorities the provider trusts, and `clientIdentity: ClientIdentity.fromPem(certificateChainPem, privateKeyPem)` is the certificate it presents to a server that asks for one; close the identity once the provider is built. `traceContext: () => ({ traceparent, tracestate })` gives each HTTP attempt its [W3C Trace Context](https://www.w3.org/TR/trace-context/) headers; it runs in the async context of the call, must not block, and may return `undefined` for none.
+
 ## Observing Calls
 
 Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptions`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `onCallEnd` fires once per call: `dispatch`, `dispatchStream`, `listModels`, and the calls of the other interfaces a provider gives out, `decide` among them (outcome, attempts, time to first output chunk, error kind). A throw or a rejected promise inside a callback is swallowed and never changes the call.

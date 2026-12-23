@@ -330,6 +330,15 @@
       }
     },
     {
+      "id": "vectors/client-tls/ok-anchors-commented-out",
+      "description": "A certificate that is commented out is text outside the blocks",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "# -----BEGIN CERTIFICATE-----\n# MIIBmDCCAT6gAwIBAgIUOXpyU1+FrSWlm1/OYVzIKmC5PoUwCgYIKoZIzj0EAwIw\n# KTEnMCUGA1UEAwwebGxtLWNsaWVudCBUQ0sgb3RoZXItYXV0aG9yaXR5MCAXDTI2\n# MTIyMzAyMjcwM1oYDzIxMjYxMTI5MDIyNzAzWjApMScwJQYDVQQDDB5sbG0tY2xp\n# ZW50IFRDSyBvdGhlci1hdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC\n# AASvP075b3yXtnAjKpOSyPz0/IxWDtPrhfEimZ8vnBGWDXeX8ZCW+ks/sPeKb0f3\n# mr1h0Vu5OJPR4lC779eg4QLYo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB\n# /wQEAwIBBjAdBgNVHQ4EFgQUGR1C3BjCJw2iu8JKnFwDpW/sgF0wCgYIKoZIzj0E\n# AwIDSAAwRQIhAKAkU2r7KrpYOPjkGlGrTx9WTgBOoApkedMuBpGRFQGuAiAyJn24\n# lfVuvIk9in/cc47AZvGm4MfG8iWSCNH/XXJCsw==\n# -----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBjTCCATKgAwIBAgIUL9aY0t8+qhGLF+BksRtYVUmI7h0wCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjcwM1oYDzIxMjYxMTI5MDIyNzAzWjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARfKEKsPOyP1g5u\nC7Wj/pJsZPniiY+/WTHCT3t6IfPeKD37fQZKLqhTWA2d6LrvmO5UDn/AbyqTlIUD\n4YkAVqloo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/uFOM0mlMXv94fpIc13iBaujt2gwCgYIKoZIzj0EAwIDSQAwRgIhAPzH\nfuXSnmhH3xGlheZ97qFgYpYMyq5b8gNOQIYIhRvlAiEAtz7caj1B1Xr1oTTcK78Q\nSW5tDCHFatV9Q0U7LqGm7hI=\n-----END CERTIFICATE-----\n",
+      "expected": {
+        "ok": true
+      }
+    },
+    {
       "id": "vectors/client-tls/err-anchors-empty",
       "description": "No certificate",
       "base_url": "https://gateway.example",
@@ -345,6 +354,17 @@
       "description": "Text that is not PEM",
       "base_url": "https://gateway.example",
       "trust_anchors_pem": "gateway authority",
+      "expected": {
+        "ok": false,
+        "error_kind": "configuration",
+        "must_not_contain": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrZi94koZEQtAdBep"
+      }
+    },
+    {
+      "id": "vectors/client-tls/err-anchors-indented",
+      "description": "An indented certificate, as copied from a YAML file, is no block",
+      "base_url": "https://gateway.example",
+      "trust_anchors_pem": "    -----BEGIN CERTIFICATE-----\n    MIIBjTCCATKgAwIBAgIUL9aY0t8+qhGLF+BksRtYVUmI7h0wCgYIKoZIzj0EAwIw\n    IzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\n    MjcwM1oYDzIxMjYxMTI5MDIyNzAzWjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\n    SyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARfKEKsPOyP1g5u\n    C7Wj/pJsZPniiY+/WTHCT3t6IfPeKD37fQZKLqhTWA2d6LrvmO5UDn/AbyqTlIUD\n    4YkAVqloo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\n    HQ4EFgQU/uFOM0mlMXv94fpIc13iBaujt2gwCgYIKoZIzj0EAwIDSQAwRgIhAPzH\n    fuXSnmhH3xGlheZ97qFgYpYMyq5b8gNOQIYIhRvlAiEAtz7caj1B1Xr1oTTcK78Q\n    SW5tDCHFatV9Q0U7LqGm7hI=\n    -----END CERTIFICATE-----\n",
       "expected": {
         "ok": false,
         "error_kind": "configuration",
