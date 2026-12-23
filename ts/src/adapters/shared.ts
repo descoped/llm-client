@@ -509,37 +509,53 @@ export class StreamBlocks {
   }
 }
 
-/** Extracts at most one text-only `system` message (`spec/v0.3.md` §7). */
-export function extractSingleSystemText(messages: readonly Message[]): string | undefined {
-  let found: string | undefined;
-  for (const msg of messages) {
-    if (msg.role !== "system") {
-      continue;
-    }
-    if (found !== undefined) {
-      throw LlmClientError.configuration("at most one system message is allowed");
-    }
-    let buf = "";
-    for (const block of msg.content) {
-      switch (block.kind) {
-        case "text":
-          buf += block.text;
-          break;
-        case "image":
-        case "document":
-        case "tool_use":
-        case "tool_result":
-        case "thinking":
-        case "redacted_thinking":
-        case "provider_tool":
-          throw LlmClientError.configuration("system message may contain only text content blocks");
-        default:
-          assertNever(block, "unhandled ContentBlock");
-      }
-    }
-    found = buf;
+/**
+ * The text of the opening `system` message, if there is one, and the messages from the first `user` or `assistant`
+ * message on, which hold the later `system` messages in their places (`spec/v0.3.md` §2.4). Every `system` message
+ * holds text alone, and more than one opening message is refused.
+ */
+export function splitOpeningSystem(messages: readonly Message[]): {
+  systemText: string | undefined;
+  conversation: readonly Message[];
+} {
+  const first = messages.findIndex((msg) => msg.role !== "system");
+  const start = first === -1 ? messages.length : first;
+  if (start > 1) {
+    throw LlmClientError.configuration(
+      "at most one system message is allowed before the first user or assistant message",
+    );
   }
-  return found;
+  const conversation = messages.slice(start);
+  for (const msg of conversation) {
+    if (msg.role === "system") {
+      systemMessageText(msg);
+    }
+  }
+  const opening = messages.slice(0, start).map(systemMessageText);
+  return { systemText: opening[0], conversation };
+}
+
+/** The text blocks of a `system` message, joined; any other block is refused. */
+function systemMessageText(msg: Message): string {
+  let text = "";
+  for (const block of msg.content) {
+    switch (block.kind) {
+      case "text":
+        text += block.text;
+        break;
+      case "image":
+      case "document":
+      case "tool_use":
+      case "tool_result":
+      case "thinking":
+      case "redacted_thinking":
+      case "provider_tool":
+        throw LlmClientError.configuration("system message may contain only text content blocks");
+      default:
+        assertNever(block, "unhandled ContentBlock");
+    }
+  }
+  return text;
 }
 
 const utf8Encoder = new TextEncoder();

@@ -2574,7 +2574,8 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	requireCanaryHandles(t, "ReasoningField", AllReasoningFields(), ReasoningFieldReasoningContent, ReasoningFieldReasoning)
 	requireCanaryHandles(t, "ChatCapability", AllChatCapabilities(),
 		CapabilityStreaming, CapabilityToolUse, CapabilityStructuredOutputs, CapabilityPromptCaching,
-		CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch, CapabilityMCP, CapabilityToolSearch, CapabilityComputerUse)
+		CapabilityWebSearch, CapabilityWebFetch, CapabilityCodeExecution, CapabilityFileSearch,
+		CapabilityMCP, CapabilityToolSearch, CapabilityComputerUse, CapabilityLaterSystemMessage)
 	requireCanaryHandles(t, "RateLimitReason", AllRateLimitReasons(),
 		RateLimitReasonRate, RateLimitReasonQuota, RateLimitReasonLimiter)
 	requireCanaryHandles(t, "AimdKey", AllAimdKeys(), AimdKeyProviderModel, AimdKeyProvider)

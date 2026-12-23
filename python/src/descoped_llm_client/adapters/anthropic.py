@@ -14,7 +14,6 @@ from descoped_llm_client.adapters._common import (
     as_token_count_or_none,
     citations_in,
     classify_generic_status,
-    extract_single_system_text,
     has_mcp,
     json_body,
     json_in_string,
@@ -26,6 +25,7 @@ from descoped_llm_client.adapters._common import (
     read_answer,
     read_event,
     set_options,
+    split_opening_system,
     sum_token_counts,
     text_and_media,
     tool_arguments,
@@ -142,6 +142,7 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.MCP,
         ChatCapability.TOOL_SEARCH,
         ChatCapability.COMPUTER_USE,
+        ChatCapability.LATER_SYSTEM_MESSAGE,
     }
 )
 
@@ -520,26 +521,24 @@ def _wire_computer_use(computer_use: ComputerUse) -> dict[str, Any]:
 
 
 def _wire_messages(conversation: Sequence[Message]) -> list[dict[str, Any]]:
-    """The turns of the conversation without its system text, which must end on a user turn or a
-    paused answer."""
-    non_system = [m for m in conversation if m.role is not Role.SYSTEM]
-    if not non_system or not (
-        non_system[-1].role is Role.USER or _continues_paused_answer(non_system[-1])
-    ):
+    """The conversation with its later system messages in their places; without them it must end on
+    a user turn or a paused answer."""
+    last = next((m for m in reversed(conversation) if m.role is not Role.SYSTEM), None)
+    if last is None or not (last.role is Role.USER or _continues_paused_answer(last)):
         raise LlmProviderError.configuration(
             "Anthropic conversation must end on a user turn or a paused answer"
         )
 
     toolsets = toolsets_by_id(conversation)
     messages: list[dict[str, Any]] = []
-    for msg in non_system:
+    for msg in conversation:
         match msg.role:
             case Role.USER:
                 role = "user"
             case Role.ASSISTANT:
                 role = "assistant"
             case Role.SYSTEM:
-                continue
+                role = "system"
             case _:
                 assert_never(msg.role)
         wire = (_wire_block(msg.role, block, toolsets) for block in msg.content)
@@ -670,11 +669,11 @@ def _wire_effort(effort: ReasoningEffort) -> str | None:
 
 
 def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
-    system_text = extract_single_system_text(request.messages)
+    system_text, conversation = split_opening_system(request.messages)
     body: dict[str, Any] = {
         "model": request.model,
         "max_tokens": request.max_tokens,
-        "messages": _wire_messages(request.messages),
+        "messages": _wire_messages(conversation),
     }
     if system_text is not None:
         body["system"] = system_text

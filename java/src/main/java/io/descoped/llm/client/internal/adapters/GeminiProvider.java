@@ -622,23 +622,26 @@ public final class GeminiProvider implements Provider {
     }
 
     private static JsonValue.JsonObject buildBody(LlmRequest request, McpTokens.Slots tokens) {
-        Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
+        AdapterSupport.Conversation conversation =
+                AdapterSupport.splitOpeningSystem(request.messages());
         JsonValue.JsonObject.Builder body =
                 JsonValue.objectBuilder()
-                        .put("contents", JsonValue.array(wireContents(request.messages())))
+                        .put("contents", JsonValue.array(wireContents(conversation.messages())))
                         .put("generationConfig", generationConfig(request));
-        systemText.ifPresent(
-                sys ->
-                        body.put(
-                                "systemInstruction",
-                                JsonValue.objectBuilder()
-                                        .put(
-                                                PARTS,
-                                                JsonValue.array(
-                                                        JsonValue.objectBuilder()
-                                                                .put("text", sys)
-                                                                .build()))
-                                        .build()));
+        conversation
+                .systemText()
+                .ifPresent(
+                        sys ->
+                                body.put(
+                                        "systemInstruction",
+                                        JsonValue.objectBuilder()
+                                                .put(
+                                                        PARTS,
+                                                        JsonValue.array(
+                                                                JsonValue.objectBuilder()
+                                                                        .put("text", sys)
+                                                                        .build()))
+                                                .build()));
 
         List<JsonValue> tools = wireTools(request, tokens);
         if (!tools.isEmpty()) {
@@ -658,7 +661,7 @@ public final class GeminiProvider implements Provider {
      */
     private static final String FOREIGN_CALL_SIGNATURE = "skip_thought_signature_validator";
 
-    /** The conversation without its system text, one {@code contents} entry per message. */
+    /** The conversation after its opening system text, one {@code contents} entry per message. */
     private static List<JsonValue> wireContents(List<Message> messages) {
         // A function response repeats the name of the call it answers.
         Map<String, String> callNames = new HashMap<>();
@@ -671,14 +674,16 @@ public final class GeminiProvider implements Provider {
         }
         List<JsonValue> contents = new ArrayList<>();
         for (Message msg : messages) {
-            if (msg.role() == Role.SYSTEM) {
-                continue;
-            }
             String role =
                     switch (msg.role()) {
                         case USER -> "user";
                         case ASSISTANT -> "model";
-                        case SYSTEM -> throw new AssertionError("unreachable");
+                        // Refused pre-flight (spec §2.5 step 5): `contents` has no role for a
+                        // later one.
+                        case SYSTEM ->
+                                throw new LlmProviderError.CapabilityUnsupported(
+                                                ChatCapability.LATER_SYSTEM_MESSAGE)
+                                        .toException();
                     };
             List<JsonValue> parts = new ArrayList<>();
             boolean called = false;

@@ -432,31 +432,49 @@ func textAndMedia(text, textType string, media []MediaBlock, part func(ContentBl
 	return parts, nil
 }
 
-// extractSingleSystemText extracts at most one text-only RoleSystem message (spec §7).
-func extractSingleSystemText(messages []Message) (*string, error) {
-	var found *string
-	for _, msg := range messages {
-		if msg.Role != RoleSystem {
-			continue
-		}
-		if found != nil {
-			return nil, NewConfigurationError("at most one system message is allowed")
-		}
-		var buf strings.Builder
-		for _, block := range msg.Content {
-			switch b := block.(type) {
-			case TextBlock:
-				buf.WriteString(b.Text)
-				continue
-			case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
-				return nil, NewConfigurationError("system message may contain only text content blocks")
-			}
-			return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
-		}
-		s := buf.String()
-		found = &s
+// splitOpeningSystem is the text of the opening system message, nil without one, and the messages from the first user
+// or assistant message on, which hold the later system messages in their places (spec §2.4). Every system message
+// holds text alone, and more than one opening message is refused.
+func splitOpeningSystem(messages []Message) (*string, []Message, error) {
+	start := 0
+	for start < len(messages) && messages[start].Role == RoleSystem {
+		start++
 	}
-	return found, nil
+	if start > 1 {
+		return nil, nil, NewConfigurationError("at most one system message is allowed before the first user or assistant message")
+	}
+	conversation := messages[start:]
+	for _, msg := range conversation {
+		if msg.Role == RoleSystem {
+			if _, err := systemText(msg); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	if start == 0 {
+		return nil, conversation, nil
+	}
+	text, err := systemText(messages[0])
+	if err != nil {
+		return nil, nil, err
+	}
+	return &text, conversation, nil
+}
+
+// systemText is the text blocks of a system message, joined; any other block is refused.
+func systemText(msg Message) (string, error) {
+	var buf strings.Builder
+	for _, block := range msg.Content {
+		switch b := block.(type) {
+		case TextBlock:
+			buf.WriteString(b.Text)
+			continue
+		case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+			return "", NewConfigurationError("system message may contain only text content blocks")
+		}
+		return "", NewInternalError(fmt.Sprintf("unreachable content block %T", block))
+	}
+	return buf.String(), nil
 }
 
 // citeLastText adds citation to the last text block; without one it is dropped (spec §4.2).

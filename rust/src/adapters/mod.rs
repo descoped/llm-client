@@ -640,40 +640,49 @@ impl<K: PartialEq> StreamBlocks<K> {
     }
 }
 
-/// Extracts at most one text-only `Role::System` message (`spec/v0.3.md` §7).
-pub(crate) fn extract_single_system_text(
+/// The text of the opening `system` message, if there is one, and the messages from the first `user` or
+/// `assistant` message on, which hold the later `system` messages in their places (`spec/v0.3.md` §2.4).
+/// Every `system` message holds text alone, and more than one opening message is refused.
+pub(crate) fn split_opening_system(
     messages: &[Message],
-) -> Result<Option<String>, LlmProviderError> {
-    let mut found: Option<String> = None;
-    for msg in messages {
-        if msg.role != Role::System {
-            continue;
-        }
-        if found.is_some() {
-            return Err(LlmProviderError::configuration(
-                "at most one system message is allowed",
-            ));
-        }
-        let mut buf = String::new();
-        for block in &msg.content {
-            match block {
-                ContentBlock::Text { text, .. } => buf.push_str(text),
-                ContentBlock::Image { .. }
-                | ContentBlock::Document { .. }
-                | ContentBlock::ToolUse { .. }
-                | ContentBlock::ToolResult { .. }
-                | ContentBlock::Thinking { .. }
-                | ContentBlock::RedactedThinking { .. }
-                | ContentBlock::ProviderTool { .. } => {
-                    return Err(LlmProviderError::configuration(
-                        "system message may contain only text content blocks",
-                    ));
-                }
+) -> Result<(Option<String>, &[Message]), LlmProviderError> {
+    let start = messages
+        .iter()
+        .position(|msg| msg.role != Role::System)
+        .unwrap_or(messages.len());
+    let (opening, conversation) = messages.split_at(start);
+    if opening.len() > 1 {
+        return Err(LlmProviderError::configuration(
+            "at most one system message is allowed before the first user or assistant message",
+        ));
+    }
+    for msg in conversation.iter().filter(|msg| msg.role == Role::System) {
+        system_text(msg)?;
+    }
+    let text = opening.first().map(system_text).transpose()?;
+    Ok((text, conversation))
+}
+
+/// The text blocks of a `system` message, joined; any other block is refused.
+fn system_text(msg: &Message) -> Result<String, LlmProviderError> {
+    let mut buf = String::new();
+    for block in &msg.content {
+        match block {
+            ContentBlock::Text { text, .. } => buf.push_str(text),
+            ContentBlock::Image { .. }
+            | ContentBlock::Document { .. }
+            | ContentBlock::ToolUse { .. }
+            | ContentBlock::ToolResult { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::ProviderTool { .. } => {
+                return Err(LlmProviderError::configuration(
+                    "system message may contain only text content blocks",
+                ));
             }
         }
-        found = Some(buf);
     }
-    Ok(found)
+    Ok(buf)
 }
 
 /// Percent-encodes a single URL path segment per RFC 3986 unreserved characters so

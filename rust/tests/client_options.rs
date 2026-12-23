@@ -4,7 +4,7 @@ use descoped_llm_client::adapters::openai_chat::OpenAiChatProvider;
 use descoped_llm_client::{
     CancellationToken, ChatCapability, ClientOptions, LlmProviderError, LlmRequest, Message,
     ProfileError, ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams,
-    RateLimitRetry, RetryParams, anthropic, gemini, openai, openai_compatible,
+    RateLimitRetry, RetryParams, anthropic, gemini, gemini_vertex, openai, openai_compatible,
     openai_compatible_with, openrouter,
 };
 use std::time::Duration;
@@ -145,9 +145,13 @@ fn every_kind_advertises_its_own_capabilities() {
                 Mcp,
                 ToolSearch,
                 ComputerUse,
+                LaterSystemMessage,
             ],
         ),
-        (openai_compatible("http://127.0.0.1:1", None), vec![]),
+        (
+            openai_compatible("http://127.0.0.1:1", None),
+            vec![LaterSystemMessage],
+        ),
         (
             gemini("k"),
             vec![
@@ -161,6 +165,17 @@ fn every_kind_advertises_its_own_capabilities() {
             ],
         ),
         (
+            gemini_vertex("project", "global", "token"),
+            vec![
+                PromptCaching,
+                WebSearch,
+                WebFetch,
+                CodeExecution,
+                FileSearch,
+                ComputerUse,
+            ],
+        ),
+        (
             anthropic("k"),
             vec![
                 PromptCaching,
@@ -170,9 +185,13 @@ fn every_kind_advertises_its_own_capabilities() {
                 Mcp,
                 ToolSearch,
                 ComputerUse,
+                LaterSystemMessage,
             ],
         ),
-        (openrouter("k"), vec![WebSearch, WebFetch]),
+        (
+            openrouter("k"),
+            vec![WebSearch, WebFetch, LaterSystemMessage],
+        ),
     ] {
         let provider = provider.unwrap();
         let every = [Streaming, ToolUse, StructuredOutputs];

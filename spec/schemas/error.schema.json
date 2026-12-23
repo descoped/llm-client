@@ -18,7 +18,8 @@
         "file_search",
         "mcp",
         "tool_search",
-        "computer_use"
+        "computer_use",
+        "later_system_message"
       ]
     },
     "UpstreamTimeoutPhase": {

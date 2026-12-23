@@ -73,7 +73,8 @@ public final class AnthropicProvider implements Provider {
                             ChatCapability.CODE_EXECUTION,
                             ChatCapability.MCP,
                             ChatCapability.TOOL_SEARCH,
-                            ChatCapability.COMPUTER_USE));
+                            ChatCapability.COMPUTER_USE,
+                            ChatCapability.LATER_SYSTEM_MESSAGE));
 
     // Keys and block types of the Messages API that its requests, answers and stream share.
     private static final String MODEL = "model";
@@ -575,12 +576,14 @@ public final class AnthropicProvider implements Provider {
 
     private static JsonValue.JsonObject buildBody(
             LlmRequest request, boolean stream, McpTokens.Slots tokens) {
-        Optional<String> systemText = AdapterSupport.extractSingleSystemText(request.messages());
-        List<Message> nonSystem =
-                request.messages().stream().filter(m -> m.role() != Role.SYSTEM).toList();
-        if (nonSystem.isEmpty()
-                || !(nonSystem.getLast().role() == Role.USER
-                        || continuesPausedAnswer(nonSystem.getLast()))) {
+        AdapterSupport.Conversation conversation =
+                AdapterSupport.splitOpeningSystem(request.messages());
+        Message last =
+                conversation.messages().reversed().stream()
+                        .filter(m -> m.role() != Role.SYSTEM)
+                        .findFirst()
+                        .orElse(null);
+        if (last == null || !(last.role() == Role.USER || continuesPausedAnswer(last))) {
             throw new LlmProviderError.Configuration(
                             "Anthropic conversation must end on a user turn or a paused answer")
                     .toException();
@@ -594,10 +597,10 @@ public final class AnthropicProvider implements Provider {
                                 "messages",
                                 JsonValue.array(
                                         wireMessages(
-                                                nonSystem,
+                                                conversation.messages(),
                                                 AdapterSupport.toolsetsById(request.messages()))));
 
-        systemText.ifPresent(sys -> body.put("system", sys));
+        conversation.systemText().ifPresent(sys -> body.put("system", sys));
         if (stream) {
             body.put("stream", true);
         }
@@ -616,7 +619,7 @@ public final class AnthropicProvider implements Provider {
         return ProviderOptions.addTo(body.build(), request.providerOptions());
     }
 
-    /** The conversation without its system text, one {@code messages} entry per message. */
+    /** The conversation after its opening system text, one {@code messages} entry per message. */
     private static List<JsonValue> wireMessages(
             List<Message> messages, Map<String, String> toolsets) {
         List<JsonValue> wire = new ArrayList<>(messages.size());
@@ -625,7 +628,7 @@ public final class AnthropicProvider implements Provider {
                     switch (msg.role()) {
                         case USER -> "user";
                         case ASSISTANT -> "assistant";
-                        case SYSTEM -> throw new AssertionError("unreachable");
+                        case SYSTEM -> "system";
                     };
             List<JsonValue> blocks = new ArrayList<>();
             for (ContentBlock block : msg.content()) {

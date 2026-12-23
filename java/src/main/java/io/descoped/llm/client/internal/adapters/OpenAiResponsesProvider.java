@@ -82,7 +82,8 @@ public final class OpenAiResponsesProvider implements Provider {
                             ChatCapability.MCP,
                             ChatCapability.TOOL_SEARCH,
                             ChatCapability.COMPUTER_USE,
-                            ChatCapability.FILE_SEARCH));
+                            ChatCapability.FILE_SEARCH,
+                            ChatCapability.LATER_SYSTEM_MESSAGE));
 
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
@@ -566,21 +567,19 @@ public final class OpenAiResponsesProvider implements Provider {
 
     private static JsonValue.JsonObject buildBody(
             LlmRequest request, boolean stream, McpTokens.Slots tokens) {
-        Optional<String> instructions = AdapterSupport.extractSingleSystemText(request.messages());
+        AdapterSupport.Conversation conversation =
+                AdapterSupport.splitOpeningSystem(request.messages());
         Map<String, String> toolsets = AdapterSupport.toolsetsById(request.messages());
         List<JsonValue> inputItems = new ArrayList<>();
 
-        for (Message msg : request.messages()) {
-            if (msg.role() == Role.SYSTEM) {
-                continue;
-            }
+        for (Message msg : conversation.messages()) {
             String roleStr =
                     switch (msg.role()) {
                         case USER -> "user";
                         case ASSISTANT -> "assistant";
-                        case SYSTEM -> throw new AssertionError("unreachable");
+                        case SYSTEM -> "system";
                     };
-            String textPartType = msg.role() == Role.USER ? "input_text" : "output_text";
+            String textPartType = msg.role() == Role.ASSISTANT ? "output_text" : "input_text";
             List<JsonValue> pendingParts = new ArrayList<>();
             String pendingPhase = null;
 
@@ -700,7 +699,7 @@ public final class OpenAiResponsesProvider implements Provider {
                         .put("store", false)
                         .put("stream", stream);
 
-        instructions.ifPresent(inst -> body.put("instructions", inst));
+        conversation.systemText().ifPresent(inst -> body.put("instructions", inst));
 
         if (!request.tools().isEmpty()
                 || !request.providerTools().isEmpty()

@@ -1801,6 +1801,8 @@ pub enum ChatCapability {
     Mcp,
     ToolSearch,
     ComputerUse,
+    /// A `system` message after the first `user` or `assistant` message.
+    LaterSystemMessage,
 }
 
 closed_names!(ChatCapability, "capability", {
@@ -1815,6 +1817,7 @@ closed_names!(ChatCapability, "capability", {
     Mcp => "mcp",
     ToolSearch => "tool_search",
     ComputerUse => "computer_use",
+    LaterSystemMessage => "later_system_message",
 });
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

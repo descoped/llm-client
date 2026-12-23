@@ -132,35 +132,47 @@ def json_body(body: Mapping[str, Any]) -> bytes:
     raise error
 
 
-def extract_single_system_text(messages: Sequence[Message]) -> str | None:
-    """Extract at most one text-only Role.SYSTEM message (spec/v0.3.md §7)."""
-    found: str | None = None
-    for msg in messages:
-        if msg.role is not Role.SYSTEM:
-            continue
-        if found is not None:
-            raise LlmProviderError.configuration("at most one system message is allowed")
-        parts: list[str] = []
-        for block in msg.content:
-            match block:
-                case TextBlock(text=text):
-                    parts.append(text)
-                case (
-                    ImageBlock()
-                    | DocumentBlock()
-                    | ToolUseBlock()
-                    | ToolResultBlock()
-                    | ThinkingBlock()
-                    | RedactedThinkingBlock()
-                    | ProviderToolBlock()
-                ):
-                    raise LlmProviderError.configuration(
-                        "system message may contain only text content blocks"
-                    )
-                case _:
-                    assert_never(block)
-        found = "".join(parts)
-    return found
+def split_opening_system(messages: Sequence[Message]) -> tuple[str | None, Sequence[Message]]:
+    """The text of the opening system message, if there is one, and the messages from the first
+    user or assistant message on, which hold the later system messages in their places
+    (spec/v0.3.md §2.4).
+
+    Every system message holds text alone, and more than one opening message is refused.
+    """
+    start = next((i for i, m in enumerate(messages) if m.role is not Role.SYSTEM), len(messages))
+    if start > 1:
+        raise LlmProviderError.configuration(
+            "at most one system message is allowed before the first user or assistant message"
+        )
+    conversation = messages[start:]
+    for msg in conversation:
+        if msg.role is Role.SYSTEM:
+            _system_text(msg)
+    return (_system_text(messages[0]) if start else None), conversation
+
+
+def _system_text(msg: Message) -> str:
+    """The text blocks of a system message, joined; any other block is refused."""
+    parts: list[str] = []
+    for block in msg.content:
+        match block:
+            case TextBlock(text=text):
+                parts.append(text)
+            case (
+                ImageBlock()
+                | DocumentBlock()
+                | ToolUseBlock()
+                | ToolResultBlock()
+                | ThinkingBlock()
+                | RedactedThinkingBlock()
+                | ProviderToolBlock()
+            ):
+                raise LlmProviderError.configuration(
+                    "system message may contain only text content blocks"
+                )
+            case _:
+                assert_never(block)
+    return "".join(parts)
 
 
 # The filename OpenAI is sent for a document that has none: it refuses file data without one.

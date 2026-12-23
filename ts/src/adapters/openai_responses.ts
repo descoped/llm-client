@@ -45,6 +45,7 @@ import {
   type ModelInfo,
   type ChatCapability,
   type ProviderTool,
+  type Role,
   type StreamingChunk,
   type TokenUsage,
   type ToolChoice,
@@ -56,7 +57,7 @@ import {
   asRecord,
   asString,
   eventObject,
-  extractSingleSystemText,
+  splitOpeningSystem,
   jsonAnswer,
   jsonBody,
   jsonInString,
@@ -107,6 +108,7 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ChatCapability[] = [
   "tool_search",
   "computer_use",
   "file_search",
+  "later_system_message",
 ];
 
 export class OpenAiResponsesProvider implements Provider {
@@ -461,16 +463,16 @@ function mediaPart(block: MediaBlock): Record<string, unknown> {
 }
 
 /**
- * The input items of one user or assistant message: its text and media as message items, split
+ * The input items of one message: its text and media as message items, split
  * where a call, a result, reasoning or a provider's tool item comes between them.
  */
 function messageItems(
-  role: "user" | "assistant",
+  role: Role,
   content: readonly ContentBlock[],
   toolsets: ReadonlyMap<string, string>,
 ): unknown[] {
   const inputItems: unknown[] = [];
-  const textPartType = role === "user" ? "input_text" : "output_text";
+  const textPartType = role === "assistant" ? "output_text" : "input_text";
   let pendingParts: unknown[] = [];
   let pendingPhase: string | undefined;
   const flushParts = (): void => {
@@ -624,11 +626,9 @@ function responsesToolChoice(tc: ToolChoice): unknown {
 }
 
 function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
-  const instructions = extractSingleSystemText(request.messages);
+  const { systemText: instructions, conversation } = splitOpeningSystem(request.messages);
   const toolsets = toolsetsById(request.messages);
-  const inputItems = request.messages.flatMap((msg) =>
-    msg.role === "system" ? [] : messageItems(msg.role, msg.content, toolsets),
-  );
+  const inputItems = conversation.flatMap((msg) => messageItems(msg.role, msg.content, toolsets));
 
   const body: Record<string, unknown> = {
     model: request.model,

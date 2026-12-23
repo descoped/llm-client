@@ -438,6 +438,13 @@ pub fn preflight_check(
             capability: ChatCapability::ComputerUse,
         });
     }
+    if has_later_system_message(&request.messages)
+        && !(caps.contains(&ChatCapability::LaterSystemMessage) && takes_later_system_message(kind))
+    {
+        return Err(LlmProviderError::CapabilityUnsupported {
+            capability: ChatCapability::LaterSystemMessage,
+        });
+    }
     check_sampling(kind, request)?;
     match kind {
         ProviderKind::Gemini => {
@@ -496,6 +503,26 @@ fn check_reasoning_blocks(request: &LlmRequest) -> Result<(), LlmProviderError> 
         }
     }
     Ok(())
+}
+
+/// Whether a `system` message stands after the first `user` or `assistant` message (`spec/v0.3.md` §2.4).
+fn has_later_system_message(messages: &[Message]) -> bool {
+    messages
+        .iter()
+        .skip_while(|message| message.role == Role::System)
+        .any(|message| message.role == Role::System)
+}
+
+/// Whether the provider's wire has a form for a later `system` message, whatever the caller's capabilities say.
+fn takes_later_system_message(kind: ProviderKind) -> bool {
+    match kind {
+        ProviderKind::Openai
+        | ProviderKind::OpenaiCompatible
+        | ProviderKind::Openrouter
+        | ProviderKind::Anthropic => true,
+        // Gemini's `contents` has only the roles `user` and `model`.
+        ProviderKind::Gemini | ProviderKind::SystemOne => false,
+    }
 }
 
 /// Whether the provider's wire has a form for computer use, whatever the caller's capabilities say.

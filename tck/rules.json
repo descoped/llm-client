@@ -521,8 +521,8 @@
     { "section": "1.5", "digest": "42633ec4519d", "text": "- A decision request that breaks a rule of §7.6, or asks for what the decider's ", "rules": [
       {"rule": "A decision request that breaks a rule of §7.6, or asks for", "cases": ["wire/decisions/err-blank-instructions", "wire/decisions/err-one-option", "wire/decisions/err-parts-not-offered", "wire/decisions/err-openrouter-parts-not-offered", "wire/decisions/err-openai-yes-no-definitions"]}
     ] },
-    { "section": "1.5", "digest": "741541249b63", "text": "- Requesting a capability (`tool_use`, `streaming`, `structured_outputs`, `promp", "rules": [
-      {"rule": "that the provider's chat does not advertise MUST fail before any network call", "cases": ["wire/preflight/err-capability-unsupported-code-execution", "wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-capability-unsupported-file-search", "wire/preflight/err-capability-unsupported-mcp", "wire/preflight/err-capability-unsupported-prompt-caching", "wire/preflight/err-capability-unsupported-streaming", "wire/preflight/err-capability-unsupported-structured-outputs", "wire/preflight/err-capability-unsupported-tool-search", "wire/preflight/err-capability-unsupported-tool-use", "wire/preflight/err-capability-unsupported-web-fetch", "wire/preflight/err-capability-unsupported-web-search"]}
+    { "section": "1.5", "digest": "ddf83d91bfff", "text": "- Requesting a capability (`tool_use`, `streaming`, `structured_outputs`, `promp", "rules": [
+      {"rule": "that the provider's chat does not advertise MUST fail before any network call", "cases": ["wire/preflight/err-openai-compatible-later-system-message-taken-away", "wire/preflight/err-capability-unsupported-code-execution", "wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-capability-unsupported-file-search", "wire/preflight/err-capability-unsupported-mcp", "wire/preflight/err-capability-unsupported-prompt-caching", "wire/preflight/err-capability-unsupported-streaming", "wire/preflight/err-capability-unsupported-structured-outputs", "wire/preflight/err-capability-unsupported-tool-search", "wire/preflight/err-capability-unsupported-tool-use", "wire/preflight/err-capability-unsupported-web-fetch", "wire/preflight/err-capability-unsupported-web-search"]}
     ] },
     { "section": "1.5", "digest": "1924e1bdbfd3", "text": "- Ambiguous model routing (`resolve_model_route`) MUST fail with `ModelRouteErro", "rules": [
       {"rule": "Ambiguous model routing (`resolve_model_route`) MUST fail with `ModelRouteError.ambiguous_provider` rather than", "cases": ["vectors/routing/err-ambiguous-no-namesake-tiebreak", "vectors/routing/err-ambiguous-one-profile-two-canonical-models", "vectors/routing/err-ambiguous-two-explicit-serves", "vectors/routing/err-ambiguous-two-profiles-one-id"]}
@@ -774,6 +774,10 @@
     ] },
     { "section": "2.4", "digest": "42a21649e0d5", "text": "| `redacted_thinking` | `data: string` | An opaque reasoning block withheld by t" },
     { "section": "2.4", "digest": "a2c9d538fe40", "text": "| `provider_tool` | `provider: ProviderKind`, `data: JsonObject` | A piece of an" },
+    { "section": "2.4", "digest": "e4b757326c30", "text": "An **opening** `system` message stands before the first `user` or `assistant` me", "rules": [
+      {"rule": "An **opening** `system` message stands before the first `user` or `assistant` message of `messages`, and a **later** one after it.", "cases": ["wire/preflight/opening-system-messages-need-no-capability", "wire/anthropic/opening-and-later-system-messages", "wire/openai-responses/opening-and-later-system-messages", "wire/gemini/err-opening-and-later-system-messages"]},
+      {"rule": "An adapter MUST NOT move a later one: it is sent in its place, or the request is refused with `capability_unsupported` (§2.5, step 5).", "cases": ["wire/openrouter/later-system-message", "wire/anthropic/later-system-message", "wire/anthropic/later-system-message-stream", "wire/openai-responses/later-system-message", "wire/openai-responses/later-system-message-stream", "wire/openai-chat/system-messages-forwarded-inline", "wire/gemini/err-later-system-message", "wire/gemini/err-stream-later-system-message"]}
+    ] },
     { "section": "2.4", "digest": "d91723e2e104", "text": "`MediaSource` is a closed union of two variants:" },
     { "section": "2.4", "digest": "74b53700dc9e", "text": "| `MediaSource` kind | Fields | Meaning |" },
     { "section": "2.4", "digest": "02be6b702c27", "text": "| `base64` | `media_type: string`, `data: string` | The bytes themselves, in the", "rules": [
@@ -995,12 +999,12 @@
     { "section": "2.5", "digest": "70600cafff10", "text": "- `dispatch(request, cancel) -> LlmResponse`: sends one unary request and return" },
     { "section": "2.5", "digest": "4d4b4fffd81e", "text": "- `dispatch_stream(request, cancel) -> AsyncStream<StreamingChunk>`: opens a str" },
     { "section": "2.5", "digest": "814eaafca14e", "text": "chunks." },
-    { "section": "2.5", "digest": "55408903f933", "text": "`ChatCapability` is a closed enum of eleven values: `\"streaming\"`, `\"tool_use\"`,", "rules": [
-      {"rule": "`ChatCapability` is a closed enum of eleven values: `\"streaming\"`, `\"tool_use\"`,", "cases": ["vectors/cassette/err-unknown-capability"]}
+    { "section": "2.5", "digest": "b2cf9489df93", "text": "`ChatCapability` is a closed enum of twelve values: `\"streaming\"`, `\"tool_use\"`,", "rules": [
+      {"rule": "`ChatCapability` is a closed enum of twelve values: `\"streaming\"`, `\"tool_use\"`,", "cases": ["vectors/cassette/err-unknown-capability"]}
     ] },
     { "section": "2.5", "digest": "2997fce9b4f2", "text": "`\"prompt_caching\"`, `\"web_search\"`, `\"web_fetch\"`, `\"code_execution\"`, `\"file_se" },
-    { "section": "2.5", "digest": "66a1f6c3c370", "text": "`\"mcp\"`, `\"tool_search\"`, and `\"computer_use\"`. A plain completion needs no capa" },
-    { "section": "2.5", "digest": "dbee28acfbdf", "text": "can do one." },
+    { "section": "2.5", "digest": "1eca2b7a64d9", "text": "`\"mcp\"`, `\"tool_search\"`, `\"computer_use\"`, and `\"later_system_message\"`. A plai" },
+    { "section": "2.5", "digest": "443a9311c7dc", "text": "provider that has a `chat()` can do one." },
     { "section": "2.5", "digest": "b24d825eb1ab", "text": "By default, the chat of every wire adapter advertises `streaming`, `tool_use`, a", "rules": [
       {"rule": "By default, the chat of every wire adapter advertises `streaming`, `tool_use`", "cases": ["wire/anthropic/streaming-thinking-and-truncated-tool", "wire/anthropic/request-no-tool-json-schema", "wire/openai-chat/streaming-usage-and-done", "wire/openai-chat/request-no-tool-json-schema", "wire/gemini/streaming-sse-empty-signed-thought-and-tool", "wire/gemini/request-no-tool-json-schema", "wire/openai-responses/streaming-tool-call-parity", "wire/openai-responses/request-no-tool-json-schema", "wire/openrouter/reasoning-details-stream", "wire/openrouter/request-no-tool-json-schema"]}
     ] },
@@ -1014,6 +1018,11 @@
     { "section": "2.5", "digest": "4b0b2dc50964", "text": "and `gemini`, `file_search` by `openai` and `gemini`, `mcp` by `anthropic`, `ope" },
     { "section": "2.5", "digest": "65692f255c7f", "text": "and `tool_search` by `anthropic` and `openai`. Callers MAY override the advertis" },
     { "section": "2.5", "digest": "509c9e493142", "text": "(§6.1)." },
+    { "section": "2.5", "digest": "c59425afe82f", "text": "`later_system_message` is advertised by `openai`, `anthropic`, `openai_compatibl", "rules": [
+      {"rule": "`later_system_message` is advertised by `openai`, `anthropic`, `openai_compatible`, and `openrouter`,", "cases": ["wire/openai-responses/later-system-message", "wire/anthropic/later-system-message", "wire/openai-chat/system-messages-forwarded-inline", "wire/openrouter/later-system-message"], "tests": ["capabilities"]},
+      {"rule": "and not by `gemini`, with either credential.", "cases": ["wire/gemini/err-later-system-message", "wire/gemini/err-vertex-later-system-message"], "tests": ["capabilities"]},
+      {"rule": "a model that does not is refused by the provider, whose answer is passed on (§7).", "cases": ["wire/anthropic/err-400-later-system-message"]}
+    ] },
     { "section": "2.5", "digest": "299ef1218809", "text": "`ModelInfo` is one model as its provider publishes it in the model list:" },
     { "section": "2.5", "digest": "202f2eb5e2a6", "text": "| Field | Type | Meaning |" },
     { "section": "2.5", "digest": "bd22333b534e", "text": "| `id` | `string` | Model identifier. |" },
@@ -1038,7 +1047,7 @@
     ] },
     { "section": "2.5", "digest": "c6dcd49fb923", "text": "**Pre-flight guards (executed before any HTTP call):**" },
     { "section": "2.5", "digest": "167f1d8679cc", "text": "Before sending any request over the network, every `Chat` checks the following c", "rules": [
-      {"rule": "Before sending any request over the network, every `Chat` checks the following conditions in order:", "cases": ["wire/preflight/order-cancelled-before-closed", "wire/preflight/order-cancelled-before-model", "wire/preflight/order-capability-code-execution-before-computer-use", "wire/preflight/order-capability-prompt-caching-before-web-search", "wire/preflight/order-capability-streaming-before-prompt-caching", "wire/preflight/order-capability-structured-outputs-before-streaming", "wire/preflight/order-capability-tool-use-before-structured-outputs", "wire/preflight/order-capability-web-search-before-code-execution", "wire/preflight/order-tool-names-before-capability"]}
+      {"rule": "Before sending any request over the network, every `Chat` checks the following conditions in order:", "cases": ["wire/preflight/order-cancelled-before-closed", "wire/preflight/order-cancelled-before-model", "wire/preflight/order-capability-code-execution-before-computer-use", "wire/preflight/order-capability-computer-use-before-later-system-message", "wire/preflight/order-later-system-message-before-its-content", "wire/preflight/order-capability-prompt-caching-before-web-search", "wire/preflight/order-capability-streaming-before-prompt-caching", "wire/preflight/order-capability-structured-outputs-before-streaming", "wire/preflight/order-capability-tool-use-before-structured-outputs", "wire/preflight/order-capability-web-search-before-code-execution", "wire/preflight/order-tool-names-before-capability"]}
     ] },
     { "section": "2.5", "digest": "91ff551746bc", "text": "1. **Cancellation:** If `cancel` is already cancelled, return `LlmProviderError.", "rules": [
       {"rule": "**Cancellation:** If `cancel` is already cancelled, return `LlmProviderError.cancelled` immediately.", "cases": ["wire/preflight/err-already-cancelled", "wire/preflight/err-already-cancelled-stream", "wire/preflight/order-cancelled-before-model"]}
@@ -1076,6 +1085,10 @@
     ] },
     { "section": "2.5", "digest": "8c25388b8499", "text": "- If `request.computer_use` is set and `capabilities()` lacks `\"computer_use\"`, ", "rules": [
       {"rule": "If `request.computer_use` is set and `capabilities()` lacks `\"computer_use\"`, return `LlmProviderError.capability_unsupported", "cases": ["wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-openai-compatible-has-no-computer-use", "wire/preflight/err-openrouter-computer-use-despite-override", "wire/preflight/err-computer-use-without-wire-form-despite-override", "wire/preflight/order-capability-code-execution-before-computer-use"]}
+    ] },
+    { "section": "2.5", "digest": "bdc76a76fecc", "text": "- If `request.messages` has a later `system` message (§2.4) and `capabilities()`", "rules": [
+      {"rule": "If `request.messages` has a later `system` message (§2.4) and `capabilities()` lacks `\"later_system_message\"`, return `LlmProviderError.capability_unsupported", "cases": ["wire/preflight/err-openai-later-system-message-taken-away", "wire/preflight/err-anthropic-later-system-message-taken-away", "wire/preflight/err-openai-compatible-later-system-message-taken-away", "wire/preflight/err-openrouter-later-system-message-taken-away", "wire/preflight/err-stream-later-system-message-taken-away", "wire/gemini/err-later-system-message", "wire/gemini/err-stream-later-system-message", "wire/gemini/err-vertex-later-system-message", "wire/preflight/opening-system-messages-need-no-capability", "wire/preflight/order-capability-computer-use-before-later-system-message", "wire/preflight/order-later-system-message-before-its-content"]},
+      {"rule": "`gemini` has no form for one, with either credential, and refuses it the same way, even when `chat_capabilities_override` names the capability.", "cases": ["wire/preflight/err-gemini-later-system-message-despite-override", "wire/preflight/err-stream-gemini-later-system-message-despite-override", "wire/preflight/err-vertex-later-system-message-despite-override"]}
     ] },
     { "section": "2.5", "digest": "5c8436ef1065", "text": "6. **Sampling support:** If `request.sampling.temperature` or `request.sampling.", "rules": [
       {"rule": "is not a finite number (NaN or an infinity, which JSON cannot carry)", "tests": ["non-finite-sampling-is-refused-as-configuration"]},
@@ -1180,12 +1193,12 @@
     { "section": "2.6", "digest": "e45c0eb8845e", "text": "| `cancelled` | *(none)* | No | The caller cancelled the call through the langua", "rules": [
       {"rule": "| `cancelled` | *(none)* | No | The caller cancelled", "cases": ["wire/preflight/err-already-cancelled", "wire/openai-responses/err-cancel-in-flight"]}
     ] },
-    { "section": "2.6", "digest": "b5e1fdcd7ae8", "text": "| `configuration` | `message` | No | Invalid credential, profile, client options", "rules": [
+    { "section": "2.6", "digest": "63e959d33604", "text": "| `configuration` | `message` | No | Invalid credential, profile, client options", "rules": [
       {"rule": "| `configuration` | `message` | No | Invalid credential, profile,", "cases": ["wire/preflight/err-closed-provider", "wire/list-models/err-gemini-vertex-configuration", "vectors/message-helpers/tool-results-err-empty"]},
       {"rule": "a conversation the provider cannot take", "cases": ["wire/preflight/err-anthropic-no-messages", "wire/preflight/err-anthropic-tool-use-in-user-message", "wire/gemini/err-tool-result-unknown-id", "wire/anthropic/err-two-system-messages", "wire/gemini/err-two-system-messages", "wire/openai-responses/err-two-system-messages", "wire/anthropic/err-conversation-ends-on-assistant"]}
     ] },
-    { "section": "2.6", "digest": "bdf25d399e6b", "text": "| `capability_unsupported` | `capability` | No | The request requires `tool_use`", "rules": [
-      {"rule": "(or `dispatch_stream` on the chat of a `ReplayProvider`). |", "cases": ["wire/preflight/err-capability-unsupported-code-execution", "wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-capability-unsupported-file-search", "wire/preflight/err-capability-unsupported-mcp", "wire/preflight/err-capability-unsupported-prompt-caching", "wire/preflight/err-capability-unsupported-streaming", "wire/preflight/err-capability-unsupported-structured-outputs", "wire/preflight/err-capability-unsupported-tool-search", "wire/preflight/err-capability-unsupported-tool-use", "wire/preflight/err-capability-unsupported-web-fetch", "wire/preflight/err-capability-unsupported-web-search", "vectors/cassette/replay-dispatch-stream-unsupported"]}
+    { "section": "2.6", "digest": "4101ada8c030", "text": "| `capability_unsupported` | `capability` | No | The request requires `tool_use`", "rules": [
+      {"rule": "(or `dispatch_stream` on the chat of a `ReplayProvider`). |", "cases": ["wire/preflight/err-openai-compatible-later-system-message-taken-away", "wire/preflight/err-capability-unsupported-code-execution", "wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-capability-unsupported-file-search", "wire/preflight/err-capability-unsupported-mcp", "wire/preflight/err-capability-unsupported-prompt-caching", "wire/preflight/err-capability-unsupported-streaming", "wire/preflight/err-capability-unsupported-structured-outputs", "wire/preflight/err-capability-unsupported-tool-search", "wire/preflight/err-capability-unsupported-tool-use", "wire/preflight/err-capability-unsupported-web-fetch", "wire/preflight/err-capability-unsupported-web-search", "vectors/cassette/replay-dispatch-stream-unsupported"]}
     ] },
     { "section": "2.6", "digest": "8e588fb22f10", "text": "| `context_exceeded` | `model` | No | Deterministic vendor `400` indicating the ", "rules": [
       {"rule": "Deterministic vendor `400` indicating the prompt exceeds the model's context", "cases": ["wire/anthropic/err-context-exceeded-input-and-max-tokens", "wire/anthropic/err-context-exceeded-prompt-too-long", "wire/gemini/err-context-exceeded-400", "wire/openai-responses/err-context-exceeded-400", "wire/embeddings/err-openai-text-too-long"]}
@@ -1711,7 +1724,7 @@
       {"rule": "Unset means no admission step and no overhead. |", "reason": "The absence of work; that `queued_ms` is absent has a case of its own."}
     ] },
     { "section": "6.1", "digest": "b79fad07add5", "text": "| `chat_capabilities_override` | unset | Optional `Set<ChatCapability>` replacin", "rules": [
-      {"rule": "It changes nothing else the provider gives out. |", "cases": ["wire/embeddings/openai-capabilities-override", "wire/preflight/err-capability-unsupported-code-execution", "wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-capability-unsupported-file-search", "wire/preflight/err-capability-unsupported-mcp", "wire/preflight/err-capability-unsupported-prompt-caching", "wire/preflight/err-capability-unsupported-streaming", "wire/preflight/err-capability-unsupported-structured-outputs", "wire/preflight/err-capability-unsupported-tool-search", "wire/preflight/err-capability-unsupported-tool-use", "wire/preflight/err-capability-unsupported-web-fetch", "wire/preflight/err-capability-unsupported-web-search"]}
+      {"rule": "It changes nothing else the provider gives out. |", "cases": ["wire/preflight/err-openai-compatible-later-system-message-taken-away", "wire/embeddings/openai-capabilities-override", "wire/preflight/err-capability-unsupported-code-execution", "wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-capability-unsupported-file-search", "wire/preflight/err-capability-unsupported-mcp", "wire/preflight/err-capability-unsupported-prompt-caching", "wire/preflight/err-capability-unsupported-streaming", "wire/preflight/err-capability-unsupported-structured-outputs", "wire/preflight/err-capability-unsupported-tool-search", "wire/preflight/err-capability-unsupported-tool-use", "wire/preflight/err-capability-unsupported-web-fetch", "wire/preflight/err-capability-unsupported-web-search"]}
     ] },
     { "section": "6.1", "digest": "c0b61538bfb6", "text": "| `openrouter_referer` | unset | Optional `HTTP-Referer` value; non-blank single", "rules": [
       {"rule": "| `openrouter_referer` | unset | Optional `HTTP-Referer` value; non-blank single-line", "cases": ["vectors/client-options/reject-blank-openrouter-referer", "vectors/client-options/reject-non-ascii-openrouter-referer", "vectors/client-options/reject-openrouter-referer-with-edge-space", "vectors/client-options/reject-blank-openrouter-title", "vectors/client-options/reject-multiline-openrouter-referer", "vectors/client-options/reject-multiline-openrouter-title", "vectors/client-options/reject-non-ascii-openrouter-title", "vectors/client-options/reject-openrouter-title-with-edge-space"]}
@@ -2562,10 +2575,15 @@
     { "section": "7", "digest": "c99ff155eebc", "text": "- Asks for what its tools found with `include`, in the order of the request: `co", "rules": [
       {"rule": "Asks for what its tools found with `include`, in the order", "cases": ["wire/openai-responses/code-execution-unary", "wire/openai-responses/file-search-unary", "wire/openai-responses/code-execution-replayed", "wire/openai-responses/web-search-unary"]}
     ] },
-    { "section": "7", "digest": "5a49bcf80356", "text": "- Sends `store: false`, `max_output_tokens`, `instructions` (from at most one te", "rules": [
+    { "section": "7", "digest": "2c77a5e81a6c", "text": "- Sends `store: false`, `max_output_tokens`, `instructions` (from at most one te", "rules": [
       {"rule": "Sends `store: false`, `max_output_tokens`, `instructions` (from at most one text-only", "cases": ["wire/openai-responses/unary-chat-no-reasoning-double-count", "wire/openai-responses/request-required-tool", "wire/openai-responses/request-no-tool-json-schema", "wire/openai-responses/err-two-system-messages"]},
-      {"rule": "or a block in a `system` message that is neither text nor media, fail with `configuration`", "cases": ["wire/preflight/err-openai-tool-use-in-system-message", "wire/openai-responses/err-two-system-messages", "wire/preflight/err-image-in-system-message"]},
+      {"rule": "more than one, or a block in any `system` message that is neither text nor media, fail with `configuration`", "cases": ["wire/preflight/err-openai-tool-use-in-system-message", "wire/preflight/err-openai-tool-use-in-later-system-message", "wire/openai-responses/err-two-system-messages", "wire/preflight/err-image-in-system-message"]},
       {"rule": "an `image` or `document` there is refused earlier, §2.5), `reasoning: { effort }` when", "cases": ["wire/openai-responses/unary-chat-no-reasoning-double-count", "wire/openai-responses/reasoning-max"]}
+    ] },
+    { "section": "7", "digest": "8b2852cb6b61", "text": "- A later `system` message (§2.4) is an `input` item in its place, `{ \"type\": \"m", "rules": [
+      {"rule": "A later `system` message (§2.4) is an `input` item in its place,", "cases": ["wire/openai-responses/later-system-message", "wire/openai-responses/later-system-message-after-tool-results", "wire/openai-responses/later-system-message-stream"]},
+      {"rule": "with one part for each text block.", "cases": ["wire/openai-responses/opening-and-later-system-messages"]},
+      {"rule": "Several are each their own item.", "cases": ["wire/openai-responses/two-later-system-messages"]}
     ] },
     { "section": "7", "digest": "58e8119d9a11", "text": "- A `tool_result` with `is_error: true` wraps its output as `{\"error\": output}`.", "rules": [
       {"rule": "A `tool_result` with `is_error: true` wraps its output as `{\"error\":", "cases": ["wire/openai-responses/request-named-tool-after-tool-results", "wire/openai-responses/replay-tool-arguments-canonical-json"]}
@@ -2721,9 +2739,13 @@
       {"rule": "`stop` (or none) to `end_turn`, `length` to `max_tokens`, `tool_calls` (or", "cases": ["wire/openai-chat/finish-reason-other-stream", "wire/openai-chat/finish-reason-other-unary", "wire/openai-chat/empty-finish-reason", "wire/openai-chat/streaming-empty-finish-reason", "wire/openai-chat/length-cut-between-tool-calls-stream", "wire/openai-chat/length-cut-between-tool-calls-unary", "wire/openai-chat/unary-content-filter-with-tool-call"]},
       {"rule": "`tool_calls` (or the older `function_call`) to `tool_use`, `content_filter` to `filtered", "cases": ["wire/openai-chat/finish-reason-function-call"]}
     ] },
-    { "section": "7", "digest": "3a0828cc9db3", "text": "- Accepts at most one text-only `system` message, mapped to `systemInstruction: ", "rules": [
+    { "section": "7", "digest": "a342d4e7b616", "text": "- Accepts at most one text-only opening `system` message (§2.4), mapped to `syst", "rules": [
       {"rule": "mapped to `systemInstruction: { parts: [{ text }] }` (more", "cases": ["wire/gemini/unary-thinking-and-usage-rollout", "wire/gemini/request-required-tool", "wire/gemini/err-two-system-messages"]},
-      {"rule": "mapped to `systemInstruction: { parts: [{ text }] }` (more than one `system` message, or a block in it that is neither text nor media, fails with `configuration`", "cases": ["wire/preflight/err-gemini-tool-use-in-system-message", "wire/gemini/err-two-system-messages"]}
+      {"rule": "(more than one, or a block in it that is neither text nor media, fails with `configuration`", "cases": ["wire/preflight/err-gemini-tool-use-in-system-message", "wire/gemini/err-two-system-messages"]}
+    ] },
+    { "section": "7", "digest": "990979081d42", "text": "- A later `system` message (§2.4) is refused pre-flight, with an API key and on ", "rules": [
+      {"rule": "A later `system` message (§2.4) is refused pre-flight, with an API key and on Vertex AI (§2.5, step 5)", "cases": ["wire/gemini/err-later-system-message", "wire/gemini/err-stream-later-system-message", "wire/gemini/err-vertex-later-system-message", "wire/gemini/err-later-system-message-after-tool-results"]},
+      {"rule": "It is never moved to `systemInstruction` and never sent as a `user` turn.", "cases": ["wire/gemini/err-later-system-message", "wire/gemini/err-opening-and-later-system-messages"]}
     ] },
     { "section": "7", "digest": "4e162b68a219", "text": "- Maps `request.reasoning` to `generationConfig.thinkingConfig`: omitted when ab", "rules": [
       {"rule": "Maps `request.reasoning` to `generationConfig.thinkingConfig`: omitted when absent, and `{ includeThoughts:", "cases": ["wire/gemini/reasoning-high", "wire/gemini/reasoning-max", "wire/gemini/reasoning-medium", "wire/gemini/reasoning-minimal", "wire/gemini/reasoning-xhigh", "wire/gemini/unary-thinking-and-usage-rollout", "wire/gemini/request-required-tool", "wire/preflight/err-gemini-reasoning-none"]}
@@ -2789,10 +2811,16 @@
       {"rule": "an error after a `2xx` head: this one is `transient", "cases": ["wire/gemini/streaming-error-event-400", "wire/gemini/streaming-error-event-400-context-exceeded", "wire/gemini/streaming-error-event-429", "wire/gemini/streaming-error-event-429-daily-quota", "wire/gemini/streaming-error-event-500", "wire/gemini/streaming-error-event-503"]},
       {"rule": "one without a `code` is `status { status: 400 }`", "cases": ["wire/gemini/streaming-error-event-without-code", "wire/gemini/err-200-error-body-without-code", "wire/images/err-gemini-error-in-200"]}
     ] },
-    { "section": "7", "digest": "8d7859b8863a", "text": "- Accepts at most one text-only `system` message mapped to the top-level `system", "rules": [
-      {"rule": "mapped to the top-level `system` string (more than one `system`", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage", "wire/anthropic/err-two-system-messages"]},
-      {"rule": "The conversation MUST end on a `user` turn, or on", "cases": ["wire/anthropic/err-conversation-ends-on-assistant", "wire/anthropic/pause-turn-continued"]},
-      {"rule": "mapped to the top-level `system` string (more than one `system` message, or a block in it that is neither text nor media, fails with `configuration`", "cases": ["wire/preflight/err-anthropic-tool-use-in-system-message", "wire/anthropic/err-two-system-messages"]}
+    { "section": "7", "digest": "f35b2714153f", "text": "- Accepts at most one text-only opening `system` message (§2.4), mapped to the t", "rules": [
+      {"rule": "mapped to the top-level `system` string (more than one", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage", "wire/anthropic/err-two-system-messages"]},
+      {"rule": "The conversation, without its `system` messages, MUST end on a `user` turn, or on", "cases": ["wire/anthropic/err-conversation-ends-on-assistant", "wire/anthropic/err-later-system-message-after-assistant", "wire/anthropic/pause-turn-continued", "wire/anthropic/later-system-message-after-paused-answer"]},
+      {"rule": "(more than one, or a block in any `system` message that is neither text nor media, fails with `configuration`", "cases": ["wire/preflight/err-anthropic-tool-use-in-system-message", "wire/preflight/err-anthropic-tool-use-in-later-system-message", "wire/anthropic/err-two-system-messages"]}
+    ] },
+    { "section": "7", "digest": "8c291df8763f", "text": "- A later `system` message (§2.4) is sent in its place in `messages`, `{ \"role\":", "rules": [
+      {"rule": "A later `system` message (§2.4) is sent in its place in `messages`,", "cases": ["wire/anthropic/later-system-message", "wire/anthropic/later-system-message-after-tool-results", "wire/anthropic/later-system-message-stream"]},
+      {"rule": "with one block for each text block.", "cases": ["wire/anthropic/opening-and-later-system-messages"]},
+      {"rule": "Several are each their own message.", "cases": ["wire/anthropic/two-later-system-messages"]},
+      {"rule": "The adapter checks neither: Anthropic's `400` is passed on as `status`.", "cases": ["wire/anthropic/err-400-later-system-message"]}
     ] },
     { "section": "7", "digest": "b58bd4ecf287", "text": "- Omits `tools` when empty and omits `stream` when `false`.", "rules": [
       {"rule": "Omits `tools` when empty and omits `stream` when `false`.", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage"]}

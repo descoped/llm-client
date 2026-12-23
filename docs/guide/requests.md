@@ -54,10 +54,59 @@ values.
 `configuration` if given an empty list or any other block kind. To replay an assistant turn with all blocks and opaque
 signatures intact, use `to_assistant_message` as described in [Responses](responses.md).
 
-`openai`, `gemini`, and `anthropic` lift the `system` message into a top-level wire field. They fail with
-`configuration` before HTTP send if a request has multiple `system` messages or non-`text` blocks inside one.
-`openai_compatible` and `openrouter` forward `system` messages inline and refuse non-`text` blocks, so use at most one
-text-only `system` message for portability.
+### System messages
+
+An opening `system` message stands before the first `user` or `assistant` message and holds from the start. A later one
+stands after it and holds from its place on, such as "from now on, answer in Norwegian". llm-client never moves a later
+message: it sends it in its place, or refuses the request with `capability_unsupported` when the chat does not advertise
+`later_system_message`.
+
+| Provider kind | Opening `system` message | Later `system` message |
+|---|---|---|
+| `openai` | At most one, sent as `instructions` | Sent in its place in `input` |
+| `anthropic` | At most one, sent as `system` | Sent in its place in `messages` |
+| `gemini` | At most one, sent as `systemInstruction` | Refused with `capability_unsupported`: `contents` has only the roles `user` and `model` |
+| `openai_compatible`, `openrouter` | Any number, sent in their places in `messages` | Sent in its place in `messages` |
+
+- A `system` message holds only `text` blocks. Any other block fails with `configuration` before HTTP send. So does a
+  second opening message on `openai`, `anthropic` and `gemini`.
+- Anthropic takes a later message only on
+  [some models](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages), and only right
+  after a `user` turn, such as the one with the tool results, or after a paused answer. The next message, if there is
+  one, must be an `assistant` turn. llm-client does not check this: Anthropic's `400` comes back as `status`.
+- `later_system_message` describes the provider's API, not each model. An advertised capability therefore does not
+  promise that the model takes the message.
+- Some local servers have a chat template that takes only an opening message. Leave `later_system_message` out of
+  `chat_capabilities_override` for such a server, and a later message is refused before HTTP send. The override replaces
+  the whole set, so name every capability that stays.
+- For a request that works on every provider, use one opening `system` message and no later one.
+
+Ask the chat before sending a later message:
+
+```python
+import asyncio
+
+from descoped_llm_client import ChatCapability, gemini, openai
+
+
+async def main() -> None:
+    for connect in (openai, gemini):
+        async with connect("sk-local-example") as provider:
+            chat = provider.chat()
+            assert chat is not None
+            takes_later = ChatCapability.LATER_SYSTEM_MESSAGE in chat.capabilities()
+            print(f"{provider.kind().value}: {takes_later}")
+
+
+asyncio.run(main())
+```
+
+Observed output from `uv --directory python run python`:
+
+```text
+openai: True
+gemini: False
+```
 
 ## Images and PDFs
 
@@ -218,7 +267,7 @@ flowchart LR
     CL --> M["Non-blank model"]
     M --> MT["max_tokens >= min"]
     MT --> TN["Non-empty unique tool names; each provider tool once"]
-    TN --> CAP["Capabilities: tool_use, structured_outputs, streaming, prompt_caching, provider tools, computer_use"]
+    TN --> CAP["Every capability the request needs is advertised"]
     CAP --> TK["Finite temperature/top_p; only sampling fields the API has"]
     TK --> RN["No reasoning none on Gemini"]
     RN --> MD["Images and PDFs the provider can be sent"]
@@ -232,17 +281,17 @@ A cancelled token returns `cancelled`, an unadvertised capability returns `capab
 preflight failures return `configuration`. See [Preflight](../glossary.md#preflight) and [Errors](errors.md).
 
 `ClientOptions.chat_capabilities_override` replaces the `ChatCapability` set a provider's chat advertises, to gate
-features (`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`) before network calls; an empty set is a chat
-that advertises nothing. A plain completion needs no capability. `capabilities()` reflects wire-adapter support across
-all models; per-model metadata is available via [live model discovery](models-and-routing.md#live-model-discovery).
-Every adapter's chat advertises `streaming`, `tool_use`, and `structured_outputs`;
-`prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses); `computer_use` is advertised by
-`anthropic`, `openai`, and `gemini`; provider tools are advertised per adapter as listed in
-[Provider tools](provider-tools.md).
+features (`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, `later_system_message`) before network calls;
+an empty set is a chat that advertises nothing. A plain completion needs no capability. `capabilities()` reflects
+wire-adapter support across all models; per-model metadata is available via
+[live model discovery](models-and-routing.md#live-model-discovery). Every adapter's chat advertises `streaming`,
+`tool_use`, and `structured_outputs`; `prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses);
+`computer_use` is advertised by `anthropic`, `openai`, and `gemini`; `later_system_message` is advertised by every
+adapter but `gemini`; provider tools are advertised per adapter as listed in [Provider tools](provider-tools.md).
 
 Prompt caching modifies the wire payload only on `anthropic`; overriding `prompt_caching` on other adapters admits the
-request without adding wire fields. Provider tools and computer use lacking wire support on an adapter remain rejected
-regardless of capability overrides.
+request without adding wire fields. Provider tools, computer use and a later `system` message lacking wire support on an
+adapter remain rejected regardless of capability overrides.
 
 ## Example
 

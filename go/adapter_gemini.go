@@ -544,11 +544,11 @@ func geminiComputerUse(use ComputerUse) map[string]any {
 }
 
 func buildGeminiBody(req LlmRequest) (map[string]any, error) {
-	systemText, err := extractSingleSystemText(req.Messages)
+	system, conversation, err := splitOpeningSystem(req.Messages)
 	if err != nil {
 		return nil, err
 	}
-	contents, err := geminiContents(req.Messages)
+	contents, err := geminiContents(conversation)
 	if err != nil {
 		return nil, err
 	}
@@ -561,9 +561,9 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 		"contents":         contents,
 		"generationConfig": genCfg,
 	}
-	if systemText != nil {
+	if system != nil {
 		body["systemInstruction"] = map[string]any{
-			"parts": []any{map[string]any{"text": *systemText}},
+			"parts": []any{map[string]any{"text": *system}},
 		}
 	}
 	tools, err := geminiTools(req)
@@ -588,14 +588,15 @@ func buildGeminiBody(req LlmRequest) (map[string]any, error) {
 	return withProviderOptions(body, req.ProviderOptions)
 }
 
-// geminiContents is the contents of a request: every message but the system prompt, an answer in the role
-// model.
+// geminiContents is the contents of a request: every message after the opening system message, an answer in the
+// role model. A later system message has no role there and is refused.
 func geminiContents(messages []Message) ([]any, error) {
 	idToName := geminiCallNames(messages)
 	contents := make([]any, 0, len(messages))
 	for _, msg := range messages {
 		if msg.Role == RoleSystem {
-			continue
+			// Refused pre-flight (spec §2.5 step 5): contents has no role for a later one.
+			return nil, NewCapabilityUnsupportedError(CapabilityLaterSystemMessage)
 		}
 		role := "user"
 		if msg.Role == RoleAssistant {

@@ -2,8 +2,8 @@ use crate::adapters::errors::error_after_head;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, StreamBlocks, canonical_json, citation_span, embeddings, event_object,
-    extract_single_system_text, images, json_entry, json_object, media_url, no_answer,
-    no_open_call, non_empty, openai_decisions, openai_dialect_error, parse_openai_models_list, put,
+    images, json_entry, json_object, media_url, no_answer, no_open_call, non_empty,
+    openai_decisions, openai_dialect_error, parse_openai_models_list, put, split_opening_system,
     tool_arguments, tool_result_output, transcription, typed_entry, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -77,6 +77,7 @@ impl OpenAiResponsesProvider {
                     ChatCapability::ToolSearch,
                     ChatCapability::ComputerUse,
                     ChatCapability::FileSearch,
+                    ChatCapability::LaterSystemMessage,
                 ])
             });
         let egress = HttpEgress::new(options, &profile, Some(&cred))?;
@@ -543,9 +544,8 @@ fn message_items(
     toolsets: &HashMap<&str, &str>,
     input_items: &mut Vec<Value>,
 ) -> Result<(), LlmProviderError> {
-    // The system message goes as `instructions`.
     let (role_str, text_part_type) = match msg.role {
-        Role::System => return Ok(()),
+        Role::System => ("system", "input_text"),
         Role::User => ("user", "input_text"),
         Role::Assistant => ("assistant", "output_text"),
     };
@@ -674,11 +674,11 @@ fn message_items(
 }
 
 fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
-    let instructions = extract_single_system_text(&request.messages)?;
+    let (instructions, conversation) = split_opening_system(&request.messages)?;
     let mut input_items: Vec<Value> = Vec::new();
     let toolsets = toolsets_by_id(&request.messages);
 
-    for msg in &request.messages {
+    for msg in conversation {
         message_items(msg, &toolsets, &mut input_items)?;
     }
 

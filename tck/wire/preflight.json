@@ -7117,6 +7117,32 @@
       }
     },
     {
+      "id": "wire/preflight/err-anthropic-tool-use-in-later-system-message",
+      "description": "A later system message holds text too: a tool call there fails before anything is sent",
+      "mode": "unary",
+      "profile": { "id": "anthropic-system", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Compare these." }] },
+          {
+            "role": "system",
+            "content": [{ "kind": "tool_use", "id": "call_1", "name": "lookup", "input": {} }]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
       "id": "wire/preflight/err-openai-tool-use-in-system-message",
       "description": "A system message holds text: a tool call there fails before anything is sent",
       "mode": "unary",
@@ -7157,6 +7183,32 @@
         "response_format": {
           "kind": "auto"
         },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "configuration" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-tool-use-in-later-system-message",
+      "description": "A later system message holds text too: a tool call there fails before anything is sent",
+      "mode": "unary",
+      "profile": { "id": "openai-system", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Compare these." }] },
+          {
+            "role": "system",
+            "content": [{ "kind": "tool_use", "id": "call_1", "name": "lookup", "input": {} }]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
         "sampling": {}
       },
       "exchanges": [],
@@ -7697,6 +7749,351 @@
       },
       "exchanges": [],
       "expected": { "outcome": "error", "error": { "kind": "capability_unsupported", "capability": "mcp" } }
+    },
+    {
+      "id": "wire/preflight/err-openai-later-system-message-taken-away",
+      "description": "An override without later_system_message refuses a later system message on OpenAI, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-anthropic-later-system-message-taken-away",
+      "description": "An override without later_system_message refuses a later system message on Anthropic, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-later-system-message-taken-away",
+      "description": "An override without later_system_message refuses a later system message on an openai_compatible server, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-later-system-message-taken-away",
+      "description": "An override without later_system_message refuses a later system message on OpenRouter, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-stream-later-system-message-taken-away",
+      "description": "A stream refuses a later system message that an override takes away, as dispatch does",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
+    },
+    {
+      "id": "wire/preflight/opening-system-messages-need-no-capability",
+      "description": "System messages before the first user or assistant message are opening ones, also when there are two: a chat that advertises nothing takes them",
+      "mode": "unary",
+      "profile": { "id": "openai-compatible-tck", "kind": "openai_compatible", "chat_capabilities_override": [] },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "system", "content": [{ "kind": "text", "text": "Be brief." }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "Answer in Norwegian." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "any-model",
+              "messages": [
+                { "role": "system", "content": "Be brief." },
+                { "role": "system", "content": "Answer in Norwegian." },
+                { "role": "user", "content": "Hi" }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "model": "any-model",
+              "choices": [
+                { "index": 0, "message": { "role": "assistant", "content": "Hei." }, "finish_reason": "stop" }
+              ],
+              "usage": { "prompt_tokens": 5, "completion_tokens": 3 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Hei." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 5, "output_tokens": 3, "cached_tokens": 0 },
+          "model_id": "any-model"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-later-system-message-despite-override",
+      "description": "Gemini has no form for a later system message: an override that names it does not let it through",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs", "later_system_message"]
+      },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-stream-gemini-later-system-message-despite-override",
+      "description": "A stream on Gemini refuses a later system message too when an override names it",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs", "later_system_message"]
+      },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
+    },
+    {
+      "id": "wire/preflight/err-vertex-later-system-message-despite-override",
+      "description": "An override does not give Vertex AI a form for a later system message",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs", "later_system_message"]
+      },
+      "credential": {
+        "kind": "gcp_adc",
+        "project": "tck-proj",
+        "location": "europe-west4",
+        "access_token": "ya29.tck-vertex-token"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
+    },
+    {
+      "id": "wire/preflight/order-capability-computer-use-before-later-system-message",
+      "description": "With the capabilities before it advertised, a missing computer_use is reported before a missing later_system_message",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": ["streaming", "tool_use", "structured_outputs"]
+      },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "assistant", "content": [{ "kind": "text", "text": "Hello." }] },
+          { "role": "user", "content": [{ "kind": "text", "text": "Who are you?" }] },
+          { "role": "system", "content": [{ "kind": "text", "text": "From now on, answer in Norwegian." }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {},
+        "computer_use": { "environment": "browser" }
+      },
+      "exchanges": [],
+      "expected": { "outcome": "error", "error": { "kind": "capability_unsupported", "capability": "computer_use" } }
+    },
+    {
+      "id": "wire/preflight/order-later-system-message-before-its-content",
+      "description": "A tool call in a later system message on Gemini is capability_unsupported: the capability is checked before the blocks",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] },
+          { "role": "system", "content": [{ "kind": "tool_use", "id": "call_1", "name": "lookup", "input": {} }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
+      }
     }
   ]
 }

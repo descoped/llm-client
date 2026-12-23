@@ -58,7 +58,7 @@ import {
   decodeUtf8Lossy,
   encodePathSegment,
   encodeQueryValue,
-  extractSingleSystemText,
+  splitOpeningSystem,
   jsonBody,
   jsonInString,
   nonNegIntField,
@@ -506,14 +506,12 @@ function blockMedia(block: MediaBlock): Record<string, unknown> {
 }
 
 function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
-  const systemText = extractSingleSystemText(request.messages);
+  const { systemText, conversation } = splitOpeningSystem(request.messages);
   const idToName = toolNamesById(request.messages);
 
   const contents: unknown[] = [];
-  for (const msg of request.messages) {
-    if (msg.role !== "system") {
-      contents.push({ role: wireRole(msg.role), parts: wireParts(msg.content, idToName) });
-    }
+  for (const msg of conversation) {
+    contents.push({ role: wireRole(msg.role), parts: wireParts(msg.content, idToName) });
   }
 
   const body: Record<string, unknown> = {
@@ -548,14 +546,17 @@ function toolNamesById(messages: readonly Message[]): ReadonlyMap<string, string
   return idToName;
 }
 
-function wireRole(role: Exclude<Role, "system">): "user" | "model" {
+function wireRole(role: Role): "user" | "model" {
   switch (role) {
     case "user":
       return "user";
     case "assistant":
       return "model";
+    case "system":
+      // Refused pre-flight (spec §2.5 step 5): `contents` has no role for a later one.
+      throw LlmClientError.capabilityUnsupported("later_system_message");
     default:
-      return assertNever(role, "unhandled non-system Role");
+      return assertNever(role, "unhandled Role");
   }
 }
 

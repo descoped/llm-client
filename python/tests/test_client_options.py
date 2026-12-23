@@ -12,10 +12,12 @@ from descoped_llm_client import (
     AimdParams,
     ApiKeyCredential,
     ClientOptions,
+    GcpAdcCredential,
     LlmProviderError,
     LlmRequest,
     Message,
     ProfileError,
+    ProviderCredential,
     ProviderKind,
     ProviderProfile,
     ProviderProfileParams,
@@ -151,7 +153,6 @@ def test_adapter_refusing_an_observer_leaves_no_unwiped_secret(
 
     from descoped_llm_client import (
         ApiKeyCredential,
-        ProviderCredential,
         ProviderKind,
         ProviderProfile,
     )
@@ -188,29 +189,41 @@ def test_adapter_refusing_an_observer_leaves_no_unwiped_secret(
 
 
 @pytest.mark.parametrize(
-    ("kind", "more"),
+    ("kind", "credential", "more"),
     [
         (
             "openai",
-            "prompt_caching web_search code_execution file_search mcp tool_search computer_use",
+            ApiKeyCredential("k"),
+            "prompt_caching web_search code_execution file_search mcp tool_search computer_use "
+            "later_system_message",
         ),
-        ("openai_compatible", ""),
+        ("openai_compatible", ApiKeyCredential("k"), "later_system_message"),
         (
             "gemini",
+            ApiKeyCredential("k"),
             "prompt_caching web_search web_fetch code_execution file_search mcp computer_use",
         ),
         (
-            "anthropic",
-            "prompt_caching web_search web_fetch code_execution mcp tool_search computer_use",
+            "gemini",
+            GcpAdcCredential("project", "global", "token"),
+            "prompt_caching web_search web_fetch code_execution file_search computer_use",
         ),
-        ("openrouter", "web_search web_fetch"),
+        (
+            "anthropic",
+            ApiKeyCredential("k"),
+            "prompt_caching web_search web_fetch code_execution mcp tool_search computer_use "
+            "later_system_message",
+        ),
+        ("openrouter", ApiKeyCredential("k"), "web_search web_fetch later_system_message"),
     ],
 )
-async def test_every_kind_advertises_its_own_capabilities(kind: str, more: str) -> None:
+async def test_every_kind_advertises_its_own_capabilities(
+    kind: str, credential: ProviderCredential, more: str
+) -> None:
     """What the chat of each kind advertises when the caller says nothing (spec §2.5)."""
     base_url = "http://127.0.0.1:1" if kind == "openai_compatible" else None
     params = ProviderProfileParams(id="p", kind=ProviderKind(kind), base_url=base_url)
-    async with create_provider(ProviderProfile.create(params), ApiKeyCredential("k")) as provider:
+    async with create_provider(ProviderProfile.create(params), credential) as provider:
         chat = provider.chat()
         assert chat is not None
         every = "streaming tool_use structured_outputs"

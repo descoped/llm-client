@@ -766,7 +766,8 @@ export type ChatCapability =
   | "file_search"
   | "mcp"
   | "tool_search"
-  | "computer_use";
+  | "computer_use"
+  | "later_system_message";
 
 export const ALL_CHAT_CAPABILITIES = allOf<ChatCapability>({
   streaming: true,
@@ -780,6 +781,7 @@ export const ALL_CHAT_CAPABILITIES = allOf<ChatCapability>({
   mcp: true,
   tool_search: true,
   computer_use: true,
+  later_system_message: true,
 });
 
 export interface ModelSpec {

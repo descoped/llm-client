@@ -55,6 +55,7 @@ func NewOpenAIResponsesProvider(
 		CapabilityToolSearch,
 		CapabilityComputerUse,
 		CapabilityFileSearch,
+		CapabilityLaterSystemMessage,
 	)
 
 	return &OpenAIResponsesProvider{
@@ -494,11 +495,11 @@ func computerScreenshot(media []MediaBlock) (map[string]any, error) {
 }
 
 func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
-	instructions, err := extractSingleSystemText(req.Messages)
+	instructions, conversation, err := splitOpeningSystem(req.Messages)
 	if err != nil {
 		return nil, err
 	}
-	inputItems, err := responsesInputItems(req.Messages)
+	inputItems, err := responsesInputItems(conversation)
 	if err != nil {
 		return nil, err
 	}
@@ -551,15 +552,12 @@ func buildResponsesBody(req LlmRequest, stream bool) (map[string]any, error) {
 	return withProviderOptions(body, req.ProviderOptions)
 }
 
-// responsesInputItems is the input of a Responses request: the items of every message but the
-// system message, which goes in instructions.
+// responsesInputItems is the input of a Responses request: the items of every message after the
+// opening system message, which goes in instructions.
 func responsesInputItems(messages []Message) ([]any, error) {
 	toolsets := toolsetsByID(messages)
 	inputItems := make([]any, 0, len(messages))
 	for _, msg := range messages {
-		if msg.Role == RoleSystem {
-			continue
-		}
 		items, err := responsesMessageItems(msg, toolsets)
 		if err != nil {
 			return nil, err
@@ -573,10 +571,8 @@ func responsesInputItems(messages []Message) ([]any, error) {
 // items, broken by an item of its own for each tool call, tool result, reasoning and OpenAI tool
 // block.
 func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, error) {
-	roleStr := "user"
 	textPartType := "input_text"
 	if msg.Role == RoleAssistant {
-		roleStr = "assistant"
 		textPartType = "output_text"
 	}
 	var items []any
@@ -586,7 +582,7 @@ func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, erro
 		if len(pendingParts) > 0 {
 			item := map[string]any{
 				"type":    "message",
-				"role":    roleStr,
+				"role":    string(msg.Role),
 				"content": pendingParts,
 			}
 			if pendingPhase != nil {

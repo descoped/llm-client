@@ -52,7 +52,7 @@ import {
   citationsIn,
   decodeUtf8Lossy,
   encodeQueryValue,
-  extractSingleSystemText,
+  splitOpeningSystem,
   jsonBody,
   nonNegIntField,
   parseVendorBody,
@@ -94,6 +94,7 @@ const DEFAULT_ANTHROPIC_CAPABILITIES: readonly ChatCapability[] = [
   "mcp",
   "tool_search",
   "computer_use",
+  "later_system_message",
 ];
 
 export class AnthropicProvider implements Provider {
@@ -529,9 +530,8 @@ function wireComputerUse(computerUse: ComputerUse): Record<string, unknown> {
 }
 
 function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
-  const systemText = extractSingleSystemText(request.messages);
-  const nonSystem = request.messages.filter((m) => m.role !== "system");
-  const lastMsg = nonSystem.at(-1);
+  const { systemText, conversation } = splitOpeningSystem(request.messages);
+  const lastMsg = conversation.findLast((m) => m.role !== "system");
   if (lastMsg === undefined || (lastMsg.role !== "user" && !continuesPausedAnswer(lastMsg))) {
     throw LlmClientError.configuration(
       "Anthropic conversation must end on a user turn or a paused answer",
@@ -542,7 +542,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   const body: Record<string, unknown> = {
     model: request.model,
     max_tokens: request.max_tokens,
-    messages: nonSystem.map((msg) => wireMessage(msg, toolsets)),
+    messages: conversation.map((msg) => wireMessage(msg, toolsets)),
   };
   if (systemText !== undefined) {
     body["system"] = systemText;
@@ -589,14 +589,14 @@ function wireMessage(msg: Message, toolsets: ReadonlyMap<string, string>): Recor
   return { role, content: blocks };
 }
 
-function wireRole(role: Role): "user" | "assistant" {
+function wireRole(role: Role): Role {
   switch (role) {
     case "user":
       return "user";
     case "assistant":
       return "assistant";
     case "system":
-      throw LlmClientError.internal("unexpected system message in non-system slice");
+      return "system";
     default:
       return assertNever(role, "unhandled Role");
   }
@@ -609,7 +609,7 @@ function wireId(id: string): string {
 
 /** One content block as Anthropic's block, or `undefined` for one that only another provider reads or an answer's `container`. */
 function wireContentBlock(
-  role: "user" | "assistant",
+  role: Role,
   block: ContentBlock,
   toolsets: ReadonlyMap<string, string>,
 ): Record<string, unknown> | undefined {

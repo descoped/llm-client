@@ -82,7 +82,8 @@ public final class OpenAiChatProvider implements Provider {
                     EnumSet.of(
                             ChatCapability.STREAMING,
                             ChatCapability.TOOL_USE,
-                            ChatCapability.STRUCTURED_OUTPUTS));
+                            ChatCapability.STRUCTURED_OUTPUTS,
+                            ChatCapability.LATER_SYSTEM_MESSAGE));
 
     private static final Set<ChatCapability> OPENROUTER_CAPABILITIES =
             Stream.concat(

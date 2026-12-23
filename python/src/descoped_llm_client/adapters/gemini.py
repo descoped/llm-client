@@ -14,7 +14,6 @@ from descoped_llm_client.adapters._common import (
     as_token_count_or_none,
     classify_generic_status,
     encode_path_segment,
-    extract_single_system_text,
     has_mcp,
     json_body,
     json_entry,
@@ -26,6 +25,7 @@ from descoped_llm_client.adapters._common import (
     read_answer,
     read_event,
     set_options,
+    split_opening_system,
     sum_token_counts,
 )
 from descoped_llm_client.adapters._embeddings import (
@@ -576,9 +576,9 @@ def _wire_computer_use(computer_use: ComputerUse) -> dict[str, Any]:
 
 
 def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
-    system_text = extract_single_system_text(request.messages)
+    system_text, conversation = split_opening_system(request.messages)
     body: dict[str, Any] = {
-        "contents": _gemini_contents(request.messages),
+        "contents": _gemini_contents(conversation),
         "generationConfig": _generation_config(request),
     }
     if system_text is not None:
@@ -598,7 +598,7 @@ _FOREIGN_CALL_SIGNATURE = "skip_thought_signature_validator"
 
 
 def _gemini_contents(messages: Sequence[Message]) -> list[dict[str, Any]]:
-    """The conversation as Gemini's contents; the system text goes to ``systemInstruction``."""
+    """The conversation as Gemini's contents, without its opening system message."""
     id_to_name = {
         block.id: block.name
         for msg in messages
@@ -608,8 +608,6 @@ def _gemini_contents(messages: Sequence[Message]) -> list[dict[str, Any]]:
     contents: list[dict[str, Any]] = []
     for msg in messages:
         role = _gemini_role(msg.role)
-        if role is None:
-            continue
         parts: list[dict[str, Any]] = []
         called = False
         for block in msg.content:
@@ -624,15 +622,16 @@ def _gemini_contents(messages: Sequence[Message]) -> list[dict[str, Any]]:
     return contents
 
 
-def _gemini_role(role: Role) -> str | None:
-    """The role of a content; None for the system, which is no content."""
+def _gemini_role(role: Role) -> str:
+    """The role of a content; a later system message has none and is refused."""
     match role:
         case Role.USER:
             return "user"
         case Role.ASSISTANT:
             return "model"
         case Role.SYSTEM:
-            return None
+            # Refused pre-flight (spec §2.5 step 5): `contents` has no role for a later one.
+            raise LlmProviderError.capability_unsupported(ChatCapability.LATER_SYSTEM_MESSAGE)
         case _:
             assert_never(role)
 
