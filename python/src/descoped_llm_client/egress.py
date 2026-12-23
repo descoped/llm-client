@@ -864,6 +864,26 @@ class SseDecoder(Generic[C]):
 _TRANSPORT_ERRORS = (httpx.HTTPError, ssl.SSLError)
 
 
+def _connect_limit(
+    bound: asyncio.Timeout, connect_timeout: float
+) -> Callable[[str, Mapping[str, Any]], Coroutine[Any, Any, None]]:
+    """The ``trace`` extension of a request sent under ``bound``: while its connection is being
+    opened, a proxy's tunnel and TLS included, ``bound`` ends after ``connect_timeout`` (spec §6.1).
+    The connect timeout of httpx starts again at each step."""
+    whole = bound.when()
+
+    async def trace(event: str, info: Mapping[str, Any]) -> None:
+        if event.endswith(".connect_tcp.started"):
+            connect = asyncio.get_running_loop().time() + connect_timeout
+            bound.reschedule(connect if whole is None else min(whole, connect))
+        elif (
+            event.endswith(".send_request_headers.started") and info["request"].method != b"CONNECT"
+        ):
+            bound.reschedule(whole)
+
+    return trace
+
+
 async def _drop_location(response: httpx.Response) -> None:
     """Takes the address off a redirect. It is never followed (spec §6.1), but httpx reads it all
     the same, and fails the call when it cannot."""
@@ -925,8 +945,6 @@ class HttpEgress:
         self._provider = profile.id
         self._kind = profile.kind
         self._credential = credential
-        # Only the connect has a timeout in httpx: the egress bounds each attempt as a whole.
-        timeout = httpx.Timeout(None, connect=options.connect_timeout)
         # Plain http:// reaches only loopback (spec §2.3) and never goes through a proxy
         # (spec §6.1): the `None` mount sends it direct whatever HTTP_PROXY or ALL_PROXY say.
         # No client-side connection cap (httpx defaults to 100): a call past it would wait for a
@@ -934,7 +952,7 @@ class HttpEgress:
         # Every request asks for a body as it is, and no cookie is stored or sent (spec §6.1).
         self._client = httpx.AsyncClient(
             verify=verify,
-            timeout=timeout,
+            timeout=None,  # `_send_once` bounds the connect and the attempt as a whole.
             headers={"accept-encoding": "identity"},
             cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
             follow_redirects=False,
@@ -1463,7 +1481,8 @@ class HttpEgress:
         timeout_phase: UpstreamTimeoutPhase,
     ) -> httpx.Response:
         try:
-            async with asyncio.timeout(step_timeout):
+            async with asyncio.timeout(step_timeout) as bound:
+                req.extensions["trace"] = _connect_limit(bound, self._options.connect_timeout)
                 return await self._client.send(req, stream=True)
         except (TimeoutError, httpx.TimeoutException):
             error = LlmProviderError.upstream_timeout(timeout_phase)

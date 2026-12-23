@@ -126,6 +126,9 @@ try (provider) {
 }
 ```
 
+The connect timeout includes the tunnel of a proxy for every call except `listModels`. If a proxy never opens the
+tunnel, `listModels` ends at `unaryDeadline`.
+
 ## Requests and responses
 
 See [Requests](requests.md), [Responses](responses.md), and [Structured output](structured-output.md) for request

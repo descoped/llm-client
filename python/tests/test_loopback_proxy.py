@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
 from descoped_llm_client import (
+    ClientOptions,
     LlmProviderError,
     LlmRequest,
     Message,
+    UpstreamTimeoutErrorDetail,
+    UpstreamTimeoutPhase,
     anthropic,
     gemini,
     gemini_vertex,
@@ -111,3 +115,43 @@ async def test_a_provider_without_base_url_calls_its_vendors_host(
     finally:
         proxy.close()
     assert OPENROUTER_DEFAULT_BASE_URL == "https://openrouter.ai/api/v1"
+
+
+async def test_connect_timeout_is_one_limit_for_the_tunnel_and_tls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec §6.1. The proxy opens the tunnel to ``slow.example`` late and never one to another
+    host. Nothing answers the TLS handshake."""
+
+    async def on_proxy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        if head.startswith(b"CONNECT slow.example:443 "):
+            await asyncio.sleep(0.7)
+            writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        await reader.read()
+        writer.close()
+
+    async def call(host: str) -> float:
+        options = ClientOptions(connect_timeout=1.0, unary_deadline=5.0)
+        async with openai_compatible(f"https://{host}", api_key="k", options=options) as provider:
+            chat = provider.chat()
+            assert chat is not None
+            started = time.monotonic()
+            with pytest.raises(LlmProviderError) as ended:
+                await chat.dispatch(LlmRequest("m", [Message.user("hi")], 16))
+            took = time.monotonic() - started
+        phase = UpstreamTimeoutPhase.REQUEST_DEADLINE
+        assert ended.value.detail == UpstreamTimeoutErrorDetail(phase)
+        return took
+
+    proxy = await asyncio.start_server(on_proxy, "127.0.0.1", 0)
+    for name in ("HTTPS_PROXY", "https_proxy"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{proxy.sockets[0].getsockname()[1]}")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    try:
+        slow, silent = await asyncio.gather(call("slow.example"), call("silent.example"))
+    finally:
+        proxy.close()
+    assert slow < 1.6
+    assert silent < 1.6

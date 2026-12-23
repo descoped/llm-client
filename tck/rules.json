@@ -429,6 +429,15 @@
         "go/defaults_test.go::TestRefusedProviderOptionIsNamedWithoutItsValue"
       ]
     },
+    "one-connect-limit": {
+      "in": [
+        "rust/tests/connect_limit.rs::connect_timeout_is_one_limit_for_the_tunnel_and_tls",
+        "ts/tests/loopback-proxy.test.ts::is one limit for the tunnel and TLS",
+        "python/tests/test_loopback_proxy.py::test_connect_timeout_is_one_limit_for_the_tunnel_and_tls",
+        "java/src/test/java/io/descoped/llm/client/LoopbackProxyTest.java::connectTimeoutIsOneLimitForTheTunnelAndTls",
+        "go/loopback_proxy_test.go::TestConnectTimeoutIsOneLimitForTheTunnelAndTLS"
+      ]
+    },
     "stalled-handshake": {
       "in": [
         "rust/tests/client_options.rs::connect_timeout_ends_a_stalled_handshake",
@@ -1871,8 +1880,8 @@
     ] },
     { "section": "6.1", "digest": "cebba74dd9ba", "text": "All HTTP timeouts, retry settings, OpenRouter metadata, the chat capability over" },
     { "section": "6.1", "digest": "c6fa197b1478", "text": "| Option | Default | Rules |" },
-    { "section": "6.1", "digest": "8402686cc577", "text": "| `connect_timeout` | `30 s` | Finite and strictly positive. Bounds opening the ", "rules": [
-      {"rule": "Bounds opening the connection (TCP and TLS), and never the sending", "cases": ["wire/openai-responses/head-later-than-connect-timeout"], "tests": ["stalled-handshake"]},
+    { "section": "6.1", "digest": "6d4da0cfaceb", "text": "| `connect_timeout` | `30 s` | Finite and strictly positive. Bounds opening the ", "rules": [
+      {"rule": "Bounds opening the connection as a whole (TCP, the tunnel of", "cases": ["wire/openai-responses/head-later-than-connect-timeout"], "tests": ["stalled-handshake", "one-connect-limit"]},
       {"rule": "| `connect_timeout` | `30 s` | Finite and strictly positive.", "tests": ["unusable-options-are-refused", "stalled-handshake"]}
     ] },
     { "section": "6.1", "digest": "e60d3ea54c2a", "text": "| `unary_deadline` | `600 s` | Finite and strictly positive. Bounds connect, sen", "rules": [

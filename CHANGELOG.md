@@ -4,6 +4,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+### Fixed
+
+- **Python, Java, Go:** `connect_timeout` is one limit for opening the connection: the TCP connect, the tunnel of a
+  proxy and the TLS handshake together, as in Rust and TypeScript. Python and Go applied it to the connect and the
+  handshake separately, so connecting could take twice as long. Java and Go did not apply it to a proxy that never
+  opens the tunnel: the call waited for its deadline, and in Go for at most a minute. In Java, `listModels` through
+  such a proxy still waits for its deadline, because the JDK does not report when the tunnel of a `GET` is open.
+
 ## 0.4.0 - 2026-12-23
 
 Published: Rust, TypeScript, Python, Java, Go, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry, Java OpenTelemetry, Go OpenTelemetry
