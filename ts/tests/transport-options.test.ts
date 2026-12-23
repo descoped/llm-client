@@ -304,7 +304,8 @@ describe("trustAnchorsPem and clientIdentity", () => {
     const baseUrl = await serveTls(answer);
     const provider = build(baseUrl, {});
     for (const proxy of [await serveProxy(), await serveProxy()]) {
-      https.globalAgent = new https.Agent({ proxyEnv: { HTTPS_PROXY: proxy.url }, rejectUnauthorized: false });
+      // The key without a value leaves verification to the environment, so the library uses an agent of its own.
+      https.globalAgent = new https.Agent({ proxyEnv: { HTTPS_PROXY: proxy.url }, rejectUnauthorized: undefined });
       expect((await failure(() => provider.chat!.dispatch(REQUEST))).kind).toBe("http");
       expect(proxy.tunnels).toEqual([baseUrl.slice(8)]);
     }
