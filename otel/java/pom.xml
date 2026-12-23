@@ -6,7 +6,7 @@
     <artifactId>llm-client-otel</artifactId>
     <!-- The release version, as in otel/rust/Cargo.toml: release:prepare releases java/ only, so this file carries the
          version a tag releases (.github/scripts/check-release.sh). -->
-    <version>0.3.2</version>
+    <version>0.4.0</version>
 
     <name>Descoped LLM Client OpenTelemetry</name>
     <description>OpenTelemetry traces and metrics for io.descoped.llm:llm-client.</description>
@@ -49,7 +49,7 @@
              observer refuses a client of another minor version when it is made. build.sh replaces it with the version
              in java/pom.xml, so the tests run against the code beside this, and the release builds against the client
              of the same tag. -->
-        <llm-client.version>0.3.0</llm-client.version>
+        <llm-client.version>0.4.0</llm-client.version>
         <opentelemetry.version>1.69.1</opentelemetry.version>
         <jspecify.version>1.0.1</jspecify.version>
         <junit.version>6.1.3</junit.version>

@@ -4,7 +4,7 @@
 
     <groupId>io.descoped.llm</groupId>
     <artifactId>llm-client</artifactId>
-    <version>0.3.3-SNAPSHOT</version>
+    <version>0.4.0-SNAPSHOT</version>
 
     <name>Descoped LLM Client</name>
     <description>Direct, zero-framework Java 25 LLM client library implementing the descoped/llm-client v0.3 specification.</description>

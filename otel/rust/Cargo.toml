@@ -1,6 +1,6 @@
 [package]
 name = "descoped-llm-client-otel"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -13,7 +13,7 @@ categories = ["development-tools::profiling"]
 exclude = ["tests", "rust-toolchain.toml"]
 
 [dependencies]
-descoped-llm-client = { version = "0.3.0", path = "../../rust", default-features = false }
+descoped-llm-client = { version = "0.4.0", path = "../../rust", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
 
 [dev-dependencies]

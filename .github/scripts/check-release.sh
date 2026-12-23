@@ -31,7 +31,7 @@ Go OpenTelemetry"
 # The lowest client the OpenTelemetry packages take. An OpenTelemetry package works with the clients of its own minor
 # version (from 1.0 on, major version), so this moves to the released version with every such release. It also moves
 # when a patch release's observers need something its clients did not have before.
-client_floor=0.3.0
+client_floor=0.4.0
 failed=false
 
 fail() {
