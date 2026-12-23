@@ -126,6 +126,12 @@ public final class Preflight {
             throw new LlmProviderError.CapabilityUnsupported(ChatCapability.COMPUTER_USE)
                     .toException();
         }
+        if (hasLaterSystemMessage(request.messages())
+                && !(caps.contains(ChatCapability.LATER_SYSTEM_MESSAGE)
+                        && takesLaterSystemMessage(kind))) {
+            throw new LlmProviderError.CapabilityUnsupported(ChatCapability.LATER_SYSTEM_MESSAGE)
+                    .toException();
+        }
         switch (kind) {
             case OPENAI -> {
                 if (request.sampling().topK() != null) {
@@ -198,6 +204,28 @@ public final class Preflight {
 
     private static boolean isPresent(@Nullable String value) {
         return value != null && !value.isEmpty();
+    }
+
+    /**
+     * Whether a {@code system} message stands after the first {@code user} or {@code assistant}
+     * message ({@code spec/v0.3.md} §2.4).
+     */
+    private static boolean hasLaterSystemMessage(List<Message> messages) {
+        return messages.stream()
+                .dropWhile(message -> message.role() == Role.SYSTEM)
+                .anyMatch(message -> message.role() == Role.SYSTEM);
+    }
+
+    /**
+     * Whether the provider's wire has a form for a later {@code system} message, whatever the
+     * caller's capabilities say. Gemini's {@code contents} has only the roles {@code user} and
+     * {@code model}.
+     */
+    private static boolean takesLaterSystemMessage(ProviderKind kind) {
+        return switch (kind) {
+            case OPENAI, OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC -> true;
+            case GEMINI, SYSTEM_ONE -> false;
+        };
     }
 
     /**

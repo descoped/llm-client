@@ -28,7 +28,9 @@ public enum ChatCapability {
     /** A search of the deferred tools and MCP servers, which loads the ones the model needs. */
     TOOL_SEARCH("tool_search"),
     /** Actions on a screen, which the caller carries out. */
-    COMPUTER_USE("computer_use");
+    COMPUTER_USE("computer_use"),
+    /** A {@code system} message after the first {@code user} or {@code assistant} message. */
+    LATER_SYSTEM_MESSAGE("later_system_message");
 
     private final String wireValue;
 
@@ -66,6 +68,7 @@ public enum ChatCapability {
             case "mcp" -> MCP;
             case "tool_search" -> TOOL_SEARCH;
             case "computer_use" -> COMPUTER_USE;
+            case "later_system_message" -> LATER_SYSTEM_MESSAGE;
             default ->
                     throw new IllegalArgumentException(
                             "Unknown ChatCapability: '" + raw + "'");

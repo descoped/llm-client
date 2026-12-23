@@ -82,7 +82,8 @@ public final class OpenAiResponsesProvider implements Provider {
                             ChatCapability.MCP,
                             ChatCapability.TOOL_SEARCH,
                             ChatCapability.COMPUTER_USE,
-                            ChatCapability.FILE_SEARCH));
+                            ChatCapability.FILE_SEARCH,
+                            ChatCapability.LATER_SYSTEM_MESSAGE));
 
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;

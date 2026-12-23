@@ -24,8 +24,6 @@ import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiFunction;
@@ -203,33 +201,37 @@ class ClientOptionsTest {
     /** What the chat of each kind advertises when the caller says nothing (spec §2.5). */
     @Test
     void everyKindAdvertisesItsOwnCapabilities() {
-        Map<ProviderKind, String> more =
-                Map.of(
-                        ProviderKind.OPENAI, "prompt_caching web_search code_execution file_search mcp tool_search computer_use",
-                        ProviderKind.OPENAI_COMPATIBLE, "",
-                        ProviderKind.GEMINI, "prompt_caching web_search web_fetch code_execution file_search mcp computer_use",
-                        ProviderKind.ANTHROPIC, "prompt_caching web_search web_fetch code_execution mcp tool_search computer_use",
-                        ProviderKind.OPENROUTER, "web_search web_fetch");
-        for (var entry : more.entrySet()) {
-            ProviderKind kind = entry.getKey();
-            ProviderProfileParams.Builder params = ProviderProfileParams.builder("p", kind);
-            if (kind == ProviderKind.OPENAI_COMPATIBLE) {
-                params.baseUrl("http://127.0.0.1:1");
-            }
-            try (ProviderCredential credential = ProviderCredential.apiKey("k");
-                    Provider provider =
-                            LlmProviders.create(ProviderProfile.of(params.build()), credential)) {
-                Set<String> expected =
-                        new TreeSet<>(
-                                List.of("streaming", "tool_use", "structured_outputs"));
-                expected.addAll(entry.getValue().isEmpty() ? List.of() : List.of(entry.getValue().split(" ")));
-                Set<String> got = new TreeSet<>();
-                provider.chat()
-                        .orElseThrow()
-                        .capabilities()
-                        .forEach(capability -> got.add(capability.name().toLowerCase(Locale.ROOT)));
-                assertEquals(expected, got, kind.toString());
-            }
+        assertAdvertises(ProviderKind.OPENAI, ProviderCredential.apiKey("k"),
+                "prompt_caching web_search code_execution file_search mcp tool_search computer_use"
+                        + " later_system_message");
+        assertAdvertises(ProviderKind.OPENAI_COMPATIBLE, ProviderCredential.apiKey("k"), "later_system_message");
+        assertAdvertises(ProviderKind.GEMINI, ProviderCredential.apiKey("k"),
+                "prompt_caching web_search web_fetch code_execution file_search mcp computer_use");
+        assertAdvertises(ProviderKind.GEMINI, ProviderCredential.gcpAdc("project", "global", "token"),
+                "prompt_caching web_search web_fetch code_execution file_search computer_use");
+        assertAdvertises(ProviderKind.ANTHROPIC, ProviderCredential.apiKey("k"),
+                "prompt_caching web_search web_fetch code_execution mcp tool_search computer_use"
+                        + " later_system_message");
+        assertAdvertises(ProviderKind.OPENROUTER, ProviderCredential.apiKey("k"),
+                "web_search web_fetch later_system_message");
+    }
+
+    /** Every chat advertises the first three, and {@code more} beside them. */
+    private static void assertAdvertises(ProviderKind kind, ProviderCredential credential, String more) {
+        ProviderProfileParams.Builder params = ProviderProfileParams.builder("p", kind);
+        if (kind == ProviderKind.OPENAI_COMPATIBLE) {
+            params.baseUrl("http://127.0.0.1:1");
+        }
+        try (credential;
+                Provider provider = LlmProviders.create(ProviderProfile.of(params.build()), credential)) {
+            Set<String> expected = new TreeSet<>(List.of("streaming", "tool_use", "structured_outputs"));
+            expected.addAll(List.of(more.split(" ")));
+            Set<String> got = new TreeSet<>();
+            provider.chat()
+                    .orElseThrow()
+                    .capabilities()
+                    .forEach(capability -> got.add(capability.wireValue()));
+            assertEquals(expected, got, kind + " with " + credential.authMode());
         }
     }
 

@@ -678,14 +678,11 @@ public final class GeminiProvider implements Provider {
                     switch (msg.role()) {
                         case USER -> "user";
                         case ASSISTANT -> "model";
-                        // Never moved to `systemInstruction`, which holds from the start (spec
-                        // §7).
+                        // Refused pre-flight (spec §2.5 step 5): `contents` has no role for a
+                        // later one.
                         case SYSTEM ->
-                                throw new LlmProviderError.Configuration(
-                                                "Gemini takes a system message only before the"
-                                                        + " first user or assistant message:"
-                                                        + " contents has only the roles user and"
-                                                        + " model")
+                                throw new LlmProviderError.CapabilityUnsupported(
+                                                ChatCapability.LATER_SYSTEM_MESSAGE)
                                         .toException();
                     };
             List<JsonValue> parts = new ArrayList<>();

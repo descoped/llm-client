@@ -73,7 +73,8 @@ public final class AnthropicProvider implements Provider {
                             ChatCapability.CODE_EXECUTION,
                             ChatCapability.MCP,
                             ChatCapability.TOOL_SEARCH,
-                            ChatCapability.COMPUTER_USE));
+                            ChatCapability.COMPUTER_USE,
+                            ChatCapability.LATER_SYSTEM_MESSAGE));
 
     // Keys and block types of the Messages API that its requests, answers and stream share.
     private static final String MODEL = "model";

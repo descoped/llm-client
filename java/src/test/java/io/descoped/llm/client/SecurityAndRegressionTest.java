@@ -876,6 +876,7 @@ final class SecurityAndRegressionTest {
                         case MCP -> 10;
                         case TOOL_SEARCH -> 11;
                         case COMPUTER_USE -> 12;
+                        case LATER_SYSTEM_MESSAGE -> 13;
                     };
             assertTrue(tag > 0);
             assertEquals(c, ChatCapability.fromWireValue(c.wireValue()));
