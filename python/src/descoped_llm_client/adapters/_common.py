@@ -133,23 +133,18 @@ def json_body(body: Mapping[str, Any]) -> bytes:
     raise error
 
 
-def split_opening_system(messages: Sequence[Message]) -> tuple[str | None, Sequence[Message]]:
-    """The text of the opening system message, if there is one, and the messages from the first
-    user or assistant message on, which hold the later system messages in their places
-    (spec/v0.3.md §2.4).
+def split_opening_system(messages: Sequence[Message]) -> tuple[list[str], Sequence[Message]]:
+    """The text of each opening system message, and the messages from the first user or assistant
+    message on, which hold the later system messages in their places (spec/v0.3.md §2.4).
 
-    Every system message holds text alone, and more than one opening message is refused.
+    Every system message holds text alone.
     """
     start = next((i for i, m in enumerate(messages) if m.role is not Role.SYSTEM), len(messages))
-    if start > 1:
-        raise LlmProviderError.configuration(
-            "at most one system message is allowed before the first user or assistant message"
-        )
     conversation = messages[start:]
     for msg in conversation:
         if msg.role is Role.SYSTEM:
             _system_text(msg)
-    return (_system_text(messages[0]) if start else None), conversation
+    return [_system_text(msg) for msg in messages[:start]], conversation
 
 
 def _system_text(msg: Message) -> str:

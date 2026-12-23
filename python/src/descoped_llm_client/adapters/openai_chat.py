@@ -194,6 +194,7 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.STREAMING,
         ChatCapability.TOOL_USE,
         ChatCapability.STRUCTURED_OUTPUTS,
+        ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES,
         ChatCapability.LATER_SYSTEM_MESSAGE,
     }
 )

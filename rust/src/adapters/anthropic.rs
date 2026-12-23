@@ -77,6 +77,7 @@ impl AnthropicProvider {
                     ChatCapability::Mcp,
                     ChatCapability::ToolSearch,
                     ChatCapability::ComputerUse,
+                    ChatCapability::MultipleOpeningSystemMessages,
                     ChatCapability::LaterSystemMessage,
                 ])
             });
@@ -718,7 +719,7 @@ fn wire_block(
 }
 
 fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
-    let (system_text, conversation) = split_opening_system(&request.messages)?;
+    let (opening, conversation) = split_opening_system(&request.messages)?;
     if !conversation
         .iter()
         .rfind(|m| m.role != Role::System)
@@ -748,8 +749,17 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     body.insert("model".into(), json!(request.model));
     body.insert("max_tokens".into(), json!(request.max_tokens));
     body.insert("messages".into(), Value::Array(messages));
-    if let Some(sys) = system_text {
-        body.insert("system".into(), json!(sys));
+    match opening.as_slice() {
+        [] => {}
+        [text] => {
+            body.insert("system".into(), json!(text));
+        }
+        several => {
+            let blocks = several
+                .iter()
+                .map(|text| json!({ "type": "text", "text": text }));
+            body.insert("system".into(), blocks.collect());
+        }
     }
     if stream {
         body.insert("stream".into(), json!(true));

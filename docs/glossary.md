@@ -29,9 +29,10 @@ or `unspecified`). It is safe for health checks, logs, and status output because
 ## Capability
 
 A closed `ChatCapability` value (`streaming`, `tool_use`, `structured_outputs`, `prompt_caching`, `web_search`,
-`web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`, `computer_use`, or `later_system_message`)
-advertised by a provider's chat. A plain completion needs none. Preflight rejects requests requiring an unadvertised
-capability with `capability_unsupported` before any network call. See [Requests](guide/requests.md).
+`web_fetch`, `code_execution`, `file_search`, `mcp`, `tool_search`, `computer_use`, `multiple_opening_system_messages`,
+or `later_system_message`) advertised by a provider's chat. A plain completion needs none. Preflight rejects requests
+requiring an unadvertised capability with `capability_unsupported` before any network call. See
+[Requests](guide/requests.md).
 
 ## Cassette
 

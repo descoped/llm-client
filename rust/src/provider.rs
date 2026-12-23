@@ -438,6 +438,13 @@ pub fn preflight_check(
             capability: ChatCapability::ComputerUse,
         });
     }
+    if opening_system_messages(&request.messages) > 1
+        && !caps.contains(&ChatCapability::MultipleOpeningSystemMessages)
+    {
+        return Err(LlmProviderError::CapabilityUnsupported {
+            capability: ChatCapability::MultipleOpeningSystemMessages,
+        });
+    }
     if has_later_system_message(&request.messages)
         && !(caps.contains(&ChatCapability::LaterSystemMessage) && takes_later_system_message(kind))
     {
@@ -503,6 +510,14 @@ fn check_reasoning_blocks(request: &LlmRequest) -> Result<(), LlmProviderError> 
         }
     }
     Ok(())
+}
+
+/// How many `system` messages stand before the first `user` or `assistant` message (`spec/v0.3.md` §2.4).
+fn opening_system_messages(messages: &[Message]) -> usize {
+    messages
+        .iter()
+        .take_while(|message| message.role == Role::System)
+        .count()
 }
 
 /// Whether a `system` message stands after the first `user` or `assistant` message (`spec/v0.3.md` §2.4).

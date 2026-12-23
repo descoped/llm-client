@@ -565,6 +565,12 @@ function checkCapabilities(
     throw LlmClientError.capabilityUnsupported("computer_use");
   }
   if (
+    openingSystemMessages(request.messages) > 1 &&
+    !caps.has("multiple_opening_system_messages")
+  ) {
+    throw LlmClientError.capabilityUnsupported("multiple_opening_system_messages");
+  }
+  if (
     hasLaterSystemMessage(request.messages) &&
     !(caps.has("later_system_message") && takesLaterSystemMessage(kind))
   ) {
@@ -599,6 +605,12 @@ function checkSampling(kind: ProviderKind, sampling: LlmRequest["sampling"]): vo
     default:
       assertNever(kind, "unhandled ProviderKind");
   }
+}
+
+/** How many `system` messages stand before the first `user` or `assistant` message (`spec/v0.3.md` §2.4). */
+function openingSystemMessages(messages: readonly Message[]): number {
+  const start = messages.findIndex((message) => message.role !== "system");
+  return start === -1 ? messages.length : start;
 }
 
 /** Whether a `system` message stands after the first `user` or `assistant` message (`spec/v0.3.md` §2.4). */

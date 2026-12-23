@@ -74,6 +74,7 @@ public final class AnthropicProvider implements Provider {
                             ChatCapability.MCP,
                             ChatCapability.TOOL_SEARCH,
                             ChatCapability.COMPUTER_USE,
+                            ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES,
                             ChatCapability.LATER_SYSTEM_MESSAGE));
 
     // Keys and block types of the Messages API that its requests, answers and stream share.
@@ -600,7 +601,22 @@ public final class AnthropicProvider implements Provider {
                                                 conversation.messages(),
                                                 AdapterSupport.toolsetsById(request.messages()))));
 
-        conversation.systemText().ifPresent(sys -> body.put("system", sys));
+        List<String> opening = conversation.opening();
+        if (opening.size() == 1) {
+            body.put("system", opening.getFirst());
+        } else if (!opening.isEmpty()) {
+            body.put(
+                    "system",
+                    JsonValue.array(
+                            opening.stream()
+                                    .<JsonValue>map(
+                                            text ->
+                                                    JsonValue.objectBuilder()
+                                                            .put("type", "text")
+                                                            .put("text", text)
+                                                            .build())
+                                    .toList()));
+        }
         if (stream) {
             body.put("stream", true);
         }

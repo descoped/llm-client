@@ -77,6 +77,7 @@ impl OpenAiResponsesProvider {
                     ChatCapability::ToolSearch,
                     ChatCapability::ComputerUse,
                     ChatCapability::FileSearch,
+                    ChatCapability::MultipleOpeningSystemMessages,
                     ChatCapability::LaterSystemMessage,
                 ])
             });
@@ -674,11 +675,13 @@ fn message_items(
 }
 
 fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
-    let (instructions, conversation) = split_opening_system(&request.messages)?;
+    let (opening, conversation) = split_opening_system(&request.messages)?;
     let mut input_items: Vec<Value> = Vec::new();
     let toolsets = toolsets_by_id(&request.messages);
 
-    for msg in conversation {
+    // `instructions` takes one text: every further opening message starts the input.
+    let further = request.messages[..opening.len()].iter().skip(1);
+    for msg in further.chain(conversation) {
         message_items(msg, &toolsets, &mut input_items)?;
     }
 
@@ -689,7 +692,7 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     body.insert("store".into(), json!(false));
     body.insert("stream".into(), json!(stream));
 
-    if let Some(inst) = instructions {
+    if let Some(inst) = opening.first() {
         body.insert("instructions".into(), json!(inst));
     }
     if !request.tools.is_empty()

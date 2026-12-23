@@ -143,6 +143,7 @@ const DEFAULT_CHAT_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
+  "multiple_opening_system_messages",
   "later_system_message",
 ];
 

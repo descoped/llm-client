@@ -83,6 +83,7 @@ public final class OpenAiResponsesProvider implements Provider {
                             ChatCapability.TOOL_SEARCH,
                             ChatCapability.COMPUTER_USE,
                             ChatCapability.FILE_SEARCH,
+                            ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES,
                             ChatCapability.LATER_SYSTEM_MESSAGE));
 
     private final ProviderProfile profile;
@@ -572,7 +573,13 @@ public final class OpenAiResponsesProvider implements Provider {
         Map<String, String> toolsets = AdapterSupport.toolsetsById(request.messages());
         List<JsonValue> inputItems = new ArrayList<>();
 
-        for (Message msg : conversation.messages()) {
+        // `instructions` takes one text: every further opening message starts the input.
+        List<Message> inputMessages =
+                request.messages()
+                        .subList(
+                                Math.min(1, conversation.opening().size()),
+                                request.messages().size());
+        for (Message msg : inputMessages) {
             String roleStr =
                     switch (msg.role()) {
                         case USER -> "user";
@@ -699,7 +706,9 @@ public final class OpenAiResponsesProvider implements Provider {
                         .put("store", false)
                         .put("stream", stream);
 
-        conversation.systemText().ifPresent(inst -> body.put("instructions", inst));
+        if (!conversation.opening().isEmpty()) {
+            body.put("instructions", conversation.opening().getFirst());
+        }
 
         if (!request.tools().isEmpty()
                 || !request.providerTools().isEmpty()

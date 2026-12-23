@@ -770,6 +770,7 @@ export type ChatCapability =
   | "mcp"
   | "tool_search"
   | "computer_use"
+  | "multiple_opening_system_messages"
   | "later_system_message";
 
 export const ALL_CHAT_CAPABILITIES = allOf<ChatCapability>({
@@ -784,6 +785,7 @@ export const ALL_CHAT_CAPABILITIES = allOf<ChatCapability>({
   mcp: true,
   tool_search: true,
   computer_use: true,
+  multiple_opening_system_messages: true,
   later_system_message: true,
 });
 

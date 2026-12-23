@@ -248,7 +248,7 @@ it.each([
   using credential =
     auth === "gcp_adc" ? ProviderCredential.gcpAdc("project", "global", "token") : ProviderCredential.apiKey("k");
   using provider = createProvider(ProviderProfile.create({ id: "p", kind, ...base_url }), credential);
-  const every = ["streaming", "tool_use", "structured_outputs"];
+  const every = ["streaming", "tool_use", "structured_outputs", "multiple_opening_system_messages"];
   expect([...provider.chat!.capabilities()].sort()).toEqual([...every, ...more].sort());
 });
 

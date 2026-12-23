@@ -75,6 +75,7 @@ impl GeminiProvider {
                     ChatCapability::CodeExecution,
                     ChatCapability::ComputerUse,
                     ChatCapability::FileSearch,
+                    ChatCapability::MultipleOpeningSystemMessages,
                 ]);
                 // Vertex AI has no MCP servers in `generateContent` (spec §2.5).
                 if cred.expose_gcp_adc().is_none() {
@@ -697,7 +698,7 @@ fn wire_part(
 }
 
 fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
-    let (system_text, conversation) = split_opening_system(&request.messages)?;
+    let (opening, conversation) = split_opening_system(&request.messages)?;
 
     let id_to_name: HashMap<&str, &str> = request
         .messages
@@ -780,11 +781,9 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     let mut body = Map::new();
     body.insert("contents".into(), Value::Array(contents));
     body.insert("generationConfig".into(), Value::Object(gen_cfg));
-    if let Some(sys) = system_text {
-        body.insert(
-            "systemInstruction".into(),
-            json!({ "parts": [{ "text": sys }] }),
-        );
+    if !opening.is_empty() {
+        let parts: Vec<Value> = opening.iter().map(|text| json!({ "text": text })).collect();
+        body.insert("systemInstruction".into(), json!({ "parts": parts }));
     }
     let mut tools = Vec::new();
     if !request.tools.is_empty() {

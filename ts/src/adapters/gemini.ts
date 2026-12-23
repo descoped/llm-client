@@ -107,6 +107,7 @@ const DEFAULT_VERTEX_CAPABILITIES: readonly ChatCapability[] = [
   "code_execution",
   "computer_use",
   "file_search",
+  "multiple_opening_system_messages",
 ];
 
 const DEFAULT_GEMINI_CAPABILITIES: readonly ChatCapability[] = [...DEFAULT_VERTEX_CAPABILITIES, "mcp"];
@@ -508,7 +509,7 @@ function blockMedia(block: MediaBlock): Record<string, unknown> {
 }
 
 function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
-  const { systemText, conversation } = splitOpeningSystem(request.messages);
+  const { opening, conversation } = splitOpeningSystem(request.messages);
   const idToName = toolNamesById(request.messages);
 
   const contents: unknown[] = [];
@@ -520,8 +521,8 @@ function buildGeminiBody(request: LlmRequest): Record<string, unknown> {
     contents,
     generationConfig: generationConfig(request),
   };
-  if (systemText !== undefined) {
-    body["systemInstruction"] = { parts: [{ text: systemText }] };
+  if (opening.length > 0) {
+    body["systemInstruction"] = { parts: opening.map((text) => ({ text })) };
   }
   const tools = wireTools(request);
   const toolConfig = wireToolConfig(request, tools);

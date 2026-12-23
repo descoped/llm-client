@@ -92,6 +92,7 @@ closing methods and scoped resource syntax.
 | Chat interface | `Chat` | `Chat` | `Chat` | `Chat` | `Chat` |
 | Chat capability enum | `ChatCapability` | `ChatCapability` | `ChatCapability` | `ChatCapability` | `ChatCapability` |
 | Chat capabilities | `capabilities()` | `capabilities()` | `capabilities()` | `capabilities()` | `Capabilities()` |
+| Several opening system messages capability | `ChatCapability::MultipleOpeningSystemMessages` | `"multiple_opening_system_messages"` | `ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES` | `ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES` | `CapabilityMultipleOpeningSystemMessages` |
 | Later system message capability | `ChatCapability::LaterSystemMessage` | `"later_system_message"` | `ChatCapability.LATER_SYSTEM_MESSAGE` | `ChatCapability.LATER_SYSTEM_MESSAGE` | `CapabilityLaterSystemMessage` |
 | Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
 | Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |

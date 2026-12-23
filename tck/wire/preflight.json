@@ -7948,21 +7948,45 @@
       }
     },
     {
-      "id": "wire/preflight/opening-system-messages-need-no-capability",
-      "description": "System messages before the first user or assistant message are opening ones, also when there are two: a chat that advertises nothing takes them",
+      "id": "wire/preflight/opening-system-message-needs-no-capability",
+      "description": "A system message before the first user or assistant message is an opening one: a chat that advertises nothing takes it",
       "mode": "unary",
-      "profile": { "id": "openai-compatible-tck", "kind": "openai_compatible", "chat_capabilities_override": [] },
-      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": []
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
       "request": {
         "model": "any-model",
         "messages": [
-          { "role": "system", "content": [{ "kind": "text", "text": "Be brief." }] },
-          { "role": "system", "content": [{ "kind": "text", "text": "Answer in Norwegian." }] },
-          { "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
         ],
         "max_tokens": 64,
         "tools": [],
-        "response_format": { "kind": "auto" },
+        "response_format": {
+          "kind": "auto"
+        },
         "sampling": {}
       },
       "exchanges": [
@@ -7973,9 +7997,14 @@
             "body": {
               "model": "any-model",
               "messages": [
-                { "role": "system", "content": "Be brief." },
-                { "role": "system", "content": "Answer in Norwegian." },
-                { "role": "user", "content": "Hi" }
+                {
+                  "role": "system",
+                  "content": "Be brief."
+                },
+                {
+                  "role": "user",
+                  "content": "Hi"
+                }
               ],
               "max_tokens": 64,
               "stream": false
@@ -7983,14 +8012,26 @@
           },
           "response": {
             "status": 200,
-            "headers": { "content-type": "application/json" },
+            "headers": {
+              "content-type": "application/json"
+            },
             "body_json": {
               "id": "c1",
               "model": "any-model",
               "choices": [
-                { "index": 0, "message": { "role": "assistant", "content": "Hei." }, "finish_reason": "stop" }
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hei."
+                  },
+                  "finish_reason": "stop"
+                }
               ],
-              "usage": { "prompt_tokens": 5, "completion_tokens": 3 }
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
             }
           }
         }
@@ -7998,10 +8039,678 @@
       "expected": {
         "outcome": "ok",
         "response": {
-          "content": [{ "kind": "text", "text": "Hei." }],
-          "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 3 },
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hei."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3
+          },
           "model_id": "any-model"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/two-opening-system-messages-openai-compatible",
+      "description": "Two opening system messages are two messages of a Chat Completions request, in their order",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "any-model",
+              "messages": [
+                {
+                  "role": "system",
+                  "content": "Be brief."
+                },
+                {
+                  "role": "system",
+                  "content": "Answer in Norwegian."
+                },
+                {
+                  "role": "user",
+                  "content": "Hi"
+                }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c1",
+              "model": "any-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "Hei."
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 3
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hei."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 3
+          },
+          "model_id": "any-model"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-two-opening-system-messages-taken-away",
+      "description": "An override without multiple_opening_system_messages refuses a second opening system message, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": [
+          "streaming",
+          "tool_use",
+          "structured_outputs",
+          "later_system_message"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "multiple_opening_system_messages"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-anthropic-two-opening-system-messages-taken-away",
+      "description": "An override without multiple_opening_system_messages refuses a second opening system message, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic",
+        "chat_capabilities_override": [
+          "streaming",
+          "tool_use",
+          "structured_outputs",
+          "later_system_message"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "multiple_opening_system_messages"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-compatible-two-opening-system-messages-taken-away",
+      "description": "An override without multiple_opening_system_messages refuses a second opening system message, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": [
+          "streaming",
+          "tool_use",
+          "structured_outputs",
+          "later_system_message"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "multiple_opening_system_messages"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openrouter-two-opening-system-messages-taken-away",
+      "description": "An override without multiple_opening_system_messages refuses a second opening system message, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "chat_capabilities_override": [
+          "streaming",
+          "tool_use",
+          "structured_outputs",
+          "later_system_message"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "multiple_opening_system_messages"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-gemini-two-opening-system-messages-taken-away",
+      "description": "An override without multiple_opening_system_messages refuses a second opening system message, and nothing is sent",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini",
+        "chat_capabilities_override": [
+          "streaming",
+          "tool_use",
+          "structured_outputs",
+          "later_system_message"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "multiple_opening_system_messages"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-stream-two-opening-system-messages-taken-away",
+      "description": "An override without multiple_opening_system_messages refuses a second opening system message, and nothing is sent",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-compatible-tck",
+        "kind": "openai_compatible",
+        "chat_capabilities_override": [
+          "streaming",
+          "tool_use",
+          "structured_outputs",
+          "later_system_message"
+        ]
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-compat"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "multiple_opening_system_messages"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/order-opening-system-messages-before-later-system-message",
+      "description": "A request with two opening system messages and a later one, on a chat that takes neither: the opening ones are checked first",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai",
+        "chat_capabilities_override": []
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Answer in Norwegian."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hei."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Who are you?"
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "From now on, answer in English."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "capability_unsupported",
+          "capability": "multiple_opening_system_messages"
+        }
+      }
+    },
+    {
+      "id": "wire/preflight/err-openai-tool-use-in-second-system-message",
+      "description": "A tool call in the second opening system message is refused as in the first",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-system",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "any-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Be brief."
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "lookup",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Compare these."
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
         }
       }
     },

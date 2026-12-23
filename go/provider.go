@@ -618,11 +618,23 @@ func preflightCapabilities(
 	if req.ComputerUse != nil && !(caps.Has(CapabilityComputerUse) && hasComputerUse(kind)) {
 		return NewCapabilityUnsupportedError(CapabilityComputerUse)
 	}
+	if openingSystemMessages(req.Messages) > 1 && !caps.Has(CapabilityMultipleOpeningSystemMessages) {
+		return NewCapabilityUnsupportedError(CapabilityMultipleOpeningSystemMessages)
+	}
 	if hasLaterSystemMessage(req.Messages) &&
 		!(caps.Has(CapabilityLaterSystemMessage) && takesLaterSystemMessage(kind)) {
 		return NewCapabilityUnsupportedError(CapabilityLaterSystemMessage)
 	}
 	return nil
+}
+
+// openingSystemMessages is how many system messages stand before the first user or assistant message (spec §2.4).
+func openingSystemMessages(messages []Message) int {
+	count := 0
+	for count < len(messages) && messages[count].Role == RoleSystem {
+		count++
+	}
+	return count
 }
 
 // hasLaterSystemMessage reports whether a system message stands after the first user or assistant message

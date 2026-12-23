@@ -73,6 +73,7 @@ func NewAnthropicProvider(
 		CapabilityMCP,
 		CapabilityToolSearch,
 		CapabilityComputerUse,
+		CapabilityMultipleOpeningSystemMessages,
 		CapabilityLaterSystemMessage,
 	)
 
@@ -581,7 +582,7 @@ func anthropicComputerUse(use ComputerUse) (map[string]any, error) {
 }
 
 func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
-	system, conversation, err := splitOpeningSystem(req.Messages)
+	opening, conversation, err := splitOpeningSystem(req.Messages)
 	if err != nil {
 		return nil, err
 	}
@@ -598,8 +599,14 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 		"max_tokens": req.MaxTokens,
 		"messages":   messages,
 	}
-	if system != nil {
-		body["system"] = *system
+	if len(opening) == 1 {
+		body["system"] = opening[0]
+	} else if len(opening) > 1 {
+		blocks := make([]any, len(opening))
+		for i, text := range opening {
+			blocks[i] = map[string]any{"type": "text", "text": text}
+		}
+		body["system"] = blocks
 	}
 	if stream {
 		body["stream"] = true

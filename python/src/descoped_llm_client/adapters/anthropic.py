@@ -143,6 +143,7 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.MCP,
         ChatCapability.TOOL_SEARCH,
         ChatCapability.COMPUTER_USE,
+        ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES,
         ChatCapability.LATER_SYSTEM_MESSAGE,
     }
 )
@@ -670,14 +671,16 @@ def _wire_effort(effort: ReasoningEffort) -> str | None:
 
 
 def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
-    system_text, conversation = split_opening_system(request.messages)
+    opening, conversation = split_opening_system(request.messages)
     body: dict[str, Any] = {
         "model": request.model,
         "max_tokens": request.max_tokens,
         "messages": _wire_messages(conversation),
     }
-    if system_text is not None:
-        body["system"] = system_text
+    if len(opening) == 1:
+        body["system"] = opening[0]
+    elif opening:
+        body["system"] = [{"type": "text", "text": text} for text in opening]
     if stream:
         body["stream"] = True
     if request.prompt_caching:

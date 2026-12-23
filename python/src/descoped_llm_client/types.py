@@ -83,6 +83,7 @@ class ChatCapability(StrEnum):
     MCP = "mcp"
     TOOL_SEARCH = "tool_search"
     COMPUTER_USE = "computer_use"
+    MULTIPLE_OPENING_SYSTEM_MESSAGES = "multiple_opening_system_messages"
     LATER_SYSTEM_MESSAGE = "later_system_message"
 
 

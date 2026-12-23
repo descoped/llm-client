@@ -11,7 +11,7 @@ import (
 
 // What the chat of each kind advertises when the caller says nothing (spec §2.5).
 func TestEveryKindAdvertisesItsOwnCapabilities(t *testing.T) {
-	every := "streaming tool_use structured_outputs"
+	every := "streaming tool_use structured_outputs multiple_opening_system_messages"
 	apiKey := func() (*ProviderCredential, error) { return NewAPIKeyCredential("k") }
 	token := "token"
 	vertex := func() (*ProviderCredential, error) { return NewGCPADCCredential("project", "global", &token) }

@@ -110,6 +110,7 @@ const DEFAULT_OPENAI_CAPABILITIES: readonly ChatCapability[] = [
   "tool_search",
   "computer_use",
   "file_search",
+  "multiple_opening_system_messages",
   "later_system_message",
 ];
 
@@ -628,9 +629,12 @@ function responsesToolChoice(tc: ToolChoice): unknown {
 }
 
 function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string, unknown> {
-  const { systemText: instructions, conversation } = splitOpeningSystem(request.messages);
+  const { opening, conversation } = splitOpeningSystem(request.messages);
+  const instructions = opening[0];
+  // `instructions` takes one text: every further opening message starts the input.
+  const further = request.messages.slice(1, Math.max(1, opening.length));
   const toolsets = toolsetsById(request.messages);
-  const inputItems = conversation.flatMap((msg) => messageItems(msg.role, msg.content, toolsets));
+  const inputItems = [...further, ...conversation].flatMap((msg) => messageItems(msg.role, msg.content, toolsets));
 
   const body: Record<string, unknown> = {
     model: request.model,

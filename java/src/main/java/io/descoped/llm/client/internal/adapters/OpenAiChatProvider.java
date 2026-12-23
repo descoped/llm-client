@@ -83,6 +83,7 @@ public final class OpenAiChatProvider implements Provider {
                             ChatCapability.STREAMING,
                             ChatCapability.TOOL_USE,
                             ChatCapability.STRUCTURED_OUTPUTS,
+                            ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES,
                             ChatCapability.LATER_SYSTEM_MESSAGE));
 
     private static final Set<ChatCapability> OPENROUTER_CAPABILITIES =

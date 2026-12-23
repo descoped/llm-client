@@ -165,6 +165,7 @@ _VERTEX_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.CODE_EXECUTION,
         ChatCapability.COMPUTER_USE,
         ChatCapability.FILE_SEARCH,
+        ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES,
     }
 )
 _DEFAULT_CAPABILITIES = _VERTEX_CAPABILITIES | {ChatCapability.MCP}
@@ -577,13 +578,13 @@ def _wire_computer_use(computer_use: ComputerUse) -> dict[str, Any]:
 
 
 def _build_gemini_body(request: LlmRequest) -> dict[str, Any]:
-    system_text, conversation = split_opening_system(request.messages)
+    opening, conversation = split_opening_system(request.messages)
     body: dict[str, Any] = {
         "contents": _gemini_contents(conversation),
         "generationConfig": _generation_config(request),
     }
-    if system_text is not None:
-        body["systemInstruction"] = {"parts": [{"text": system_text}]}
+    if opening:
+        body["systemInstruction"] = {"parts": [{"text": text} for text in opening]}
     tools = _gemini_tools(request)
     if tools:
         body["tools"] = tools

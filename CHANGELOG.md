@@ -71,8 +71,8 @@ All notable changes to `descoped/llm-client` are documented here.
   cassette too.
 - **Rust: the tests in the published crate compile.** Some of them read files that the crate does not hold.
 - **A conversation the provider cannot take is `configuration`.** Empty `messages` and a block in a message of the wrong
-  role are refused on every provider before any call. More than one `system` message where the provider takes one, an
-  unknown `tool_use_id` on Gemini, and an Anthropic conversation that ends on the wrong turn were `internal`.
+  role are refused on every provider before any call. An unknown `tool_use_id` on Gemini and an Anthropic conversation
+  that ends on the wrong turn were `internal`.
 - **A `system` message stays where the caller put it.** `openai`, `gemini` and `anthropic` took the one `system` message
   from anywhere in `messages` and sent it as the instructions for the whole conversation, so "from now on" became "from
   the start". Now only an opening message, one before the first `user` or `assistant` message, goes there. A later one is
@@ -82,6 +82,13 @@ All notable changes to `descoped/llm-client` are documented here.
   one. Every chat advertises it but Gemini's, which has no role for it. Without it a later message is
   `capability_unsupported` before any call, and `chat_capabilities_override` can take it away for a local server whose
   chat template takes only an opening message.
+- **Several opening `system` messages on every provider.** `openai`, `gemini` and `anthropic` refused a second one,
+  although their APIs take it. Each is now sent on its own, in their order: Anthropic gets one text block of `system` for
+  each, Gemini one part of `systemInstruction`, and OpenAI the first as `instructions` and the others as `system`
+  messages at the start of `input`. A request with one opening message is unchanged. The new chat capability
+  `multiple_opening_system_messages` is advertised by every chat. An application that sets `chat_capabilities_override`
+  adds it when it sends several, and leaves it out for a model whose chat template takes only one: a second one is then
+  `capability_unsupported` before any call.
 - **Gemini on Vertex AI no longer advertises `mcp`.** It has no MCP servers there, so a request with them is
   `capability_unsupported` instead of `configuration`.
 - **Gemini images take `count: 1`.** Gemini makes one image a call; a higher `count` is still refused.

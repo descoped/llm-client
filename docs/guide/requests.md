@@ -56,30 +56,35 @@ signatures intact, use `to_assistant_message` as described in [Responses](respon
 
 ### System messages
 
-An opening `system` message stands before the first `user` or `assistant` message and holds from the start. A later one
+An opening `system` message stands before the first `user` or `assistant` message and holds from the start. There can be
+several, such as fixed rules and then what is known about the user: each is sent on its own, in their order. A later one
 stands after it and holds from its place on, such as "from now on, answer in Norwegian". llm-client never moves a later
 message: it sends it in its place, or refuses the request with `capability_unsupported` when the chat does not advertise
 `later_system_message`.
 
 | Provider kind | Opening `system` message | Later `system` message |
 |---|---|---|
-| `openai` | At most one, sent as `instructions` | Sent in its place in `input` |
-| `anthropic` | At most one, sent as `system` | Sent in its place in `messages` |
-| `gemini` | At most one, sent as `systemInstruction` | Refused with `capability_unsupported`: `contents` has only the roles `user` and `model` |
-| `openai_compatible`, `openrouter` | Any number, sent in their places in `messages` | Sent in its place in `messages` |
+| `openai` | The first is sent as `instructions`, the others as `system` messages at the start of `input` | Sent in its place in `input` |
+| `anthropic` | One is sent as the text of `system`, several as a list with one text block for each | Sent in its place in `messages` |
+| `gemini` | Sent as `systemInstruction`, one part for each | Refused with `capability_unsupported`: `contents` has only the roles `user` and `model` |
+| `openai_compatible`, `openrouter` | Sent in their places in `messages` | Sent in its place in `messages` |
 
-- A `system` message holds only `text` blocks. Any other block fails with `configuration` before HTTP send. So does a
-  second opening message on `openai`, `anthropic` and `gemini`.
+- A `system` message holds only `text` blocks. Any other block fails with `configuration` before HTTP send.
+- End each opening message with a whole sentence: a model can read the texts as one, with nothing between them. Do not
+  let two of them contradict each other, because their order does not decide which one the model follows.
 - Anthropic takes a later message only on
   [some models](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages), and only right
   after a `user` turn, such as the one with the tool results, or after a paused answer. The next message, if there is
   one, must be an `assistant` turn. llm-client does not check this: Anthropic's `400` comes back as `status`.
-- `later_system_message` describes the provider's API, not each model. An advertised capability therefore does not
-  promise that the model takes the message.
-- Some local servers have a chat template that takes only an opening message. Leave `later_system_message` out of
-  `chat_capabilities_override` for such a server, and a later message is refused before HTTP send. The override replaces
-  the whole set, so name every capability that stays.
-- For a request that works on every provider, use one opening `system` message and no later one.
+- On `openrouter`, a later message can reach the model as an opening one. llm-client sends it in its place, and
+  OpenRouter then writes the request for the provider that runs the model.
+- `multiple_opening_system_messages` and `later_system_message` describe the provider's API, not each model. An
+  advertised capability therefore does not promise that the model takes the message.
+- On a local server the model's chat template decides. Some take only one opening message: they refuse a second one, or
+  leave it out without an error. Leave the capability out of `chat_capabilities_override` for such a model, and the
+  request is refused with `capability_unsupported` before HTTP send. The override replaces the whole set, so name every
+  capability that stays.
+- For a request that works with every model, use one opening `system` message and no later one.
 
 Ask the chat before sending a later message:
 
@@ -281,13 +286,14 @@ A cancelled token returns `cancelled`, an unadvertised capability returns `capab
 preflight failures return `configuration`. See [Preflight](../glossary.md#preflight) and [Errors](errors.md).
 
 `ClientOptions.chat_capabilities_override` replaces the `ChatCapability` set a provider's chat advertises, to gate
-features (`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, `later_system_message`) before network calls;
-an empty set is a chat that advertises nothing. A plain completion needs no capability. `capabilities()` reflects
-wire-adapter support across all models; per-model metadata is available via
+features (`tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, `multiple_opening_system_messages`,
+`later_system_message`) before network calls; an empty set is a chat that advertises nothing. A plain completion needs
+no capability. `capabilities()` reflects wire-adapter support across all models; per-model metadata is available via
 [live model discovery](models-and-routing.md#live-model-discovery). Every adapter's chat advertises `streaming`,
-`tool_use`, and `structured_outputs`; `prompt_caching` is advertised by `anthropic`, `gemini`, and `openai` (Responses);
-`computer_use` is advertised by `anthropic`, `openai`, and `gemini`; `later_system_message` is advertised by every
-adapter but `gemini`; provider tools are advertised per adapter as listed in [Provider tools](provider-tools.md).
+`tool_use`, `structured_outputs`, and `multiple_opening_system_messages`; `prompt_caching` is advertised by `anthropic`,
+`gemini`, and `openai` (Responses); `computer_use` is advertised by `anthropic`, `openai`, and `gemini`;
+`later_system_message` is advertised by every adapter but `gemini`; provider tools are advertised per adapter as listed
+in [Provider tools](provider-tools.md).
 
 Prompt caching modifies the wire payload only on `anthropic`; overriding `prompt_caching` on other adapters admits the
 request without adding wire fields. Provider tools, computer use and a later `system` message lacking wire support on an

@@ -83,7 +83,8 @@ public final class GeminiProvider implements Provider {
                             ChatCapability.WEB_FETCH,
                             ChatCapability.CODE_EXECUTION,
                             ChatCapability.COMPUTER_USE,
-                            ChatCapability.FILE_SEARCH));
+                            ChatCapability.FILE_SEARCH,
+                            ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES));
 
     private static final Set<ChatCapability> DEFAULT_CAPABILITIES = withMcp(VERTEX_CAPABILITIES);
 
@@ -629,20 +630,16 @@ public final class GeminiProvider implements Provider {
                 JsonValue.objectBuilder()
                         .put("contents", JsonValue.array(wireContents(conversation.messages())))
                         .put("generationConfig", generationConfig(request));
-        conversation
-                .systemText()
-                .ifPresent(
-                        sys ->
-                                body.put(
-                                        "systemInstruction",
-                                        JsonValue.objectBuilder()
-                                                .put(
-                                                        PARTS,
-                                                        JsonValue.array(
-                                                                JsonValue.objectBuilder()
-                                                                        .put("text", sys)
-                                                                        .build()))
-                                                .build()));
+        if (!conversation.opening().isEmpty()) {
+            List<JsonValue> parts =
+                    conversation.opening().stream()
+                            .<JsonValue>map(
+                                    text -> JsonValue.objectBuilder().put("text", text).build())
+                            .toList();
+            body.put(
+                    "systemInstruction",
+                    JsonValue.objectBuilder().put(PARTS, JsonValue.array(parts)).build());
+        }
 
         List<JsonValue> tools = wireTools(request, tokens);
         if (!tools.isEmpty()) {

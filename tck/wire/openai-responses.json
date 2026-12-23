@@ -12347,8 +12347,8 @@
       }
     },
     {
-      "id": "wire/openai-responses/err-two-system-messages",
-      "description": "A second system message has no place in this request: configuration, and nothing is sent",
+      "id": "wire/openai-responses/three-opening-system-messages",
+      "description": "Opening system messages are sent apart, in their order: the first as instructions, the others at the start of input, with one part for each text block",
       "mode": "unary",
       "profile": {
         "id": "openai-tck",
@@ -12380,6 +12380,19 @@
             ]
           },
           {
+            "role": "system",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Never mention "
+              },
+              {
+                "kind": "text",
+                "text": "the price."
+              }
+            ]
+          },
+          {
             "role": "user",
             "content": [
               {
@@ -12396,10 +12409,102 @@
         },
         "sampling": {}
       },
-      "exchanges": [],
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6-luna",
+              "instructions": "Be brief.",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "system",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Answer in Norwegian."
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "system",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Never mention "
+                    },
+                    {
+                      "type": "input_text",
+                      "text": "the price."
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Hi"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 64,
+              "store": false,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "model": "gpt-6-luna",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Hei."
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 20,
+                "output_tokens": 3
+              }
+            }
+          }
+        }
+      ],
       "expected": {
-        "outcome": "error",
-        "error": { "kind": "configuration" }
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Hei."
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 3
+          },
+          "model_id": "gpt-6-luna"
+        }
       }
     },
     {

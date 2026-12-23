@@ -100,6 +100,7 @@ func NewOpenAICompatibleProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
+		CapabilityMultipleOpeningSystemMessages,
 		CapabilityLaterSystemMessage,
 	)
 
@@ -140,6 +141,7 @@ func NewOpenRouterProvider(
 		CapabilityStructuredOutputs,
 		CapabilityWebSearch,
 		CapabilityWebFetch,
+		CapabilityMultipleOpeningSystemMessages,
 		CapabilityLaterSystemMessage,
 	)
 

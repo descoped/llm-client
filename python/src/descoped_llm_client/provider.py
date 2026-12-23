@@ -10,7 +10,7 @@ import unicodedata
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import dropwhile
+from itertools import dropwhile, takewhile
 from typing import Any, Self, assert_never
 
 from descoped_llm_client.aggregator import StreamAggregator
@@ -550,6 +550,14 @@ def _check_capabilities(
     ):
         raise LlmProviderError.capability_unsupported(ChatCapability.COMPUTER_USE)
 
+    if (
+        _opening_system_messages(request.messages) > 1
+        and ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES not in caps
+    ):
+        raise LlmProviderError.capability_unsupported(
+            ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES
+        )
+
     if _has_later_system_message(request.messages) and not (
         ChatCapability.LATER_SYSTEM_MESSAGE in caps and _takes_later_system_message(kind)
     ):
@@ -601,6 +609,12 @@ def _check_reasoning_blocks(request: LlmRequest) -> None:
                 raise LlmProviderError.configuration(
                     "a thinking block with a signature or encrypted value needs its provider"
                 )
+
+
+def _opening_system_messages(messages: Sequence[Message]) -> int:
+    """How many ``system`` messages stand before the first ``user`` or ``assistant`` message
+    (§2.4)."""
+    return sum(1 for _ in takewhile(lambda message: message.role is Role.SYSTEM, messages))
 
 
 def _has_later_system_message(messages: Sequence[Message]) -> bool:
