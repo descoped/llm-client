@@ -1730,6 +1730,7 @@
         "wire/openai-chat/reasoning-field-content-replayed-stream",
         "wire/openai-chat/reasoning-field-content-with-tool-call",
         "wire/openai-chat/reasoning-field-content-without-reasoning",
+        "wire/openai-chat/reasoning-field-content-empty-reasoning",
         "wire/openai-chat/content-parts-of-another-provider-left-out",
         "wire/openai-chat/content-parts-thinking-with-reference",
         "wire/openai-chat/content-parts-with-annotations",

@@ -1035,17 +1035,17 @@
       "id": "vectors/profile/valid-reasoning-field-content",
       "description": "content is the field of a server that takes reasoning back as a part of the message's content",
       "input": {
-        "id": "deepseek",
+        "id": "mistral",
         "kind": "openai_compatible",
-        "base_url": "https://api.deepseek.com",
+        "base_url": "https://api.mistral.ai",
         "reasoning_field": "content"
       },
       "expected": {
         "ok": true,
         "normalized": {
-          "id": "deepseek",
+          "id": "mistral",
           "kind": "openai_compatible",
-          "base_url": "https://api.deepseek.com",
+          "base_url": "https://api.mistral.ai",
           "api_version": null,
           "deployment": null,
           "reasoning_field": "content",

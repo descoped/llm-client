@@ -2719,7 +2719,7 @@
     { "section": "7", "digest": "890bf9468674", "text": "- **Content parts replay:** An assistant message that holds a `thinking` block w", "rules": [
       {"rule": "sends `content` as a list of parts in the order of its blocks", "cases": ["wire/openai-chat/content-parts-signed-thinking-replayed", "wire/openai-chat/content-parts-provider-tool-replayed", "wire/openrouter/content-parts-replayed"]},
       {"rule": "the reasoning is in the parts and not also in the `reasoning_field`", "cases": ["wire/openai-chat/content-parts-unsigned-thinking-replayed"]},
-      {"rule": "Every other message sends `content` as a string", "cases": ["wire/openai-chat/content-parts-of-another-provider-left-out", "wire/openai-chat/reasoning-field-content-without-reasoning"]}
+      {"rule": "Every other message sends `content` as a string", "cases": ["wire/openai-chat/content-parts-of-another-provider-left-out", "wire/openai-chat/reasoning-field-content-without-reasoning", "wire/openai-chat/reasoning-field-content-empty-reasoning"]}
     ] },
     { "section": "7", "digest": "07828a9ffd13", "text": "- **Nothing is dropped without a sign:** `content` that is a number, a boolean o", "rules": [
       {"rule": "`content` that is a number, a boolean or an object is `parse`", "cases": ["wire/openai-chat/err-content-object"]},

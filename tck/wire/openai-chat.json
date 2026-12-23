@@ -12606,6 +12606,78 @@
       }
     },
     {
+      "id": "wire/openai-chat/reasoning-field-content-empty-reasoning",
+      "description": "With reasoning_field content, a thinking block without a text is no part: the content stays a string",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible", "reasoning_field": "content" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-small-latest",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "thinking", "text": "" },
+              { "kind": "text", "text": "John is 12." }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "And next year?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "mistral-small-latest",
+              "messages": [
+                { "role": "user", "content": "How old is John?" },
+                {
+                  "role": "assistant",
+                  "content": "John is 12."
+                },
+                { "role": "user", "content": "And next year?" }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-small-latest",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "He is 13 then." },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "He is 13 then." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-small-latest"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/content-parts-of-another-provider-left-out",
       "description": "What another provider signed or made is left out, and content stays a string",
       "mode": "unary",
