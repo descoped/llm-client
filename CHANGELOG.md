@@ -4,6 +4,44 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-23
+
+Published: Rust, TypeScript, Python, Java, Go, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry, Java OpenTelemetry, Go OpenTelemetry
+
+This release makes the five clients behave alike also in the rare cases: spent credit, errors inside an answer,
+cancelled streams, many calls at once and output the client does not know. The client reports what the provider said
+and leaves out what it did not say. The five clients were compared with each other on generated requests and answers.
+The differences that remain are in how a language rounds and reads extreme numbers.
+
+### Highlights
+
+- **System messages where you put them.** A conversation can have several opening `system` messages, and a later one is
+  sent in its place where the provider's API has a place for it: see [requests][requests].
+- **One set of errors on every provider.** Spent credit is always `rate_limited` with reason `quota`, a refusal by the
+  content policy is always `filtered`, and an error inside a `2xx` answer reads like the same error over HTTP: see
+  [errors][errors].
+- **Nothing is invented and nothing is dropped.** A status or a token count that the provider did not give is absent,
+  and output of an unknown type is kept as a `provider_tool` block.
+- **Private authorities, client certificates and trace context** for calls through a gateway: see
+  [certificates of one provider][certificates].
+- **One JSON form in every language** for requests, responses, chunks and models: what one client writes, the others
+  read.
+- **Text-to-speech as Opus, AAC and FLAC**, where the provider's model makes them: see [speech][speech].
+
+### Upgrading
+
+- Upgrade the OpenTelemetry package together with the client. Version 0.4 of the package takes only clients of 0.4, and
+  version 0.3 can lose telemetry with them.
+- Expect an absent token count and an absent status of an error, where there was a `0`, `400` or `500` before. In Go the
+  counts are pointers, and in Java nullable `Long`s.
+- Handle `rate_limited` with reason `quota` where you handled a `402`, and add the finish reason `malformed_output`. A
+  `match` or `switch` over all finish reasons needs it.
+- Read a speech chunk by its `kind`. It was `type`.
+- If you set `chat_capabilities_override`, add `multiple_opening_system_messages` and `later_system_message` when you
+  send such messages.
+
+### What changed
+
 - **Spent credit is `rate_limited` with reason `quota` on every provider.** A `402` was `configuration` on OpenRouter
   and `status` elsewhere. It is now `quota` in every operation, also when the error comes after a `2xx` head, and so are
   Anthropic's `billing_error` in a stream and OpenAI's quota codes on any error status. It is never retried. An
@@ -203,6 +241,11 @@ All notable changes to `descoped/llm-client` are documented here.
   Java.
 - **Names that only some languages had are gone.** The limits of a response body and the default base URLs are no longer
   public constants, and Python has no `credential_from_dict`: use the credential classes.
+
+[requests]: https://llmc.descoped.io/docs/guide/requests/
+[errors]: https://llmc.descoped.io/docs/guide/errors/
+[certificates]: https://llmc.descoped.io/docs/guide/providers/#certificates-of-one-provider
+[speech]: https://llmc.descoped.io/docs/guide/speech/
 
 ## 0.3.2 - 2026-12-23
 

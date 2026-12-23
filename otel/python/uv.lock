@@ -161,7 +161,7 @@ wheels = [
 
 [[package]]
 name = "descoped-llm-client"
-version = "0.3.2"
+version = "0.4.0"
 source = { editable = "../../python" }
 dependencies = [
     { name = "httpx" },
@@ -181,7 +181,7 @@ dev = [
 
 [[package]]
 name = "descoped-llm-client-otel"
-version = "0.3.2"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "descoped-llm-client" },

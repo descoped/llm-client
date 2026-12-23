@@ -18,7 +18,7 @@ Owns one clean boundary: **profile & credentials → wire request → typed `Llm
 
 ```toml
 [dependencies]
-descoped-llm-client = "0.3"
+descoped-llm-client = "0.4"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
