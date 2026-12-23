@@ -1,6 +1,8 @@
 ---
 title: Observer
-description: Attach ClientOptions.observer to inspect every HTTP attempt and finished call without built-in logging.
+description: >-
+  Attach ClientOptions.observer to inspect every HTTP attempt and finished call without built-in logging, and send your
+  trace context with each request.
 order: 23
 section: Testing and observability
 ---
@@ -117,6 +119,42 @@ Each language ships an optional OpenTelemetry observer package that emits spans 
 semantic conventions for generative AI. Your application configures the exporter and backend; sharing one observer
 across all providers instruments the entire process. See [`otel/`](../../otel/README.md) for the packages, emitted
 attributes, setup instructions, and a Grafana dashboard.
+
+## Joining the caller's trace
+
+An observer reports what the client did. To let the server's own spans join your trace, set
+`ClientOptions.trace_context`: a callback that returns a `TraceContext` with the
+[W3C](https://www.w3.org/TR/trace-context/) `traceparent` and an optional `tracestate`, or nothing. The client sends
+them as headers. A gateway of your own can read them, and so does the
+[Claude API](https://platform.claude.com/docs/en/manage-claude/opentelemetry/api).
+
+This example gives the active OpenTelemetry span:
+
+```python
+from opentelemetry import trace
+
+from descoped_llm_client import ClientOptions, TraceContext
+
+
+def active_span() -> TraceContext | None:
+    span = trace.get_current_span().get_span_context()
+    if not span.is_valid:
+        return None
+    return TraceContext(
+        traceparent=f"00-{span.trace_id:032x}-{span.span_id:016x}-{span.trace_flags:02x}",
+        tracestate=span.trace_state.to_header() or None,
+    )
+
+
+options = ClientOptions(trace_context=active_span)
+```
+
+- The callback runs once for each HTTP attempt, retries and pages of `list_models` included, in the caller's task or
+  thread, where the active span is visible. In Go it takes the `context.Context` of the call. It must not block.
+- A value that is not valid W3C Trace Context is left out, and a callback that fails changes nothing: the request goes
+  out without the headers.
+- The option belongs to one provider and is off by default, because the server then sees your trace ids.
+- Leave it unset when an HTTP instrumentation of your process already adds the headers.
 
 ## Example
 

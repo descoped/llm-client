@@ -30,6 +30,12 @@ cargo add tokio-stream
 The crate sends HTTP requests with `reqwest` backed by `rustls` (no OpenSSL dependency) on `tokio`, with HTTP redirects
 disabled via `reqwest::redirect::Policy::none()`.
 
+The crate's feature `preserve_order` is on by default. It turns on the feature of that name in `serde_json`, so a
+schema goes out with its keys in the order you wrote them, and Cargo then applies it to every crate of your build. If
+your own code needs the sorted keys that `serde_json` has without it, add the crate with
+`cargo add descoped-llm-client --no-default-features`. Schemas then go out with sorted keys, and models write the
+fields of an answer in the order of the schema.
+
 ## Building a provider and dropping secrets
 
 See [Providers and endpoints](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for endpoint

@@ -23,6 +23,11 @@ For health checks, logs, and status endpoints, read `auth_mode()` on a credentia
 exposes only `unspecified`, `api_key`, `oauth_bearer`, or `gcp_adc` with no secret bytes. Events sent to
 [LlmObserver](observer.md) omit credentials, request URLs, and request or response bodies.
 
+The private key of a [client certificate](providers.md#certificates-of-one-provider) follows the same rules.
+`ClientIdentity` formats as `<redacted:client_identity>` and wipes its copy when it is closed or dropped. The provider
+reads the key once, when it is built, and keeps no copy of the text. The TLS library holds the key until the provider's
+connections are gone, and `llm-client` cannot wipe that copy.
+
 ## Safe headers, transport errors and redirects
 
 `capture_safe_headers` (`SafeHeaders.capture` in Java) filters response headers through an explicit allowlist. Exact

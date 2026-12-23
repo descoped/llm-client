@@ -162,8 +162,7 @@ Additional endpoint support on local servers:
 
 ## Proxies and certificates
 
-Each runtime uses its native platform settings for `https://` requests, so corporate proxies and private certificate
-authorities require no `llm-client` configuration:
+Each runtime uses its native platform settings for `https://` requests, for every provider of the process:
 
 | Language | Proxy | Custom CA bundle |
 |---|---|---|
@@ -171,12 +170,50 @@ authorities require no `llm-client` configuration:
 | TypeScript | `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY`, `NO_PROXY` | `NODE_EXTRA_CA_CERTS` |
 | Python | `HTTPS_PROXY`, `NO_PROXY` | `SSL_CERT_FILE` or `SSL_CERT_DIR` |
 | Java | `-Dhttps.proxyHost`, `-Dhttps.proxyPort`, `-Dhttp.nonProxyHosts`, or a default `ProxySelector` | `-Djavax.net.ssl.trustStore` and `-Djavax.net.ssl.trustStorePassword` |
-| Go | `HTTPS_PROXY`, `NO_PROXY` | Linux: `SSL_CERT_FILE` or `SSL_CERT_DIR`. macOS and Windows: system certificate store |
+| Go | `HTTPS_PROXY`, `NO_PROXY` | Linux: `SSL_CERT_FILE` or `SSL_CERT_DIR`, also on macOS and Windows with `go 1.27` or later in the main module's `go.mod`. Otherwise: system certificate store |
 
 Java ignores `HTTPS_PROXY`, and Node.js reads it only when `NODE_USE_ENV_PROXY=1` is set. `SSL_CERT_FILE` (Rust,
 Python) and `trustStore` (Java) replace the default trust store, so include public root CAs when calling hosted
 vendors; `NODE_EXTRA_CA_CERTS` appends to Node's defaults. Untrusted certificates and unreachable proxies fail with
 `http`.
+
+### Certificates of one provider
+
+Two `ClientOptions` set certificates for a single provider, such as a gateway with a private certificate authority (CA)
+that accepts only callers with a certificate of their own (mutual TLS):
+
+```python
+from pathlib import Path
+
+from descoped_llm_client import ClientIdentity, ClientOptions, openai_compatible
+
+pem = Path("/etc/gateway")
+with ClientIdentity((pem / "client.pem").read_text(), (pem / "client.key").read_text()) as identity:
+    provider = openai_compatible(
+        "https://gateway.example",
+        options=ClientOptions(
+            trust_anchors_pem=(pem / "ca.pem").read_text(),
+            client_identity=identity,
+        ),
+    )
+```
+
+- **`trust_anchors_pem`** holds the CA certificates the provider trusts, one or more, root or intermediate. They replace
+  the default trust store for this provider. To trust public servers too, add the public root certificates to the text.
+- **`client_identity`** holds the certificate chain, the client's own certificate first, and its private key. The key is
+  unencrypted PEM in PKCS#8, PKCS#1 or SEC1 form. RSA keys from 2048 bits and EC keys on P-256 and P-384 work in every
+  language.
+- **Checked first.** Text that is no certificate or key, an encrypted key, a key of another certificate, and either
+  option on an `http://` base URL fail with `configuration` before any call.
+- **Always verified.** The server's certificate and host name are checked on every connection. No option turns that off.
+- **Rotation.** A provider keeps the certificates it was built with. To rotate them, build a new provider and close the
+  old one. Requests already sent finish.
+- **The key is a secret.** `ClientIdentity` prints redacted and wipes its copy when it is closed, which is safe as soon
+  as the provider is built. See [Secrets](secrets.md).
+
+Both options are for the server of the base URL, also when the request goes through a proxy. A proxy whose own URL is
+`https://` is checked with the same trust anchors in Rust and Go, and with the default trust store in TypeScript and
+Python.
 
 ## Gemini capacity and 503 handling
 
