@@ -1398,8 +1398,54 @@ public final class HttpEgress implements AutoCloseable {
      */
     private CompletableFuture<HttpResponse<RawByteStream>> send(
             CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
-        HttpRequest request = traced(whileOpen(cancel, requestFactory));
+        HttpRequest request = traced(sentOnce(whileOpen(cancel, requestFactory)));
         return whileOpen(cancel, () -> client.sendAsync(request, RawByteStream.bodyHandler()));
+    }
+
+    private static final Flow.Subscription NO_SUBSCRIPTION =
+            new Flow.Subscription() {
+                @Override
+                public void request(long n) {
+                    // Nothing is given out.
+                }
+
+                @Override
+                public void cancel() {
+                    // Nothing is held.
+                }
+            };
+
+    /**
+     * {@code request}, whose body can be read once if it is a {@code POST}. With its property {@code
+     * jdk.httpclient.enableAllMethodRetry} the JDK sends one again whose connection closed, past the
+     * retry policy, the limiter and the observer ({@code spec/v0.3.md} §6.1, "One send per attempt").
+     */
+    private static HttpRequest sentOnce(HttpRequest request) {
+        HttpRequest.BodyPublisher body = request.bodyPublisher().orElse(null);
+        if (body == null || !"POST".equals(request.method())) {
+            return request;
+        }
+        AtomicBoolean sent = new AtomicBoolean(false);
+        HttpRequest.BodyPublisher once =
+                new HttpRequest.BodyPublisher() {
+                    @Override
+                    public long contentLength() {
+                        return body.contentLength();
+                    }
+
+                    @Override
+                    public void subscribe(Flow.Subscriber<? super ByteBuffer> subscriber) {
+                        if (sent.compareAndSet(false, true)) {
+                            body.subscribe(subscriber);
+                        } else {
+                            subscriber.onSubscribe(NO_SUBSCRIPTION);
+                            subscriber.onError(
+                                    new IOException(
+                                            "the server closed the connection before it answered"));
+                        }
+                    }
+                };
+        return HttpRequest.newBuilder(request, (_, _) -> true).method("POST", once).build();
     }
 
     /** Runs {@code step} while the provider cannot be closed, unless it or the call has ended. */

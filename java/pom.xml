@@ -173,6 +173,10 @@
                 <version>3.7.0</version>
                 <configuration>
                     <argLine>${surefire.argLine}</argLine>
+                    <systemPropertyVariables>
+                        <!-- An application can set it, and still a POST is sent once per attempt. -->
+                        <jdk.httpclient.enableAllMethodRetry>true</jdk.httpclient.enableAllMethodRetry>
+                    </systemPropertyVariables>
                 </configuration>
             </plugin>
 

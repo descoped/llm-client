@@ -67,12 +67,19 @@ fn requests(kind: ProviderKind, depth: usize) -> Vec<(&'static str, LlmRequest)>
     };
     let mut called = answered(call);
     called[2] = Message::tool_results(vec![ContentBlock::tool_result("call_1", "ok")]).unwrap();
+    let mut resulted = called.clone();
+    if let ContentBlock::ToolUse { input, .. } = &mut resulted[1].content[0] {
+        input.clear();
+    }
+    if let ContentBlock::ToolResult { data, .. } = &mut resulted[2].content[0] {
+        *data = Some(fields(depth));
+    }
     let mut formatted = base(ask());
     formatted.response_format = ResponseFormat::JsonSchema {
         name: "s".into(),
         schema: nested(depth),
     };
-    vec![
+    let mut requests = vec![
         (
             "provider_options",
             base(ask()).with_provider_options(fields(depth)),
@@ -90,7 +97,15 @@ fn requests(kind: ProviderKind, depth: usize) -> Vec<(&'static str, LlmRequest)>
                 data: fields(depth),
             })),
         ),
-    ]
+    ];
+    // Chat Completions has no place for the data of a result.
+    if !matches!(
+        kind,
+        ProviderKind::OpenaiCompatible | ProviderKind::Openrouter
+    ) {
+        requests.push(("tool_result", base(resulted)));
+    }
+    requests
 }
 
 const CHATS: [ProviderKind; 5] = [
