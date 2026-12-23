@@ -179,6 +179,22 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Go: the `Usage` of a stream's last chunk is a copy.** On the `openai` provider, a caller that changed it also
   changed the counts that the observer and the limiter get.
 - **Java: numbers of JSON are equal by their exact value.** Two large numbers with the same nearest `double` were equal.
+- **One JSON form in every language.** Every request, response, stream chunk, speech chunk, `ModelSpec` and `ModelInfo`
+  is written in one JSON form and read back to an equal value, so that what one language writes the others read. An
+  error is written only. TypeScript has a writer and a reader for each type, such as `embeddingResponseToJson` and
+  `parseEmbeddingResponse`, Python `to_dict` and `from_dict`, Java `toJson` and `fromJson`. Go wrote `ModelSpec` and
+  `ModelInfo` with its own field names, and a list that was `nil` as `null`. Go reads a speech chunk with
+  `UnmarshalSpeechChunk`. Readers of responses are as strict as those of requests, and a refusal is `configuration`.
+- **A speech chunk is tagged by `kind`,** as every other union: `{ kind: "audio" }` and `{ kind: "end" }`. It was `type`
+  in TypeScript and in the JSON of the other languages.
+- **The parameters of a retry policy, `AimdCore` and `AimdLimiter` can be read back in every language,** the defaults
+  included. TypeScript and Python did not have them on the policies, and only Java had them on `AimdLimiter`.
+- **Go: a credential says its project, its location and whether it is closed:** `GCPProject`, `GCPLocation` and
+  `IsClosed`.
+- **`RetrySource` has the same as the other vocabularies:** `ALL_RETRY_SOURCES` in TypeScript and `fromWireValue` in
+  Java.
+- **Names that only some languages had are gone.** The limits of a response body and the default base URLs are no longer
+  public constants, and Python has no `credential_from_dict`: use the credential classes.
 
 ## 0.3.2 - 2026-12-23
 

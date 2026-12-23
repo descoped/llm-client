@@ -136,6 +136,10 @@ provider and of the call interfaces it gives out has an overload without a token
 `CancellationToken.none()`, and one that takes a `CancellationToken` as its last argument. `LlmResponse` exposes
 `text()`, `thinking()`, `toolUses()`, `parseJson()`, and `toAssistantMessage()`.
 
+`toJson()` writes the [JSON form](responses.md#json-form) of a request, a response, a chunk, a `ModelSpec` or a
+`ModelInfo` as a `JsonValue.JsonObject`, and the static `fromJson` reads it. `JsonCodec.stringify` and
+`JsonCodec.parse` turn that object into text and back.
+
 ```java
 import io.descoped.llm.client.*;
 import io.descoped.llm.client.json.JsonCodec;
@@ -731,7 +735,8 @@ Retry policies live in `io.descoped.llm.client.egress` and limiters in `io.desco
 `retryPolicy(...)` and `limiter(...)` on `ClientOptions.builder()`. The default policy is `new RateLimitRetry()`;
 `new RateLimitRetry(params)` and `new ResilientRetry(params, maxElapsed, budget)` accept `RetryParams` from
 `RetryParams.builder()` or `RetryParams.DEFAULTS`, while `NoRetry.INSTANCE` disables retries. Durations use
-`java.time.Duration`. `AimdLimiter` (`new AimdLimiter()` or `new AimdLimiter(params)` with `AimdParams.builder()`) is
+`java.time.Duration`. Read the parameters back with `params()`, and with `maxElapsed()` and `budget()` on
+`ResilientRetry`. `AimdLimiter` (`new AimdLimiter()` or `new AimdLimiter(params)` with `AimdParams.builder()`) is
 thread-safe and shareable across providers; `acquire` blocks the calling thread until a permit is available. Implement a
 custom policy via `RetryPolicy.decide` (and optional `onSuccess`, which defaults to a no-op), or a custom limiter via
 `Limiter` and `Permit`.

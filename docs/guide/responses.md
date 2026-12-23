@@ -124,6 +124,40 @@ inputs serialize as the shortest plain-notation decimal that round-trips to the 
 `2e-7`, no trailing zeros) for cross-language parity. Non-finite numeric costs fail with `parse`. `provider_receipt`
 stores the upstream response `id`, while the served model identifier always lives on `LlmResponse.model_id`.
 
+## JSON form
+
+Every request, response, stream chunk, `ModelSpec` and `ModelInfo` has one JSON form, the same in every language. A
+value written by one language is read by the others, for example from a queue or a database. See
+[names](names.md#json-form) for the writer and the reader in each language.
+
+```python
+import json
+
+from descoped_llm_client import FinishReasonEndTurn, LlmResponse, TextBlock, TokenUsage
+
+response = LlmResponse(
+    content=(TextBlock(text="Oslo"),),
+    finish_reason=FinishReasonEndTurn(),
+    usage=TokenUsage(input_tokens=12, output_tokens=3),
+    model_id="gpt-6-luna",
+)
+text = json.dumps(response.to_dict())
+print(text)
+print(LlmResponse.from_dict(json.loads(text)) == response)
+```
+
+```text
+{"content": [{"kind": "text", "text": "Oslo"}], "finish_reason": {"kind": "end_turn"}, "model_id": "gpt-6-luna", "usage": {"input_tokens": 12, "output_tokens": 3}}
+True
+```
+
+- An absent optional field is left out. A number of an embedding is written with the fewest digits that read back as the
+  same 32-bit value, and image and audio bytes are base64 with padding.
+- A reader refuses an unknown key, a missing required field and a value of another type with `configuration`, and takes
+  `null` in an optional field as absent.
+- An [error](errors.md) is written, and not read. A credential is neither, and the `authorization` of an MCP server is
+  left out of a request, so set it again on a request that was read.
+
 ## Example
 
 This Python script replays a multi-block response through `ReplayProvider` and reads its fields and projections.

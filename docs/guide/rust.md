@@ -127,6 +127,9 @@ On `LlmResponse`, `text()` and `thinking()` concatenate matching blocks into own
 parses the final answer strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<ToolUseRef<'_>>`, and
 `to_assistant_message()` wraps the response content verbatim for replay.
 
+Requests, responses, chunks, `ModelSpec` and `ModelInfo` implement `serde`'s `Serialize` and `Deserialize`, which write
+and read their [JSON form](responses.md#json-form).
+
 ```rust
 use descoped_llm_client::{CancellationToken, Chat, LlmRequest, Message};
 
@@ -731,7 +734,8 @@ See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limi
 `ResilientRetry::new(RetryParams, max_elapsed, RetryBudgetParams)` validate their parameters and return a `Result`;
 `NoRetry` is a unit struct. Durations in `RetryParams` use `std::time::Duration`. Clones of `ResilientRetry` share one
 retry budget and clones of `AimdLimiter` share one state; keep a clone to inspect `budget_tokens()` or
-`snapshot(&CallInfo)`, and pass the same `Arc` to multiple providers to share budgets or limits.
+`snapshot(&CallInfo)`, and pass the same `Arc` to multiple providers to share budgets or limits. `params()` returns the
+parameters of a policy or a limiter, `max_elapsed()` and `budget_params()` the other two of a `ResilientRetry`.
 
 Custom retry policies implement `RetryPolicy` (`decide`, plus `on_success` when stateful). Custom limiters implement
 the async `Limiter` trait with `#[async_trait::async_trait]` and return a `Box<dyn Permit>`.

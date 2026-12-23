@@ -25,6 +25,7 @@ Files under `tck/vectors/` hold deterministic test cases executed in-process by 
 | `model-routing.json` | `resolve_model_route` canonical and alias matching, explicit `serves` precedence, fail-closed ambiguity errors, and the `refuse_ambiguous_routes` startup check (`operation` field). |
 | `profile-validation.json` | `ProviderProfile` normalization, loopback `http://` rules, Azure field pairing, and `ProfileError` rejections. |
 | `client-tls.json` | `trust_anchors_pem` and `ClientIdentity`: accepted certificates and key forms, refused text, keys and base URLs, and redaction. |
+| `json-forms.json` | The JSON form of every request, response, chunk, `ModelSpec` and `ModelInfo`: each value is read, written, and read again to an equal one. Also the values a reader refuses, and the written form of every error. |
 | `request-decoding.json` | Strict JSON decoding of `LlmRequest`: unknown keys on `tool_choice`, `response_format`, media source, and provider-tool variants (including unit variants) and non-boolean `strict` values are rejected. |
 | `response-helpers.json` | `text`, `thinking`, `tool_uses`, verbatim `to_assistant_message` signature preservation, and strict `parse_json`. |
 | `limiter-aimd.json` | `AimdParams` validation and deterministic `AimdCore` sequences on a fixed clock: admission, queueing, additive growth on success, one cut per overload epoch, hinted pauses, queue-wait refusals, withdrawal, and key ordering. |

@@ -55,6 +55,8 @@ default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
 | API key credential | `ProviderCredential::api_key` | `ProviderCredential.apiKey` | `ApiKeyCredential` | `ProviderCredential.apiKey` | `NewAPIKeyCredential` |
 | OAuth bearer credential | `ProviderCredential::oauth_bearer` | `ProviderCredential.oauthBearer` | `OauthBearerCredential` | `ProviderCredential.oauthBearer` | `NewOAuthBearerCredential` |
 | GCP ADC credential | `ProviderCredential::gcp_adc` | `ProviderCredential.gcpAdc` | `GcpAdcCredential` | `ProviderCredential.gcpAdc` | `NewGCPADCCredential` |
+| Project and location of a GCP ADC credential | `gcp_project()`, `gcp_location()` (`Option`) | `gcpProject`, `gcpLocation` | `project`, `location` | `project()`, `location()` | `GCPProject()`, `GCPLocation()` (and a `bool`) |
+| Closed credential | None: dropping it closes it | `isClosed` | `is_closed` | `isClosed()` | `IsClosed()` |
 | Auth mode projection | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` |
 | Secret storage backend | `Drop` zeroization | `Uint8Array` zeroed on `close` | `bytearray` zeroed on `close` | `SecretStorage` (`HEAP`, `SAFE_BUFFERS`) | `[]byte` cleared on `Close` |
 
@@ -255,8 +257,8 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Stream | `SpeechStream` | `SpeechStream` | `SpeechStream` | `SpeechStream` | `*SpeechStream` |
 | Custom speech stream | `Box::pin` of any `Stream` | Any `AsyncIterable`, such as an `async function*` | A subclass of `SpeechStream` | A class that implements `SpeechStream` | `NewSpeechStream(ctx, chunks)` |
 | Chunk | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` | `SpeechChunk` |
-| Audio chunk | `SpeechChunk::Audio` | `{ type: "audio" }` | `SpeechAudioChunk` | `SpeechChunk.Audio` | `SpeechAudioChunk` |
-| End chunk | `SpeechChunk::End` | `{ type: "end" }` | `SpeechEndChunk` | `SpeechChunk.End` | `SpeechEndChunk` |
+| Audio chunk | `SpeechChunk::Audio` | `{ kind: "audio" }` | `SpeechAudioChunk` | `SpeechChunk.Audio` | `SpeechAudioChunk` |
+| End chunk | `SpeechChunk::End` | `{ kind: "end" }` | `SpeechEndChunk` | `SpeechChunk.End` | `SpeechEndChunk` |
 
 ## Decisions
 
@@ -266,7 +268,6 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Call | `decide` | `decide` | `decide` | `decide` | `Decide` |
 | Capabilities | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` |
 | Request | `DecisionRequest::new` + `with_provider_options` | `DecisionRequest` | `DecisionRequest(...)` | `new DecisionRequest(...)` + `withProviderOptions` | `DecisionRequest{...}` |
-| Parse request JSON | `serde_json::from_value` | `parseDecisionRequest` | `DecisionRequest.from_dict` | `DecisionRequest.fromJson`, `fromMap` | `json.Unmarshal` |
 | Text state | `DecisionState::text` | `{ kind: "text" }` | `TextState` | `DecisionState.text` | `TextState` |
 | JSON state | `DecisionState::json` | `{ kind: "json" }` | `JsonState` | `DecisionState.json` | `JSONState` |
 | State of parts | `DecisionState::parts` | `{ kind: "parts" }` | `PartsState` | `DecisionState.parts` | `PartsState` |
@@ -365,6 +366,7 @@ Go represent durations with native `Duration` types; TypeScript and Python use i
 | Built-in AIMD limiter | `AimdLimiter::default()`, `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `NewAimdLimiter(params)` |
 | Limiter parameters | `AimdParams` (`AimdParams::default()`) | `AimdParams` | `AimdParams` | `AimdParams` (`AimdParams.DEFAULTS`, `AimdParams.builder()`) | `AimdParams` (`DefaultAimdParams()`) |
 | Limiter parameter names | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPauseMs`, `maxQueueWaitMs`, ... | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPause`, `maxQueueWait`, ... | `InitialLimit`, `MaxPause`, `MaxQueueWait`, ... |
+| Read the parameters back | `params()`; `max_elapsed()`, `budget_params()` on `ResilientRetry` | `params` | A property per policy parameter; `params` on `AimdCore` and `AimdLimiter` | `params()`; `maxElapsed()`, `budget()` on `ResilientRetry` | `Params()`; `MaxElapsed()`, `BudgetParams()` on `*ResilientRetry` |
 | Limiter key | `AimdKey::ProviderModel`, `AimdKey::Provider` | `"provider_model"`, `"provider"` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKeyProviderModel`, `AimdKeyProvider` |
 | State machine | `AimdCore::default()`, `AimdCore::new(params)` | `new AimdCore(params?)` | `AimdCore(params=None)` | `new AimdCore(params)` | `NewAimdCore(params)` |
 | State machine methods | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `TryAcquire`, `Release`, `Advance`, `Withdraw`, `Snapshot` |
@@ -391,6 +393,21 @@ Java cassette types live in `io.descoped.llm.client.cassette`.
 | Construct replay | `ReplayProvider::from_cassette` | `ReplayProvider.fromCassette` | `ReplayProvider.from_cassette` | `ReplayProvider.fromCassette` | `NewReplayProvider` |
 | Request SHA-256 digest | `request_digest` | `requestDigest` | `request_digest` | `JcsCanonicalizer.requestDigest` | `RequestDigest` |
 | RFC 8785 JCS serializer | `jcs_canonicalize` | `jcsCanonicalize` | `jcs_canonicalize` | `JcsCanonicalizer.canonicalize` | `JcsCanonicalize` |
+
+## JSON form
+
+Every request, response and chunk, `ModelSpec` and `ModelInfo` has [one JSON form](responses.md#json-form) in every
+language. A request also reads from a plain map with `fromMap` in Java. An error is written only.
+
+| Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
+| --- | --- | --- | --- | --- | --- |
+| Write a request or a response | `serde_json::to_value` | `requestToJson`, `responseToJson`, and `embedding`, `transcription`, `image`, `speech`, `decision` + `RequestToJson`, `ResponseToJson` | `to_dict()` | `toJson()` | `json.Marshal` |
+| Read a request or a response | `serde_json::from_value` | `parseLlmRequest`, `parseLlmResponse`, and `parse` + `Embedding`, `Transcription`, `Image`, `Speech`, `Decision` + `Request`, `Response` | `from_dict` | `fromJson` | `json.Unmarshal` |
+| Write a chunk | `serde_json::to_value` | `streamingChunkToJson`, `speechChunkToJson` | `streaming_chunk_to_dict`, `speech_chunk_to_dict` | `toJson()` | `json.Marshal` |
+| Read a chunk | `serde_json::from_value` | `parseStreamingChunk`, `parseSpeechChunk` | `streaming_chunk_from_dict`, `speech_chunk_from_dict` | `StreamingChunk.fromJson`, `SpeechChunk.fromJson` | `UnmarshalStreamingChunk`, `UnmarshalSpeechChunk` |
+| Write a `ModelSpec` or `ModelInfo` | `serde_json::to_value` | `modelSpecToJson`, `modelInfoToJson` | `to_dict()` | `toJson()` | `json.Marshal` |
+| Read a `ModelSpec` or `ModelInfo` | `serde_json::from_value` | `parseModelSpec`, `parseModelInfo` | `from_dict` | `fromJson` | `json.Unmarshal` |
+| Write an error | `serde_json::to_value` | `toJSON()` of `LlmClientError` | `to_dict()` | `toJson()` | `json.Marshal` |
 
 ## Errors
 
