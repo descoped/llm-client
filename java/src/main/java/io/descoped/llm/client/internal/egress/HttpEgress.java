@@ -359,13 +359,16 @@ public final class HttpEgress implements AutoCloseable {
      * @param body the error body, at most {@link #MAX_ERROR_BODY_BYTES}
      * @param retryAfter the delay hint (§6.2.4), or {@code null}
      * @param kind the provider's wire kind
+     * @param afterHead whether it is an error object after a {@code 2xx} head, read as an answer with
+     *     the status it gives
      */
     public record ErrorResponse(
             int status,
             HttpHeaders headers,
             byte[] body,
             @Nullable Duration retryAfter,
-            ProviderKind kind) {}
+            ProviderKind kind,
+            boolean afterHead) {}
 
     /** Turns a non-{@code 2xx} response into the call's error. */
     @FunctionalInterface
@@ -683,8 +686,9 @@ public final class HttpEgress implements AutoCloseable {
 
     /**
      * Generic non-2xx HTTP status classification after provider-specific checks ({@code
-     * spec/v0.3.md} §2.6, §6.2.4): {@code 429} is {@code rate_limited} with the adapter-neutral
-     * reason of {@link RetryPolicy#rateLimitReason} and the delay hint rounded up to whole seconds.
+     * spec/v0.3.md} §2.6, §6.2.4): {@code 402} is spent credit and {@code 429} has the adapter-neutral
+     * reason of {@link RetryPolicy#rateLimitReason}, both {@code rate_limited} with the delay hint
+     * rounded up to whole seconds; {@code 408} and {@code 5xx} are {@code transient}.
      *
      * @param response the non-2xx response
      * @param message diagnostic message
@@ -692,11 +696,14 @@ public final class HttpEgress implements AutoCloseable {
      */
     public static LlmProviderError classifyGenericStatus(ErrorResponse response, String message) {
         int status = response.status();
-        if (status == 429) {
+        if (status == 402 || status == 429) {
             return rateLimited(
-                    RetryPolicy.rateLimitReason(response.kind(), response.body()), response.retryAfter());
+                    status == 402
+                            ? RateLimitReason.QUOTA
+                            : RetryPolicy.rateLimitReason(response.kind(), response.body()),
+                    response.retryAfter());
         }
-        if (status >= 500 && status <= 599) {
+        if (status == 408 || (status >= 500 && status <= 599)) {
             return new LlmProviderError.Transient(status, message);
         }
         return new LlmProviderError.Status(status, message);
@@ -990,7 +997,7 @@ public final class HttpEgress implements AutoCloseable {
             if (retryAfter == null && status == 429) {
                 retryAfter = RetryPolicy.bodyDelayHint(kind, body, Instant.now()).orElse(null);
             }
-            error = classify.classify(new ErrorResponse(status, headers, body, retryAfter, kind));
+            error = classify.classify(new ErrorResponse(status, headers, body, retryAfter, kind, false));
         } catch (LlmProviderException ex) {
             error = ex.error();
         } finally {

@@ -287,7 +287,10 @@ public final class SystemOneProvider implements Provider {
      * @return the answers, one per question in the order asked
      */
     public static DecisionResponse parseAnswer(DecisionRequest request, byte[] raw) {
-        return readDecision(request, readBody(raw), null);
+        JsonValue.JsonObject body = readBody(raw);
+        VendorErrors.refuse(
+                ProviderKind.SYSTEM_ONE, body, resp -> classifyError(resp, request.model()));
+        return readDecision(request, body, null);
     }
 
     /**
@@ -580,10 +583,14 @@ public final class SystemOneProvider implements Provider {
 
     /** {@code GET /v1/models} in TypeSafe's shape: {@code models[].name}. */
     private static List<ModelInfo> parseModels(byte[] raw) {
+        Optional<JsonValue.JsonObject> answer =
+                AdapterSupport.parseJson(raw, "models list").asObject();
+        answer.ifPresent(
+                body ->
+                        VendorErrors.refuse(
+                                ProviderKind.SYSTEM_ONE, body, resp -> classifyError(resp, "")));
         JsonValue.JsonArray models =
-                AdapterSupport.parseJson(raw, "models list")
-                        .asObject()
-                        .flatMap(body -> body.getArray("models"))
+                answer.flatMap(body -> body.getArray("models"))
                         .orElseThrow(
                                 () -> malformed("models list response missing 'models' array"));
         List<ModelInfo> out = new ArrayList<>(models.size());
@@ -600,7 +607,7 @@ public final class SystemOneProvider implements Provider {
     }
 
     /**
-     * A non-{@code 2xx} answer ({@code spec/v0.3.md} §7.6, "Errors"), keyed on the protocol and
+     * The error of an answer ({@code spec/v0.3.md} §7.6, "Errors"), keyed on the protocol and
      * never on a model name.
      */
     private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
@@ -611,8 +618,8 @@ public final class SystemOneProvider implements Provider {
 
     /**
      * {@code context_exceeded} when an error of {@code status}, {@code 400} or above but not
-     * {@code 429}, says in {@code text} that the state does not fit the model ({@code
-     * spec/v0.3.md} §7.6, System One rule 2), whatever the status says.
+     * {@code 402} or {@code 429}, says in {@code text} that the state does not fit the model
+     * ({@code spec/v0.3.md} §7.6, System One rule 2), whatever the status says.
      *
      * @param status the HTTP status
      * @param text the error's text
@@ -621,8 +628,9 @@ public final class SystemOneProvider implements Provider {
      */
     static Optional<LlmProviderError> contextExceeded(int status, String text, String model) {
         String lower = text.toLowerCase(Locale.ROOT);
-        return status != 429
-                        && status >= 400
+        return status >= 400
+                        && status != 402
+                        && status != 429
                         && CONTEXT_EXCEEDED_PHRASES.stream().anyMatch(lower::contains)
                 ? Optional.of(new LlmProviderError.ContextExceeded(model))
                 : Optional.empty();

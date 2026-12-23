@@ -145,7 +145,7 @@ public sealed interface LlmProviderError
     }
 
     /**
-     * Vendor returned a retryable transient status (5xx or OpenRouter 408/502 upstream fault).
+     * Vendor returned a retryable transient status (5xx or 408).
      *
      * @param status HTTP status code
      * @param detail diagnostic detail
@@ -207,7 +207,7 @@ public sealed interface LlmProviderError
     }
 
     /**
-     * Internal invariant violation (e.g. unknown {@code tool_use_id}, >1 system message).
+     * A mistake in llm-client or in code the caller gave it (an observer, a limiter, a retry policy).
      *
      * @param detail diagnostic detail
      */

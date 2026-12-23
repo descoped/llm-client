@@ -26,9 +26,7 @@ import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.TokenUsage;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
-import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.error.LlmProviderError;
-import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
@@ -280,6 +278,7 @@ public final class AnthropicProvider implements Provider {
                                             new LlmProviderError.Parse(
                                                             "Anthropic models response must be a JSON object")
                                                     .toException());
+            VendorErrors.refuse(ProviderKind.ANTHROPIC, root, resp -> classifyError(resp, ""));
             JsonValue.JsonArray items =
                     root.getArray("data")
                             .orElseThrow(
@@ -582,7 +581,7 @@ public final class AnthropicProvider implements Provider {
         if (nonSystem.isEmpty()
                 || !(nonSystem.getLast().role() == Role.USER
                         || continuesPausedAnswer(nonSystem.getLast()))) {
-            throw new LlmProviderError.Internal(
+            throw new LlmProviderError.Configuration(
                             "Anthropic conversation must end on a user turn or a paused answer")
                     .toException();
         }
@@ -879,9 +878,7 @@ public final class AnthropicProvider implements Provider {
     }
 
     private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
-        if (obj.getObject("error").isPresent()) {
-            throw streamError(obj, fallbackModel);
-        }
+        VendorErrors.refuse(ProviderKind.ANTHROPIC, obj, resp -> classifyError(resp, fallbackModel));
         List<ContentBlock> content = new ArrayList<>();
         List<JsonValue> blocks =
                 obj.getArray(CONTENT)
@@ -1098,7 +1095,12 @@ public final class AnthropicProvider implements Provider {
                                 chunks);
                 case "content_block_stop" -> blockStop(blockIndex(val), chunks);
                 case "message_delta" -> messageDelta(val, chunks);
-                case "error" -> throw streamError(val, requestedModel);
+                case "error" ->
+                        throw VendorErrors.afterHead(
+                                        ProviderKind.ANTHROPIC,
+                                        val.getObject("error").orElseGet(JsonValue::emptyObject),
+                                        resp -> classifyError(resp, requestedModel))
+                                .toException();
                 default -> {
                     // Other events (ping) carry nothing the stream reports.
                 }
@@ -1249,41 +1251,6 @@ public final class AnthropicProvider implements Provider {
                             : null;
             chunks.add(new StreamingChunk.MessageDelta(fr, total));
         }
-    }
-
-    /**
-     * The error of an {@code error} event, or of a unary {@code 2xx} body with an {@code error}
-     * object (spec §7).
-     */
-    private static LlmProviderException streamError(JsonValue.JsonObject val, String model) {
-        JsonValue.JsonObject err = val.getObject("error").orElseGet(JsonValue::emptyObject);
-        String errType = err.getString("type").orElse("");
-        String msg = err.getString("message").orElse(AdapterSupport.NO_ERROR_MESSAGE);
-        String lower = msg.toLowerCase(Locale.ROOT);
-        LlmProviderError error =
-                switch (errType) {
-                    case "overloaded_error" ->
-                            new LlmProviderError.Transient(529, errType + ": " + msg);
-                    case "api_error" ->
-                            new LlmProviderError.Transient(500, errType + ": " + msg);
-                    case "timeout_error" ->
-                            new LlmProviderError.Transient(504, errType + ": " + msg);
-                    case "rate_limit_error" ->
-                            new LlmProviderError.RateLimited(
-                                    RetryPolicy.rateLimitReason(
-                                            ProviderKind.ANTHROPIC,
-                                            JsonCodec.stringify(val)
-                                                    .getBytes(StandardCharsets.UTF_8)),
-                                    null);
-                    case "invalid_request_error" ->
-                            isContextOverflowMessage(lower)
-                                    ? new LlmProviderError.ContextExceeded(model)
-                                    : new LlmProviderError.Status(400, errType + ": " + msg);
-                    default ->
-                            new LlmProviderError.Status(
-                                    400, errType.isEmpty() ? msg : errType + ": " + msg);
-                };
-        return error.toException();
     }
 
     private static boolean isContextOverflowMessage(String lower) {

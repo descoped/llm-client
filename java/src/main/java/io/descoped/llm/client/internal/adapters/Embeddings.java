@@ -3,6 +3,7 @@ package io.descoped.llm.client.internal.adapters;
 import io.descoped.llm.client.EmbeddingRequest;
 import io.descoped.llm.client.EmbeddingResponse;
 import io.descoped.llm.client.EmbeddingUsage;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
@@ -14,7 +15,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.stream.StreamSupport;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
@@ -86,14 +86,14 @@ final class Embeddings {
     }
 
     /**
-     * A text too long for the model, refused in OpenAI's dialect. {@code type} is absent (OpenRouter)
-     * or names only a bad request, and {@code code} is absent or the number of the status
-     * (OpenRouter), so the message decides.
+     * The error of an embeddings answer in OpenAI's dialect. A text too long for the model comes first:
+     * its {@code type} is absent (OpenRouter) or names only a bad request, and its {@code code} is absent
+     * or the number of the status (OpenRouter), so the message decides, OpenRouter's with the provider's.
      */
-    static Optional<LlmProviderError> openAiTextTooLong(
-            HttpEgress.ErrorResponse resp, String model) {
+    static LlmProviderError openAiError(HttpEgress.ErrorResponse resp, String model) {
         return AdapterSupport.openAiInputTooLong(
-                resp, model, List.of("maximum input length", "maximum context length"));
+                        resp, model, List.of("maximum input length", "maximum context length"))
+                .orElseGet(() -> VendorErrors.openAiDialect(resp, model));
     }
 
     /** A text too long for a Gemini model that was told not to cut it. */
@@ -116,16 +116,13 @@ final class Embeddings {
         }
     }
 
-    /** @param upstreamError the error of an {@code error} object, from that object */
+    /** @param classify the error of an answer that carries an {@code error} object */
     static EmbeddingResponse parseGemini(
             byte[] body,
             EmbeddingRequest request,
-            Function<JsonValue.JsonObject, LlmProviderError> upstreamError) {
+            HttpEgress.ErrorClassifier classify) {
         JacksonBridge.Apart answer = readAnswer(body, "embeddings");
-        Optional<JsonValue.JsonObject> error = answer.rest().getObject("error");
-        if (error.isPresent()) {
-            throw upstreamError.apply(error.get()).toException();
-        }
+        VendorErrors.refuse(ProviderKind.GEMINI, answer.rest(), classify);
         return new EmbeddingResponse(
                 vectorsInOrder(answer.taken(), "values", request),
                 null,

@@ -46,7 +46,6 @@ import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.net.URI;
-import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -72,10 +71,8 @@ public final class GeminiProvider implements Provider {
     /** Default Gemini Developer API base URL. */
     public static final String DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
 
-    /** The headers of a stream's error event, which has none of its own. */
-    private static final HttpHeaders NO_HEADERS = HttpHeaders.of(Map.of(), (name, value) -> true);
-
-    private static final Set<ChatCapability> DEFAULT_CAPABILITIES =
+    /** Vertex AI ({@code gcp_adc}) has no MCP servers in {@code generateContent} (spec §2.5). */
+    private static final Set<ChatCapability> VERTEX_CAPABILITIES =
             Collections.unmodifiableSet(
                     EnumSet.of(
                             ChatCapability.STREAMING,
@@ -85,9 +82,16 @@ public final class GeminiProvider implements Provider {
                             ChatCapability.WEB_SEARCH,
                             ChatCapability.WEB_FETCH,
                             ChatCapability.CODE_EXECUTION,
-                            ChatCapability.MCP,
                             ChatCapability.COMPUTER_USE,
                             ChatCapability.FILE_SEARCH));
+
+    private static final Set<ChatCapability> DEFAULT_CAPABILITIES = withMcp(VERTEX_CAPABILITIES);
+
+    private static Set<ChatCapability> withMcp(Set<ChatCapability> capabilities) {
+        EnumSet<ChatCapability> all = EnumSet.copyOf(capabilities);
+        all.add(ChatCapability.MCP);
+        return Collections.unmodifiableSet(all);
+    }
 
     /** Optional Vertex AI coordinates when using {@code gcp_adc}. */
     public record VertexTarget(String project, String location) {
@@ -141,7 +145,9 @@ public final class GeminiProvider implements Provider {
         this.capabilities =
                 options.chatCapabilitiesOverride() != null
                         ? options.chatCapabilitiesOverride()
-                        : DEFAULT_CAPABILITIES;
+                        : authMode == ProviderAuthMode.GCP_ADC
+                                ? VERTEX_CAPABILITIES
+                                : DEFAULT_CAPABILITIES;
     }
 
     private URI endpointUri(String model, boolean stream) {
@@ -304,6 +310,7 @@ public final class GeminiProvider implements Provider {
                                             new LlmProviderError.Parse(
                                                             "Gemini models response must be a JSON object")
                                                     .toException());
+            VendorErrors.refuse(ProviderKind.GEMINI, root, resp -> classifyError(resp, ""));
             JsonValue.JsonArray items =
                     root.getArray("models")
                             .orElseThrow(
@@ -449,9 +456,10 @@ public final class GeminiProvider implements Provider {
         }
 
         @Override
-        public Optional<LlmProviderError> textTooLong(
+        public LlmProviderError classifyEmbeddingError(
                 HttpEgress.ErrorResponse resp, String model) {
-            return Embeddings.geminiTextTooLong(resp, model);
+            return Embeddings.geminiTextTooLong(resp, model)
+                    .orElseGet(() -> classifyError(resp, model));
         }
 
         @Override
@@ -462,7 +470,7 @@ public final class GeminiProvider implements Provider {
         @Override
         public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
             return Embeddings.parseGemini(
-                    body, request, error -> streamError(error, request.model()));
+                    body, request, resp -> classifyEmbeddingError(resp, request.model()));
         }
 
         @Override
@@ -553,7 +561,7 @@ public final class GeminiProvider implements Provider {
                     cancel,
                     HttpSpeechGenerator.geminiEvents(
                             GeminiProvider::mapFinishReason,
-                            error -> streamError(error, request.model())));
+                            resp -> classifyError(resp, request.model())));
         }
     }
 
@@ -761,7 +769,7 @@ public final class GeminiProvider implements Provider {
             Map<String, String> callNames) {
         String name = callNames.get(toolUseId);
         if (name == null) {
-            throw new LlmProviderError.Internal(
+            throw new LlmProviderError.Configuration(
                             "unknown tool_use_id '" + toolUseId + "' in tool_result")
                     .toException();
         }
@@ -1213,32 +1221,8 @@ public final class GeminiProvider implements Provider {
     /** The JSON object of a unary {@code 2xx} body, or the error its {@code error} object is. */
     private static JsonValue.JsonObject readAnswer(byte[] body, String what, String model) {
         JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, what);
-        Optional<JsonValue.JsonObject> error = answer.getObject("error");
-        if (error.isPresent()) {
-            throw streamError(error.get(), model).toException();
-        }
+        VendorErrors.refuse(ProviderKind.GEMINI, answer, resp -> classifyError(resp, model));
         return answer;
-    }
-
-    /**
-     * An {@code error} object after the {@code 2xx} head: it ends the call as that body would end
-     * a non-{@code 2xx} response whose status is its code (spec §7), without a delay hint; nothing
-     * is retried.
-     */
-    private static LlmProviderError streamError(JsonValue.JsonObject error, String model) {
-        int status =
-                error.getLong("code")
-                        .filter(code -> code >= 400 && code <= 599)
-                        .map(Long::intValue)
-                        .orElse(500);
-        return classifyError(
-                new HttpEgress.ErrorResponse(
-                        status,
-                        NO_HEADERS,
-                        AdapterSupport.errorBody(error),
-                        null,
-                        ProviderKind.GEMINI),
-                model);
     }
 
     private static final class GeminiStreamTranslator {
@@ -1263,10 +1247,7 @@ public final class GeminiProvider implements Provider {
             }
             JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Gemini");
 
-            Optional<JsonValue.JsonObject> error = val.getObject("error");
-            if (error.isPresent()) {
-                throw streamError(error.get(), model).toException();
-            }
+            VendorErrors.refuse(ProviderKind.GEMINI, val, resp -> classifyError(resp, model));
 
             List<StreamingChunk> chunks = new ArrayList<>();
             val.getString("modelVersion")
