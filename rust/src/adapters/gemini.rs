@@ -1,8 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    NO_ERROR_MESSAGE, StreamBlocks, canonical_json, embeddings, encode_path_segment,
-    encode_query_value, event_object, extract_single_system_text, images, json_entry, json_object,
-    merge_counts, no_answer, non_empty, put, speech, token_count, token_sum, transcription,
+    StreamBlocks, canonical_json, embeddings, encode_path_segment, encode_query_value,
+    event_object, extract_single_system_text, images, json_entry, json_object, merge_counts,
+    no_answer, non_empty, put, speech, token_count, token_sum, transcription, upstream_error,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -65,7 +65,7 @@ impl GeminiProvider {
             .chat_capabilities_override
             .clone()
             .unwrap_or_else(|| {
-                BTreeSet::from([
+                let mut advertised = BTreeSet::from([
                     ChatCapability::Streaming,
                     ChatCapability::ToolUse,
                     ChatCapability::StructuredOutputs,
@@ -73,10 +73,14 @@ impl GeminiProvider {
                     ChatCapability::WebSearch,
                     ChatCapability::WebFetch,
                     ChatCapability::CodeExecution,
-                    ChatCapability::Mcp,
                     ChatCapability::ComputerUse,
                     ChatCapability::FileSearch,
-                ])
+                ]);
+                // Vertex AI has no MCP servers in `generateContent` (spec §2.5).
+                if cred.expose_gcp_adc().is_none() {
+                    advertised.insert(ChatCapability::Mcp);
+                }
+                advertised
             });
         let egress = HttpEgress::new(options, &profile, Some(&cred))?;
         Ok(Self {
@@ -357,9 +361,13 @@ impl Connection {
                     |client| self.apply_auth_header(client.get(&url)),
                     |resp| classify_gemini_error(resp, ""),
                     |raw_body| {
-                        serde_json::from_slice(raw_body).map_err(|e| {
+                        let page: Value = serde_json::from_slice(raw_body).map_err(|e| {
                             LlmProviderError::parse(format!("invalid Gemini models JSON: {e}"))
-                        })
+                        })?;
+                        upstream_error(ProviderKind::Gemini, page.get("error"), |resp| {
+                            classify_gemini_error(resp, "")
+                        })?;
+                        Ok(page)
                     },
                     |_| None,
                 )
@@ -537,10 +545,7 @@ impl Embedder for Connection {
                 cancel,
                 &CallSpec::embed(&request.model),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
-                |resp| {
-                    embeddings::gemini_text_too_long(resp, &request.model)
-                        .unwrap_or_else(|| classify_gemini_error(resp, &request.model))
-                },
+                |resp| embeddings::gemini_error(resp, &request.model),
                 |raw_body| embeddings::parse_gemini(raw_body, &request),
                 |response| response.usage.map(Into::into),
             )
@@ -661,7 +666,7 @@ fn wire_part(
                 .get(tool_use_id.as_str())
                 .copied()
                 .ok_or_else(|| {
-                    LlmProviderError::internal(format!(
+                    LlmProviderError::configuration(format!(
                         "unknown tool_use_id '{tool_use_id}' in tool_result"
                     ))
                 })?;
@@ -892,10 +897,10 @@ pub(super) fn answer_object(
     model: &str,
 ) -> Result<Value, LlmProviderError> {
     let answer = json_object(raw, what)?;
-    match answer.get("error").and_then(Value::as_object) {
-        Some(err) => Err(stream_error(err, model)),
-        None => Ok(answer),
-    }
+    upstream_error(ProviderKind::Gemini, answer.get("error"), |resp| {
+        classify_gemini_error(resp, model)
+    })?;
+    Ok(answer)
 }
 
 /// The first candidate of an answer or of a stream's event, and whether it says that it is finished;
@@ -948,31 +953,6 @@ pub(super) fn finished_candidate<'a>(
         (candidate, true) => Ok(candidate),
         (_, false) => Err(no_answer(what, "finishReason")),
     }
-}
-
-/// An `error` object after the `2xx` head: it ends the call as that body would end a non-`2xx`
-/// response whose status is its code (spec §7), without a delay hint; nothing is retried.
-pub(super) fn stream_error(err: &Map<String, Value>, model: &str) -> LlmProviderError {
-    let mut error = err.clone();
-    if !error.get("message").is_some_and(Value::is_string) {
-        error.insert("message".into(), json!(NO_ERROR_MESSAGE));
-    }
-
-    let status = err
-        .get("code")
-        .and_then(Value::as_u64)
-        .and_then(|code| u16::try_from(code).ok())
-        .filter(|code| (400..=599).contains(code))
-        .unwrap_or(500);
-    classify_gemini_error(
-        &ErrorResponse {
-            status,
-            body: json!({ "error": error }).to_string().as_bytes(),
-            retry_after: None,
-            kind: ProviderKind::Gemini,
-        },
-        model,
-    )
 }
 
 /// The input and output tokens of an answer, each `None` when the answer counts none.
@@ -1490,11 +1470,9 @@ impl GeminiStreamTranslator {
         }
         let val = event_object(data, "Gemini")?;
 
-        // An error after the 2xx head ends the stream as that body would end a non-2xx response
-        // whose status is its code (spec §7), without a delay hint; nothing is retried.
-        if let Some(err) = val.get("error").and_then(Value::as_object) {
-            return Err(stream_error(err, &self.model));
-        }
+        upstream_error(ProviderKind::Gemini, val.get("error"), |resp| {
+            classify_gemini_error(resp, &self.model)
+        })?;
 
         let mut chunks = Vec::new();
         if let Some(mv) = val.get("modelVersion").and_then(Value::as_str)
@@ -1566,7 +1544,7 @@ impl GeminiStreamTranslator {
     }
 }
 
-fn classify_gemini_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+pub(super) fn classify_gemini_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
     let raw = String::from_utf8_lossy(resp.body);
     if let Ok(val) = serde_json::from_str::<Value>(&raw)
         && let Some(err) = val.get("error").and_then(Value::as_object)

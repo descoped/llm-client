@@ -3,15 +3,16 @@
 
 use crate::adapters::gemini::{answer_object, finished_candidate, gemini_token_counts};
 use crate::adapters::multipart::{Body, FilePart, form};
-use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
+use crate::adapters::openai_chat::parse_openrouter_route;
 use crate::adapters::provider_options::{form_text, with_options};
-use crate::adapters::{json_object, media_url, non_empty, put, token_count};
+use crate::adapters::{
+    json_object, media_url, non_empty, openai_dialect_error, put, token_count, upstream_error,
+};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::is_image_type;
 use crate::types::{
     GeneratedImage, ImageFormat, ImageRequest, ImageResponse, ImageUsage, MediaSource,
-    SafetyCategory,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -67,7 +68,10 @@ pub(crate) fn preflight(
             "output_format webp",
             request.output_format == Some(ImageFormat::Webp) && gemini,
         ),
-        ("count", request.count.is_some() && gemini),
+        (
+            "count above 1",
+            request.count.is_some_and(|n| n > 1) && gemini,
+        ),
         (
             "seed",
             request.seed.is_some() && (gemini || kind == ProviderKind::Openai),
@@ -244,29 +248,16 @@ pub(crate) fn gemini_body(request: &ImageRequest) -> Result<Value, LlmProviderEr
     with_options(body, &request.provider_options)
 }
 
-/// A prompt that `OpenAI` or Azure refuses, whatever the HTTP status.
-pub(crate) fn refused_prompt(body: &[u8]) -> Option<LlmProviderError> {
-    let body: Value = serde_json::from_slice(body).ok()?;
-    matches!(
-        body.pointer("/error/code").and_then(Value::as_str)?,
-        "moderation_blocked" | "content_policy_violation" | "contentFilter"
-    )
-    .then_some(LlmProviderError::Filtered {
-        reason: SafetyCategory::Safety,
-    })
-}
-
 /// Reads an answer of `OpenAI`'s dialect.
 pub(crate) fn parse_openai(
+    kind: ProviderKind,
     raw: &[u8],
     request: &ImageRequest,
-    is_openrouter: bool,
 ) -> Result<ImageResponse, LlmProviderError> {
     let answer = json_object(raw, "image")?;
-    if answer.get("error").is_some_and(Value::is_object) {
-        return Err(refused_prompt(raw)
-            .unwrap_or_else(|| classify_chat_error_body(&answer, &request.model, is_openrouter)));
-    }
+    upstream_error(kind, answer.get("error"), |resp| {
+        openai_dialect_error(resp, &request.model)
+    })?;
     let format = answer.get("output_format").and_then(Value::as_str);
     let stated = format
         .filter(|f| matches!(*f, "png" | "jpeg" | "webp"))
@@ -299,7 +290,7 @@ pub(crate) fn parse_openai(
                 count(["input_tokens", "prompt_tokens"]),
                 count(["output_tokens", "completion_tokens"]),
             ),
-            upstream_route: is_openrouter
+            upstream_route: (kind == ProviderKind::Openrouter)
                 .then(|| parse_openrouter_route(&answer))
                 .flatten(),
             ..ImageResponse::default()

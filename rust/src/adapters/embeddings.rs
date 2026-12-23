@@ -1,10 +1,11 @@
 //! `embed` for every adapter that has it (`spec/v0.3.md` §7.2): the pre-flight, the request bodies and
 //! the answer, which is read without building a JSON value for each number.
 
-use crate::adapters::gemini::stream_error;
-use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
+use crate::adapters::errors::with_provider_message;
+use crate::adapters::gemini::classify_gemini_error;
+use crate::adapters::openai_chat::parse_openrouter_route;
 use crate::adapters::provider_options::with_options;
-use crate::adapters::token_count;
+use crate::adapters::{openai_dialect_error, token_count, upstream_error};
 use crate::egress::ErrorResponse;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -52,12 +53,29 @@ pub(crate) fn preflight(
     }
 }
 
+/// The error of an embeddings answer in OpenAI's dialect. `OpenRouter`'s message is read with the provider's.
+pub(crate) fn openai_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+    let named = match resp.kind {
+        ProviderKind::Openrouter => with_provider_message(resp.body),
+        ProviderKind::Openai
+        | ProviderKind::OpenaiCompatible
+        | ProviderKind::Gemini
+        | ProviderKind::Anthropic
+        | ProviderKind::SystemOne => None,
+    };
+    let body = named.as_deref().unwrap_or(resp.body);
+    openai_text_too_long(&ErrorResponse { body, ..*resp }, model)
+        .unwrap_or_else(|| openai_dialect_error(resp, model))
+}
+
+/// The error of an embeddings answer of Gemini.
+pub(crate) fn gemini_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+    gemini_text_too_long(resp, model).unwrap_or_else(|| classify_gemini_error(resp, model))
+}
+
 /// A text too long for the model, refused in OpenAI's dialect. `type` is absent (`OpenRouter`) or names only a
 /// bad request, and `code` is absent or the number of the status (`OpenRouter`), so the message decides.
-pub(crate) fn openai_text_too_long(
-    resp: &ErrorResponse<'_>,
-    model: &str,
-) -> Option<LlmProviderError> {
+fn openai_text_too_long(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmProviderError> {
     let body: Value = serde_json::from_slice(resp.body).ok()?;
     let error = body.get("error")?;
     let named = |key: &str| {
@@ -75,10 +93,7 @@ pub(crate) fn openai_text_too_long(
 }
 
 /// A text too long for a Gemini model that was told not to cut it.
-pub(crate) fn gemini_text_too_long(
-    resp: &ErrorResponse<'_>,
-    model: &str,
-) -> Option<LlmProviderError> {
+fn gemini_text_too_long(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmProviderError> {
     let body: Value = serde_json::from_slice(resp.body).ok()?;
     let error = body.get("error")?;
     let too_long = resp.status == 400
@@ -146,19 +161,15 @@ pub(crate) fn gemini_body(request: &EmbeddingRequest) -> Result<Value, LlmProvid
 
 /// Reads an answer of OpenAI's dialect.
 pub(crate) fn parse_openai(
+    kind: ProviderKind,
     raw: &[u8],
     request: &EmbeddingRequest,
-    is_openrouter: bool,
 ) -> Result<EmbeddingResponse, LlmProviderError> {
     let answer = read_answer(raw, "data", "embedding")?;
     let rest = Value::Object(answer.rest);
-    if rest.get("error").is_some_and(Value::is_object) {
-        return Err(classify_chat_error_body(
-            &rest,
-            &request.model,
-            is_openrouter,
-        ));
-    }
+    upstream_error(kind, rest.get("error"), |resp| {
+        openai_error(resp, &request.model)
+    })?;
     Ok(EmbeddingResponse {
         embeddings: in_order(answer.entries, request)?,
         model: rest
@@ -167,7 +178,7 @@ pub(crate) fn parse_openai(
             .filter(|m| !m.is_empty())
             .map(ToOwned::to_owned),
         usage: usage(rest.pointer("/usage/prompt_tokens")),
-        upstream_route: is_openrouter
+        upstream_route: (kind == ProviderKind::Openrouter)
             .then(|| parse_openrouter_route(&rest))
             .flatten(),
     })
@@ -178,9 +189,9 @@ pub(crate) fn parse_gemini(
     request: &EmbeddingRequest,
 ) -> Result<EmbeddingResponse, LlmProviderError> {
     let answer = read_answer(raw, "embeddings", "values")?;
-    if let Some(err) = answer.rest.get("error").and_then(Value::as_object) {
-        return Err(stream_error(err, &request.model));
-    }
+    upstream_error(ProviderKind::Gemini, answer.rest.get("error"), |resp| {
+        gemini_error(resp, &request.model)
+    })?;
     let rest = Value::Object(answer.rest);
     Ok(EmbeddingResponse {
         embeddings: in_order(answer.entries, request)?,

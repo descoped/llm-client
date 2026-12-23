@@ -4,13 +4,14 @@
 
 use crate::adapters::provider_options::with_options;
 use crate::adapters::system_one::{adds_up_to_one, probability, read_body, read_usage, take};
-use crate::adapters::{media_url, take_key};
+use crate::adapters::{media_url, openai_dialect_error, take_key, upstream_error};
 use crate::decision::{
     Answer, ChoiceProbability, DecisionCapabilities, DecisionRequest, DecisionResponse,
     DecisionState, Question, QuestionType, StatePart,
 };
 use crate::egress::ErrorResponse;
 use crate::error::LlmProviderError;
+use crate::profile::ProviderKind;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -128,6 +129,9 @@ pub(crate) fn parse_answer(
 ) -> Result<DecisionResponse, LlmProviderError> {
     let parse = |detail: String| LlmProviderError::parse(detail);
     let mut body = read_body(raw)?;
+    upstream_error(ProviderKind::Openai, body.get("error"), |resp| {
+        classify_error(resp, &request.model)
+    })?;
     let model = match take_key(&mut body, "model") {
         Some(Value::String(model)) if !model.is_empty() => Some(model),
         _ => None,
@@ -315,9 +319,14 @@ fn listed(
     Ok(read)
 }
 
+/// The error of OpenAI's decision route: the state that is too long, then the errors of the `openai` kind.
+pub(crate) fn classify_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+    over_context(resp, model).unwrap_or_else(|| openai_dialect_error(resp, model))
+}
+
 /// `context_exceeded` for OpenAI's `400` for a state longer than the model reads: no code, the type absent or
 /// `invalid_request_error`, and its message (`spec/v0.3.md` §7.6, OpenAI, "Errors").
-pub(crate) fn over_context(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmProviderError> {
+fn over_context(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmProviderError> {
     if resp.status != 400 {
         return None;
     }
@@ -343,7 +352,6 @@ pub(crate) fn over_context(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmP
 mod tests {
     use super::*;
     use crate::decision::ChoiceOption;
-    use crate::profile::ProviderKind;
 
     fn request(state: DecisionState) -> DecisionRequest {
         DecisionRequest::new(
@@ -461,6 +469,7 @@ mod tests {
             body: body.as_bytes(),
             retry_after: None,
             kind: ProviderKind::Openai,
+            after_head: false,
         };
         let over = r#"{"error":{"message":"Decision input exceeds the token limit.","type":"invalid_request_error","param":null,"code":null}}"#;
         assert!(matches!(

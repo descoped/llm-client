@@ -1,5 +1,6 @@
 pub mod anthropic;
 mod embeddings;
+mod errors;
 pub mod gemini;
 mod images;
 mod multipart;
@@ -11,6 +12,9 @@ mod speech;
 pub mod system_one;
 mod transcription;
 
+pub(crate) use errors::{openai_dialect_error, upstream_error};
+
+use crate::adapters::errors::is_openai_quota_code;
 use crate::credential::ProviderCredential;
 use crate::egress::parse_unsigned;
 use crate::error::{LlmProviderError, RateLimitReason};
@@ -331,11 +335,14 @@ pub(crate) fn encode_query_value(value: &str) -> String {
 }
 
 pub(crate) fn parse_openai_models_list(
+    kind: ProviderKind,
     raw_body: &[u8],
-    include_openrouter_fields: bool,
 ) -> Result<Vec<ModelInfo>, LlmProviderError> {
     let val: Value = serde_json::from_slice(raw_body)
         .map_err(|e| LlmProviderError::parse(format!("invalid models list JSON: {e}")))?;
+    upstream_error(kind, val.get("error"), |resp| {
+        openai_dialect_error(resp, "")
+    })?;
     let data = val
         .get("data")
         .and_then(Value::as_array)
@@ -354,7 +361,7 @@ pub(crate) fn parse_openai_models_list(
             id: id.to_string(),
             ..ModelInfo::default()
         };
-        if include_openrouter_fields {
+        if kind == ProviderKind::Openrouter {
             let parameters = obj.get("supported_parameters").and_then(Value::as_array);
             let has = |name: &str| parameters.map(|p| p.iter().any(|v| v.as_str() == Some(name)));
             info.display_name = obj
@@ -643,7 +650,7 @@ pub(crate) fn extract_single_system_text(
             continue;
         }
         if found.is_some() {
-            return Err(LlmProviderError::internal(
+            return Err(LlmProviderError::configuration(
                 "at most one system message is allowed",
             ));
         }
@@ -658,7 +665,7 @@ pub(crate) fn extract_single_system_text(
                 | ContentBlock::Thinking { .. }
                 | ContentBlock::RedactedThinking { .. }
                 | ContentBlock::ProviderTool { .. } => {
-                    return Err(LlmProviderError::internal(
+                    return Err(LlmProviderError::configuration(
                         "system message may contain only text content blocks",
                     ));
                 }
@@ -688,32 +695,6 @@ pub(crate) fn encode_path_segment(segment: &str) -> String {
         }
     }
     out
-}
-
-/// The status of a server-side failure an OpenAI-family error object names by its code or its type, and `None`
-/// for any other error (spec §7).
-pub(crate) fn openai_transient_status(code: Option<&str>, ty: Option<&str>) -> Option<u16> {
-    match (code, ty) {
-        (Some("overloaded"), _) | (_, Some("overloaded_error")) => Some(529),
-        (Some("server_is_overloaded"), _) | (_, Some("service_unavailable_error")) => Some(503),
-        (Some("server_error"), _) | (_, Some("server_error" | "api_error")) => Some(500),
-        _ => None,
-    }
-}
-
-/// Whether an OpenAI-family `error.code` says the account's credit, spend or billing limit is reached
-/// (spec §6.2.4).
-pub(crate) fn is_openai_quota_code(code: &str) -> bool {
-    matches!(
-        code,
-        "insufficient_quota"
-            | "billing_not_active"
-            | "credit_balance_exhausted"
-            | "project_spend_limit_exceeded"
-            | "organization_spend_limit_exceeded"
-            | "api_key_spend_limit_exceeded"
-            | "organization_usage_limit_exceeded"
-    )
 }
 
 /// The `reason` of a `429` (`spec/v0.3.md` §6.2.4): `quota` when the error body says the account's
@@ -834,33 +815,6 @@ fn parse_proto_duration(text: &str) -> Option<Duration> {
     Some(Duration::from_millis(millis))
 }
 
-/// The error text of an error object after a `2xx` head that has no message (spec §7).
-pub(crate) const NO_ERROR_MESSAGE: &str = "upstream stream error";
-
-/// The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
-/// `BadRequestError` is vLLM's type for every `400`, `invalid_request_error` older llama.cpp's, so there the
-/// message decides.
-pub(crate) fn is_openai_context_overflow(
-    code: Option<&str>,
-    ty: Option<&str>,
-    message: &str,
-) -> bool {
-    const PHRASES: [&str; 6] = [
-        "exceeds the available context size",
-        "maximum context length",
-        "maximum model length",
-        "longer than the model's context length",
-        "context window",
-        "n_ctx",
-    ];
-    let lower = message.to_ascii_lowercase();
-    code == Some("context_length_exceeded")
-        || ty == Some("exceed_context_size_error")
-        || (code.is_none()
-            && matches!(ty, None | Some("BadRequestError" | "invalid_request_error"))
-            && PHRASES.iter().any(|phrase| lower.contains(phrase)))
-}
-
 /// An SSE event's data as the JSON object it must be (spec §7).
 pub(crate) fn event_object(data: &str, what: &str) -> Result<Value, LlmProviderError> {
     let event: Value = serde_json::from_str(data)
@@ -920,45 +874,6 @@ pub(crate) fn json_object(raw: &[u8], what: &str) -> Result<Value, LlmProviderEr
 pub(crate) fn parse_proto_seconds(text: &str) -> Option<f64> {
     parse_proto_duration(text)?;
     text.strip_suffix('s')?.parse().ok()
-}
-
-/// Classifies OpenAI-family `{ error: { code, type, message } }` error bodies.
-pub(crate) fn parse_openai_error(
-    status: u16,
-    body: &[u8],
-    model: &str,
-) -> Result<LlmProviderError, String> {
-    let raw = String::from_utf8_lossy(body);
-    // A body that is not a JSON object has no error message to match (spec §7).
-    let Ok(serde_json::Value::Object(val)) = serde_json::from_str(&raw) else {
-        return Err(raw.into_owned());
-    };
-    let err_obj = val.get("error").and_then(serde_json::Value::as_object);
-    // An empty code or type counts as absent (spec §7).
-    let code = err_obj
-        .and_then(|o| o.get("code"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|c| !c.is_empty());
-    let ty = err_obj
-        .and_then(|o| o.get("type"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|t| !t.is_empty());
-    let message = err_obj
-        .and_then(|o| o.get("message"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or(&raw);
-
-    if status == 400 && is_openai_context_overflow(code, ty, message) {
-        return Ok(LlmProviderError::ContextExceeded {
-            model: model.to_string(),
-        });
-    }
-
-    let formatted = match code {
-        Some(c) if !c.is_empty() => format!("{c}: {message}"),
-        _ => message.to_string(),
-    };
-    Err(formatted)
 }
 
 #[cfg(test)]

@@ -2,11 +2,10 @@
 //! and the answer.
 
 use crate::adapters::gemini::{
-    answer_object, finished_candidate, gemini_token_counts, read_candidate, stream_error,
+    answer_object, classify_gemini_error, finished_candidate, gemini_token_counts, read_candidate,
 };
-use crate::adapters::openai_chat::classify_chat_error_body;
 use crate::adapters::provider_options::with_options;
-use crate::adapters::{merge_counts, no_answer, non_empty};
+use crate::adapters::{merge_counts, no_answer, non_empty, openai_dialect_error, upstream_error};
 use crate::egress::Decoder;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
@@ -146,22 +145,17 @@ fn essence(stated: Option<&str>) -> Option<String> {
 /// A body not stated as audio that is a JSON object with a top-level `error` object is the
 /// upstream failure of spec §7, classified as on every other call of the dialect.
 pub(crate) fn parse_audio(
+    kind: ProviderKind,
     content_type: Option<&str>,
     body: &[u8],
     request: &SpeechRequest,
-    is_openrouter: bool,
 ) -> Result<SpeechResponse, LlmProviderError> {
     let stated = content_type.map(str::trim).filter(|t| !t.is_empty());
     let stated_audio = essence(stated).is_some_and(|e| e.starts_with("audio/"));
-    if !stated_audio
-        && let Ok(answer) = serde_json::from_slice::<Value>(body)
-        && answer.get("error").is_some_and(Value::is_object)
-    {
-        return Err(classify_chat_error_body(
-            &answer,
-            &request.model,
-            is_openrouter,
-        ));
+    if !stated_audio && let Ok(answer) = serde_json::from_slice::<Value>(body) {
+        upstream_error(kind, answer.get("error"), |resp| {
+            openai_dialect_error(resp, &request.model)
+        })?;
     }
     let Some(media_type) = audio_type(content_type, request.format) else {
         return Err(LlmProviderError::parse(format!(
@@ -330,9 +324,9 @@ impl GeminiSpeechDecoder {
                     "a Gemini SSE event is not a JSON object",
                 ));
             }
-            if let Some(err) = val.get("error").and_then(Value::as_object) {
-                return Err(stream_error(err, &self.model));
-            }
+            upstream_error(ProviderKind::Gemini, val.get("error"), |resp| {
+                classify_gemini_error(resp, &self.model)
+            })?;
             if let Some(model) = non_empty(&val, "modelVersion") {
                 self.answer_model = Some(model);
             }

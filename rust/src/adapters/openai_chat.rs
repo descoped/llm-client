@@ -1,22 +1,20 @@
+use crate::adapters::errors::with_provider_message;
 use crate::adapters::multipart::Body;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, embeddings,
-    encode_path_segment, encode_query_value, event_object, images, is_openai_quota_code,
-    json_object, media_url, merge_counts, no_answer, no_open_call, non_empty,
-    openai_transient_status, parse_openai_error, parse_openai_models_list, put, speech, system_one,
-    tool_arguments, tool_result_output, transcription, url_citation, wire_location,
+    DEFAULT_DOCUMENT_NAME, StreamBlocks, canonical_json, embeddings, encode_path_segment,
+    encode_query_value, event_object, images, json_entry, json_object, media_url, merge_counts,
+    no_answer, no_open_call, non_empty, openai_dialect_error, parse_openai_models_list, put,
+    speech, system_one, tool_arguments, tool_result_output, transcription, upstream_error,
+    url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
     DecisionCapabilities, DecisionRequest, DecisionResponse, check_decision_request,
 };
-use crate::egress::{
-    CallSpec, ErrorResponse, HttpEgress, ceil_seconds, classify_generic_status,
-    sensitive_header_value,
-};
-use crate::error::{LlmProviderError, RateLimitReason};
+use crate::egress::{CallSpec, ErrorResponse, HttpEgress, sensitive_header_value};
+use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{
     Chat, ChunkStream, ClientOptions, Decider, Embedder, ImageGenerator, Provider, SpeechGenerator,
@@ -34,7 +32,6 @@ use crate::types::{
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use url::form_urlencoded;
 use zeroize::Zeroizing;
@@ -294,23 +291,6 @@ impl Connection {
             }
         }
     }
-
-    fn classify_error(&self, resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
-        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
-        let named = is_openrouter
-            .then(|| with_provider_message(resp.body))
-            .flatten();
-        let body = named.as_deref().unwrap_or(resp.body);
-        if is_openrouter
-            && let Some(err) = classify_openrouter_error(resp.status, body, resp.retry_after, model)
-        {
-            return err;
-        }
-        match parse_openai_error(resp.status, body, model) {
-            Ok(err) => err,
-            Err(msg) => classify_generic_status(resp, msg),
-        }
-    }
 }
 
 #[async_trait::async_trait]
@@ -402,22 +382,15 @@ impl Chat for Connection {
                 cancel,
                 &CallSpec::dispatch(model),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
-                |resp| self.classify_error(resp, model),
+                |resp| openai_dialect_error(resp, model),
                 |raw_body| {
                     let val = json_object(raw_body, "Chat Completions")?;
-                    if val.get("error").is_some_and(Value::is_object) {
-                        return Err(classify_chat_error_body(&val, model, is_openrouter));
-                    }
+                    let kind = self.profile.kind();
+                    let classify = |resp: &ErrorResponse<'_>| openai_dialect_error(resp, model);
+                    upstream_error(kind, val.get("error"), classify)?;
                     // A provider that failed after part of the answer: the error is on the choice.
-                    if is_openrouter
-                        && let Some(err) = val.pointer("/choices/0/error")
-                        && err.is_object()
-                    {
-                        return Err(classify_chat_error_body(
-                            &json!({ "error": err }),
-                            model,
-                            true,
-                        ));
+                    if is_openrouter {
+                        upstream_error(kind, val.pointer("/choices/0/error"), classify)?;
                     }
                     parse_chat_body(&val, model, is_openrouter)
                 },
@@ -454,18 +427,14 @@ impl Chat for Connection {
                 cancel,
                 &CallSpec::dispatch_stream(&request.model),
                 |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
-                |resp| self.classify_error(resp, &request.model),
+                |resp| openai_dialect_error(resp, &request.model),
             )
             .await?;
 
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
-        let mut translator = ChatStreamTranslator {
-            is_openrouter: self.dialect == ChatDialect::OpenRouter,
-            model: request.model,
-            ..Default::default()
-        };
+        let mut translator = ChatStreamTranslator::new(self.profile.kind(), request.model);
         Ok(self
             .egress
             .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
@@ -494,10 +463,8 @@ impl Connection {
                 cancel,
                 &CallSpec::list_models(),
                 |client| self.apply_auth_and_vendor_headers(client.get(&url)),
-                |resp| self.classify_error(resp, ""),
-                |raw_body| {
-                    parse_openai_models_list(raw_body, self.dialect == ChatDialect::OpenRouter)
-                },
+                |resp| openai_dialect_error(resp, ""),
+                |raw_body| parse_openai_models_list(self.profile.kind(), raw_body),
                 |_| None,
             )
             .await
@@ -527,17 +494,14 @@ impl ImageGenerator for Connection {
             ChatDialect::Azure => (making, images::compat_body(&request, false)?),
         };
         let url = self.endpoint_url(operation)?;
-        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        let kind = self.profile.kind();
         self.egress
             .unary(
                 cancel,
                 &CallSpec::generate_image(&request.model),
                 |client| self.post(client, &url, &body),
-                |resp| {
-                    images::refused_prompt(resp.body)
-                        .unwrap_or_else(|| self.classify_error(resp, &request.model))
-                },
-                |raw_body| images::parse_openai(raw_body, &request, is_openrouter),
+                |resp| openai_dialect_error(resp, &request.model),
+                |raw_body| images::parse_openai(kind, raw_body, &request),
                 |response| response.usage.and_then(ImageUsage::tokens),
             )
             .await
@@ -562,9 +526,9 @@ impl SpeechGenerator for Connection {
                 cancel,
                 &CallSpec::generate_speech(&request.model),
                 |client| self.post(client, &url, &body),
-                |resp| self.classify_error(resp, &request.model),
+                |resp| openai_dialect_error(resp, &request.model),
                 |content_type, raw_body| {
-                    speech::parse_audio(content_type, raw_body, &request, openrouter)
+                    speech::parse_audio(self.profile.kind(), content_type, raw_body, &request)
                 },
                 |response| response.usage.and_then(SpeechUsage::tokens),
             )
@@ -589,7 +553,7 @@ impl SpeechGenerator for Connection {
                 cancel,
                 &call,
                 |client| self.post(client, &url, &body),
-                |resp| self.classify_error(resp, &request.model),
+                |resp| openai_dialect_error(resp, &request.model),
             )
             .await?;
         let content_type = head.content_type();
@@ -604,10 +568,10 @@ impl SpeechGenerator for Connection {
                 .egress
                 .refuse_stream(cancel, &call, head, |raw_body| {
                     match speech::parse_audio(
+                        self.profile.kind(),
                         content_type.as_deref(),
                         raw_body,
                         &request,
-                        openrouter,
                     ) {
                         Err(error) => error,
                         Ok(_) => LlmProviderError::parse("the answer is not audio"),
@@ -627,7 +591,7 @@ impl Transcriber for Connection {
     ) -> Result<TranscriptionResponse, LlmProviderError> {
         let audio = transcription::preflight(self.profile.kind(), &request, cancel)?;
         let url = self.endpoint_url("audio/transcriptions")?;
-        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        let kind = self.profile.kind();
         let body = match self.dialect {
             ChatDialect::OpenRouter => {
                 let preferences = &self.egress.options().openrouter_provider_preferences;
@@ -647,8 +611,8 @@ impl Transcriber for Connection {
                 cancel,
                 &CallSpec::transcribe(&request.model),
                 |client| self.post(client, &url, &body),
-                |resp| self.classify_error(resp, &request.model),
-                |raw_body| transcription::parse_openai(raw_body, &request, is_openrouter),
+                |resp| openai_dialect_error(resp, &request.model),
+                |raw_body| transcription::parse_openai(kind, raw_body, &request),
                 |response| response.usage.and_then(TranscriptionUsage::tokens),
             )
             .await
@@ -662,8 +626,8 @@ impl Embedder for Connection {
         request: EmbeddingRequest,
         cancel: &CancellationToken,
     ) -> Result<EmbeddingResponse, LlmProviderError> {
-        embeddings::preflight(self.profile.kind(), &request, cancel)?;
-        let is_openrouter = self.dialect == ChatDialect::OpenRouter;
+        let kind = self.profile.kind();
+        embeddings::preflight(kind, &request, cancel)?;
         let body = match self.dialect {
             ChatDialect::OpenRouter => embeddings::openai_body(
                 &request,
@@ -683,18 +647,8 @@ impl Embedder for Connection {
                 cancel,
                 &CallSpec::embed(&request.model),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
-                |resp| {
-                    let named = is_openrouter
-                        .then(|| with_provider_message(resp.body))
-                        .flatten();
-                    let body = named.as_deref().unwrap_or(resp.body);
-                    embeddings::openai_text_too_long(
-                        &ErrorResponse { body, ..*resp },
-                        &request.model,
-                    )
-                    .unwrap_or_else(|| self.classify_error(resp, &request.model))
-                },
-                |raw_body| embeddings::parse_openai(raw_body, &request, is_openrouter),
+                |resp| embeddings::openai_error(resp, &request.model),
+                |raw_body| embeddings::parse_openai(kind, raw_body, &request),
                 |response| response.usage.map(Into::into),
             )
             .await
@@ -733,19 +687,18 @@ impl Decider for Connection {
                     let req = client.post(&url).body(body.clone());
                     self.apply_headers(req, false)
                 },
-                |resp| {
-                    system_one::context_exceeded(
-                        resp.status,
-                        &error_message(resp.body),
-                        &request.model,
-                    )
-                    .unwrap_or_else(|| self.classify_error(resp, &request.model))
-                },
+                |resp| decision_error(resp, &request.model),
                 |raw| parse_decision_answer(&request, raw),
                 |response| response.usage.as_ref().map(Into::into),
             )
             .await
     }
+}
+
+/// The error of OpenRouter's decision route: System One's phrases, then the mapping of its chat.
+fn decision_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
+    system_one::context_exceeded(resp.status, &error_message(resp.body), model)
+        .unwrap_or_else(|| openai_dialect_error(resp, model))
 }
 
 /// The answer to `request` in the body of a `2xx` answer from OpenRouter's decision route: System One's, with
@@ -755,6 +708,9 @@ pub(crate) fn parse_decision_answer(
     raw: &[u8],
 ) -> Result<DecisionResponse, LlmProviderError> {
     let body = system_one::read_body(raw)?;
+    upstream_error(ProviderKind::Openrouter, body.get("error"), |resp| {
+        decision_error(resp, &request.model)
+    })?;
     let upstream_route = openrouter_route(&body);
     Ok(DecisionResponse {
         upstream_route,
@@ -776,88 +732,6 @@ fn error_message(body: &[u8]) -> String {
             || String::from_utf8_lossy(body).into_owned(),
             ToOwned::to_owned,
         )
-}
-
-/// The error body with the provider's own message after `OpenRouter`'s (spec §7, Provider errors), or `None`
-/// when it states none.
-fn with_provider_message(body: &[u8]) -> Option<Vec<u8>> {
-    let mut val: Value = serde_json::from_slice(body).ok()?;
-    let err = val.get_mut("error")?;
-    let raw = err.pointer("/metadata/raw")?.as_str()?;
-    let payload: Option<Value> = serde_json::from_str(raw).ok();
-    let text = payload
-        .as_ref()
-        .and_then(|p| {
-            p.pointer("/error/message")
-                .and_then(Value::as_str)
-                .or_else(|| p.get("message").and_then(Value::as_str))
-        })
-        .unwrap_or(raw);
-    let message = err.get("message")?.as_str()?;
-    err["message"] = json!(format!("{message}: {text}"));
-    Some(val.to_string().into_bytes())
-}
-
-fn classify_openrouter_error(
-    status: u16,
-    raw_body: &[u8],
-    retry_after: Option<Duration>,
-    model: &str,
-) -> Option<LlmProviderError> {
-    let raw = String::from_utf8_lossy(raw_body);
-    let val = serde_json::from_str::<Value>(&raw).ok();
-    let msg = val
-        .as_ref()
-        .and_then(|v| v.get("error"))
-        .and_then(|e| e.get("message"))
-        .and_then(Value::as_str)
-        .unwrap_or(&raw)
-        .to_string();
-    let meta = val
-        .as_ref()
-        .and_then(|v| v.get("error"))
-        .and_then(|e| e.get("metadata"));
-    let error_type = meta
-        .and_then(|m| m.get("error_type"))
-        .and_then(Value::as_str);
-    if error_type == Some("context_length_exceeded") {
-        return Some(LlmProviderError::ContextExceeded {
-            model: model.to_string(),
-        });
-    }
-
-    match status {
-        // The account's other calls hold its budget for now: the credit is not spent (spec §7).
-        402 if meta
-            .and_then(|m| m.get("limit_source"))
-            .and_then(Value::as_str)
-            == Some("openrouter_in_flight_budget") =>
-        {
-            Some(LlmProviderError::RateLimited {
-                reason: RateLimitReason::Rate,
-                retry_after_seconds: retry_after.map(ceil_seconds),
-            })
-        }
-        402 => Some(LlmProviderError::configuration(msg)),
-        403 => {
-            if meta
-                .and_then(|m| m.get("reasons"))
-                .is_some_and(|v| !v.is_null())
-                || matches!(error_type, Some("content_policy_violation" | "refusal"))
-            {
-                Some(LlmProviderError::Filtered {
-                    reason: SafetyCategory::Safety,
-                })
-            } else {
-                None
-            }
-        }
-        408 => Some(LlmProviderError::Transient {
-            status,
-            detail: msg,
-        }),
-        _ => None,
-    }
 }
 
 /// A tool OpenRouter runs; no other Chat Completions provider advertises one (spec §7).
@@ -951,7 +825,7 @@ fn system_message(msg: &Message) -> Result<Value, LlmProviderError> {
             | ContentBlock::Thinking { .. }
             | ContentBlock::RedactedThinking { .. }
             | ContentBlock::ProviderTool { .. } => {
-                return Err(LlmProviderError::internal(
+                return Err(LlmProviderError::configuration(
                     "system message may contain only text content blocks",
                 ));
             }
@@ -1004,7 +878,7 @@ fn user_messages(
             | ContentBlock::RedactedThinking { .. }
             | ContentBlock::ProviderTool { .. } => {
                 return Err(LlmProviderError::internal(
-                    "user message may contain only text, image, document or tool_result blocks",
+                    "a user message with a block of another role passed the pre-flight",
                 ));
             }
         }
@@ -1067,7 +941,7 @@ fn assistant_message(
             | ContentBlock::Document { .. }
             | ContentBlock::ToolResult { .. } => {
                 return Err(LlmProviderError::internal(
-                    "assistant message cannot contain image, document or tool_result blocks",
+                    "an assistant message with a block of another role passed the pre-flight",
                 ));
             }
         }
@@ -1363,6 +1237,34 @@ fn minted_call_id() -> String {
     format!("chat-call:{}", uuid::Uuid::now_v7())
 }
 
+/// The text of a message or a delta. Its `content` is a string, or `null` or absent when there is none; the
+/// library has no block for anything else (spec §7).
+fn message_content(message: &Value) -> Result<Option<&str>, LlmProviderError> {
+    match message.get("content") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.as_str()).filter(|text| !text.is_empty())),
+        Some(Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => Err(
+            LlmProviderError::parse("the content of a Chat Completions message is not a string"),
+        ),
+    }
+}
+
+/// The `function` of an entry of `tool_calls`, which must be a function call (spec §7).
+fn called_function(call: &Value) -> Result<Option<&Value>, LlmProviderError> {
+    json_entry(Some(call), "a Chat Completions tool call")?;
+    match non_empty(call, "type") {
+        Some(kind) if kind != "function" => Err(LlmProviderError::parse(format!(
+            "a Chat Completions tool call has the type {kind}, which the client does not know"
+        ))),
+        Some(_) | None => match call.get("function").filter(|f| !f.is_null()) {
+            Some(function) if !function.is_object() => Err(LlmProviderError::parse(
+                "the function of a Chat Completions tool call is not a JSON object",
+            )),
+            function => Ok(function),
+        },
+    }
+}
+
 /// Whether an entry of `tool_calls` names a tool: one that does not is no call (spec §7).
 fn is_named_call(tc: &Value) -> bool {
     tc.get("function")
@@ -1384,7 +1286,12 @@ fn message_tool_calls(
     for (i, tc) in tcs.iter().enumerate() {
         // Only the last call can be cut off (spec §7).
         let cut_off = is_cut_off && i + 1 == tcs.len();
-        let func = tc.get("function");
+        let func = called_function(tc)?;
+        if func.is_none() {
+            return Err(LlmProviderError::parse(
+                "a Chat Completions tool call has no function",
+            ));
+        }
         let name = func
             .and_then(|f| f.get("name"))
             .and_then(Value::as_str)
@@ -1441,17 +1348,15 @@ fn parse_chat_body(
     let choice = val
         .get("choices")
         .and_then(Value::as_array)
-        .ok_or_else(|| no_answer("Chat Completions", "choices"))?
-        .first();
+        .and_then(|choices| choices.first())
+        .ok_or_else(|| no_answer("Chat Completions", "choices"))?;
     let raw_finish_reason = choice
-        .and_then(|c| c.get("finish_reason"))
+        .get("finish_reason")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
     let is_cut_off = raw_finish_reason.is_some_and(ends_mid_call);
 
-    if let Some(ch) = choice
-        && let Some(msg) = ch.get("message")
-    {
+    if let Some(msg) = choice.get("message") {
         if let Some(text) = reasoning_text(msg) {
             content.push(ContentBlock::Thinking {
                 text: text.to_string(),
@@ -1466,9 +1371,7 @@ fn parse_chat_body(
             saw_refusal = true;
             content.push(ContentBlock::text(refusal));
         }
-        if let Some(text) = msg.get("content").and_then(Value::as_str)
-            && !text.is_empty()
-        {
+        if let Some(text) = message_content(msg)? {
             content.push(ContentBlock::Text {
                 text: text.to_string(),
                 citations: annotations(msg).collect(),
@@ -1482,7 +1385,7 @@ fn parse_chat_body(
     }
 
     if is_openrouter
-        && let Some(msg) = choice.and_then(|c| c.get("message"))
+        && let Some(msg) = choice.get("message")
         && let Some(replay) = ReasoningDetails::from_message(msg).take()?
     {
         // As the aggregator does: an encrypted value joins the thinking block it follows, and a
@@ -1541,80 +1444,8 @@ fn parse_chat_body(
     })
 }
 
-/// Classifies a body that carries a top-level `error` instead of a completion: a mid-stream error chunk, or a
-/// unary `2xx` body (OpenRouter sends one when the upstream provider fails after the headers went out). Both forms
-/// of one failure get one kind (spec §7, Chat Completions).
-pub(super) fn classify_chat_error_body(
-    val: &Value,
-    model: &str,
-    is_openrouter: bool,
-) -> LlmProviderError {
-    let mut body = val.clone();
-    if !body.pointer("/error/message").is_some_and(Value::is_string) {
-        body["error"]["message"] = json!(NO_ERROR_MESSAGE);
-    }
-    let raw = body.to_string().into_bytes();
-    // A code that is no error status counts as absent.
-    let status = val
-        .pointer("/error/code")
-        .and_then(Value::as_u64)
-        .and_then(|c| u16::try_from(c).ok())
-        .filter(|c| (400..=599).contains(c));
-    let named = is_openrouter.then(|| with_provider_message(&raw)).flatten();
-    let raw = named.as_deref().unwrap_or(&raw);
-    if is_openrouter {
-        let status = status.unwrap_or(500);
-        if let Some(err) = classify_openrouter_error(status, raw, None, model) {
-            return err;
-        }
-    }
-    match parse_openai_error(status.unwrap_or(400), raw, model) {
-        Ok(err) => err,
-        Err(msg) => {
-            // An empty code or type counts as absent.
-            let stated = |field| {
-                val.pointer(field)
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-            };
-            let (code_str, ty) = (stated("/error/code"), stated("/error/type"));
-            // The text names the code, or else the type (spec §7).
-            let detail = match ty {
-                Some(ty) if code_str.is_none() => format!("{ty}: {msg}"),
-                _ => msg.clone(),
-            };
-            let quota = !is_openrouter && code_str.is_some_and(is_openai_quota_code);
-            if quota
-                || status == Some(429)
-                || code_str == Some("rate_limit_exceeded")
-                || ty == Some("rate_limit_error")
-            {
-                LlmProviderError::RateLimited {
-                    reason: if quota {
-                        RateLimitReason::Quota
-                    } else {
-                        RateLimitReason::Rate
-                    },
-                    retry_after_seconds: None,
-                }
-            } else if let Some(s) = status
-                && (500..=599).contains(&s)
-            {
-                LlmProviderError::Transient { status: s, detail }
-            } else if let Some(status) = openai_transient_status(code_str, ty) {
-                LlmProviderError::Transient { status, detail }
-            } else {
-                LlmProviderError::Status {
-                    status: status.unwrap_or(400),
-                    message: msg,
-                }
-            }
-        }
-    }
-}
-
-#[derive(Default)]
 struct ChatStreamTranslator {
+    kind: ProviderKind,
     is_openrouter: bool,
     model: String,
     /// The index, id and arguments so far of the tool call being streamed.
@@ -1637,6 +1468,21 @@ enum ChatText {
 }
 
 impl ChatStreamTranslator {
+    fn new(kind: ProviderKind, model: String) -> Self {
+        Self {
+            kind,
+            is_openrouter: kind == ProviderKind::Openrouter,
+            model,
+            open_tool: None,
+            early_ids: BTreeMap::new(),
+            saw_refusal: false,
+            finish_emitted: false,
+            reasoning_details: ReasoningDetails::default(),
+            blocks: StreamBlocks::default(),
+            usage: Map::new(),
+        }
+    }
+
     /// The collected `reasoning_details`, once the answer's last block has ended.
     fn push_reasoning_details(
         &mut self,
@@ -1686,7 +1532,7 @@ impl ChatStreamTranslator {
             .get("id")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
-        let func = tc.get("function");
+        let func = called_function(tc)?;
         if let Some(name) = func.and_then(|f| f.get("name")).and_then(Value::as_str)
             && !name.is_empty()
         {
@@ -1772,13 +1618,9 @@ impl ChatStreamTranslator {
 
         let val = event_object(data, "Chat")?;
 
-        if val.get("error").is_some_and(Value::is_object) {
-            return Err(classify_chat_error_body(
-                &val,
-                &self.model,
-                self.is_openrouter,
-            ));
-        }
+        upstream_error(self.kind, val.get("error"), |resp| {
+            openai_dialect_error(resp, &self.model)
+        })?;
 
         if let Some(m) = val.get("model").and_then(Value::as_str)
             && !m.is_empty()
@@ -1812,9 +1654,7 @@ impl ChatStreamTranslator {
                 self.saw_refusal = true;
                 self.blocks.push(&mut chunks, ChatText::Refusal, refusal);
             }
-            if let Some(text) = delta.get("content").and_then(Value::as_str)
-                && !text.is_empty()
-            {
+            if let Some(text) = message_content(delta)? {
                 self.blocks.push(&mut chunks, ChatText::Content, text);
             }
             chunks.extend(annotations(delta).map(|citation| StreamingChunk::Citation { citation }));

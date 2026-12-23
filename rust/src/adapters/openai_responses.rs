@@ -1,19 +1,17 @@
+use crate::adapters::errors::error_after_head;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, citation_span,
-    embeddings, event_object, extract_single_system_text, images, is_openai_context_overflow,
-    is_openai_quota_code, json_entry, json_object, media_url, no_answer, no_open_call, non_empty,
-    openai_decisions, openai_transient_status, parse_openai_error, parse_openai_models_list, put,
+    DEFAULT_DOCUMENT_NAME, StreamBlocks, canonical_json, citation_span, embeddings, event_object,
+    extract_single_system_text, images, json_entry, json_object, media_url, no_answer,
+    no_open_call, non_empty, openai_decisions, openai_dialect_error, parse_openai_models_list, put,
     tool_arguments, tool_result_output, transcription, typed_entry, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
     DecisionCapabilities, DecisionRequest, DecisionResponse, check_decision_request,
 };
-use crate::egress::{
-    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
-};
-use crate::error::{LlmProviderError, RateLimitReason};
+use crate::egress::{CallSpec, HttpEgress, sensitive_header_value};
+use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
 use crate::provider::{
     Chat, ChunkStream, ClientOptions, Decider, Embedder, ImageGenerator, OPENAI_COMPUTER_CALL,
@@ -234,7 +232,7 @@ impl Chat for Connection {
                 cancel,
                 &CallSpec::dispatch(model).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
-                |resp| classify_openai_error(resp, model),
+                |resp| openai_dialect_error(resp, model),
                 |raw_body| {
                     let val = json_object(raw_body, "Responses")?;
                     parse_responses_body(&val, model)
@@ -266,7 +264,7 @@ impl Chat for Connection {
                 cancel,
                 &CallSpec::dispatch_stream(&request.model).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), true)?.json(&body)),
-                |resp| classify_openai_error(resp, &request.model),
+                |resp| openai_dialect_error(resp, &request.model),
             )
             .await?;
 
@@ -303,8 +301,8 @@ impl Connection {
                 cancel,
                 &CallSpec::list_models(),
                 |client| self.apply_auth_header(client.get(&url)),
-                |resp| classify_openai_error(resp, ""),
-                |raw_body| parse_openai_models_list(raw_body, false),
+                |resp| openai_dialect_error(resp, ""),
+                |raw_body| parse_openai_models_list(ProviderKind::Openai, raw_body),
                 |_| None,
             )
             .await
@@ -326,11 +324,8 @@ impl ImageGenerator for Connection {
                 cancel,
                 &CallSpec::generate_image(&request.model),
                 |client| Ok(self.apply_auth_header(client.post(&url))?.json(&body)),
-                |resp| {
-                    images::refused_prompt(resp.body)
-                        .unwrap_or_else(|| classify_openai_error(resp, &request.model))
-                },
-                |raw_body| images::parse_openai(raw_body, &request, false),
+                |resp| openai_dialect_error(resp, &request.model),
+                |raw_body| images::parse_openai(ProviderKind::Openai, raw_body, &request),
                 |response| response.usage.and_then(ImageUsage::tokens),
             )
             .await
@@ -355,8 +350,8 @@ impl Transcriber for Connection {
                     let request = client.post(&url).header("content-type", &form.content_type);
                     Ok(self.apply_auth_header(request)?.body(form.body.clone()))
                 },
-                |resp| classify_openai_error(resp, &request.model),
-                |raw_body| transcription::parse_openai(raw_body, &request, false),
+                |resp| openai_dialect_error(resp, &request.model),
+                |raw_body| transcription::parse_openai(ProviderKind::Openai, raw_body, &request),
                 |response| response.usage.and_then(TranscriptionUsage::tokens),
             )
             .await
@@ -378,11 +373,8 @@ impl Embedder for Connection {
                 cancel,
                 &CallSpec::embed(&request.model),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
-                |resp| {
-                    embeddings::openai_text_too_long(resp, &request.model)
-                        .unwrap_or_else(|| classify_openai_error(resp, &request.model))
-                },
-                |raw_body| embeddings::parse_openai(raw_body, &request, false),
+                |resp| embeddings::openai_error(resp, &request.model),
+                |raw_body| embeddings::parse_openai(ProviderKind::Openai, raw_body, &request),
                 |response| response.usage.map(Into::into),
             )
             .await
@@ -413,22 +405,11 @@ impl Decider for Connection {
                 cancel,
                 &CallSpec::decide(&request.model),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
-                |resp| {
-                    openai_decisions::over_context(resp, &request.model)
-                        .unwrap_or_else(|| classify_openai_error(resp, &request.model))
-                },
+                |resp| openai_decisions::classify_error(resp, &request.model),
                 |raw| openai_decisions::parse_answer(&request, raw),
                 |response| response.usage.as_ref().map(Into::into),
             )
             .await
-    }
-}
-
-/// Classifies a non-2xx Responses API answer.
-fn classify_openai_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
-    match parse_openai_error(resp.status, resp.body, model) {
-        Ok(err) => err,
-        Err(msg) => classify_generic_status(resp, msg),
     }
 }
 
@@ -1007,8 +988,8 @@ fn parse_responses_body(
     if response_status == Some("failed") {
         return Err(failed_response_error(val, fallback_model));
     }
-    if let Some(error) = val.get("error").filter(|e| e.is_object()) {
-        return Err(classify_error_object(error, fallback_model));
+    if let Some(error) = val.get("error").and_then(Value::as_object) {
+        return Err(error_object(error, fallback_model));
     }
     check_ended(val)?;
     let is_incomplete = response_status == Some("incomplete");
@@ -1129,60 +1110,19 @@ fn parse_responses_body(
     })
 }
 
-/// The error an OpenAI error object gives outside an error response: a stream's `error` event, or the
-/// `error` of a failed response (spec §7).
-fn classify_error_object(error: &Value, model: &str) -> LlmProviderError {
-    // An empty code or type counts as absent, and the event's own type is no error type.
-    let code = error
-        .get("code")
-        .and_then(Value::as_str)
-        .filter(|c| !c.is_empty());
-    let ty = error
-        .get("type")
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty() && *t != "error");
-    let msg = error
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or(NO_ERROR_MESSAGE);
-    if is_openai_context_overflow(code, ty, msg) {
-        return LlmProviderError::ContextExceeded {
-            model: model.to_string(),
-        };
-    }
-    let quota = code.is_some_and(is_openai_quota_code);
-    if quota || code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
-        return LlmProviderError::RateLimited {
-            reason: if quota {
-                RateLimitReason::Quota
-            } else {
-                RateLimitReason::Rate
-            },
-            retry_after_seconds: None,
-        };
-    }
-    if let Some(status) = openai_transient_status(code, ty) {
-        let detail = match code.or(ty) {
-            Some(name) if !name.is_empty() => format!("{name}: {msg}"),
-            _ => msg.to_string(),
-        };
-        return LlmProviderError::Transient { status, detail };
-    }
-    let formatted = match code {
-        Some(c) if !c.is_empty() => format!("{c}: {msg}"),
-        _ => msg.to_string(),
-    };
-    LlmProviderError::Status {
-        status: 400,
-        message: formatted,
-    }
+/// The error of an OpenAI error object after a `2xx` head: the `error` of an answer or of a failed response, or
+/// a stream's `error` event.
+fn error_object(error: &Map<String, Value>, model: &str) -> LlmProviderError {
+    error_after_head(ProviderKind::Openai, error, |resp| {
+        openai_dialect_error(resp, model)
+    })
 }
 
 /// A failed response is the error it names, never an answer (spec §7).
 fn failed_response_error(response: &Value, model: &str) -> LlmProviderError {
-    match response.get("error") {
-        Some(error) if error.is_object() => classify_error_object(error, model),
-        _ => LlmProviderError::Transient {
+    match response.get("error").and_then(Value::as_object) {
+        Some(error) => error_object(error, model),
+        None => LlmProviderError::Transient {
             status: 500,
             detail: "response.failed".into(),
         },
@@ -1593,8 +1533,16 @@ impl ResponsesStreamTranslator {
                 self.finish(event_name, &val, &mut chunks)?;
             }
             "error" => {
-                let error = val.get("error").filter(|e| e.is_object());
-                return Err(classify_error_object(error.unwrap_or(&val), &self.model));
+                let error = match val.get("error").and_then(Value::as_object) {
+                    Some(error) => error.clone(),
+                    // The event is the error object, and its own type is no error type.
+                    None => json_entry(Some(&val), "an OpenAI error event")?
+                        .iter()
+                        .filter(|(key, _)| *key != "type")
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect(),
+                };
+                return Err(error_object(&error, &self.model));
             }
             _ => {}
         }

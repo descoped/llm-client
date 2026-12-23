@@ -1,6 +1,6 @@
 use crate::adapters::{body_delay_hint, rate_limit_reason};
 use crate::credential::ProviderCredential;
-use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
+use crate::error::{LlmProviderError, RateLimitReason, UpstreamTimeoutPhase};
 use crate::limiter::{AttemptOutcome, CallInfo, Permit};
 use crate::observer::{self, Operation, RetryWait};
 use crate::profile::{ProviderKind, ProviderProfile};
@@ -321,6 +321,8 @@ pub(crate) struct ErrorResponse<'a> {
     pub body: &'a [u8],
     pub retry_after: Option<Duration>,
     pub kind: ProviderKind,
+    /// Whether it is an error object after a `2xx` head, read as an answer with the status it gives.
+    pub after_head: bool,
 }
 
 /// Generic non-2xx HTTP status classification after provider-specific checks.
@@ -329,19 +331,21 @@ pub(crate) fn classify_generic_status(
     message: String,
 ) -> LlmProviderError {
     let status = resp.status;
-    if status == 429 {
-        return LlmProviderError::RateLimited {
-            reason: rate_limit_reason(resp.kind, resp.body),
+    match status {
+        402 | 429 => LlmProviderError::RateLimited {
+            reason: if status == 402 {
+                RateLimitReason::Quota
+            } else {
+                rate_limit_reason(resp.kind, resp.body)
+            },
             retry_after_seconds: resp.retry_after.map(ceil_seconds),
-        };
-    }
-    if (500..=599).contains(&status) {
-        return LlmProviderError::Transient {
+        },
+        408 | 500..=599 => LlmProviderError::Transient {
             status,
             detail: message,
-        };
+        },
+        _ => LlmProviderError::Status { status, message },
     }
-    LlmProviderError::Status { status, message }
 }
 
 /// An HTTP attempt not yet reported to the observer. If the call's future is dropped first (Rust's
@@ -1011,6 +1015,7 @@ impl HttpEgress {
                                 body: &body,
                                 retry_after,
                                 kind: self.kind,
+                                after_head: false,
                             });
                             (error, retry_after)
                         }

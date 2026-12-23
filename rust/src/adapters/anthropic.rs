@@ -1,8 +1,9 @@
+use crate::adapters::errors::{error_after_head, upstream_error};
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    NO_ERROR_MESSAGE, StreamBlocks, canonical_json, encode_query_value, event_object,
-    extract_single_system_text, json_object, merge_counts, no_answer, no_open_call, non_empty, put,
-    rate_limit_reason, text_and_media, token_count, tool_arguments, typed_entry, wire_location,
+    StreamBlocks, canonical_json, encode_query_value, event_object, extract_single_system_text,
+    json_object, merge_counts, no_answer, no_open_call, non_empty, put, text_and_media,
+    token_count, tool_arguments, typed_entry, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -322,9 +323,13 @@ impl Connection {
                     |client| self.apply_auth_and_version_headers(client.get(&url), false),
                     |resp| classify_anthropic_error(resp, ""),
                     |raw_body| {
-                        serde_json::from_slice(raw_body).map_err(|e| {
+                        let page: Value = serde_json::from_slice(raw_body).map_err(|e| {
                             LlmProviderError::parse(format!("invalid Anthropic models JSON: {e}"))
-                        })
+                        })?;
+                        upstream_error(ProviderKind::Anthropic, page.get("error"), |resp| {
+                            classify_anthropic_error(resp, "")
+                        })?;
+                        Ok(page)
                     },
                     |_| None,
                 )
@@ -722,7 +727,7 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
         .last()
         .is_some_and(|m| m.role == Role::User || continues_paused_answer(m))
     {
-        return Err(LlmProviderError::internal(
+        return Err(LlmProviderError::configuration(
             "Anthropic conversation must end on a user turn or a paused answer",
         ));
     }
@@ -907,9 +912,9 @@ fn parse_anthropic_body(
     val: &Value,
     fallback_model: &str,
 ) -> Result<LlmResponse, LlmProviderError> {
-    if val.get("error").is_some_and(Value::is_object) {
-        return Err(stream_error(val, fallback_model));
-    }
+    upstream_error(ProviderKind::Anthropic, val.get("error"), |resp| {
+        classify_anthropic_error(resp, fallback_model)
+    })?;
     let blocks = val
         .get("content")
         .and_then(Value::as_array)
@@ -1317,59 +1322,19 @@ impl AnthropicStreamTranslator {
                     usage,
                 });
             }
-            "error" => return Err(stream_error(&val, &self.model)),
+            "error" => {
+                let error = val.get("error").and_then(Value::as_object);
+                return Err(error_after_head(
+                    ProviderKind::Anthropic,
+                    error.unwrap_or(&Map::new()),
+                    |resp| classify_anthropic_error(resp, &self.model),
+                ));
+            }
             _ => {}
         }
         let block = val.get("index").and_then(Value::as_u64).unwrap_or(0);
         self.blocks.after(&mut chunks, block);
         Ok(chunks)
-    }
-}
-
-/// The error of an `error` event, or of a unary `2xx` body with an `error` object (spec §7).
-fn stream_error(val: &Value, model: &str) -> LlmProviderError {
-    let err_obj = val.get("error").and_then(Value::as_object);
-    let err_ty = err_obj
-        .and_then(|o| o.get("type"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let msg = err_obj
-        .and_then(|o| o.get("message"))
-        .and_then(Value::as_str)
-        .unwrap_or(NO_ERROR_MESSAGE);
-    match err_ty {
-        "overloaded_error" => LlmProviderError::Transient {
-            status: 529,
-            detail: format!("{err_ty}: {msg}"),
-        },
-        "api_error" => LlmProviderError::Transient {
-            status: 500,
-            detail: format!("{err_ty}: {msg}"),
-        },
-        "timeout_error" => LlmProviderError::Transient {
-            status: 504,
-            detail: format!("{err_ty}: {msg}"),
-        },
-        "rate_limit_error" => LlmProviderError::RateLimited {
-            reason: rate_limit_reason(ProviderKind::Anthropic, val.to_string().as_bytes()),
-            retry_after_seconds: None,
-        },
-        "invalid_request_error" if is_anthropic_context_overflow(msg) => {
-            LlmProviderError::ContextExceeded {
-                model: model.to_string(),
-            }
-        }
-        _ => {
-            let formatted = if err_ty.is_empty() {
-                msg.to_string()
-            } else {
-                format!("{err_ty}: {msg}")
-            };
-            LlmProviderError::Status {
-                status: 400,
-                message: formatted,
-            }
-        }
     }
 }
 
