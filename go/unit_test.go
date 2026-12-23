@@ -293,7 +293,7 @@ func TestOpenRouterReasoningDetailsUnaryAndStream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			unary, err := parseChatBody(body, "m", true)
+			unary, err := parseChatBody(body, "m", ProviderKindOpenRouter)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -337,7 +337,7 @@ func TestOpenRouterUnaryReasoningDetailsAreNotJoined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := parseChatBody(body, "m", true)
+	resp, err := parseChatBody(body, "m", ProviderKindOpenRouter)
 	if err != nil {
 		t.Fatal(err)
 	}

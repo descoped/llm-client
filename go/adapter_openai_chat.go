@@ -27,6 +27,14 @@ const (
 	chatDialectOpenRouter
 )
 
+// kind is the provider kind that speaks the dialect.
+func (d chatDialect) kind() ProviderKind {
+	if d == chatDialectOpenRouter {
+		return ProviderKindOpenRouter
+	}
+	return ProviderKindOpenAICompatible
+}
+
 // errUnknownChatDialect is the error for a chatDialect outside the closed set above.
 const errUnknownChatDialect = "unknown chat dialect"
 
@@ -359,7 +367,7 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 					return nil, err
 				}
 			}
-			return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
+			return parseChatBody(val, req.Model, p.Kind())
 		},
 		responseUsage,
 	)
@@ -912,7 +920,7 @@ func chatAssistantMessage(msg Message, dialect chatDialect, reasoningField *Reas
 			})
 			continue
 		case ThinkingBlock:
-			// Never into the visible content. What another provider signed or encrypted is left out.
+			// What another provider signed or encrypted is left out.
 			switch {
 			case b.Encrypted != nil && b.Provider == ProviderKindOpenRouter:
 				details = append(details, parseReasoningDetails(*b.Encrypted)...)
@@ -921,15 +929,23 @@ func chatAssistantMessage(msg Message, dialect chatDialect, reasoningField *Reas
 			}
 			continue
 		case RedactedThinkingBlock, ProviderToolBlock:
-			// Chat Completions has no block of its own for a provider's tools.
+			// Only as a part of the content, or left out of the message.
 			continue
 		case ImageBlock, DocumentBlock, ToolResultBlock:
 			return nil, NewInternalError("an assistant message with a block of another role passed the pre-flight")
 		}
 		return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 	}
+	parts, err := chatContentParts(msg.Content, dialect.kind())
+	if err != nil {
+		return nil, err
+	}
 	obj := map[string]any{"role": "assistant"}
-	if textParts.Len() > 0 || len(toolCalls) == 0 {
+	if parts != nil {
+		obj["content"] = parts
+		// The parts hold it.
+		reasoning.Reset()
+	} else if textParts.Len() > 0 || len(toolCalls) == 0 {
 		obj["content"] = textParts.String()
 	}
 	if len(toolCalls) > 0 {
@@ -1203,7 +1219,7 @@ func mapChatFinishReason(raw string) FinishReason {
 	}
 }
 
-func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) (*LlmResponse, error) {
+func parseChatBody(val map[string]any, fallbackModel string, kind ProviderKind) (*LlmResponse, error) {
 	if choices, _ := jsonSlice(val, "choices"); len(choices) == 0 {
 		return nil, noAnswer("Chat Completions", "choices")
 	}
@@ -1215,7 +1231,7 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	sawToolCall := false
 	if msg, ok := jsonMap(firstChoice, "message"); ok {
 		var err error
-		content, sawRefusal, sawToolCall, err = parseChatMessage(msg, frRaw, isOpenRouter)
+		content, sawRefusal, sawToolCall, err = parseChatMessage(msg, frRaw, kind)
 		if err != nil {
 			return nil, err
 		}
@@ -1239,7 +1255,7 @@ func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) 
 	usageMap, _ := jsonMap(val, "usage")
 
 	var route *UpstreamRoute
-	if isOpenRouter {
+	if kind == ProviderKindOpenRouter {
 		var err error
 		if route, err = parseOpenRouterRoute(val); err != nil {
 			return nil, err
@@ -1263,16 +1279,6 @@ func chatFirstChoice(val map[string]any) map[string]any {
 	}
 	choice, _ := choices[0].(map[string]any)
 	return choice
-}
-
-// chatMessageContent is the text of a message or a delta, empty when there is none. Its content is a string, or null
-// or absent; the library has no block for anything else (spec §7).
-func chatMessageContent(msg map[string]any) (string, error) {
-	text, ok := jsonString(msg, "content")
-	if !ok && msg["content"] != nil {
-		return "", NewParseError("the content of a Chat Completions message is not a string")
-	}
-	return text, nil
 }
 
 // aChatToolCall names an entry of tool_calls in a parse error.
@@ -1301,7 +1307,7 @@ func isNamedChatCall(rawTC any) bool {
 // parseChatMessage is the content of an answer's message: its reasoning, then a refusal, or else its
 // text and tool calls, then OpenRouter's reasoning_details. refused and called say whether it held a
 // refusal or a tool call that was not cut off.
-func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (content []ContentBlock, refused, called bool, err error) {
+func parseChatMessage(msg map[string]any, frRaw string, kind ProviderKind) (content []ContentBlock, refused, called bool, err error) {
 	content = []ContentBlock{}
 	if text := chatReasoningText(msg); text != "" {
 		content = append(content, ThinkingBlock{Text: text})
@@ -1310,23 +1316,18 @@ func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (cont
 		refused = true
 		content = append(content, TextBlock{Text: refusal})
 	}
-	text, err := chatMessageContent(msg)
+	pieces, err := chatContentPieces(msg, kind)
 	if err != nil {
 		return nil, false, false, err
 	}
-	if text != "" {
-		content = append(content, TextBlock{
-			Text:      text,
-			Citations: citationsIn(msg, "annotations", parseChatAnnotation),
-		})
-	}
+	content = joinChatContent(content, pieces, citationsIn(msg, "annotations", parseChatAnnotation))
 	calls, err := parseChatToolCalls(msg, frRaw)
 	if err != nil {
 		return nil, false, false, err
 	}
 	called = len(calls) > 0
 	content = append(content, calls...)
-	if isOpenRouter {
+	if kind == ProviderKindOpenRouter {
 		details := reasoningDetails{items: reasoningDetailItems(msg)}
 		encrypted, ok, err := details.take()
 		if err != nil {
@@ -1544,6 +1545,22 @@ func (t *chatStreamTranslator) translateChoice(chunks []StreamingChunk, choice m
 	return t.translateFinish(chunks, frStr)
 }
 
+// contentPiece adds the chunks of a piece of a delta's content.
+func (t *chatStreamTranslator) contentPiece(chunks []StreamingChunk, piece ContentBlock) []StreamingChunk {
+	switch p := piece.(type) {
+	case TextBlock:
+		return t.blocks.push(chunks, textBlockKey{1}, p.Text)
+	case ThinkingBlock:
+		chunks = append(chunks, ThinkingDeltaChunk{Text: p.Text})
+		if p.Signature != nil {
+			chunks = append(chunks, ThinkingSignatureChunk{Provider: p.Provider, Signature: *p.Signature})
+		}
+	case ProviderToolBlock:
+		chunks = append(chunks, ProviderToolChunk(p))
+	}
+	return chunks
+}
+
 // translateDelta translates a choice's delta: reasoning, a refusal, text, citations and tool calls.
 func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map[string]any) ([]StreamingChunk, error) {
 	if text := chatReasoningText(delta); text != "" {
@@ -1556,12 +1573,12 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 		t.sawRefusal = true
 		chunks = t.blocks.push(chunks, textBlockKey{0}, refusal)
 	}
-	text, err := chatMessageContent(delta)
+	pieces, err := chatContentPieces(delta, t.kind)
 	if err != nil {
 		return nil, err
 	}
-	if text != "" {
-		chunks = t.blocks.push(chunks, textBlockKey{1}, text)
+	for _, piece := range pieces {
+		chunks = t.contentPiece(chunks, piece)
 	}
 	for _, citation := range citationsIn(delta, "annotations", parseChatAnnotation) {
 		chunks = append(chunks, CitationChunk{Citation: citation})

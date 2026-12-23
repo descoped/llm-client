@@ -100,7 +100,8 @@ func AllLlmProviderErrorKinds() []LlmProviderErrorKind {
 // LlmProviderError is the closed 12-variant error type returned by the operations of a Provider and of the
 // call interfaces it gives out.
 type LlmProviderError struct {
-	Kind       LlmProviderErrorKind
+	Kind LlmProviderErrorKind
+	// Message is the text of the error. On rate_limited it is the provider's own, empty when it sent none.
 	Message    string
 	Capability ChatCapability
 	Model      string
@@ -144,7 +145,8 @@ func NewRateLimitedError(retryAfterSeconds *uint64) *LlmProviderError {
 	return NewRateLimitedErrorWithReason(RateLimitReasonRate, retryAfterSeconds)
 }
 
-// NewRateLimitedErrorWithReason is a rate_limited error with the given reason (spec §2.6).
+// NewRateLimitedErrorWithReason is a rate_limited error with the given reason (spec §2.6). Its Message is empty: only
+// an error of a provider that sent a text has one.
 func NewRateLimitedErrorWithReason(reason RateLimitReason, retryAfterSeconds *uint64) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindRateLimited, RateLimitReason: reason, RetryAfterSeconds: retryAfterSeconds}
 }
@@ -197,6 +199,9 @@ func (e *LlmProviderError) Error() string {
 		}
 		return fmt.Sprintf("request filtered: %s", e.Reason.SafetyCategoryKind())
 	case ErrKindRateLimited:
+		if e.Message != "" {
+			return fmt.Sprintf("rate limited (%s): %s", e.RateLimitReason, e.Message)
+		}
 		return fmt.Sprintf("rate limited (%s)", e.RateLimitReason)
 	case ErrKindTransient:
 		return fmt.Sprintf("transient upstream error (%d): %s", e.Status, e.Message)
@@ -230,6 +235,9 @@ func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
 		m["reason"] = string(e.RateLimitReason)
 		if e.RetryAfterSeconds != nil {
 			m["retry_after_seconds"] = *e.RetryAfterSeconds
+		}
+		if e.Message != "" {
+			m["message"] = e.Message
 		}
 	case ErrKindTransient:
 		m["status"] = e.Status

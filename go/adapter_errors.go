@@ -24,7 +24,8 @@ func refuseUpstreamError(kind ProviderKind, answer map[string]any, classify clas
 // errorAfterHead is the error of an error object after a 2xx head: that of an answer with this body and the
 // status the object gives, without a delay hint.
 func errorAfterHead(kind ProviderKind, stated map[string]any, classify classifier) *LlmProviderError {
-	if _, ok := jsonString(stated, "message"); !ok {
+	_, hasMessage := jsonString(stated, "message")
+	if !hasMessage {
 		if stated = maps.Clone(stated); stated == nil {
 			stated = map[string]any{}
 		}
@@ -39,7 +40,12 @@ func errorAfterHead(kind ProviderKind, stated map[string]any, classify classifie
 		status = http.StatusBadRequest
 	}
 	body, _ := marshalJSONNoEscape(map[string]any{"error": stated})
-	return classify(errorResponse{status: status, body: body, kind: kind, afterHead: true})
+	err := classify(errorResponse{status: status, body: body, kind: kind, afterHead: true})
+	if err.Kind == ErrKindRateLimited && !hasMessage {
+		// The provider sent no text.
+		err.Message = ""
+	}
+	return err
 }
 
 // namedStatus is the status that the code or the type of an error object names, 0 for none.
@@ -128,15 +134,21 @@ func classifyOpenAIDialect(r errorResponse, model string) *LlmProviderError {
 	isOpenRouter := r.kind == ProviderKindOpenRouter
 	if isOpenRouter {
 		stated = withProviderMessage(stated)
-		if err := classifyOpenRouterError(r, stated, model); err != nil {
-			return err
-		}
 	}
 	code, _ := jsonString(stated, "code")
 	errType, _ := jsonString(stated, "type")
 	message, ok := jsonString(stated, "message")
 	if !ok {
 		message = raw
+	}
+	text := message
+	if code != "" {
+		text = code + ": " + message
+	}
+	if isOpenRouter {
+		if err := classifyOpenRouterError(r, stated, model, text); err != nil {
+			return err
+		}
 	}
 	if r.status == http.StatusBadRequest && isOpenAIContextOverflow(code, errType, message) {
 		return NewContextExceededError(model)
@@ -147,14 +159,11 @@ func classifyOpenAIDialect(r errorResponse, model string) *LlmProviderError {
 			return NewFilteredError(SafetyCategorySafety{})
 		}
 		if !isOpenRouter && isOpenAIQuotaCode(code) {
-			return NewRateLimitedErrorWithReason(RateLimitReasonQuota, r.retryAfterSeconds())
+			return r.rateLimited(RateLimitReasonQuota, text)
 		}
 	}
-	if code != "" {
-		return classifyGenericStatus(r, code+": "+message)
-	}
-	generic := classifyGenericStatus(r, message)
-	if r.afterHead && errType != "" && generic.Kind == ErrKindTransient {
+	generic := classifyGenericStatus(r, text)
+	if r.afterHead && code == "" && errType != "" && generic.Kind == ErrKindTransient {
 		// Without a code the text of an error after a 2xx head names the type (spec §2.6).
 		return classifyGenericStatus(r, errType+": "+message)
 	}
@@ -168,8 +177,9 @@ func refuseOpenAIDialectError(kind ProviderKind, answer map[string]any, model st
 	})
 }
 
-// classifyOpenRouterError is what only OpenRouter says, in the metadata of its error object, or nil.
-func classifyOpenRouterError(r errorResponse, stated map[string]any, model string) *LlmProviderError {
+// classifyOpenRouterError is what only OpenRouter says, in the metadata of its error object, or nil; text is the
+// error's text.
+func classifyOpenRouterError(r errorResponse, stated map[string]any, model, text string) *LlmProviderError {
 	metadata, _ := jsonMap(stated, "metadata")
 	errorType, _ := jsonString(metadata, "error_type")
 	if errorType == "context_length_exceeded" {
@@ -179,7 +189,7 @@ func classifyOpenRouterError(r errorResponse, stated map[string]any, model strin
 	case http.StatusPaymentRequired:
 		if source, _ := jsonString(metadata, "limit_source"); source == "openrouter_in_flight_budget" {
 			// The account's other calls hold its budget for now: the credit is not spent (spec §6.2.4).
-			return NewRateLimitedErrorWithReason(RateLimitReasonRate, r.retryAfterSeconds())
+			return r.rateLimited(RateLimitReasonRate, text)
 		}
 	case http.StatusForbidden:
 		if metadata["reasons"] != nil || errorType == "content_policy_violation" || errorType == "refusal" {

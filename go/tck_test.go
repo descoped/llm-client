@@ -2361,6 +2361,10 @@ func verifyExpectedProviderError(callErr error, expErr map[string]any) error {
 		if stated != (pe.RetryAfterSeconds != nil) || stated && *pe.RetryAfterSeconds != wantSec {
 			return fmt.Errorf("retry_after_seconds mismatch: got %v, stated %v: %d", pe.RetryAfterSeconds, stated, wantSec)
 		}
+		// A case with a provider text states it.
+		if want, _ := jsonString(expErr, "message"); pe.Message != want {
+			return fmt.Errorf("message mismatch: got %q, want %q", pe.Message, want)
+		}
 	case ErrKindConfiguration:
 		return sameExpectedErrorString(expErr, "message", pe.Message)
 	case ErrKindCancelled, ErrKindParse, ErrKindHTTP, ErrKindInternal:

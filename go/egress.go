@@ -640,6 +640,14 @@ func (r errorResponse) retryAfterSeconds() *uint64 {
 	return &seconds
 }
 
+// rateLimited is the rate_limited error of the response, with its delay hint and the vendor's error text, which is the
+// text a status error of it has.
+func (r errorResponse) rateLimited(reason RateLimitReason, text string) *LlmProviderError {
+	err := NewRateLimitedErrorWithReason(reason, r.retryAfterSeconds())
+	err.Message = text
+	return err
+}
+
 // classifier turns a non-2xx response into the call's error.
 type classifier func(errorResponse) *LlmProviderError
 
@@ -649,9 +657,9 @@ type classifier func(errorResponse) *LlmProviderError
 func classifyGenericStatus(r errorResponse, message string) *LlmProviderError {
 	switch r.status {
 	case http.StatusPaymentRequired:
-		return NewRateLimitedErrorWithReason(RateLimitReasonQuota, r.retryAfterSeconds())
+		return r.rateLimited(RateLimitReasonQuota, message)
 	case http.StatusTooManyRequests:
-		return NewRateLimitedErrorWithReason(RateLimitReasonFor(r.kind, r.body), r.retryAfterSeconds())
+		return r.rateLimited(RateLimitReasonFor(r.kind, r.body), message)
 	}
 	if r.status == http.StatusRequestTimeout || (r.status >= 500 && r.status <= 599) {
 		return NewTransientError(uint16(r.status), message)
