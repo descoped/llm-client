@@ -227,12 +227,30 @@ var answerCases = []struct {
 	{"two server tools' calls, open at once", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"u\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "ok end_turn 0/0 [provider_tool, provider_tool]"},
 	{"a call before an empty text, cut off after it", "anthropic", false, `{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"text","text":""}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [tool_use t]"},
 	{"a call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t]"},
-	{"a call before a block of an unknown kind, cut off after it", "anthropic", false, `{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [tool_use t]"},
-	{"a call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t]"},
+	{"a call before a block of an unknown kind, cut off after it", "anthropic", false, `{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [tool_use t, provider_tool]"},
+	{"a call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t, provider_tool]"},
 	{"a server tool's call before an empty text, cut off after it", "anthropic", false, `{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"text","text":""}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [provider_tool]"},
 	{"a server tool's call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"},
-	{"a server tool's call before a block of an unknown kind, cut off after it", "anthropic", false, `{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [provider_tool]"},
-	{"a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"},
+	{"a server tool's call before a block of an unknown kind, cut off after it", "anthropic", false, `{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}`, "ok max_tokens 0/0 [provider_tool, provider_tool]"},
+	{"a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool, provider_tool]"},
+	{"a block without a type", "anthropic", false, `{"content":[{"text":"a"}],"stop_reason":"end_turn"}`, "parse"},
+	{"a block without a type, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "parse"},
+	{"a block that is null", "anthropic", false, `{"content":[null],"stop_reason":"end_turn"}`, "parse"},
+	{"a block that is null, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":null}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "parse"},
+	{"a text delta for a block of an unknown kind", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "parse"},
+	{"a block of an unknown kind that never ends, cut off", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 []"},
+	{"an output item without a type", "openai", false, `{"output":[{"id":"x"}]}`, "parse"},
+	{"an output item without a type, in a stream", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"x\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}", "parse"},
+	{"an output item that is null", "openai", false, `{"output":[null]}`, "parse"},
+	{"an output item that is null, in a stream", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":null}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}", "parse"},
+	{"a message part without a type", "openai", false, `{"output":[{"type":"message","content":[{"text":"a"}]}]}`, "parse"},
+	{"a message part without a type, in a stream", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[{\"text\":\"a\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}", "parse"},
+	{"a part that is null", "gemini", false, `{"candidates":[{"content":{"parts":[null]},"finishReason":"STOP"}]}`, "parse"},
+	{"a part that is null, in a stream", "gemini", true, `{"candidates":[{"content":{"parts":[null]},"finishReason":"STOP"}]}`, "parse"},
+	{"a part with only a signature", "gemini", false, `{"candidates":[{"content":{"parts":[{"thoughtSignature":"s"}]},"finishReason":"STOP"}]}`, "ok end_turn 0/0 []"},
+	{"a part with only a signature, in a stream", "gemini", true, `{"candidates":[{"content":{"parts":[{"thoughtSignature":"s"}]},"finishReason":"STOP"}]}`, "ok end_turn 0/0 []"},
+	{"a thought that is a call", "gemini", false, `{"candidates":[{"content":{"parts":[{"thought":true,"functionCall":{"name":"f"}}]},"finishReason":"STOP"}]}`, "ok end_turn 0/0 [provider_tool]"},
+	{"a thought that is a call, in a stream", "gemini", true, `{"candidates":[{"content":{"parts":[{"thought":true,"functionCall":{"name":"f"}}]},"finishReason":"STOP"}]}`, "ok end_turn 0/0 [provider_tool]"},
 	{"a response.incomplete without a status, in a stream", "openai", true, `{"type":"response.incomplete","response":{"output":[],"incomplete_details":{"reason":"max_output_tokens"}}}`, "ok max_tokens 0/0 []"},
 }
 
@@ -307,25 +325,59 @@ func answeringProvider(t *testing.T, kind ProviderKind, stream bool, body string
 	return provider
 }
 
+// answerTo is what a chat gives for the body or the events.
+func answerTo(t *testing.T, kind ProviderKind, stream bool, body string) (*LlmResponse, error) {
+	t.Helper()
+	chat := chatOf(t, answeringProvider(t, kind, stream, body))
+	req := LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16}
+	if !stream {
+		return chat.Dispatch(t.Context(), req)
+	}
+	chunks, err := chat.DispatchStream(t.Context(), req)
+	if err != nil {
+		return nil, err
+	}
+	return CollectStream(chunks, nil)
+}
+
 func TestAnswers(t *testing.T) {
 	for _, tc := range answerCases {
 		t.Run(fmt.Sprintf("%s: %s", tc.kind, tc.name), func(t *testing.T) {
-			provider := answeringProvider(t, tc.kind, tc.stream, tc.body)
-			req := LlmRequest{Model: "m", Messages: []Message{UserMessage("hi")}, MaxTokens: 16}
-			var resp *LlmResponse
-			var err error
-			if tc.stream {
-				var stream *ChunkStream
-				if stream, err = chatOf(t, provider).DispatchStream(t.Context(), req); err == nil {
-					resp, err = CollectStream(stream, nil)
-				}
-			} else {
-				resp, err = chatOf(t, provider).Dispatch(t.Context(), req)
-			}
+			resp, err := answerTo(t, tc.kind, tc.stream, tc.body)
 			if got := describeAnswer(resp, err); got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// unknownTypes are answers with a type the client does not know, and the types the error names.
+var unknownTypes = []struct {
+	kind   ProviderKind
+	stream bool
+	body   string
+	types  []string
+}{
+	{"anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"invented_type\",\"body\":\"quoted\"}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"invented_delta\",\"body\":\"quoted\"}}", []string{"invented_type", "invented_delta"}},
+	{"openai", false, `{"output":[{"type":"message","content":[{"type":"invented_part","body":"quoted"}]}]}`, []string{"invented_part"}},
+	{"openai", true, `{"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"invented_part","body":"quoted"}]}}`, []string{"invented_part"}},
+}
+
+func TestAnErrorNamesTheUnknownTypeAndQuotesNothingElse(t *testing.T) {
+	for _, tc := range unknownTypes {
+		_, err := answerTo(t, tc.kind, tc.stream, tc.body)
+		var pe *LlmProviderError
+		if !errors.As(err, &pe) || pe.Kind != ErrKindParse {
+			t.Fatalf("%s: got %v, want a parse error", tc.kind, err)
+		}
+		for _, name := range tc.types {
+			if !strings.Contains(pe.Message, name) {
+				t.Errorf("%s: %q does not name %s", tc.kind, pe.Message, name)
+			}
+		}
+		if strings.Contains(pe.Message, "quoted") {
+			t.Errorf("%s: %q quotes the answer", tc.kind, pe.Message)
+		}
 	}
 }
 

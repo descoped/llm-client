@@ -399,17 +399,6 @@ func parseResponsesAnnotation(annotation map[string]any) (Citation, bool) {
 	return Citation{}, false
 }
 
-// isResponsesProviderTool reports whether an output item is a call of a tool OpenAI runs itself, which
-// is kept whole.
-func isResponsesProviderTool(itemType string) bool {
-	switch itemType {
-	case "web_search_call", "code_interpreter_call", "file_search_call", "mcp_list_tools", "mcp_call",
-		"tool_search_call", "tool_search_output":
-		return true
-	}
-	return false
-}
-
 // responsesMCPServers is one tools entry per MCP server. Naming the server is the caller's consent,
 // so OpenAI asks no approval (spec §7).
 func responsesMCPServers(tool MCPTool) []any {
@@ -846,11 +835,7 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 		return nil, noAnswer("Responses", "output")
 	}
 	for _, rawItem := range items {
-		item, ok := rawItem.(map[string]any)
-		if !ok {
-			continue
-		}
-		if err := output.addItem(item); err != nil {
+		if err := output.addItem(rawItem); err != nil {
 			return nil, err
 		}
 	}
@@ -883,12 +868,18 @@ type responsesOutput struct {
 	cutCall bool
 }
 
+// responsesItem names an output item in an error.
+const responsesItem = "an OpenAI output item"
+
 // addItem adds one output item by its type.
-func (o *responsesOutput) addItem(item map[string]any) error {
-	ty, _ := jsonString(item, "type")
+func (o *responsesOutput) addItem(rawItem any) error {
+	item, ty, err := typedEntry(rawItem, responsesItem)
+	if err != nil {
+		return err
+	}
 	switch ty {
 	case "message":
-		o.addMessage(item)
+		return o.addMessage(item)
 	case "reasoning":
 		o.addReasoning(item)
 	case "function_call":
@@ -898,23 +889,22 @@ func (o *responsesOutput) addItem(item map[string]any) error {
 	case "refusal":
 		o.addRefusal(item, nil)
 	default:
-		if isResponsesProviderTool(ty) {
-			o.content = append(o.content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
-		}
+		// Every other item is kept whole, whatever its type is (spec §7).
+		o.content = append(o.content, ProviderToolBlock{Provider: ProviderKindOpenAI, Data: item})
 	}
 	return nil
 }
 
-// addMessage adds a message item's text and refusal parts.
-func (o *responsesOutput) addMessage(item map[string]any) {
+// addMessage adds a message item's text and refusal parts. A part of another type cannot go back on its own, so
+// it fails the call (spec §7).
+func (o *responsesOutput) addMessage(item map[string]any) error {
 	phase := nonEmptyString(item, "phase")
 	parts, _ := jsonSlice(item, "content")
 	for _, rawPart := range parts {
-		p, ok := rawPart.(map[string]any)
-		if !ok {
-			continue
+		p, pt, err := typedEntry(rawPart, "a part of an OpenAI message")
+		if err != nil {
+			return err
 		}
-		pt, _ := jsonString(p, "type")
 		switch pt {
 		case "output_text":
 			if t, ok := jsonString(p, "text"); ok && t != "" {
@@ -926,8 +916,12 @@ func (o *responsesOutput) addMessage(item map[string]any) {
 			}
 		case "refusal":
 			o.addRefusal(p, phase)
+		default:
+			return NewParseError(fmt.Sprintf(
+				"an OpenAI message has a part of type %s, which the client does not know", pt))
 		}
 	}
+	return nil
 }
 
 // addRefusal adds a refusal, an item or a message part; it makes the answer filtered even when its
@@ -1037,7 +1031,7 @@ func (o *responsesOutput) finishReason(val map[string]any, statusStr string) (Fi
 	}
 	switch finishReason.(type) {
 	case FinishReasonMaxTokens, FinishReasonFiltered:
-	case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonStopSequence, FinishReasonPaused:
+	case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonStopSequence, FinishReasonPaused, FinishReasonMalformedOutput:
 		return nil, NewParseError("OpenAI function_call cut off in a completed response")
 	}
 	return finishReason, nil
@@ -1320,7 +1314,10 @@ func (t *responsesStreamTranslator) markStreamed(val map[string]any) {
 // it, also when no added came before it (spec §7).
 func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(val, "output_index")
-	item, hasItem := jsonMap(val, "item")
+	item, err := jsonEntry(val["item"], responsesItem)
+	if err != nil {
+		return nil, err
+	}
 	ty := t.openItems[idx]
 	if ty == "" {
 		ty, _ = jsonString(item, "type")
@@ -1335,24 +1332,26 @@ func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]Stream
 		breaks = t.heldBreaks[idx]
 	}
 	delete(t.heldBreaks, idx)
-	switch {
-	case ty == "function_call":
-		return t.functionCallDone(idx, item)
-	case !hasItem:
-		return breaks, nil
-	case ty == openAIComputerCall:
-		return t.computerCallDone(item)
-	case isResponsesProviderTool(ty):
-		return []StreamingChunk{ProviderToolChunk{Provider: ProviderKindOpenAI, Data: item}}, nil
-	}
 	var whole responsesOutput
 	switch ty {
+	case "function_call":
+		return t.functionCallDone(idx, item)
+	case openAIComputerCall:
+		return t.computerCallDone(item)
 	case "message":
-		whole.addMessage(item)
+		if err := whole.addMessage(item); err != nil {
+			return nil, err
+		}
 	case "refusal":
 		whole.addRefusal(item, nil)
 	case "reasoning":
 		whole.addReasoning(item)
+	default:
+		// Every other item is kept whole, whatever its type is (spec §7).
+		if _, _, err := typedEntry(item, responsesItem); err != nil {
+			return nil, err
+		}
+		return []StreamingChunk{ProviderToolChunk{Provider: ProviderKindOpenAI, Data: item}}, nil
 	}
 	t.sawRefusal = t.sawRefusal || whole.refused
 	return append(breaks, t.contentDone(idx, whole.content, streamed)...), nil

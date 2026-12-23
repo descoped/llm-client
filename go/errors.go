@@ -412,15 +412,17 @@ func (e *AggregatorError) ToProviderError() *LlmProviderError {
 	return NewParseError(e.Error())
 }
 
-// CoercionErrorKind is the closed discriminator for CoercionError (2 variants).
+// CoercionErrorKind is the closed discriminator for CoercionError (3 variants).
 type CoercionErrorKind string
 
 const (
 	CoercionErrNoToolUseBlock   CoercionErrorKind = "no_tool_use_block"
 	CoercionErrToolNameMismatch CoercionErrorKind = "tool_name_mismatch"
+	CoercionErrMalformedOutput  CoercionErrorKind = "malformed_output"
 )
 
-// CoercionError is returned by ExtractCoercedResponse when no matching tool call is present.
+// CoercionError is returned by ExtractCoercedResponse when no matching tool call is present, or when the
+// provider says that the output is malformed.
 type CoercionError struct {
 	Kind     CoercionErrorKind
 	Expected string
@@ -437,6 +439,8 @@ func (e *CoercionError) Error() string {
 		return "response contained no tool_use block"
 	case CoercionErrToolNameMismatch:
 		return fmt.Sprintf("expected tool %q, found %q", e.Expected, e.Found)
+	case CoercionErrMalformedOutput:
+		return "the provider says that the output is malformed"
 	}
 	return fmt.Sprintf("unknown coercion error kind: %s", e.Kind)
 }
