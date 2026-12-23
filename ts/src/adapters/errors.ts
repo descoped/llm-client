@@ -122,6 +122,7 @@ export function isOpenAiQuotaCode(code: unknown): boolean {
 const REFUSED_PROMPT_CODES: ReadonlySet<string> = new Set([
   "moderation_blocked",
   "content_policy_violation",
+  "image_content_policy_violation",
   "contentFilter",
   "content_filter",
 ]);
