@@ -227,8 +227,8 @@ account quota. Google documents these errors as quota-independent and recommends
   retry budget stops retries promptly during sustained outages. See
   [Retries and timeouts](retries-and-timeouts.md#retry-policies).
 - **Distinguish `429` reasons.** Per-minute limits map to `rate_limited` with reason `rate` and retry after the delay in
-  Gemini's error body. Exhausted daily quotas or zero-quota models map to reason `quota` and fail immediately without
-  retrying.
+  Gemini's error body. Exhausted daily quotas, zero-quota models and spent prepaid credit (`402`) map to reason `quota`
+  and fail immediately without retrying.
 - **Concurrency limits do not prevent `503`.** Because `503` reflects shared vendor capacity rather than caller
   concurrency, `AimdLimiter` ignores `503` and backs off only on `429` (`rate`). See [Limiters](limiters.md).
 - **Long reasoning latency.** Reasoning models may spend minutes generating internal thoughts before emitting output.

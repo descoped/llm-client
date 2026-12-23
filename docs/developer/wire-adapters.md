@@ -27,7 +27,7 @@ shared layers.
 | Request construction | Extracts system text and maps messages, images and PDFs, tools, provider tools, computer use, JSON Schema format, reasoning controls, and sampling fields into vendor JSON and endpoint URLs. |
 | Auth injection | Validates credential compatibility eagerly, owns a secret copy wiped on close, and injects auth headers per request (`Authorization: Bearer`, `api-key`, `x-goog-api-key`, or `x-api-key` plus `anthropic-version` and OAuth `anthropic-beta`). |
 | Unary and stream translation | Parses unary JSON into `LlmResponse`, emits an initial `ModelId` chunk on streams, and maps vendor SSE frames into `StreamingChunk` events without double-counting reasoning tokens. `OpenAiChatProvider` also extracts OpenRouter `UpstreamRoute`. |
-| Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`429` to `RateLimited` with its reason, `5xx` to `Transient`, others to `Status`), and extracts delay hints from non-`2xx` responses. |
+| Error mapping | Maps vendor HTTP error bodies and mid-stream SSE errors before falling back to generic status handling (`402` and `429` to `RateLimited` with its reason, `408` and `5xx` to `Transient`, others to `Status`), and extracts delay hints from non-`2xx` responses. |
 | Embeddings | Exposes an `Embedder` where supported: request serialization, float and base64 vector decoding, and HTTP `400` oversized-input classification. Absent on `AnthropicProvider` and Gemini with `gcp_adc`. |
 | Transcription | Exposes a `Transcriber` on the same providers: multipart (OpenAI dialect) or JSON requests, unsupported-field handling, and decoding text, word timestamps, speaker diarization, and usage. |
 | Images | Exposes an `ImageGenerator` on the same providers: JSON request serialization, unsupported-field handling, image and media-type decoding, usage accounting, and refused-prompt classification. |
@@ -43,12 +43,14 @@ Error translation covers vendor-specific failure classes across unary and stream
   `metadata.error_type` is `content_policy_violation` or `refusal` (`null` fields count as absent).
 - Rate limits (`429`) classify the reason from the error body (`quota` for exhausted credit, spend, or billing limits;
   `rate` otherwise), and every non-`2xx` response extracts delay hints from `retry-after-ms` or `Retry-After` (falling
-  back to body hints on Gemini and OpenRouter `429` responses). OpenRouter also maps `402` to `Configuration`
-  (to `RateLimited` for a full in-flight budget), `408` to `Transient`, and `metadata.error_type`
-  `context_length_exceeded` to `ContextExceeded`.
-- Mid-stream SSE errors return typed stream errors (`ContextExceeded`, `RateLimited`, `Transient`, or `Status`; on
-  OpenRouter also `Configuration` and `Filtered`). This covers `error` events on Responses and Anthropic,
-  `response.failed` on Responses, and `error` objects inside Chat Completions and Gemini chunks.
+  back to body hints on Gemini and OpenRouter `429` responses). A `402` has reason `quota`, except OpenRouter's for a
+  full in-flight budget, which has `rate`.
+- A prompt refused by the content policy maps from its `error.code` to `Filtered` in every operation of the OpenAI
+  dialect. OpenRouter maps `metadata.error_type` `context_length_exceeded` to `ContextExceeded`.
+- An `error` object after a `2xx` head goes through the classifier that the operation uses for HTTP errors, with the
+  status the object states or names. One function does this for unary bodies, model list pages and stream events. It
+  covers `error` events on Responses and Anthropic, `response.failed` on Responses, and `error` objects in Chat
+  Completions and Gemini chunks.
 
 `list_models` reads a single `{ data }` page for OpenAI, OpenAI-compatible, Azure, and OpenRouter, extracting
 OpenRouter's published per-model metadata.

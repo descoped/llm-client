@@ -116,7 +116,7 @@ number, elapsed milliseconds since call start, typed attempt error, and uncapped
 | Policy | Retries | Parameters (defaults) |
 | --- | --- | --- |
 | `RateLimitRetry` (default) | `rate_limited` (`rate`) | `max_retries` (`6`), `backoff_base` (`0.5 s`), `backoff_ceiling` (`8 s`), `max_retry_after` (`60 s`), `random` |
-| `ResilientRetry` | `rate_limited` (`rate`), `transient`, `http` | Same as `RateLimitRetry`, plus `max_elapsed` (`120 s`), `budget_capacity` (`500`), `budget_retry_cost` (`5`), `budget_success_credit` (`1`) |
+| `ResilientRetry` | `rate_limited` (`rate`), `transient` (`5xx`, `408`), `http` | Same as `RateLimitRetry`, plus `max_elapsed` (`120 s`), `budget_capacity` (`500`), `budget_retry_cost` (`5`), `budget_success_credit` (`1`) |
 | `NoRetry` | None | None |
 
 No policy is asked about an answer whose `x-should-retry` header is `false`: OpenAI and Anthropic send it when the same
@@ -124,7 +124,7 @@ request must not be sent again, so the call ends with that attempt's error.
 
 Both retrying policies evaluate decisions in this order:
 
-1. Stop on non-retryable error kinds. `429` with reason `quota` or `limiter` is never retried, nor is
+1. Stop on non-retryable error kinds. `rate_limited` with reason `quota` or `limiter` is never retried, nor is
    `upstream_timeout` (timeout budgets are caller-controlled).
 2. Stop when the failed attempt number exceeds `max_retries`. `6` allows up to `7` total attempts; `0` allows one
    attempt and returns `429` immediately without sleeping.
@@ -170,16 +170,19 @@ Adapters extract both values from vendor error responses:
   (`rate`) without headers, the hint comes from `google.rpc.RetryInfo.retryDelay` (`"39s"`, `"39.844676573s"`), rounded
   up to whole milliseconds. For OpenRouter per-minute limits without headers (free models or new accounts), the hint is
   the delta until the body's reset timestamp, capped at one minute; past timestamps produce no hint.
+- **`402` classification.** `quota` on every provider. An OpenRouter `402` whose `error.metadata.limit_source` is
+  `openrouter_in_flight_budget` is `rate`, because the account's running calls hold the budget only until they settle.
 - **`429` classification.** Classified as `quota` when the error body reports an exhausted credit, spend, or billing
   limit; otherwise `rate`. Mapped codes: `openai` and `openai_compatible` (`error.code` in `insufficient_quota`,
   `billing_not_active`, `credit_balance_exhausted`, `project_spend_limit_exceeded`,
-  `organization_spend_limit_exceeded`, `api_key_spend_limit_exceeded`, `organization_usage_limit_exceeded`);
+  `organization_spend_limit_exceeded`, `api_key_spend_limit_exceeded`, `organization_usage_limit_exceeded`, which mean
+  `quota` on any other error status too);
   `anthropic` (`error.details.error_code` equal to `enforced_spend_limit_reached`); `gemini` (`google.rpc.QuotaFailure`
   violation with `quotaId` containing `PerDay` or `quotaValue` equal to `"0"`, ignoring body `retryDelay` since Google
   emits `1s` on exhausted daily quotas). `openrouter` and `system_one` always classify `429` as `rate`. Free-form error
   messages are never parsed.
-- **Mid-stream rate limits.** Rate limits delivered after a `2xx` stream head map to `rate_limited` with no delay hint
-  and are never retried; `reason` uses the same vendor error codes.
+- **Rate limits after a `2xx` head.** Rate limits and spent credit reported in a `2xx` body or a stream map to
+  `rate_limited` with no delay hint and are never retried; `reason` uses the same vendor error codes.
 
 `rate_limited` exposes `reason` and `retry_after_seconds` (the delay hint rounded up to whole seconds); see
 [Errors](errors.md).

@@ -20,7 +20,7 @@ client-executed screen actions, see [Computer use](computer-use.md).
 | `web_fetch` | Fetches a URL referenced in the conversation | `anthropic`, `gemini`, `openrouter` |
 | `code_execution` | Executes model-generated code in a hosted container | `anthropic`, `openai`, `gemini` |
 | `file_search` | Queries vendor-hosted file or vector stores | `openai`, `gemini` |
-| `mcp` | Lists and invokes tools on remote HTTPS MCP servers | `anthropic`, `openai`, `gemini` |
+| `mcp` | Lists and invokes tools on remote HTTPS MCP servers | `anthropic`, `openai`, `gemini` (not Vertex AI) |
 | `tool_search` | Searches deferred client tools and loads matches into model context | `anthropic`, `openai` |
 
 Preflight rejects unsupported provider tool kinds with `capability_unsupported` before any network call, and permits
@@ -228,7 +228,8 @@ attempt, including retries; closing it mid-call fails the next attempt with `con
 not wipe copies already serialized into an in-flight HTTP body.
 
 On `openai`, remote MCP calls execute without interactive approval; declaring the server constitutes consent, which
-`allowed_tools` restricts. `gemini` rejects `allowed_tools` and does not support MCP over Vertex AI (`gcp_adc`).
+`allowed_tools` restricts. `gemini` rejects `allowed_tools`. Vertex AI (`gcp_adc`) has no MCP: the
+chat does not advertise `mcp`, and a request with it fails with `capability_unsupported`.
 
 ## Tool search
 
@@ -318,7 +319,7 @@ Preflight rejects these configurations with `configuration`:
 - an empty `container`, empty `stores`, or a blank store name
 - empty `servers`, a blank or duplicate server `name`, a `url` without `https://` and host, blank or duplicate entries
   in `allowed_tools`, or a non-`oauth_bearer` or closed `authorization` credential
-- on `gemini`, setting `allowed_tools` or combining `mcp` with `gcp_adc` (Vertex AI)
+- on `gemini`, setting `allowed_tools`
 - on `openai`, setting `max_uses` alongside another provider tool (OpenAI enforces one shared invocation cap across all
   provider tools)
 - setting `time_range` anywhere but on the Gemini API: no other provider has a field for it, and neither has Vertex AI

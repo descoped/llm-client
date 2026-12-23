@@ -734,8 +734,8 @@ fn classify_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
         .unwrap_or_else(|| classify_generic_status(resp, text))
 }
 
-/// `context_exceeded` when an error of `status`, `400` or above but not `402` or `429`, says in `text` that the state does
-/// not fit the model (`spec/v0.3.md` §7.6, System One rule 2), whatever the status says.
+/// `context_exceeded` when an error of `status`, `400` or above but not `402` or `429`, says in `text` that the state
+/// does not fit the model (`spec/v0.3.md` §7.6, System One rule 2), whatever the status says.
 pub(crate) fn context_exceeded(status: u16, text: &str, model: &str) -> Option<LlmProviderError> {
     let lower = text.to_lowercase();
     (status >= 400

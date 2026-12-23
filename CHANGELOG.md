@@ -4,6 +4,27 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+- **Spent credit is `rate_limited` with reason `quota` on every provider.** A `402` was `configuration` on OpenRouter
+  and `status` elsewhere. It is now `quota` in every operation, also when the error comes after a `2xx` head, and so are
+  Anthropic's `billing_error` in a stream and OpenAI's quota codes on any error status. It is never retried. An
+  OpenRouter `402` for a full in-flight budget stays `rate`.
+- **A prompt refused by the content policy is `filtered` in every operation.** The codes `moderation_blocked`,
+  `content_policy_violation` and `contentFilter` gave `filtered` only for images. They do so now in chat, embeddings,
+  transcription, speech and decisions too, together with Azure's `content_filter`.
+- **`408` is `transient` on every provider.** Only OpenRouter's was. `ResilientRetry` therefore retries it everywhere.
+- **An error after a `2xx` head gives the same error as over HTTP.** An `error` object in a `2xx` body, a page of
+  `list_models` or a stream event is classified like an HTTP error with that body, on every provider and in every
+  operation. A `code` from `400` to `599` is read as the status on OpenAI's Responses API too. An `error` object was
+  `parse` in `decide` and `list_models`, and one without a known code was `transient` `500` on Gemini; it is now
+  `status` `400`. A text that is too long for an embedding model is `context_exceeded` there as well.
+- **Chat Completions drops nothing without a sign.** A `content` that is no string, a tool call that is not a function
+  call, and a unary answer with empty `choices` are `parse`. They gave an answer with the content missing.
+- **A conversation the provider cannot take is `configuration`.** Empty `messages` and a block in a message of the wrong
+  role are refused on every provider before any call. More than one `system` message where the provider takes one, an
+  unknown `tool_use_id` on Gemini, and an Anthropic conversation that ends on the wrong turn were `internal`.
+- **Gemini on Vertex AI no longer advertises `mcp`.** It has no MCP servers there, so a request with them is
+  `capability_unsupported` instead of `configuration`.
+- **Gemini images take `count: 1`.** Gemini makes one image a call; a higher `count` is still refused.
 - **Thinking that comes as `reasoning_text` on the `openai` provider.** A `reasoning` item of the Responses API has a
   `summary` and a `content`. The client read only the `summary`, so thinking that a server sends in `content` was
   missing, in `dispatch` and on a stream. It is now the text of the `thinking` block.
