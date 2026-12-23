@@ -580,12 +580,11 @@ func anthropicComputerUse(use ComputerUse) (map[string]any, error) {
 }
 
 func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
-	systemText, err := extractSingleSystemText(req.Messages)
+	system, conversation, err := splitOpeningSystem(req.Messages)
 	if err != nil {
 		return nil, err
 	}
-	conversation, err := anthropicConversation(req.Messages)
-	if err != nil {
+	if err := checkAnthropicEnd(conversation); err != nil {
 		return nil, err
 	}
 	messages, err := anthropicMessages(conversation, toolsetsByID(req.Messages))
@@ -598,8 +597,8 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 		"max_tokens": req.MaxTokens,
 		"messages":   messages,
 	}
-	if systemText != nil {
-		body["system"] = *systemText
+	if system != nil {
+		body["system"] = *system
 	}
 	if stream {
 		body["stream"] = true
@@ -641,35 +640,28 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	return withProviderOptions(body, req.ProviderOptions)
 }
 
-// anthropicConversation is the messages other than the system prompt, which must end on a user turn or on an
+// checkAnthropicEnd refuses a conversation that ends, but for its system messages, on neither a user turn nor an
 // answer Anthropic paused.
-func anthropicConversation(all []Message) ([]Message, error) {
-	conversation := make([]Message, 0, len(all))
-	for _, m := range all {
-		if m.Role != RoleSystem {
-			conversation = append(conversation, m)
-		}
+func checkAnthropicEnd(conversation []Message) error {
+	end := len(conversation) - 1
+	for end >= 0 && conversation[end].Role == RoleSystem {
+		end--
 	}
-	if len(conversation) == 0 ||
-		(conversation[len(conversation)-1].Role != RoleUser && !continuesPausedAnswer(conversation[len(conversation)-1])) {
-		return nil, NewConfigurationError("Anthropic conversation must end on a user turn or a paused answer")
+	if end < 0 || (conversation[end].Role != RoleUser && !continuesPausedAnswer(conversation[end])) {
+		return NewConfigurationError("Anthropic conversation must end on a user turn or a paused answer")
 	}
-	return conversation, nil
+	return nil
 }
 
 // anthropicMessages is the messages of a request; a tool result goes in the toolset of its call.
 func anthropicMessages(conversation []Message, toolsets map[string]string) ([]any, error) {
 	messages := make([]any, 0, len(conversation))
 	for _, msg := range conversation {
-		role := "user"
-		if msg.Role == RoleAssistant {
-			role = "assistant"
-		}
 		blocks, err := anthropicMessageContent(msg, toolsets)
 		if err != nil {
 			return nil, err
 		}
-		messages = append(messages, map[string]any{"role": role, "content": blocks})
+		messages = append(messages, map[string]any{"role": string(msg.Role), "content": blocks})
 	}
 	return messages, nil
 }
