@@ -183,6 +183,7 @@ Two `ClientOptions` set certificates for a single provider, such as a gateway wi
 that accepts only callers with a certificate of their own (mutual TLS):
 
 ```python
+import os
 from pathlib import Path
 
 from descoped_llm_client import ClientIdentity, ClientOptions, openai_compatible
@@ -191,6 +192,7 @@ pem = Path("/etc/gateway")
 with ClientIdentity((pem / "client.pem").read_text(), (pem / "client.key").read_text()) as identity:
     provider = openai_compatible(
         "https://gateway.example",
+        api_key=os.environ["GATEWAY_API_KEY"],
         options=ClientOptions(
             trust_anchors_pem=(pem / "ca.pem").read_text(),
             client_identity=identity,

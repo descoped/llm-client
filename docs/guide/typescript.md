@@ -872,6 +872,32 @@ Observed local output:
 error kind: cancelled
 ```
 
+## Certificates and trace context
+
+See [Certificates of one provider](providers.md#certificates-of-one-provider) and
+[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+
+`ClientIdentity.fromPem` checks the certificate and the key. `using` closes the identity at the end of the block; the
+provider keeps what it needs. `traceContext` runs in the async context of the call, so `AsyncLocalStorage` works in it.
+
+```ts
+import { readFileSync } from "node:fs";
+import { ClientIdentity, openaiCompatible, type Provider } from "@descoped/llm-client";
+
+function gateway(apiKey: string, folder: string, traceparent: () => string | undefined): Provider {
+  const pem = (name: string) => readFileSync(`${folder}/${name}`, "utf8");
+  using identity = ClientIdentity.fromPem(pem("client.pem"), pem("client.key"));
+  return openaiCompatible("https://gateway.example", apiKey, {
+    trustAnchorsPem: pem("ca.pem"),
+    clientIdentity: identity,
+    traceContext: () => {
+      const value = traceparent();
+      return value === undefined ? undefined : { traceparent: value };
+    },
+  });
+}
+```
+
 ## Observer and cassettes
 
 See [Observer](observer.md) and [Cassettes](cassettes.md) for event schemas and deterministic replay rules.

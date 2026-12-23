@@ -819,6 +819,54 @@ Observed output against `tck/server` (`wire/openai-responses/err-cancel-in-fligh
 cancel result: kind=cancelled (cancelled by caller)
 ```
 
+## Certificates and trace context
+
+See [Certificates of one provider](providers.md#certificates-of-one-provider) and
+[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+
+`ClientIdentity::new` checks the certificate and the key and returns a `Result`. The options take the identity, and its
+key is wiped once the provider is built. `trace_context` is an `Arc<dyn TraceContextSource>`, called on the thread that
+polls the call.
+
+```rust
+use descoped_llm_client::{
+    ClientIdentity, ClientOptions, LlmProviderError, Provider, TraceContext, TraceContextSource,
+    openai_compatible_with,
+};
+use std::sync::Arc;
+
+#[derive(Debug)]
+struct FixedTrace(String);
+
+impl TraceContextSource for FixedTrace {
+    fn trace_context(&self) -> Option<TraceContext> {
+        Some(TraceContext {
+            traceparent: self.0.clone(),
+            tracestate: None,
+        })
+    }
+}
+
+fn gateway(
+    api_key: String,
+    ca: String,
+    chain: String,
+    key: String,
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
+    let trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    openai_compatible_with(
+        "https://gateway.example",
+        Some(api_key),
+        ClientOptions {
+            trust_anchors_pem: Some(ca),
+            client_identity: Some(ClientIdentity::new(chain, key)?),
+            trace_context: Some(Arc::new(FixedTrace(trace.into()))),
+            ..Default::default()
+        },
+    )
+}
+```
+
 ## Observer and cassettes
 
 See [Observer](observer.md) and [Cassettes](cassettes.md) for event payloads, safe headers, and cassette digests.

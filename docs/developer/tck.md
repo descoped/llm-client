@@ -24,6 +24,7 @@ Files under `tck/vectors/` hold deterministic test cases executed in-process by 
 | `message-helpers.json` | `tool_result`, `tool_error`, and `tool_results` user-message builders, including refusal of empty tool-result lists. |
 | `model-routing.json` | `resolve_model_route` canonical and alias matching, explicit `serves` precedence, fail-closed ambiguity errors, and the `refuse_ambiguous_routes` startup check (`operation` field). |
 | `profile-validation.json` | `ProviderProfile` normalization, loopback `http://` rules, Azure field pairing, and `ProfileError` rejections. |
+| `client-tls.json` | `trust_anchors_pem` and `ClientIdentity`: accepted certificates and key forms, refused text, keys and base URLs, and redaction. |
 | `request-decoding.json` | Strict JSON decoding of `LlmRequest`: unknown keys on `tool_choice`, `response_format`, media source, and provider-tool variants (including unit variants) and non-boolean `strict` values are rejected. |
 | `response-helpers.json` | `text`, `thinking`, `tool_uses`, verbatim `to_assistant_message` signature preservation, and strict `parse_json`. |
 | `limiter-aimd.json` | `AimdParams` validation and deterministic `AimdCore` sequences on a fixed clock: admission, queueing, additive growth on success, one cut per overload epoch, hinted pauses, queue-wait refusals, withdrawal, and key ordering. |
@@ -41,6 +42,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against the standalon
 | --- | --- |
 | `anthropic.json` | Messages API unary and SSE calls, API-key and OAuth-bearer auth, three-bucket usage, adaptive reasoning, signed thinking, mid-stream errors, spend-limit `429`s, and no retry after a `2xx` head. |
 | `embeddings.json` | `embed` across supporting kinds: request serialization, float and base64 vector decoding, index ordering, rejected or incomplete responses, oversized inputs, preflight errors, retries, observer events, and unsupported kinds. |
+| `transport.json` | Connections over TLS: trust anchors, client certificates, refused servers and names; and `trace_context` on every operation, retry and page, with invalid values and a failing callback. |
 | `transcription.json` | `transcribe` across supporting kinds: multipart and JSON requests, text, language, word timestamps, speaker diarization, usage, incomplete responses, preflight errors, audio payload replay on retry, observer events, and unsupported kinds. |
 | `images.json` | `generate_image` across supporting kinds: text-to-image generation and image editing, all request fields, explicit and magic-byte media types, omitted drafts, refused prompts, empty image responses, preflight errors, observer events, and unsupported kinds. |
 | `speech.json` | `generate_speech` across supporting kinds: full request fields, raw audio bodies and media-type resolution (explicit, absent, or mismatched), Gemini audio parts, empty or truncated responses, preflight errors, and unsupported kinds; `generate_speech_stream`: streamed audio chunks, Gemini SSE framing, pre-head retries, truncated or idle streams, and early abandonment. |

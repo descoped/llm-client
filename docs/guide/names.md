@@ -314,6 +314,11 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 | Retry policy and limiter fields | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `RetryPolicy`, `Limiter` |
 | OpenRouter options | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `OpenRouterReferer`, `OpenRouterTitle`, `OpenRouterProviderPreferences` |
 | Chat capability override | `chat_capabilities_override` | `chatCapabilitiesOverride` | `chat_capabilities_override` | `chatCapabilitiesOverride` | `ChatCapabilitiesOverride` |
+| Trust anchors | `trust_anchors_pem` | `trustAnchorsPem` | `trust_anchors_pem` | `trustAnchorsPem` | `TrustAnchorsPEM` |
+| Client identity option | `client_identity` | `clientIdentity` | `client_identity` | `clientIdentity` | `ClientIdentity` |
+| Client identity | `ClientIdentity::new` | `ClientIdentity.fromPem` | `ClientIdentity(chain, key)` | `ClientIdentity.of` | `NewClientIdentity` |
+| Trace context option | `trace_context` (`Arc<dyn TraceContextSource>`) | `traceContext` (function) | `trace_context` (function) | `traceContext` (`TraceContextSource`) | `TraceContext` (function) |
+| Trace context | `TraceContext` | `TraceContext` | `TraceContext` | `TraceContext` | `TraceContext` |
 | Observer option | `observer` | `observer` | `observer` | `observer` | `Observer` |
 | Safe header allowlist | `capture_safe_headers` | `captureSafeHeaders` | `capture_safe_headers` | `SafeHeaders.capture` | `CaptureSafeHeaders` |
 | Observer hook | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` |

@@ -816,6 +816,14 @@ token: cancelled
 timeout: asyncio.timeout fired
 ```
 
+## Certificates and trace context
+
+See [Certificates of one provider](providers.md#certificates-of-one-provider) and
+[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+
+The examples on those pages are in Python. `ClientIdentity` is a context manager, and `trace_context` is a plain
+function that runs in the task of the call, so a `ContextVar` is visible. A coroutine function gives no headers.
+
 ## Observer and cassettes
 
 See [Observer](observer.md) and [Cassettes](cassettes.md) for event fields, ordering, and digest rules.

@@ -968,6 +968,34 @@ with_timeout: cancelled
 unary_deadline: upstream_timeout phase=request_deadline
 ```
 
+## Certificates and trace context
+
+See [Certificates of one provider](providers.md#certificates-of-one-provider) and
+[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+
+`NewClientIdentity` checks the certificate and the key. Close the identity once the provider is built. `TraceContext`
+takes the `context.Context` of the call and may return `nil`.
+
+```go
+func gateway(
+    apiKey, ca, chain, key string, traceparent func(context.Context) string,
+) (llmclient.Provider, error) {
+    identity, err := llmclient.NewClientIdentity(chain, key)
+    if err != nil {
+        return nil, err
+    }
+    defer identity.Close()
+    options := llmclient.WithClientOptions(llmclient.ClientOptions{
+        TrustAnchorsPEM: &ca,
+        ClientIdentity:  identity,
+        TraceContext: func(ctx context.Context) *llmclient.TraceContext {
+            return &llmclient.TraceContext{Traceparent: traceparent(ctx)}
+        },
+    })
+    return llmclient.OpenAICompatible("https://gateway.example", apiKey, options)
+}
+```
+
 ## Observer and cassettes
 
 See [Observer](observer.md) and [Cassettes](cassettes.md) for event fields, safe headers, and cassette digests.

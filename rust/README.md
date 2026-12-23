@@ -294,6 +294,10 @@ async fn multi_provider_routing_example(
 
 To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, &catalog, &listed)` is pure and returns `CatalogReconciliation { uncataloged, unlisted }`, the listed models your catalog lacks and the cataloged models the platform did not list.
 
+### Certificates and trace context (`trust_anchors_pem`, `client_identity`, `trace_context`)
+
+On `ClientOptions`, `trust_anchors_pem` is PEM text with the only authorities the provider trusts, for a server with a certificate from a private authority, and `client_identity: Some(ClientIdentity::new(chain, key)?)` is what it presents to a server that asks for a client certificate. `trace_context` is a `TraceContextSource` that gives each HTTP attempt its W3C `traceparent` and `tracestate` headers; it must not block.
+
 ### Observing calls (`ClientOptions.observer`)
 
 Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` receives one `CallEndEvent` per call of any kind, `list_models` included (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
