@@ -54,6 +54,18 @@ On pushes or manual runs on `main` where `java` is enabled, the `snapshot` job r
 verifies a `-SNAPSHOT` version in `java/pom.xml`, obtains a 15-minute OIDC CodeArtifact token, and deploys to
 `maven.descoped.io` with `credentialScope=strict` and `deployAtEnd=true`. Pull requests never run this job.
 
+## Quality gate
+
+`.github/workflows/quality-gate.yml` runs manually via `workflow_dispatch` only, never on pushes, pull requests or a
+schedule: `gh workflow run quality-gate.yml --ref <branch>`. It holds the checks that are too heavy for `ci.yml` and are
+run when quality is judged as a whole, such as before a release. They live in `gate/`, outside the paths that start
+`ci.yml`, and are not part of `just check`.
+
+The load check (`just gate-load`, [`gate/load/README.md`](../../gate/load/README.md)) has one client program per
+language make the same calls to a loopback server, hundreds at once, over HTTP/2 and HTTP/1.1. The server drops
+connections, and the clients close and cancel streams. Every call must end the same way in all five languages and
+arrive exactly once, and no request may stay open.
+
 ## Code scanning (CodeQL)
 
 `.github/workflows/codeql.yml` replaces GitHub's default setup so documentation, site, and non-code changes do not
