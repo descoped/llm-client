@@ -28,16 +28,12 @@ public record DecisionUsage(
     }
 
     /**
-     * Returns the usage as an observer and a limiter get it ({@code spec/v0.3.md} §6.5): a count
-     * that is not reported is {@code 0} there.
+     * Returns the usage as an observer and a limiter get it ({@code spec/v0.3.md} §6.5).
      *
      * @return the token usage
      */
     public TokenUsage toTokenUsage() {
-        return new TokenUsage(
-                inputTokens,
-                outputTokens == null ? 0L : outputTokens,
-                cachedInputTokens == null ? 0L : cachedInputTokens);
+        return new TokenUsage(inputTokens, outputTokens, cachedInputTokens);
     }
 
     /**

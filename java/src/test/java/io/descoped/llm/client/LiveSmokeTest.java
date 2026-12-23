@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
@@ -44,7 +45,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
@@ -370,7 +373,8 @@ final class LiveSmokeTest {
                 unaryText.isEmpty(),
                 () -> targetName + " [unary_text]: expected non-empty assistant text");
         assertTrue(
-                unaryResp.usage().inputTokens() > 0 && unaryResp.usage().outputTokens() > 0,
+                total(TokenUsage::inputTokens, unaryResp.usage()) > 0
+                        && total(TokenUsage::outputTokens, unaryResp.usage()) > 0,
                 () ->
                         targetName
                                 + " [unary_text]: expected positive token usage, got "
@@ -543,27 +547,25 @@ final class LiveSmokeTest {
                             .build();
             LlmResponse first = chat.dispatch(cacheRequest, CancellationToken.none());
             LlmResponse second = chat.dispatch(cacheRequest, CancellationToken.none());
-            long cached = second.usage().cachedTokens();
+            long cached = total(TokenUsage::cachedTokens, second.usage());
             assertTrue(
-                    (cached > 0 || !guaranteed) && cached <= second.usage().inputTokens(),
+                    (cached > 0 || !guaranteed) && cached <= total(TokenUsage::inputTokens, second.usage()),
                     () ->
                             targetName
                                     + " [prompt_cache]: expected 0 < cached_tokens <= input_tokens"
-                                    + " on call 2, got cached="
-                                    + cached
-                                    + " input="
-                                    + second.usage().inputTokens());
+                                    + " on call 2, got "
+                                    + second.usage());
             System.out.println(
                     "[smoke] target="
                             + targetName
                             + " model="
                             + model
                             + " check=prompt_cache ok input_tokens="
-                            + (first.usage().inputTokens() + second.usage().inputTokens())
+                            + total(TokenUsage::inputTokens, first.usage(), second.usage())
                             + " output_tokens="
-                            + (first.usage().outputTokens() + second.usage().outputTokens())
+                            + total(TokenUsage::outputTokens, first.usage(), second.usage())
                             + " cached_tokens="
-                            + (first.usage().cachedTokens() + cached)
+                            + total(TokenUsage::cachedTokens, first.usage(), second.usage())
                             + (cached == 0 ? " not_cached" : ""));
         }
 
@@ -588,15 +590,21 @@ final class LiveSmokeTest {
                         + models.size());
     }
 
+    /** The total of one count over the usages that report it. */
+    private static long total(Function<TokenUsage, Long> count, TokenUsage... usages) {
+        return Stream.of(usages)
+                .filter(Objects::nonNull)
+                .map(count)
+                .filter(Objects::nonNull)
+                .mapToLong(Long::longValue)
+                .sum();
+    }
+
     /** Reports a passed check with the tokens of its calls, in the line every runner prints. */
     private static void reportOk(
             String targetName, String model, String check, TokenUsage... usages) {
-        long in = 0;
-        long out = 0;
-        for (TokenUsage usage : usages) {
-            in += usage.inputTokens();
-            out += usage.outputTokens();
-        }
+        long in = total(TokenUsage::inputTokens, usages);
+        long out = total(TokenUsage::outputTokens, usages);
         System.out.println(
                 "[smoke] target="
                         + targetName
@@ -684,7 +692,8 @@ final class LiveSmokeTest {
      */
     private static boolean refusedByModel(LlmProviderError error) {
         return switch (error) {
-            case LlmProviderError.Status(var status, var message) -> {
+            case LlmProviderError.Status(var stated, var message) -> {
+                int status = stated == null ? 0 : stated;
                 String m = message.toLowerCase(Locale.ROOT);
                 yield status == 400
                                 && (m.contains("not supported")
@@ -711,7 +720,7 @@ final class LiveSmokeTest {
     /** The HTTP status of a {@link LlmProviderError.Status}, or 0 for every other error. */
     private static int statusOf(LlmProviderError error) {
         return switch (error) {
-            case LlmProviderError.Status(var status, _) -> status;
+            case LlmProviderError.Status(var status, _) -> status == null ? 0 : status;
             case LlmProviderError.Cancelled _,
                     LlmProviderError.Configuration _,
                     LlmProviderError.CapabilityUnsupported _,
@@ -768,12 +777,9 @@ final class LiveSmokeTest {
             String check,
             List<TokenUsage> usages,
             List<String> seen) {
-        long in = 0;
-        long out = 0;
-        for (TokenUsage usage : usages) {
-            in += usage.inputTokens();
-            out += usage.outputTokens();
-        }
+        TokenUsage[] counted = usages.toArray(TokenUsage[]::new);
+        long in = total(TokenUsage::inputTokens, counted);
+        long out = total(TokenUsage::outputTokens, counted);
         System.out.println(
                 "[smoke] target="
                         + targetName
@@ -1154,7 +1160,7 @@ final class LiveSmokeTest {
                     targetName,
                     model,
                     "web_search",
-                    List.of(turn1.usage(), turn2.usage()),
+                    Arrays.asList(turn1.usage(), turn2.usage()),
                     List.of("not_cited"));
         }
     }
@@ -1556,7 +1562,7 @@ final class LiveSmokeTest {
                     targetName,
                     model,
                     "thinking_replay",
-                    List.of(replay1.response().usage(), replayResp2.usage()),
+                    Arrays.asList(replay1.response().usage(), replayResp2.usage()),
                     List.of("not_reasoned"));
         } else {
             reportOk(
@@ -2133,7 +2139,7 @@ final class LiveSmokeTest {
                 LlmProviderError.ContextExceeded.class,
                 refused.error(),
                 targetName + "/embeddings: the refusal of a long text");
-        reportOk(targetName, model, "embeddings", new TokenUsage(usage.inputTokens(), 0, 0));
+        reportOk(targetName, model, "embeddings", new TokenUsage(usage.inputTokens(), null, null));
     }
 
     /** The message the {@code decisions} check asks about. */
@@ -2286,7 +2292,7 @@ final class LiveSmokeTest {
                 targetName,
                 model,
                 "decisions",
-                usage == null ? new TokenUsage(0, 0, 0) : usage.toTokenUsage());
+                usage == null ? null : usage.toTokenUsage());
     }
 
     /**
@@ -2405,10 +2411,9 @@ final class LiveSmokeTest {
                 targetName,
                 model,
                 "speech",
-                new TokenUsage(
-                        usage == null ? 0 : Objects.requireNonNullElse(usage.inputTokens(), 0L),
-                        usage == null ? 0 : Objects.requireNonNullElse(usage.outputTokens(), 0L),
-                        0));
+                usage == null
+                        ? null
+                        : new TokenUsage(usage.inputTokens(), usage.outputTokens(), null));
     }
 
     /**
@@ -2473,10 +2478,9 @@ final class LiveSmokeTest {
                 targetName,
                 model,
                 "speech_stream",
-                new TokenUsage(
-                        usage == null ? 0 : Objects.requireNonNullElse(usage.inputTokens(), 0L),
-                        usage == null ? 0 : Objects.requireNonNullElse(usage.outputTokens(), 0L),
-                        0));
+                usage == null
+                        ? null
+                        : new TokenUsage(usage.inputTokens(), usage.outputTokens(), null));
     }
 
     private static void transcription(
@@ -2525,10 +2529,7 @@ final class LiveSmokeTest {
                 targetName,
                 model,
                 "transcription",
-                new TokenUsage(
-                        Objects.requireNonNullElse(usage.inputTokens(), 0L),
-                        Objects.requireNonNullElse(usage.outputTokens(), 0L),
-                        0));
+                new TokenUsage(usage.inputTokens(), usage.outputTokens(), null));
     }
 
     private static void image(
@@ -2569,11 +2570,7 @@ final class LiveSmokeTest {
                                     Base64.getEncoder().encodeToString(image.data())));
             ImageUsage usage = resp.usage();
             assertNotNull(usage, targetName + "/image: no usage");
-            usages.add(
-                    new TokenUsage(
-                            Objects.requireNonNullElse(usage.inputTokens(), 0L),
-                            Objects.requireNonNullElse(usage.outputTokens(), 0L),
-                            0));
+            usages.add(new TokenUsage(usage.inputTokens(), usage.outputTokens(), null));
         }
         reportOk(targetName, model, "image", usages.toArray(TokenUsage[]::new));
     }

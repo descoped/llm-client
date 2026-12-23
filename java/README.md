@@ -102,7 +102,10 @@ LlmResponse assembled =
                                 System.out.print(delta);
                             }
                         });
-System.out.println("\nTokens: " + assembled.usage().outputTokens());
+TokenUsage usage = assembled.usage();
+if (usage != null && usage.outputTokens() != null) {
+    System.out.println("\nTokens: " + usage.outputTokens());
+}
 ```
 
 ### 3. Multi-Turn Tool Calling

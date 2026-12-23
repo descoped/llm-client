@@ -71,6 +71,22 @@ class ErrorTextTest {
     }
 
     @Test
+    void anErrorWithoutAStatusPrintsNoNumber() {
+        assertEquals(
+                "upstream error: boom",
+                new LlmProviderError.Status(null, "boom").toException().getMessage());
+        assertEquals(
+                "transient upstream error: busy",
+                new LlmProviderError.Transient(null, "busy").toException().getMessage());
+        assertEquals(
+                "unexpected HTTP status 503: boom",
+                new LlmProviderError.Status(503, "boom").toException().getMessage());
+        assertEquals(
+                "transient upstream error (503): busy",
+                new LlmProviderError.Transient(503, "busy").toException().getMessage());
+    }
+
+    @Test
     void exceptionMessageNamesTheKindAndTheHttpStatus() {
         assertEquals(
                 "unexpected HTTP status 302: ",

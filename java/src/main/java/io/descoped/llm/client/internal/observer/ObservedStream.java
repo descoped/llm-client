@@ -20,11 +20,9 @@ abstract class ObservedStream<C> {
 
     /**
      * @param call the call the stream belongs to
-     * @param usage the call's usage before any chunk states one
      */
-    ObservedStream(CallObservation call, @Nullable TokenUsage usage) {
+    ObservedStream(CallObservation call) {
         this.call = Objects.requireNonNull(call, "call");
-        this.usage = usage;
     }
 
     /** The next chunk of the inner stream. */

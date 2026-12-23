@@ -813,23 +813,19 @@ public final class AnthropicProvider implements Provider {
         }
     }
 
-    private static TokenUsage parseUsage(Optional<JsonValue> usageVal) {
-        Optional<JsonValue.JsonObject> uOpt = usageVal.flatMap(JsonValue::asObject);
-        if (uOpt.isEmpty()) {
-            return TokenUsage.ZERO;
-        }
-        JsonValue.JsonObject u = uOpt.get();
-        long baseIn = AdapterSupport.tokenCount(u, "input_tokens").orElse(0L);
-        long cacheCreate = AdapterSupport.tokenCount(u, "cache_creation_input_tokens").orElse(0L);
-        long cacheRead = AdapterSupport.tokenCount(u, "cache_read_input_tokens").orElse(0L);
-        long outputTokens = AdapterSupport.tokenCount(u, "output_tokens").orElse(0L);
-        long inputTokens = AdapterSupport.sumTokenCounts(baseIn, cacheCreate, cacheRead);
-        return new TokenUsage(inputTokens, outputTokens, cacheRead, webSearches(u).orElse(null));
-    }
-
-    private static Optional<Long> webSearches(JsonValue.JsonObject usage) {
-        return usage.getObject("server_tool_use")
-                .flatMap(calls -> AdapterSupport.tokenCount(calls, "web_search_requests"));
+    private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject usage) {
+        return AdapterSupport.reported(
+                new TokenUsage(
+                        AdapterSupport.sumOf(
+                                usage,
+                                "input_tokens",
+                                "cache_creation_input_tokens",
+                                "cache_read_input_tokens"),
+                        AdapterSupport.tokenCount(usage, "output_tokens").orElse(null),
+                        AdapterSupport.tokenCount(usage, "cache_read_input_tokens").orElse(null),
+                        usage.getObject("server_tool_use")
+                                .flatMap(c -> AdapterSupport.tokenCount(c, "web_search_requests"))
+                                .orElse(null)));
     }
 
     /** A search result that backs a text; other kinds of location have no URL. */
@@ -916,7 +912,11 @@ public final class AnthropicProvider implements Provider {
                                                 ProviderKind.ANTHROPIC, data)));
         String modelId = obj.getString(MODEL).filter(s -> !s.isEmpty()).orElse(fallbackModel);
         return new LlmResponse(
-                content, finishReason, parseUsage(obj.optional(USAGE)), modelId, null);
+                content,
+                finishReason,
+                parseUsage(obj.getObject(USAGE).orElseGet(JsonValue::emptyObject)),
+                modelId,
+                null);
     }
 
     /** Whether a block is a call: a tool use, or one of a tool Anthropic runs, which has an input. */
@@ -1245,14 +1245,10 @@ public final class AnthropicProvider implements Provider {
             Optional<JsonValue.JsonObject> stopDetails =
                     deltaOpt.flatMap(d -> d.getObject("stop_details"));
             FinishReason fr = stopReason.map(sr -> mapStopReason(sr, stopDetails)).orElse(null);
-            Optional<JsonValue.JsonObject> latest = val.getObject(USAGE);
-            latest.ifPresent(counts -> AdapterSupport.mergeCounts(usage, counts));
             // Without a new count those of message_start stand (spec §7).
-            TokenUsage total =
-                    latest.isPresent() || !usage.isEmpty()
-                            ? parseUsage(Optional.of(new JsonValue.JsonObject(usage)))
-                            : null;
-            chunks.add(new StreamingChunk.MessageDelta(fr, total));
+            val.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usage, counts));
+            chunks.add(
+                    new StreamingChunk.MessageDelta(fr, parseUsage(new JsonValue.JsonObject(usage))));
         }
     }
 

@@ -129,7 +129,7 @@ final class ReadmeQuickstartTest {
                                 new StreamingChunk.TextDelta("Modules "),
                                 new StreamingChunk.TextDelta("guard packages."),
                                 new StreamingChunk.MessageDelta(
-                                        FinishReason.END_TURN, new TokenUsage(10, 5, 0))));
+                                        FinishReason.END_TURN, new TokenUsage(10L, 5L, 0L))));
 
         StringBuilder printed = new StringBuilder();
         CancellationToken cancel = CancellationToken.create();
@@ -175,14 +175,14 @@ final class ReadmeQuickstartTest {
                                         JsonValue.objectBuilder().put("city", "Oslo").build(),
                                         "sig-tool-1")),
                         FinishReason.TOOL_USE,
-                        new TokenUsage(20, 15, 0),
+                        new TokenUsage(20L, 15L, 0L),
                         "claude-sonnet-4-6",
                         null);
         LlmResponse scriptedTurn2 =
                 new LlmResponse(
                         List.of(ContentBlock.text("It is 4 C in Oslo.")),
                         FinishReason.END_TURN,
-                        new TokenUsage(45, 10, 0),
+                        new TokenUsage(45L, 10L, 0L),
                         "claude-sonnet-4-6",
                         null);
 
@@ -256,7 +256,7 @@ final class ReadmeQuickstartTest {
                                                 ContentBlock.text(
                                                         "{\"name\":\"Ada Lovelace\",\"age\":36}")),
                                         FinishReason.END_TURN,
-                                        new TokenUsage(12, 9, 0),
+                                        new TokenUsage(12L, 9L, 0L),
                                         "gemini-3.5-flash-lite",
                                         null)),
                         List.of());
@@ -276,7 +276,7 @@ final class ReadmeQuickstartTest {
                 new LlmResponse(
                         List.of(ContentBlock.text("Clear and 4 C.")),
                         FinishReason.END_TURN,
-                        new TokenUsage(8, 6, 0),
+                        new TokenUsage(8L, 6L, 0L),
                         "gpt-6-luna",
                         null);
         Provider liveProvider =
@@ -363,7 +363,7 @@ final class ReadmeQuickstartTest {
                 new LlmResponse(
                         List.of(ContentBlock.text("Hi!")),
                         FinishReason.END_TURN,
-                        new TokenUsage(3, 2, 0),
+                        new TokenUsage(3L, 2L, 0L),
                         "gpt-6-luna",
                         null);
         LlmCassette cassette =

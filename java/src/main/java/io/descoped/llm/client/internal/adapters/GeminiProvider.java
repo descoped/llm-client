@@ -104,6 +104,7 @@ public final class GeminiProvider implements Provider {
 
     // Fields of a part, in a request and in an answer.
     private static final String PARTS = "parts";
+    private static final String USAGE_METADATA = "usageMetadata";
     private static final String THOUGHT_KEY = "thought";
     private static final String THOUGHT_SIGNATURE = "thoughtSignature";
     private static final String FUNCTION_CALL = "functionCall";
@@ -922,20 +923,14 @@ public final class GeminiProvider implements Provider {
         };
     }
 
-    private static TokenUsage parseUsage(Optional<JsonValue> usageVal) {
-        Optional<JsonValue.JsonObject> uOpt = usageVal.flatMap(JsonValue::asObject);
-        if (uOpt.isEmpty()) {
-            return TokenUsage.ZERO;
-        }
-        JsonValue.JsonObject u = uOpt.get();
-        long prompt = AdapterSupport.tokenCount(u, "promptTokenCount").orElse(0L);
-        long toolUsePrompt = AdapterSupport.tokenCount(u, "toolUsePromptTokenCount").orElse(0L);
-        long inputTokens = AdapterSupport.sumTokenCounts(prompt, toolUsePrompt);
-        long cand = AdapterSupport.tokenCount(u, "candidatesTokenCount").orElse(0L);
-        long thoughts = AdapterSupport.tokenCount(u, "thoughtsTokenCount").orElse(0L);
-        long cachedTokens = AdapterSupport.tokenCount(u, "cachedContentTokenCount").orElse(0L);
-        long outputTokens = AdapterSupport.sumTokenCounts(cand, thoughts);
-        return new TokenUsage(inputTokens, outputTokens, cachedTokens);
+    private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject answer) {
+        return AdapterSupport.reported(
+                new TokenUsage(
+                        AdapterSupport.geminiInputTokens(answer),
+                        AdapterSupport.geminiOutputTokens(answer),
+                        answer.getObject(USAGE_METADATA)
+                                .flatMap(u -> AdapterSupport.tokenCount(u, "cachedContentTokenCount"))
+                                .orElse(null)));
     }
 
     private static JsonValue.JsonObject wireComputerUse(ComputerUse computerUse) {
@@ -1081,7 +1076,7 @@ public final class GeminiProvider implements Provider {
         }
         String modelId =
                 obj.getString("modelVersion").filter(s -> !s.isEmpty()).orElse(fallbackModel);
-        TokenUsage usage = parseUsage(obj.optional("usageMetadata"));
+        TokenUsage usage = parseUsage(obj);
 
         Optional<JsonValue.JsonObject> candOpt =
                 obj.getArray("candidates")
@@ -1271,11 +1266,16 @@ public final class GeminiProvider implements Provider {
                                     .map(GeminiProvider::mapFinishReason)
                                     .orElse(null);
 
-            Optional<JsonValue.JsonObject> metadata = val.getObject("usageMetadata");
+            Optional<JsonValue.JsonObject> metadata = val.getObject(USAGE_METADATA);
             metadata.ifPresent(counts -> AdapterSupport.mergeCounts(usageCounts, counts));
             TokenUsage usage =
                     metadata.isPresent()
-                            ? parseUsage(Optional.of(new JsonValue.JsonObject(usageCounts)))
+                            ? parseUsage(
+                                    JsonValue.objectBuilder()
+                                            .put(
+                                                    USAGE_METADATA,
+                                                    new JsonValue.JsonObject(usageCounts))
+                                            .build())
                             : null;
             if (finishReason != null || usage != null) {
                 chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));

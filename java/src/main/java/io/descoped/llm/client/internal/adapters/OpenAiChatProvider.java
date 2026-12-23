@@ -1013,23 +1013,17 @@ public final class OpenAiChatProvider implements Provider {
                 .or(() -> obj.getString("reasoning").filter(s -> !s.isEmpty()));
     }
 
-    private static TokenUsage parseUsage(Optional<JsonValue> usageVal) {
-        Optional<JsonValue.JsonObject> uOpt = usageVal.flatMap(JsonValue::asObject);
-        if (uOpt.isEmpty()) {
-            return TokenUsage.ZERO;
-        }
-        JsonValue.JsonObject u = uOpt.get();
-        long inputTokens = AdapterSupport.tokenCount(u, "prompt_tokens").orElse(0L);
-        long outputTokens = AdapterSupport.tokenCount(u, "completion_tokens").orElse(0L);
-        long cachedTokens =
-                u.getObject("prompt_tokens_details")
-                        .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
-                        .orElse(0L);
-        Long webSearches =
-                u.getObject("server_tool_use_details")
-                        .flatMap(d -> AdapterSupport.tokenCount(d, "web_search_requests"))
-                        .orElse(null);
-        return new TokenUsage(inputTokens, outputTokens, cachedTokens, webSearches);
+    private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject usage) {
+        return AdapterSupport.reported(
+                new TokenUsage(
+                        AdapterSupport.tokenCount(usage, "prompt_tokens").orElse(null),
+                        AdapterSupport.tokenCount(usage, "completion_tokens").orElse(null),
+                        usage.getObject("prompt_tokens_details")
+                                .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
+                                .orElse(null),
+                        usage.getObject("server_tool_use_details")
+                                .flatMap(d -> AdapterSupport.tokenCount(d, "web_search_requests"))
+                                .orElse(null)));
     }
 
     /** Reads a {@code transcribe} answer of OpenAI's dialect ({@code spec/v0.3.md} §7.3). */
@@ -1260,7 +1254,7 @@ public final class OpenAiChatProvider implements Provider {
         return new LlmResponse(
                 content,
                 finishReason,
-                parseUsage(obj.optional("usage")),
+                parseUsage(obj.getObject("usage").orElseGet(JsonValue::emptyObject)),
                 modelId,
                 isOpenRouter ? parseOpenRouterRoute(obj) : null);
     }
@@ -1557,11 +1551,13 @@ public final class OpenAiChatProvider implements Provider {
                 }
             }
 
-            Optional<JsonValue.JsonObject> usage = val.getObject("usage");
-            if (usage.isPresent()) {
-                AdapterSupport.mergeCounts(usageCounts, usage.get());
-                JsonValue counts = new JsonValue.JsonObject(usageCounts);
-                chunks.add(new StreamingChunk.MessageDelta(null, parseUsage(Optional.of(counts))));
+            Optional<JsonValue.JsonObject> stated = val.getObject("usage");
+            if (stated.isPresent()) {
+                AdapterSupport.mergeCounts(usageCounts, stated.get());
+                TokenUsage usage = parseUsage(new JsonValue.JsonObject(usageCounts));
+                if (usage != null) {
+                    chunks.add(new StreamingChunk.MessageDelta(null, usage));
+                }
             }
 
             return chunks;
