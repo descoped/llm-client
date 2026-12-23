@@ -3,6 +3,7 @@ use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::provider::{
     Chat, ChunkStream, Decider, Embedder, ImageGenerator, Provider, SpeechGenerator, Transcriber,
+    check_request_depth,
 };
 use crate::types::{ChatCapability, LlmRequest, LlmResponse, ModelInfo};
 use serde::{Deserialize, Serialize};
@@ -145,6 +146,7 @@ pub fn request_digest(request: &LlmRequest) -> Result<String, LlmProviderError> 
             "a number that is not finite has no JCS form",
         ));
     }
+    check_request_depth(request)?;
     let val = serde_json::to_value(request)
         .map_err(|e| LlmProviderError::internal(format!("serialize request failed: {e}")))?;
     let canonical = jcs_canonicalize(&val)?;

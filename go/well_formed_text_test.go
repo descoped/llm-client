@@ -202,8 +202,8 @@ func TestCyclicToolSchemaIsAnError(t *testing.T) {
 	providers["anthropic"] = must(Anthropic("sk-test", WithBaseURL(closedPort)))
 	providers["gemini"] = must(Gemini("sk-test", WithBaseURL(closedPort)))
 	for name, p := range providers {
-		if _, err := chatOf(t, p).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindInternal {
-			t.Errorf("%s: want internal, got %v", name, err)
+		if _, err := chatOf(t, p).Dispatch(context.Background(), req); errorKind(t, err) != ErrKindConfiguration {
+			t.Errorf("%s: want configuration, got %v", name, err)
 		}
 	}
 }

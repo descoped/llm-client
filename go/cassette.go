@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -289,7 +290,12 @@ func RequestDigest(req LlmRequest) (string, error) {
 	}
 	raw, err := json.Marshal(req)
 	if err != nil {
-		return "", NewInternalError(fmt.Sprintf("serialize request failed: %v", err))
+		// RFC 8785 has no form of a number that is not finite.
+		var refused *json.UnsupportedValueError
+		if errors.As(err, &refused) && refused.Value.CanFloat() {
+			return "", NewInternalError("non-finite floating point number not allowed in JCS")
+		}
+		return "", encodeError("request", err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()

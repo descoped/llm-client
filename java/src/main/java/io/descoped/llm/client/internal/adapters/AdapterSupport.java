@@ -223,8 +223,9 @@ public final class AdapterSupport {
         StringBuilder out = new StringBuilder();
         try {
             writeInString(value, out);
-        } catch (StackOverflowError _) {
-            // Jackson reads no answer that is nested so deeply.
+        } catch (IllegalArgumentException | StackOverflowError _) {
+            // The codec, which writes the numbers, reports the end of the stack as the former. Jackson reads no
+            // answer that is nested so deeply.
             throw new LlmProviderError.Configuration(
                             "request is not encodable: JSON nested too deeply to write")
                     .toException();

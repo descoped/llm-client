@@ -3,7 +3,7 @@
 
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::check_image_source;
+use crate::provider::{check_image_source, check_json_depth, depth_exceeds};
 use crate::types::{MediaSource, TokenUsage, UpstreamRoute, null_as_default};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -414,6 +414,10 @@ pub fn check_decision_request(
     if is_blank(&request.model) {
         return refuse("request.model must not be empty".into());
     }
+    check_json_depth(
+        "request.provider_options",
+        request.provider_options.values(),
+    )?;
     check_state(&request.state)?;
     if request.questions.is_empty() {
         return refuse("request.questions must not be empty".into());
@@ -489,7 +493,7 @@ fn check_state_json(value: &Value, what: &str) -> Result<(), LlmProviderError> {
             "{what} must be an object or an array"
         )));
     }
-    if depth_exceeds(value, MAX_STATE_DEPTH) {
+    if depth_exceeds([value], MAX_STATE_DEPTH) {
         return Err(LlmProviderError::configuration(format!(
             "{what} must not be nested more than {MAX_STATE_DEPTH} levels deep"
         )));
@@ -569,24 +573,6 @@ fn is_valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-/// Whether `value` is nested more than `max` levels deep: an object or an array is one level deeper than the
-/// deepest object or array in it, and one that holds neither is one level. Walks without recursion.
-fn depth_exceeds(value: &Value, max: usize) -> bool {
-    let mut stack = vec![(value, 1_usize)];
-    while let Some((value, depth)) = stack.pop() {
-        let children: Box<dyn Iterator<Item = &Value>> = match value {
-            Value::Object(map) => Box::new(map.values()),
-            Value::Array(items) => Box::new(items.iter()),
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => continue,
-        };
-        if depth > max {
-            return true;
-        }
-        stack.extend(children.map(|child| (child, depth + 1)));
-    }
-    false
 }
 
 /// The answer a provider of `kind` reads for `request` from the body of a `2xx` answer (`spec/v0.3.md` §7.6).
@@ -705,15 +691,15 @@ mod tests {
 
     #[test]
     fn depth_counts_containers_only() {
-        assert!(!depth_exceeds(&json!({"a": 1}), 1));
-        assert!(depth_exceeds(&json!({"a": []}), 1));
-        assert!(!depth_exceeds(&json!([[], {}]), 2));
+        assert!(!depth_exceeds([&json!({"a": 1})], 1));
+        assert!(depth_exceeds([&json!({"a": []})], 1));
+        assert!(!depth_exceeds([&json!([[], {}])], 2));
         let mut deep = json!([]);
         for _ in 0..MAX_STATE_DEPTH {
             deep = Value::Array(vec![deep]);
         }
-        assert!(depth_exceeds(&deep, MAX_STATE_DEPTH));
-        assert!(!depth_exceeds(&deep, MAX_STATE_DEPTH + 1));
+        assert!(depth_exceeds([&deep], MAX_STATE_DEPTH));
+        assert!(!depth_exceeds([&deep], MAX_STATE_DEPTH + 1));
     }
 
     #[test]

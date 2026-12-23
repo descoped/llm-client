@@ -9,6 +9,7 @@ use crate::adapters::{openai_dialect_error, token_count, upstream_error};
 use crate::egress::ErrorResponse;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
+use crate::provider::check_json_depth;
 use crate::types::{EmbeddingRequest, EmbeddingResponse, EmbeddingUsage};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -30,6 +31,10 @@ pub(crate) fn preflight(
     if request.model.trim().is_empty() {
         return refuse("request.model must not be empty");
     }
+    check_json_depth(
+        "request.provider_options",
+        request.provider_options.values(),
+    )?;
     if request.inputs.is_empty() {
         return refuse("request.inputs must not be empty");
     }

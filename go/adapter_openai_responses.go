@@ -1390,7 +1390,7 @@ func (t *responsesStreamTranslator) computerCallDone(item map[string]any) ([]Str
 	}
 	args, err := jsonInString(input)
 	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("serialize computer call: %v", err))
+		return nil, NewParseError(fmt.Sprintf("serialize computer call: %v", err))
 	}
 	t.sawToolCall = true
 	return append(chunks, ToolUseDeltaChunk{PartialArgs: string(args)}, ToolUseStopChunk{}), nil

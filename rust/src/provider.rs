@@ -16,7 +16,7 @@ use crate::types::{
     TranscriptionRequest, TranscriptionResponse, UserLocation,
 };
 use futures_core::Stream;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -88,6 +88,10 @@ impl ClientOptions {
                 )));
             }
         }
+        check_json_depth(
+            "ClientOptions.openrouter_provider_preferences",
+            &self.openrouter_provider_preferences,
+        )?;
         Ok(())
     }
 }
@@ -408,6 +412,7 @@ pub fn preflight_check(
         )));
     }
     check_counts(request)?;
+    check_request_depth(request)?;
     check_tool_definitions(request)?;
     let caps = chat.capabilities();
     let needed = [
@@ -490,6 +495,83 @@ pub fn preflight_check(
     }
     check_computer_use(kind, request)?;
     check_result_data(kind, request)
+}
+
+/// Whether an object or an array among `values`, each at depth 1, is nested deeper than `max`. It does not recurse.
+pub(crate) fn depth_exceeds<'a>(values: impl IntoIterator<Item = &'a Value>, max: usize) -> bool {
+    let mut stack: Vec<_> = values.into_iter().map(|value| (value, 1_usize)).collect();
+    while let Some((value, depth)) = stack.pop() {
+        let children: Box<dyn Iterator<Item = &Value>> = match value {
+            Value::Object(map) => Box::new(map.values()),
+            Value::Array(items) => Box::new(items.iter()),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => continue,
+        };
+        if depth > max {
+            return true;
+        }
+        stack.extend(children.map(|child| (child, depth + 1)));
+    }
+    false
+}
+
+/// How deep the JSON of a request can be nested. A body is written recursively, and a stack that overflows ends the
+/// whole process. This depth fits a thread of 2 MiB, the stack of a tokio worker, in a debug build too.
+const MAX_JSON_DEPTH: usize = 500;
+
+/// Refuses `values`, which `what` names, when they are nested too deeply to be written.
+pub(crate) fn check_json_depth<'a>(
+    what: &str,
+    values: impl IntoIterator<Item = &'a Value>,
+) -> Result<(), LlmProviderError> {
+    if depth_exceeds(values, MAX_JSON_DEPTH) {
+        return Err(LlmProviderError::configuration(format!(
+            "{what} is nested too deeply: more than {MAX_JSON_DEPTH} levels"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses JSON anywhere in `request` that is nested too deeply to be written.
+pub(crate) fn check_request_depth(request: &LlmRequest) -> Result<(), LlmProviderError> {
+    check_json_depth(
+        "request.provider_options",
+        request.provider_options.values(),
+    )?;
+    check_json_depth(
+        "request.tools",
+        request.tools.iter().map(|tool| &tool.input_schema),
+    )?;
+    if let ResponseFormat::JsonSchema { schema, .. } = &request.response_format {
+        check_json_depth("request.response_format", [schema])?;
+    }
+    for block in request.messages.iter().flat_map(|message| &message.content) {
+        match block {
+            ContentBlock::ToolUse { input, .. } => {
+                check_json_depth("request.messages", input.values())?
+            }
+            ContentBlock::ToolResult { data, .. } => {
+                check_json_depth("request.messages", data.iter().flat_map(Map::values))?;
+            }
+            ContentBlock::ProviderTool { data, .. } => {
+                check_json_depth("request.messages", data.values())?;
+            }
+            ContentBlock::Text { .. }
+            | ContentBlock::Thinking { .. }
+            | ContentBlock::RedactedThinking { .. }
+            | ContentBlock::Image { .. }
+            | ContentBlock::Document { .. } => {}
+        }
+    }
+    for tool in &request.provider_tools {
+        if let ProviderTool::FileSearch(FileSearch {
+            filter: Some(FileFilter::Object(filter)),
+            ..
+        }) = tool
+        {
+            check_json_depth("request.provider_tools", filter.values())?;
+        }
+    }
+    Ok(())
 }
 
 /// Refuses a signed or encrypted `thinking` block that does not say who can read it (§2.5, step 7).

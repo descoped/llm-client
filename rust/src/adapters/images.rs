@@ -10,7 +10,7 @@ use crate::adapters::{
 };
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use crate::provider::is_image_type;
+use crate::provider::{check_json_depth, is_image_type};
 use crate::types::{
     GeneratedImage, ImageFormat, ImageRequest, ImageResponse, ImageUsage, MediaSource,
 };
@@ -35,6 +35,10 @@ pub(crate) fn preflight(
     if request.model.trim().is_empty() {
         return refuse("request.model must not be empty".into());
     }
+    check_json_depth(
+        "request.provider_options",
+        request.provider_options.values(),
+    )?;
     if request.prompt.is_empty() {
         return refuse("request.prompt must not be empty".into());
     }
