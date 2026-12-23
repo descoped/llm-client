@@ -222,11 +222,10 @@ function geminiFormat(format: SpeechFormat): string {
     case "mp3":
       return "AUDIO_MP3";
     case "opus":
-      return "AUDIO_OGG_OPUS";
     case "aac":
     case "flac":
       throw LlmClientError.configuration(
-        `this provider cannot make ${format}; ask for wav, pcm, mp3 or opus`,
+        `this provider cannot make ${format}; ask for wav, pcm or mp3`,
       );
     default:
       return assertNever(format, "unhandled SpeechFormat");

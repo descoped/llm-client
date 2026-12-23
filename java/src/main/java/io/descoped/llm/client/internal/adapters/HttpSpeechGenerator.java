@@ -249,12 +249,11 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             case WAV -> "AUDIO_WAV";
             case PCM -> "AUDIO_L16";
             case MP3 -> "AUDIO_MP3";
-            case OPUS -> "AUDIO_OGG_OPUS";
-            case AAC, FLAC ->
+            case OPUS, AAC, FLAC ->
                     throw refused(
                             "this provider cannot make "
                                     + format.wireValue()
-                                    + "; ask for wav, pcm, mp3 or opus");
+                                    + "; ask for wav, pcm or mp3");
         };
     }
 

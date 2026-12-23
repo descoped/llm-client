@@ -225,11 +225,9 @@ def _gemini_format(format: SpeechFormat) -> str:
             return "AUDIO_L16"
         case SpeechFormat.MP3:
             return "AUDIO_MP3"
-        case SpeechFormat.OPUS:
-            return "AUDIO_OGG_OPUS"
-        case SpeechFormat.AAC | SpeechFormat.FLAC:
+        case SpeechFormat.OPUS | SpeechFormat.AAC | SpeechFormat.FLAC:
             raise LlmProviderError.configuration(
-                f"this provider cannot make {format.value}; ask for wav, pcm, mp3 or opus"
+                f"this provider cannot make {format.value}; ask for wav, pcm or mp3"
             )
         case _:
             assert_never(format)

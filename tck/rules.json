@@ -3257,8 +3257,8 @@
     { "section": "7.5", "digest": "ba3deef5e10c", "text": "Every body is JSON:" },
     { "section": "7.5", "digest": "d5a54355bead", "text": "| Field | `openai_compatible`, `openrouter` | `gemini` |" },
     { "section": "7.5", "digest": "50ddd3125337", "text": "| `input` | `input` | `text` of the one part |" },
-    { "section": "7.5", "digest": "b9104d468739", "text": "| `format` | `response_format`: `wav`, `pcm`, `mp3`, `opus`, `aac`, `flac` | `re", "rules": [
-      {"rule": "| `format` | `response_format`: `wav`, `pcm`, `mp3`, `opus`, `aac`, `flac` |", "cases": ["wire/speech/compat-wav", "wire/speech/openrouter-pcm", "wire/speech/compat-every-field", "wire/speech/gemini-wav", "wire/speech/gemini-every-field", "wire/speech/gemini-mp3", "wire/speech/compat-opus", "wire/speech/compat-aac", "wire/speech/compat-flac", "wire/speech/err-gemini-opus-refused", "wire/speech/err-gemini-aac", "wire/speech/err-gemini-flac", "wire/speech/err-stream-gemini-flac"]}
+    { "section": "7.5", "digest": "4b035c90d600", "text": "| `format` | `response_format`: `wav`, `pcm`, `mp3`, `opus`, `aac`, `flac` | `re", "rules": [
+      {"rule": "| `format` | `response_format`: `wav`, `pcm`, `mp3`, `opus`, `aac`, `flac` |", "cases": ["wire/speech/compat-wav", "wire/speech/openrouter-pcm", "wire/speech/compat-every-field", "wire/speech/gemini-wav", "wire/speech/gemini-every-field", "wire/speech/gemini-mp3", "wire/speech/compat-opus", "wire/speech/compat-aac", "wire/speech/compat-flac", "wire/speech/err-gemini-opus", "wire/speech/err-gemini-aac", "wire/speech/err-gemini-flac", "wire/speech/err-stream-gemini-flac"]}
     ] },
     { "section": "7.5", "digest": "a9e3f07dd43e", "text": "| `voice` | `voice` | `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` |", "rules": [
       {"rule": "| `voice` | `voice` | `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` |", "cases": ["wire/speech/compat-every-field", "wire/speech/gemini-every-field"]}

@@ -56,11 +56,12 @@ fn gemini_mime_type(format: SpeechFormat) -> Result<&'static str, LlmProviderErr
         SpeechFormat::Wav => Ok("AUDIO_WAV"),
         SpeechFormat::Pcm => Ok("AUDIO_L16"),
         SpeechFormat::Mp3 => Ok("AUDIO_MP3"),
-        SpeechFormat::Opus => Ok("AUDIO_OGG_OPUS"),
-        SpeechFormat::Aac | SpeechFormat::Flac => Err(LlmProviderError::configuration(format!(
-            "this provider cannot make {}; ask for wav, pcm, mp3 or opus",
-            format.as_str()
-        ))),
+        SpeechFormat::Opus | SpeechFormat::Aac | SpeechFormat::Flac => {
+            Err(LlmProviderError::configuration(format!(
+                "this provider cannot make {}; ask for wav, pcm or mp3",
+                format.as_str()
+            )))
+        }
     }
 }
 

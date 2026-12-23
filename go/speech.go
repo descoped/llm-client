@@ -420,11 +420,9 @@ func geminiSpeechFormat(format SpeechFormat) (string, error) {
 		return "AUDIO_L16", nil
 	case SpeechFormatMP3:
 		return "AUDIO_MP3", nil
-	case SpeechFormatOpus:
-		return "AUDIO_OGG_OPUS", nil
-	case SpeechFormatAAC, SpeechFormatFLAC:
+	case SpeechFormatOpus, SpeechFormatAAC, SpeechFormatFLAC:
 		return "", NewConfigurationError(
-			"this provider cannot make " + string(format) + "; ask for wav, pcm, mp3 or opus")
+			"this provider cannot make " + string(format) + "; ask for wav, pcm or mp3")
 	}
 	panic("unreachable: unknown speech format " + string(format))
 }

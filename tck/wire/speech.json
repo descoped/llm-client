@@ -20,7 +20,9 @@
           "expect_request": {
             "method": "POST",
             "path": "/v1/audio/speech",
-            "required_headers": { "content-type": "application/json" },
+            "required_headers": {
+              "content-type": "application/json"
+            },
             "body": {
               "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
               "input": "Hello there.",
@@ -192,8 +194,8 @@
       }
     },
     {
-      "id": "wire/speech/err-gemini-opus-refused",
-      "description": "Opus is asked for as AUDIO_OGG_OPUS, and a model that does not make it says so",
+      "id": "wire/speech/err-gemini-opus",
+      "description": "No speech model of Gemini makes opus",
       "mode": "generate_speech",
       "profile": {
         "id": "gemini-speech",
@@ -208,61 +210,17 @@
         "input": "Hello there.",
         "format": "opus"
       },
-      "exchanges": [
-        {
-          "expect_request": {
-            "method": "POST",
-            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",
-            "body": {
-              "contents": [
-                {
-                  "role": "user",
-                  "parts": [
-                    {
-                      "text": "Hello there."
-                    }
-                  ]
-                }
-              ],
-              "generationConfig": {
-                "responseModalities": [
-                  "AUDIO"
-                ],
-                "responseFormat": {
-                  "audio": {
-                    "mimeType": "AUDIO_OGG_OPUS"
-                  }
-                }
-              }
-            }
-          },
-          "response": {
-            "status": 400,
-            "headers": {
-              "content-type": "application/json"
-            },
-            "body_json": {
-              "error": {
-                "code": 400,
-                "message": "Audio MIME type AUDIO_OGG_OPUS is not supported for models/gemini-3.8-flash-lite-tts",
-                "status": "INVALID_ARGUMENT"
-              }
-            }
-          }
-        }
-      ],
+      "exchanges": [],
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "status",
-          "status": 400,
-          "message": "INVALID_ARGUMENT: Audio MIME type AUDIO_OGG_OPUS is not supported for models/gemini-3.8-flash-lite-tts"
+          "kind": "configuration"
         }
       }
     },
     {
       "id": "wire/speech/err-gemini-aac",
-      "description": "Gemini's API has no value for aac",
+      "description": "No speech model of Gemini makes aac",
       "mode": "generate_speech",
       "profile": {
         "id": "gemini-speech",
@@ -287,7 +245,7 @@
     },
     {
       "id": "wire/speech/err-gemini-flac",
-      "description": "Gemini's API has no value for flac",
+      "description": "No speech model of Gemini makes flac",
       "mode": "generate_speech",
       "profile": {
         "id": "gemini-speech",
@@ -312,7 +270,7 @@
     },
     {
       "id": "wire/speech/err-stream-gemini-flac",
-      "description": "Gemini's API has no value for flac",
+      "description": "No speech model of Gemini makes flac",
       "mode": "generate_speech_stream",
       "profile": {
         "id": "gemini-speech",
@@ -2399,7 +2357,8 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "configuration", "message": "provider has been closed"
+          "kind": "configuration",
+          "message": "provider has been closed"
         }
       }
     },
@@ -3391,27 +3350,59 @@
       "id": "wire/speech/stream-gemini-usage-counts-left-out-later",
       "description": "Every count of Google's usageMetadata is optional: one that a later event leaves out keeps the value it had",
       "mode": "generate_speech_stream",
-      "profile": { "id": "gemini-speech", "kind": "gemini" },
-      "credential": { "kind": "api_key", "key": "AIza-tck" },
-      "request": { "model": "gemini-3.8-flash-lite-tts", "input": "Hello there.", "format": "pcm" },
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
       "exchanges": [
         {
           "expect_request": {
             "method": "POST",
             "path": "/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent",
-            "query": { "alt": "sse" },
-            "required_headers": { "x-goog-api-key": "AIza-tck", "accept-encoding": "identity" },
+            "query": {
+              "alt": "sse"
+            },
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck",
+              "accept-encoding": "identity"
+            },
             "body": {
-              "contents": [{"role": "user", "parts": [{"text": "Hello there."}]}],
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello there."
+                    }
+                  ]
+                }
+              ],
               "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "responseFormat": { "audio": { "mimeType": "AUDIO_L16" } }
+                "responseModalities": [
+                  "AUDIO"
+                ],
+                "responseFormat": {
+                  "audio": {
+                    "mimeType": "AUDIO_L16"
+                  }
+                }
               }
             }
           },
           "response": {
             "status": 200,
-            "headers": { "content-type": "text/event-stream" },
+            "headers": {
+              "content-type": "text/event-stream"
+            },
             "stream_chunks": [
               {
                 "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16; rate=24000; channels=1\",\"data\":\"EAABAPP/\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"totalTokenCount\":4},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
@@ -3437,7 +3428,10 @@
           {
             "type": "end",
             "model": "gemini-3.8-flash-lite-tts",
-            "usage": { "input_tokens": 4, "output_tokens": 30 }
+            "usage": {
+              "input_tokens": 4,
+              "output_tokens": 30
+            }
           }
         ],
         "observer": {
@@ -4423,7 +4417,8 @@
       "expected": {
         "outcome": "error",
         "error": {
-          "kind": "configuration", "message": "provider has been closed"
+          "kind": "configuration",
+          "message": "provider has been closed"
         }
       }
     },

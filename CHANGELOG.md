@@ -27,7 +27,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Trace context.** `trace_context` is a callback that gives each HTTP attempt its W3C `traceparent` and `tracestate`,
   so a gateway or the Claude API can join the caller's trace.
 - **Text-to-speech as Opus, AAC and FLAC.** `SpeechFormat` has `opus`, `aac` and `flac` next to `wav`, `pcm` and `mp3`.
-  Gemini has no AAC and no FLAC, so a request for one is refused before the call.
+  No speech model of Gemini makes them, so a request for one is refused there before the call.
 - **Go: a `Limiter` gets the context of the caller.** `Acquire` got the context of the running call, so a call the
   limiter made with it was reported as an attempt of that call.
 - **Java: a JVM property no longer turns off the check of the host name.** The JDK property

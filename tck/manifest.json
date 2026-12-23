@@ -2078,7 +2078,7 @@
         "wire/speech/compat-opus",
         "wire/speech/compat-aac",
         "wire/speech/compat-flac",
-        "wire/speech/err-gemini-opus-refused",
+        "wire/speech/err-gemini-opus",
         "wire/speech/err-gemini-aac",
         "wire/speech/err-gemini-flac",
         "wire/speech/err-stream-gemini-flac",
