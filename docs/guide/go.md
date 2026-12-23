@@ -855,7 +855,11 @@ if errors.As(err, &pe) {
     case llmclient.ErrKindContextExceeded:
         fmt.Printf("context_exceeded model=%s\n", pe.Model)
     case llmclient.ErrKindStatus, llmclient.ErrKindTransient:
-        fmt.Printf("%s status=%d\n", pe.Kind, pe.Status)
+        if pe.Status != 0 { // 0 when the provider states none
+            fmt.Printf("%s status=%d\n", pe.Kind, pe.Status)
+        } else {
+            fmt.Printf("%s: %s\n", pe.Kind, pe.Message)
+        }
     case llmclient.ErrKindCapabilityUnsupported:
         fmt.Printf("capability_unsupported cap=%s\n", pe.Capability)
     case llmclient.ErrKindFiltered:

@@ -710,9 +710,10 @@ try {
         case LlmProviderError.RateLimited(var reason, var after, var text) ->
                 "rate limited " + reason + ", retry after " + after + ": " + text;
         case LlmProviderError.Transient(var status, var detail) ->
-                "transient " + status + ": " + detail;
+                "transient " + (status == null ? "without a status" : status) + ": " + detail;
         case LlmProviderError.UpstreamTimeout(var phase) -> "timeout: " + phase;
-        case LlmProviderError.Status(var status, var msg) -> "status " + status + ": " + msg;
+        case LlmProviderError.Status(var status, var msg) ->
+                "status " + (status == null ? "unknown" : status) + ": " + msg;
         case LlmProviderError.Parse(var detail) -> "parse: " + detail;
         case LlmProviderError.Http(var detail) -> "http: " + detail;
         case LlmProviderError.Internal(var detail) -> "internal: " + detail;

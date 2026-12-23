@@ -912,10 +912,11 @@
       {"rule": "blocks in the exact order they arrived on the wire.", "cases": ["wire/anthropic/unary-thinking-and-redacted-thinking", "wire/anthropic/web-search-unary", "wire/openai-responses/reasoning-and-search-replayed-in-place", "wire/gemini/web-search-beside-own-tool"]}
     ] },
     { "section": "2.4", "digest": "ffdae166d901", "text": "- `finish_reason: FinishReason` — closed union of `{ kind: \"end_turn\" }`, `{ kin" },
-    { "section": "2.4", "digest": "0bef05b1992c", "text": "- `usage?: TokenUsage` — `{ input_tokens?, output_tokens?, cached_tokens?, web_s", "rules": [
+    { "section": "2.4", "digest": "e9ff2fb52b66", "text": "- `usage?: TokenUsage` — `{ input_tokens?, output_tokens?, cached_tokens?, web_s", "rules": [
       {"rule": "is the number of searches", "cases": ["wire/anthropic/web-search-unary", "wire/openrouter/web-search-and-fetch-unary", "wire/anthropic/unary-api-key-and-three-bucket-usage"]},
       {"rule": "A count the provider does not report is absent, never zero in its place", "cases": ["wire/openai-chat/loopback-authless-unary", "wire/openai-chat/unary-cached-tokens", "vectors/aggregator/usage-with-counts-left-out", "vectors/cassette/replay-usage-left-out"]},
       {"rule": "a reported `0` is `0`", "cases": ["wire/openrouter/usage-zero-cached-tokens", "wire/decisions/without-confidence", "vectors/cassette/replay-fifo-per-digest"]},
+      {"rule": "a `usage` object without a count is refused", "cases": ["vectors/cassette/err-usage-without-a-count"]},
       {"rule": "`usage` is absent when it reports none", "cases": ["wire/openai-chat/unary-without-usage", "wire/openai-chat/streaming-without-usage", "wire/openai-responses/streaming-completed-usage-null"]}
     ] },
     { "section": "2.4", "digest": "795237424256", "text": "- `model_id: string` — wire-reported model identifier, falling back to the reque", "rules": [

@@ -44,8 +44,8 @@ All notable changes to `descoped/llm-client` are documented here.
 - **A token count that the provider did not report is absent.** The counts of `TokenUsage` were `0` then. Each one is
   now optional, and so is the `usage` of a response and of the event of a call: it is absent when the provider reported
   no count at all, in `dispatch` and on a stream alike. A reported `0` stays `0`, and a cassette with a `0` still loads
-  with it. In Go the counts and `Usage` are pointers, and in Java the counts are nullable `Long`s and `TokenUsage.ZERO`
-  is gone.
+  with it. A cassette with a `usage` that has no count is refused. In Go the counts and `Usage` are pointers, and in
+  Java the counts are nullable `Long`s and `TokenUsage.ZERO` is gone.
 - **OpenTelemetry: a reported 0 is on the span.** `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` are set
   when the event has the count, also when it is 0. The cache count and the counters still take only a count above 0, as
   the conventions ask.

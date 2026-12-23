@@ -1262,6 +1262,36 @@
       "expected_refused": true
     },
     {
+      "id": "vectors/cassette/err-usage-without-a-count",
+      "description": "A usage object without a count is refused at load: a usage that was not reported is absent",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {},
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "expected_refused": true
+    },
+    {
       "id": "vectors/cassette/err-unknown-capability",
       "description": "A capability outside the closed ChatCapability enum is refused at load",
       "provider_kind": "openai",

@@ -2044,12 +2044,16 @@ const TOKEN_USAGE_KEYS = new Set([
 export function parseTokenUsage(value: unknown): TokenUsage {
   const obj = assertObject(value, "TokenUsage");
   rejectUnknownKeys(obj, TOKEN_USAGE_KEYS, "TokenUsage");
-  return {
+  const usage: TokenUsage = {
     ...defined("input_tokens", optionalNonNegInt(obj, "input_tokens", "TokenUsage")),
     ...defined("output_tokens", optionalNonNegInt(obj, "output_tokens", "TokenUsage")),
     ...defined("cached_tokens", optionalNonNegInt(obj, "cached_tokens", "TokenUsage")),
     ...defined("web_search_requests", optionalNonNegInt(obj, "web_search_requests", "TokenUsage")),
   };
+  if (Object.keys(usage).length === 0) {
+    throw LlmClientError.configuration("TokenUsage must have a count");
+  }
+  return usage;
 }
 
 const UPSTREAM_ROUTE_KEYS = new Set(["settled_cost_usd", "provider_receipt"]);

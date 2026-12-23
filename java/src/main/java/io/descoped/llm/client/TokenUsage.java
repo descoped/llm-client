@@ -61,17 +61,22 @@ public record TokenUsage(
     }
 
     /**
-     * Strictly parses {@link TokenUsage} from JSON, refusing unknown fields and negative counts.
+     * Strictly parses {@link TokenUsage} from JSON, refusing unknown fields, negative counts and an
+     * object without a count.
      *
      * @param value JSON object
      * @return token usage
      */
     public static TokenUsage fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "TokenUsage", KNOWN_FIELDS);
-        return new TokenUsage(
+        TokenUsage usage = new TokenUsage(
                 fields.optionalCount(INPUT_TOKENS, Long.MAX_VALUE),
                 fields.optionalCount(OUTPUT_TOKENS, Long.MAX_VALUE),
                 fields.optionalCount(CACHED_TOKENS, Long.MAX_VALUE),
                 fields.optionalCount(WEB_SEARCH_REQUESTS, Long.MAX_VALUE));
+        if (usage.equals(new TokenUsage(null, null, null))) {
+            throw JsonFields.refused("TokenUsage must have a count");
+        }
+        return usage;
     }
 }

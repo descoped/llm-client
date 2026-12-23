@@ -1712,12 +1712,15 @@ class TokenUsage:
             frozenset({"input_tokens", "output_tokens", "cached_tokens", "web_search_requests"}),
             "TokenUsage",
         )
-        return cls(
+        usage = cls(
             input_tokens=_optional_nonneg_int(data, "input_tokens", "TokenUsage"),
             output_tokens=_optional_nonneg_int(data, "output_tokens", "TokenUsage"),
             cached_tokens=_optional_nonneg_int(data, "cached_tokens", "TokenUsage"),
             web_search_requests=_optional_nonneg_int(data, "web_search_requests", "TokenUsage"),
         )
+        if usage == cls():
+            raise _config_error("TokenUsage must have a count")
+        return usage
 
 
 @dataclass(frozen=True, slots=True)

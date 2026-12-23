@@ -144,7 +144,7 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         return refused(context + "." + key + " must be " + what);
     }
 
-    private static LlmProviderException refused(String message) {
+    static LlmProviderException refused(String message) {
         return new LlmProviderError.Configuration(message).toException();
     }
 }

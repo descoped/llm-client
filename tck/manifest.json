@@ -25,6 +25,7 @@
         "vectors/cassette/err-unknown-key-in-response",
         "vectors/cassette/err-unknown-finish-reason",
         "vectors/cassette/err-negative-usage",
+        "vectors/cassette/err-usage-without-a-count",
         "vectors/cassette/err-unknown-capability",
         "vectors/cassette/jcs-provider-tools-request",
         "vectors/cassette/jcs-text-phase-request",

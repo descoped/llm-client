@@ -3,6 +3,7 @@ package llmclient
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -1783,6 +1784,9 @@ func (u *TokenUsage) UnmarshalJSON(data []byte) error {
 	}
 	if out.WebSearchRequests, err = decodeOptional[uint64](raw, "web_search_requests"); err != nil {
 		return err
+	}
+	if out == (TokenUsage{}) {
+		return errors.New("TokenUsage must have a count")
 	}
 	*u = out
 	return nil
