@@ -128,7 +128,11 @@ pub(crate) fn is_openai_quota_code(code: &str) -> bool {
 fn is_refused_prompt_code(code: &str) -> bool {
     matches!(
         code,
-        "moderation_blocked" | "content_policy_violation" | "contentFilter" | "content_filter"
+        "moderation_blocked"
+            | "content_policy_violation"
+            | "image_content_policy_violation"
+            | "contentFilter"
+            | "content_filter"
     )
 }
 
