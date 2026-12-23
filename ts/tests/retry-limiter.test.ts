@@ -497,6 +497,9 @@ describe("rate limit reason", () => {
     expect(LlmClientError.rateLimited("quota", 3).message).toBe(
       "rate limited (quota, retry after 3s)",
     );
+    expect(LlmClientError.rateLimited("quota", undefined, "Insufficient credits").message).toBe(
+      "rate limited (quota): Insufficient credits",
+    );
   });
 });
 

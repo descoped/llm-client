@@ -659,6 +659,7 @@ export function classifyGenericStatus(resp: ErrorResponse, message: string): Llm
     return LlmClientError.rateLimited(
       status === 402 ? "quota" : rateLimitReason(resp.kind, resp.body),
       retryAfterSeconds(resp),
+      message,
     );
   }
   if (status === 408 || (status >= 500 && status <= 599)) {

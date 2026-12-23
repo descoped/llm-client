@@ -34,17 +34,22 @@ export function errorAfterHead(
   stated: Record<string, unknown>,
   classify: ClassifyError,
 ): LlmClientError {
-  const error = { ...stated, message: asString(stated["message"]) ?? NO_ERROR_MESSAGE };
+  const message = asString(stated["message"]);
+  const error = { ...stated, message: message ?? NO_ERROR_MESSAGE };
   // Any other number counts as absent.
   const code = nonNegIntField(error, "code");
   const status = code !== undefined && code >= 400 && code <= 599 ? code : namedStatus(kind, error);
-  return classify({
+  const classified = classify({
     status: status ?? 400,
     body: utf8Encoder.encode(JSON.stringify({ error })),
     retryAfterMs: undefined,
     kind,
     afterHead: true,
   });
+  // Without a message the provider sent no text.
+  return message === undefined && classified.error.kind === "rate_limited"
+    ? LlmClientError.rateLimited(classified.error.reason)
+    : classified;
 }
 
 /** The status that the `code` or the `type` of an error object names. */
@@ -187,7 +192,8 @@ export function openAiDialectError(resp: ErrorResponse, model: string): LlmClien
   const isOpenRouter = resp.kind === "openrouter";
   const stated = asRecord(root["error"]) ?? {};
   const { code, type, message = raw } = namedFields(isOpenRouter ? withProviderMessage(stated) : stated);
-  const own = isOpenRouter ? openRouterError(resp, stated, model) : undefined;
+  const text = code !== undefined ? `${code}: ${message}` : message;
+  const own = isOpenRouter ? openRouterError(resp, stated, model, text) : undefined;
   if (own !== undefined) {
     return own;
   }
@@ -200,21 +206,22 @@ export function openAiDialectError(resp: ErrorResponse, model: string): LlmClien
       return LlmClientError.filtered({ kind: "safety" });
     }
     if (!isOpenRouter && isOpenAiQuotaCode(code)) {
-      return LlmClientError.rateLimited("quota", retryAfterSeconds(resp));
+      return LlmClientError.rateLimited("quota", retryAfterSeconds(resp), text);
     }
   }
-  const err = classifyGenericStatus(resp, code !== undefined ? `${code}: ${message}` : message);
+  const err = classifyGenericStatus(resp, text);
   // Without a code the text of an error after a `2xx` head names the type (spec §2.6).
   return err.error.kind === "transient" && resp.afterHead && code === undefined && type !== undefined
     ? LlmClientError.transient(err.error.status, `${type}: ${message}`)
     : err;
 }
 
-/** What only OpenRouter says, in the `metadata` of its error object. */
+/** What only OpenRouter says, in the `metadata` of its error object; `text` is the error's text. */
 function openRouterError(
   resp: ErrorResponse,
   error: Record<string, unknown>,
   model: string,
+  text: string,
 ): LlmClientError | undefined {
   const metadata = asRecord(error["metadata"]);
   const errorType = metadata?.["error_type"];
@@ -225,7 +232,7 @@ function openRouterError(
     case 402:
       // The account's other calls hold its budget for now: the credit is not spent (spec §6.2.4).
       return metadata?.["limit_source"] === "openrouter_in_flight_budget"
-        ? LlmClientError.rateLimited("rate", retryAfterSeconds(resp))
+        ? LlmClientError.rateLimited("rate", retryAfterSeconds(resp), text)
         : undefined;
     case 403:
       return (metadata?.["reasons"] ?? null) !== null ||

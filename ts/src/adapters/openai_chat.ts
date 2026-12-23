@@ -86,6 +86,8 @@ import {
   wireLocation,
   jsonAnswer,
   jsonEntry,
+  providerToolBlock,
+  typedEntry,
   noOpenCall,
   toolArguments,
   StreamBlocks,
@@ -347,7 +349,7 @@ export class OpenAiChatProvider implements Provider {
         if (isOpenRouter && Array.isArray(choices)) {
           refuse(asRecord(choices[0])?.["error"]);
         }
-        return parseChatBody(root, request.model, isOpenRouter);
+        return parseChatBody(root, request.model, this.#profile.kind);
       },
       (response) => response.usage,
     );
@@ -778,13 +780,27 @@ function userMessages(
   return wireMessages;
 }
 
-/** An assistant message: its text, its tool calls, and its reasoning where the dialect takes it back. */
+/** A `thinking` part of an assistant message's `content`. */
+function thinkingPart(text: string, signature: string | undefined): Record<string, unknown> {
+  return {
+    type: "thinking",
+    thinking: text === "" ? [] : [{ type: "text", text }],
+    ...(signature !== undefined ? { signature } : {}),
+  };
+}
+
+/**
+ * An assistant message: its text, its tool calls, and its reasoning where the dialect takes it back. The `content`
+ * is a list of parts when a block of this provider kind goes back only as a part (spec §7).
+ */
 function assistantMessage(
   content: readonly ContentBlock[],
   dialect: ChatDialect,
   profile: ProviderProfile,
 ): Record<string, unknown> {
   let textParts = "";
+  const parts: unknown[] = [];
+  let needsParts = false;
   const toolCalls: unknown[] = [];
   let reasoning = "";
   const reasoningDetails: unknown[] = [];
@@ -792,6 +808,9 @@ function assistantMessage(
     switch (block.kind) {
       case "text":
         textParts += block.text;
+        if (block.text !== "") {
+          parts.push({ type: "text", text: block.text });
+        }
         break;
       case "tool_use":
         toolCalls.push({
@@ -800,18 +819,26 @@ function assistantMessage(
           function: { name: block.name, arguments: jsonInString(block.input) },
         });
         break;
-      // Never into the visible `content`. What another provider signed or encrypted is left out.
+      // What another provider signed or encrypted is left out.
       case "thinking":
+        if (block.signature !== undefined && block.provider === profile.kind) {
+          needsParts = true;
+          parts.push(thinkingPart(block.text, block.signature));
+        } else if (block.encrypted === undefined && block.signature === undefined && block.text !== "") {
+          reasoning += block.text;
+          parts.push(thinkingPart(block.text, undefined));
+        }
         if (block.encrypted !== undefined && block.provider === "openrouter") {
           reasoningDetails.push(...parseReasoningDetails(block.encrypted));
-        } else if (block.encrypted === undefined && block.signature === undefined) {
-          reasoning += block.text;
         }
         break;
       case "redacted_thinking":
         break;
-      // Chat Completions has no block of its own for a provider's tools.
       case "provider_tool":
+        if (block.provider === profile.kind) {
+          needsParts = true;
+          parts.push(block.data);
+        }
         break;
       case "image":
       case "document":
@@ -824,7 +851,11 @@ function assistantMessage(
     }
   }
   const obj: Record<string, unknown> = { role: "assistant" };
-  if (textParts.length > 0 || toolCalls.length === 0) {
+  if (needsParts) {
+    obj["content"] = parts;
+    // The parts hold it.
+    reasoning = "";
+  } else if (textParts.length > 0 || toolCalls.length === 0) {
     obj["content"] = textParts;
   }
   if (toolCalls.length > 0) {
@@ -1165,7 +1196,7 @@ function isCompleteJsonObject(raw: string): boolean {
 function parseChatBody(
   root: Record<string, unknown>,
   fallbackModel: string,
-  isOpenRouter: boolean,
+  kind: ProviderKind,
 ): LlmResponse {
   const choices = root["choices"];
   if (!Array.isArray(choices) || choices.length === 0) {
@@ -1174,7 +1205,7 @@ function parseChatBody(
   const choice = asRecord(choices[0]);
   const rawFinishReason = asNonEmptyString(choice?.["finish_reason"]);
   const msg = asRecord(choice?.["message"]);
-  const content = msg === undefined ? [] : chatMessageContent(msg, rawFinishReason, isOpenRouter);
+  const content = msg === undefined ? [] : chatMessageContent(msg, rawFinishReason, kind);
   const sawRefusal = msg !== undefined && asNonEmptyString(msg["refusal"]) !== undefined;
   const sawToolCall = content.some((block) => block.kind === "tool_use");
 
@@ -1187,7 +1218,7 @@ function parseChatBody(
   }
 
   const modelId = asNonEmptyString(root["model"]) ?? fallbackModel;
-  const upstreamRoute = isOpenRouter ? parseOpenRouterRoute(root) : undefined;
+  const upstreamRoute = kind === "openrouter" ? parseOpenRouterRoute(root) : undefined;
 
   return {
     content,
@@ -1202,7 +1233,7 @@ function parseChatBody(
 function chatMessageContent(
   msg: Record<string, unknown>,
   rawFinishReason: string | undefined,
-  isOpenRouter: boolean,
+  kind: ProviderKind,
 ): ContentBlock[] {
   const content: ContentBlock[] = [];
   const reasoning = reasoningText(msg);
@@ -1213,12 +1244,9 @@ function chatMessageContent(
   if (refusal !== undefined) {
     content.push({ kind: "text", text: refusal });
   }
-  const text = messageContent(msg);
-  if (text !== undefined) {
-    content.push(citedText(text, annotationCitations(msg)));
-  }
+  pushContent(content, messageContent(msg), kind, annotationCitations(msg));
   content.push(...chatToolCalls(msg["tool_calls"], rawFinishReason));
-  if (isOpenRouter) {
+  if (kind === "openrouter") {
     addReasoningDetails(content, msg);
   }
   return content;
@@ -1229,16 +1257,110 @@ function mintedCallId(): string {
   return `chat-call:${randomUUID()}`;
 }
 
+/** A piece of the `content` of a message or a delta; `other` is a part without a kind of its own. */
+type ContentPiece =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "thinking"; readonly text: string; readonly signature: string | undefined }
+  | { readonly kind: "other"; readonly data: Record<string, unknown> };
+
 /**
- * The text of a message or a delta. Its `content` is a string, or `null` or absent when there is none; the library
- * has no block for anything else (spec §7).
+ * The `content` of a message or a delta: a string, a list of typed parts, or `null` or absent when there is none
+ * (spec §7).
  */
-function messageContent(message: Record<string, unknown>): string | undefined {
-  const content = message["content"] ?? undefined;
-  if (content !== undefined && typeof content !== "string") {
-    throw LlmClientError.parse("the content of a Chat Completions message is not a string");
+function messageContent(message: Record<string, unknown>): ContentPiece[] {
+  const content = message["content"] ?? "";
+  if (typeof content === "string") {
+    return content === "" ? [] : [{ kind: "text", text: content }];
   }
-  return asNonEmptyString(content);
+  if (!Array.isArray(content)) {
+    throw LlmClientError.parse("the content of a Chat Completions message is neither a string nor a list");
+  }
+  return content
+    .map(contentPart)
+    .filter(
+      (piece) =>
+        piece.kind === "other" ||
+        piece.text !== "" ||
+        (piece.kind === "thinking" && piece.signature !== undefined),
+    );
+}
+
+/** One part of a `content` list. */
+function contentPart(raw: unknown): ContentPiece {
+  const [part, type] = typedEntry(raw, "a Chat Completions content part");
+  if (type === "text") {
+    const text = asString(part["text"]);
+    if (text === undefined) {
+      throw LlmClientError.parse("a Chat Completions text part has no string text");
+    }
+    return { kind: "text", text };
+  }
+  const text = type === "thinking" ? thinkingText(part["thinking"]) : undefined;
+  return text === undefined
+    ? { kind: "other", data: part }
+    : { kind: "thinking", text, signature: asNonEmptyString(part["signature"]) };
+}
+
+/** The joined text of a `thinking` part, or `undefined` when it holds anything but text entries. */
+function thinkingText(entries: unknown): string | undefined {
+  if (!Array.isArray(entries)) {
+    return undefined;
+  }
+  let joined = "";
+  for (const raw of entries) {
+    const entry = asRecord(raw);
+    const text = asString(entry?.["text"]);
+    if (entry?.["type"] !== "text" || text === undefined) {
+      return undefined;
+    }
+    joined += text;
+  }
+  return joined;
+}
+
+/**
+ * Adds the pieces of a message's `content` to its blocks as the aggregator does (spec §4.2), the `citations` to the
+ * last text among them.
+ */
+function pushContent(
+  content: ContentBlock[],
+  pieces: readonly ContentPiece[],
+  provider: ProviderKind,
+  citations: readonly Citation[],
+): void {
+  // A refusal before the content is a text block of its own.
+  const start = content.length;
+  for (const piece of pieces) {
+    const last = content.at(-1);
+    switch (piece.kind) {
+      case "text":
+        if (last?.kind === "text" && content.length > start) {
+          content[content.length - 1] = { ...last, text: last.text + piece.text };
+        } else {
+          content.push({ kind: "text", text: piece.text });
+        }
+        break;
+      case "thinking": {
+        const signed = piece.signature !== undefined ? { signature: piece.signature, provider } : {};
+        if (last?.kind === "thinking" && last.signature === undefined) {
+          content[content.length - 1] = { ...last, text: last.text + piece.text, ...signed };
+        } else {
+          content.push({ kind: "thinking", text: piece.text, ...signed });
+        }
+        break;
+      }
+      case "other":
+        content.push(providerToolBlock(provider, piece.data));
+        break;
+      default:
+        assertNever(piece, "unhandled ContentPiece");
+    }
+  }
+  const at = content.findLastIndex((block) => block.kind === "text");
+  const cited = content[at];
+  if (at >= start && cited?.kind === "text") {
+    content[at] = citedText(cited.text, citations);
+  }
 }
 
 /** The `function` of an entry of `tool_calls`, which must be a function call (spec §7). */
@@ -1492,9 +1614,8 @@ class ChatStreamTranslator {
       this.#sawRefusal = true;
       this.#blocks.push(chunks, "refusal", refusal);
     }
-    const text = messageContent(delta);
-    if (text !== undefined) {
-      this.#blocks.push(chunks, "content", text);
+    for (const piece of messageContent(delta)) {
+      this.#contentPiece(piece, chunks);
     }
     for (const found of annotationCitations(delta)) {
       chunks.push({ kind: "citation", citation: found });
@@ -1506,6 +1627,25 @@ class ChatStreamTranslator {
       }
     }
     this.#blocks.after(chunks, 0);
+  }
+
+  #contentPiece(piece: ContentPiece, chunks: StreamingChunk[]): void {
+    switch (piece.kind) {
+      case "text":
+        this.#blocks.push(chunks, "content", piece.text);
+        break;
+      case "thinking":
+        chunks.push({ kind: "thinking_delta", text: piece.text });
+        if (piece.signature !== undefined) {
+          chunks.push({ kind: "thinking_signature", provider: this.#kind, signature: piece.signature });
+        }
+        break;
+      case "other":
+        chunks.push(providerToolBlock(this.#kind, piece.data));
+        break;
+      default:
+        assertNever(piece, "unhandled ContentPiece");
+    }
   }
 
   /**

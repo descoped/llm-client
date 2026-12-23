@@ -2021,6 +2021,10 @@ function checkError(caughtErr: LlmClientError, expErr: Record<string, unknown>):
           `retry_after_seconds mismatch: got ${String(e.retry_after_seconds)}, exp ${String(expErr["retry_after_seconds"])}`,
         );
       }
+      // A case with a provider text states it.
+      if (e.message !== expErr["message"]) {
+        throw new Error(`message mismatch: got ${String(e.message)}, exp ${String(expErr["message"])}`);
+      }
       break;
     case "status":
       if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
