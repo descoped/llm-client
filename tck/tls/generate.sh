@@ -36,23 +36,29 @@ printf '%s\n' 'basicConstraints=critical,CA:TRUE' 'keyUsage=critical,keyCertSign
 openssl x509 -req -in "$work/intermediate.csr" -CA authority.pem -CAkey "$work/authority.key" \
   -set_serial "0x$(openssl rand -hex 8)" -days $days -extfile "$work/intermediate.ext" -out intermediate.pem
 
-for name in server other-host below-intermediate client-ec; do
+for name in server other-host below-intermediate client-ec client-chain; do
   openssl ecparam -name prime256v1 -genkey -noout -out "$work/$name.sec1"
   openssl pkcs8 -topk8 -nocrypt -in "$work/$name.sec1" -out "$work/$name.pkcs8"
 done
 openssl genrsa -traditional -out "$work/client-rsa.pkcs1" 2048
+openssl ecparam -name secp384r1 -genkey -noout -out "$work/client-p384.sec1"
 
 certificate server serverAuth 'IP:127.0.0.1,DNS:localhost' "$work/server.sec1"
 certificate other-host serverAuth 'DNS:other.example' "$work/other-host.sec1"
 certificate below-intermediate serverAuth 'IP:127.0.0.1' "$work/below-intermediate.sec1" intermediate
 certificate client-ec clientAuth 'DNS:client.example' "$work/client-ec.sec1"
 certificate client-rsa clientAuth 'DNS:client.example' "$work/client-rsa.pkcs1"
+certificate client-p384 clientAuth 'DNS:client.example' "$work/client-p384.sec1"
+certificate client-chain clientAuth 'DNS:client.example' "$work/client-chain.sec1" intermediate
+cat intermediate.pem >> client-chain.pem
 
 cp "$work/server.pkcs8" server.key
 cp "$work/other-host.pkcs8" other-host.key
 cp "$work/below-intermediate.pkcs8" below-intermediate.key
 cp "$work/client-ec.pkcs8" client-ec.pkcs8.key
 cp "$work/client-ec.sec1" client-ec.sec1.key
+cp "$work/client-p384.sec1" client-p384.sec1.key
+cp "$work/client-chain.pkcs8" client-chain.pkcs8.key
 cp "$work/client-rsa.pkcs1" client-rsa.pkcs1.key
 openssl pkcs8 -topk8 -v2 aes-256-cbc -passout pass:test -in "$work/client-ec.sec1" -out client-ec.encrypted.key
 openssl ec -aes256 -passout pass:test -in "$work/client-ec.sec1" -out client-ec.encrypted-sec1.key

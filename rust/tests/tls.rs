@@ -120,6 +120,24 @@ fn tls_options_are_refused_on_an_http_base_url() {
     ));
 }
 
+/// A minimal container has no root certificates. The test runs itself in a process that finds none.
+#[test]
+fn checking_an_identity_reads_no_trust_store() {
+    const NAME: &str = "checking_an_identity_reads_no_trust_store";
+    if std::env::var_os("LLM_CLIENT_TEST_NO_ROOTS").is_some() {
+        ClientIdentity::new(pem!("client-ec.pem"), pem!("client-ec.pkcs8.key")).unwrap();
+        return;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME])
+        .env("LLM_CLIENT_TEST_NO_ROOTS", "1")
+        .env("SSL_CERT_FILE", "/nonexistent")
+        .env("SSL_CERT_DIR", "/nonexistent")
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[test]
 fn an_identity_prints_redacted() {
     let identity = ClientIdentity::new(pem!("client-ec.pem"), pem!("client-ec.pkcs8.key")).unwrap();

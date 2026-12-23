@@ -1501,8 +1501,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{CancelBiasedStream, PermitGuard, Secrets, SseDecoder, spawn_byte_stream};
+    use super::{
+        CancelBiasedStream, HttpEgress, PermitGuard, Secrets, SseDecoder, spawn_byte_stream,
+    };
     use crate::error::{LlmProviderError, UpstreamTimeoutPhase};
+    use crate::profile::{ProviderKind, ProviderProfile, ProviderProfileParams};
+    use crate::provider::ClientOptions;
+    use crate::tls::ClientIdentity;
     use crate::types::StreamingChunk;
     use futures_core::Stream;
     use std::pin::Pin;
@@ -1512,6 +1517,28 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio_stream::StreamExt;
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn the_options_of_a_provider_hold_no_tls_material() {
+        let identity = ClientIdentity::new(
+            include_str!("../../tck/tls/client-ec.pem"),
+            include_str!("../../tck/tls/client-ec.pkcs8.key"),
+        )
+        .unwrap();
+        let options = ClientOptions {
+            trust_anchors_pem: Some(include_str!("../../tck/tls/authority.pem").to_owned()),
+            client_identity: Some(identity),
+            ..ClientOptions::default()
+        };
+        let profile = ProviderProfile::new(
+            ProviderProfileParams::new("gateway", ProviderKind::OpenaiCompatible)
+                .with_base_url("https://127.0.0.1"),
+        )
+        .unwrap();
+        let egress = HttpEgress::new(options, &profile, None).unwrap();
+        assert!(egress.options().trust_anchors_pem.is_none());
+        assert!(egress.options().client_identity.is_none());
+    }
 
     struct ReceiverByteStream(mpsc::Receiver<Result<Vec<u8>, LlmProviderError>>);
 

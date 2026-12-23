@@ -7,6 +7,16 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Thinking that comes as `reasoning_text` on the `openai` provider.** A `reasoning` item of the Responses API has a
   `summary` and a `content`. The client read only the `summary`, so thinking that a server sends in `content` was
   missing, in `dispatch` and on a stream. It is now the text of the `thinking` block.
+- **Private authorities and client certificates.** `trust_anchors_pem` gives a provider the authorities it trusts, in
+  place of the default roots. `client_identity` gives it a certificate chain and a private key for a server that asks
+  its callers for a certificate. Both are PEM text, both are checked before any call, and the server's certificate and
+  host name are always verified.
+- **Trace context.** `trace_context` is a callback that gives each HTTP attempt its W3C `traceparent` and `tracestate`,
+  so a gateway or the Claude API can join the caller's trace.
+- **Rust: `preserve_order` is a feature of the crate.** The crate turned on `preserve_order` of `serde_json`, which
+  Cargo then turns on for every crate of the build. It is now a feature that is on by default. With
+  `default-features = false`, `serde_json` keeps the setting of the caller's build, and without it a schema goes out
+  with its keys sorted.
 
 ## 0.3.2 - 2026-12-23
 

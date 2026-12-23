@@ -133,6 +133,21 @@
         "go/defaults_test.go::TestEveryKindAdvertisesItsOwnCapabilities"
       ]
     },
+    "checking-an-identity-reads-no-trust-store": {
+      "in": [
+        "rust/tests/tls.rs::checking_an_identity_reads_no_trust_store"
+      ],
+      "why": "The other languages check the key and the certificate without a TLS client."
+    },
+    "client-identity-may-be-closed-once-the-provider-is-built": {
+      "in": [
+        "ts/tests/transport-options.test.ts::lets the caller close the client identity once the provider is built",
+        "python/tests/test_transport_options.py::test_the_client_identity_may_be_closed_once_the_provider_is_built",
+        "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java::theClientIdentityMayBeClosedOnceTheProviderIsBuilt",
+        "go/transport_options_test.go::TestClientIdentityMayBeClosedOnceTheProviderIsBuilt"
+      ],
+      "why": "In Rust the provider takes the identity, so the caller has none left to close."
+    },
     "clone-credential-is-internal-and-independent": {
       "in": [
         "rust/tests/tck.rs::one_credential_builds_providers_for_several_profiles",
@@ -141,6 +156,15 @@
         "java/src/test/java/io/descoped/llm/client/SecurityAndRegressionTest.java::closeWipesTheSecretOnceAndForAll",
         "go/unit_test.go::TestDirectVendorFactoriesAndSecretZeroing"
       ]
+    },
+    "closed-client-identity-is-configuration": {
+      "in": [
+        "ts/tests/transport-options.test.ts::refuses a closed client identity",
+        "python/tests/test_transport_options.py::test_a_closed_client_identity_is_configuration",
+        "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java::aClosedClientIdentityIsConfiguration",
+        "go/transport_options_test.go::TestClosedClientIdentityIsConfiguration"
+      ],
+      "why": "A dropped value does not exist in Rust."
     },
     "closed-vocabulary-exhaustive-canaries": {
       "in": [
@@ -292,6 +316,15 @@
         "go/unit_test.go::TestNonFiniteSamplingFailsPreflight"
       ]
     },
+    "provider-options-hold-no-tls-material": {
+      "in": [
+        "rust/src/egress.rs::the_options_of_a_provider_hold_no_tls_material",
+        "ts/tests/transport-options.test.ts::keeps neither TLS option in the options of the provider",
+        "python/tests/test_transport_options.py::test_the_options_of_a_provider_hold_no_tls_material",
+        "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java::theOptionsOfAProviderHoldNoTlsMaterial",
+        "go/transport_options_test.go::TestOptionsOfAProviderHoldNoTLSMaterial"
+      ]
+    },
     "python-311-structured-concurrency-cancellation": {
       "in": [
         "python/tests/test_tck.py::test_python_311_structured_concurrency_cancellation"
@@ -380,6 +413,31 @@
         "go/retry_limiter_test.go::TestResilientRetryBudgetIsSharedAndAtomic"
       ]
     },
+    "trace-context-callback-may-close-the-provider": {
+      "in": [
+        "ts/tests/transport-options.test.ts::lets the trace context callback close the provider",
+        "python/tests/test_transport_options.py::test_the_trace_context_callback_may_close_the_provider",
+        "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java::theTraceContextCallbackMayCloseTheProvider",
+        "go/transport_options_test.go::TestTraceContextCallbackMayCloseTheProvider"
+      ],
+      "why": "Rust has no close: dropping the provider needs no lock."
+    },
+    "trace-context-callback-sees-the-callers-context": {
+      "in": [
+        "rust/tests/retry_limiter.rs::the_trace_context_callback_sees_the_callers_context",
+        "ts/tests/transport-options.test.ts::calls the trace context callback in the caller's async context",
+        "python/tests/test_transport_options.py::test_the_trace_context_callback_sees_the_callers_context",
+        "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java::theTraceContextCallbackSeesTheCallersThreadLocals",
+        "go/transport_options_test.go::TestTraceContextCallbackGetsTheCallersContext"
+      ]
+    },
+    "trace-context-of-another-kind-is-a-failed-callback": {
+      "in": [
+        "ts/tests/transport-options.test.ts::takes a promise or another value for a failed trace context callback",
+        "python/tests/test_transport_options.py::test_a_coroutine_or_another_value_is_a_failed_trace_context_callback"
+      ],
+      "why": "The type of the callback rules it out in Rust, Java and Go."
+    },
     "unusable-options-are-refused": {
       "in": [
         "rust/tests/client_options.rs::zero_timeouts_are_refused",
@@ -388,6 +446,12 @@
         "java/src/test/java/io/descoped/llm/client/ClientOptionsTest.java::zeroOrNegativeTimeoutsAreRefused",
         "go/unit_test.go::TestClientOptionsValidation"
       ]
+    },
+    "verification-stays-on-whatever-the-process-says": {
+      "in": [
+        "ts/tests/transport-options.test.ts::verifies the server also when NODE_TLS_REJECT_UNAUTHORIZED is 0"
+      ],
+      "why": "Node is the only one of the five with such a setting."
     }
   },
   "blocks": [
@@ -1638,6 +1702,9 @@
       {"rule": "Optional JSON value passed as OpenRouter's `provider` object. |", "cases": ["wire/openrouter/unary-preferences-and-settled-cost", "wire/embeddings/openrouter-input-type", "wire/transcription/openrouter-every-field", "wire/images/openrouter-every-field", "wire/speech/openrouter-pcm", "wire/decisions/openrouter-every-type"]}
     ] },
     { "section": "6.1", "digest": "47137e7fb484", "text": "| `observer` | unset | Optional `LlmObserver` (§6.5), honoured by `create_provid" },
+    { "section": "6.1", "digest": "13528d9ff922", "text": "| `trust_anchors_pem` | unset | Optional PEM text with the only authorities the " },
+    { "section": "6.1", "digest": "00c0fff4831e", "text": "| `client_identity` | unset | Optional `ClientIdentity`: the certificate chain a" },
+    { "section": "6.1", "digest": "8d7d99da89e6", "text": "| `trace_context` | unset | Optional callback that gives an HTTP attempt its `tr" },
     { "section": "6.1", "digest": "a3f3b3ea3af4", "text": "**Validation:** `ClientOptions` MUST be validated fail-closed with `LlmProviderE", "rules": [
       {"rule": "MUST be validated fail-closed with `LlmProviderError.configuration` before any provider or", "cases": ["vectors/client-options/reject-blank-openrouter-referer", "vectors/client-options/reject-multiline-openrouter-title", "vectors/client-options/reject-non-ascii-openrouter-referer", "vectors/client-options/reject-openrouter-referer-with-edge-space", "vectors/client-options/reject-openrouter-title-with-edge-space"]},
       {"rule": "In Go, where zero values represent \"unset\", a zero `ClientOptions`", "tests": ["unusable-options-are-refused"]}
@@ -1691,7 +1758,7 @@
       {"rule": "A refusal ends the call with that error, also on a later attempt", "cases": ["wire/openai-responses/aimd-refuses-while-paused"]},
       {"rule": "A closed provider ends the call here (§1.7), before the limiter is asked.", "cases": ["wire/openai-responses/err-closed-before-retryable-status", "wire/openai-responses/err-closed-before-retryable-transport-error"]}
     ] },
-    { "section": "6.2.1", "digest": "9140df29aa31", "text": "2. **Send** the request by re-invoking the caller's send closure. The closure bu", "rules": [
+    { "section": "6.2.1", "digest": "4d20b633d662", "text": "2. **Send** the request by re-invoking the caller's send closure. The closure bu", "rules": [
       {"rule": "by re-invoking the caller's send closure. The closure builds the", "cases": ["wire/anthropic/retry-429-resends-the-request", "wire/openai-chat/retry-429-resends-the-request", "wire/gemini/retry-429-resends-the-request", "wire/openai-responses/stream-retry-429-resends-the-request", "wire/transcription/openai-429-retried"]},
       {"rule": "Any build that fails, such as one whose text is not well-formed", "tests": ["lone-surrogate-in-the-body-is-configuration"]},
       {"rule": "A limiter that refuses the attempt therefore answers before the build", "tests": ["lone-surrogate-in-the-body-is-configuration-2"]},
@@ -1973,7 +2040,7 @@
       {"rule": "and `list_models` fails closed with `LlmProviderError.configuration` (never returning an empty", "cases": ["vectors/cassette/replay-dispatch-stream-unsupported", "vectors/cassette/replay-list-models-configuration"]},
       {"rule": "It gives out no other call interface: no `decider()`, whatever", "cases": ["vectors/cassette/replay-no-embedder", "vectors/cassette/replay-no-decider"]}
     ] },
-    { "section": "6.5", "digest": "36c0207fe115", "text": "`ClientOptions.observer` is the single telemetry mechanism in `llm-client`. Ther", "rules": [
+    { "section": "6.5", "digest": "4844cbe77690", "text": "`ClientOptions.observer` is the single mechanism by which `llm-client` reports w", "rules": [
       {"rule": "There is no global hook, no telemetry environment variable, and", "reason": "The absence of a feature."}
     ] },
     { "section": "6.5", "digest": "70fae5be8c5b", "text": "LlmObserver {\n  on_attempt_end(event: AttemptEndEvent)  // fired after every HTT" },
@@ -2059,6 +2126,72 @@
       {"rule": "Present alongside `error_kind: \"upstream_timeout\"`. |", "cases": ["wire/openai-responses/err-stream-idle-timeout", "wire/speech/err-stream-compat-idle"]}
     ] },
     { "section": "6.5", "digest": "90aca8362c6b", "text": "Finish reasons are omitted from `CallEndEvent` because the caller already receiv" },
+    { "section": "6.6", "digest": "856f3299a22f", "text": "A server with a certificate from a private authority, or one that asks its calle", "rules": [
+      {"rule": "No option takes an HTTP client", "reason": "The absence of a feature."}
+    ] },
+    { "section": "6.6", "digest": "e71d91bcd7f6", "text": "- **`trust_anchors_pem`:** PEM text with one or more `CERTIFICATE` blocks; text ", "rules": [
+      {"rule": "text outside the blocks is ignored", "cases": ["vectors/client-tls/ok-anchors-bundle", "vectors/client-tls/ok-anchors-non-ascii-comment", "wire/transport/two-trust-anchors"]},
+      {"rule": "Each is the certificate of an authority, a root or an intermediate", "cases": ["wire/transport/trust-anchor", "wire/transport/trust-anchor-stream", "wire/transport/intermediate-trust-anchor", "wire/transport/trust-anchor-above-intermediate"]},
+      {"rule": "They **replace** the default roots", "cases": ["wire/transport/err-other-authority", "wire/transport/err-untrusted-authority"]}
+    ] },
+    { "section": "6.6", "digest": "7dd5b7bf990d", "text": "- **`client_identity`:** a `ClientIdentity` made of `certificate_chain_pem`, one", "rules": [
+      {"rule": "`PRIVATE KEY` (PKCS#8), `RSA PRIVATE KEY` (PKCS#1) or `EC PRIVATE KEY` (SEC1)", "cases": ["vectors/client-tls/ok-identity-pkcs8", "vectors/client-tls/ok-identity-pkcs1", "vectors/client-tls/ok-identity-sec1", "vectors/client-tls/ok-identity-crlf", "wire/transport/client-identity-pkcs8", "wire/transport/client-identity-pkcs1", "wire/transport/client-identity-sec1"]},
+      {"rule": "An `EC PARAMETERS` block", "cases": ["vectors/client-tls/ok-identity-sec1-with-parameters"]},
+      {"rule": "EC keys on P-256 and P-384 are accepted in every language", "cases": ["vectors/client-tls/ok-identity-p384", "vectors/client-tls/ok-identity-sec1"]}
+    ] },
+    { "section": "6.6", "digest": "b8c9557df05b", "text": "- **What is presented:** The whole chain, in the order given, to a server that a", "rules": [
+      {"rule": "The whole chain, in the order given, to a server that asks for a client certificate", "cases": ["wire/transport/client-identity-chain", "wire/transport/client-identity-stream", "wire/transport/err-no-client-identity"]},
+      {"rule": "whatever authorities the server names", "cases": ["wire/transport/client-identity-other-names"]},
+      {"rule": "The certificates after the first are not checked against each other", "cases": ["vectors/client-tls/ok-identity-chain"]}
+    ] },
+    { "section": "6.6", "digest": "7ce7c52428cd", "text": "- **Refused as `configuration`, before any network call:** text without a block ", "rules": [
+      {"rule": "text without a block it needs, a block that cannot be read, a block of another kind, an encrypted key", "cases": ["vectors/client-tls/err-identity-empty-chain", "vectors/client-tls/err-identity-empty-key", "vectors/client-tls/err-identity-not-pem-key", "vectors/client-tls/err-identity-certificate-as-key", "vectors/client-tls/err-identity-key-as-chain", "vectors/client-tls/err-identity-key-beside-chain", "vectors/client-tls/err-identity-two-keys", "vectors/client-tls/err-identity-encrypted-key", "vectors/client-tls/err-identity-encrypted-sec1-key", "vectors/client-tls/err-identity-chain-one-unreadable", "vectors/client-tls/err-identity-unreadable-key", "vectors/client-tls/err-identity-unreadable-certificate", "vectors/client-tls/err-anchors-empty", "vectors/client-tls/err-anchors-not-pem", "vectors/client-tls/err-anchors-key", "vectors/client-tls/err-anchors-unreadable", "vectors/client-tls/err-anchors-cut-off", "vectors/client-tls/err-anchors-one-unreadable"]},
+      {"rule": "a key that does not belong to the client's own certificate", "cases": ["vectors/client-tls/err-identity-key-of-another-certificate", "vectors/client-tls/err-identity-key-of-another-certificate-ec", "vectors/client-tls/err-identity-rsa-key-for-ec-certificate", "vectors/client-tls/err-identity-chain-in-the-wrong-order"]},
+      {"rule": "a closed `ClientIdentity`", "tests": ["closed-client-identity-is-configuration"]},
+      {"rule": "either option on a provider whose base URL is `http://`", "cases": ["vectors/client-tls/err-anchors-on-http", "vectors/client-tls/err-identity-on-http"]},
+      {"rule": "Checking a `ClientIdentity` reads no trust store", "tests": ["checking-an-identity-reads-no-trust-store"]}
+    ] },
+    { "section": "6.6", "digest": "ad68de68b462", "text": "- **Verification stays on:** The certificate chain and the host name are always ", "rules": [
+      {"rule": "The certificate chain and the host name are always verified.", "cases": ["wire/transport/err-other-host", "wire/transport/err-untrusted-authority"]},
+      {"rule": "has no effect", "tests": ["verification-stays-on-whatever-the-process-says"]},
+      {"rule": "A handshake that fails, on either side, is `LlmProviderError.http`", "cases": ["wire/transport/err-other-authority", "wire/transport/err-no-client-identity"]}
+    ] },
+    { "section": "6.6", "digest": "c8cebf0bb12e", "text": "- **Proxies:** Both options apply to the server of the base URL also through the", "rules": [
+      {"rule": "through the tunnel of a proxy", "reason": "The tunnel carries the same TLS connection as without a proxy, and the test server is no proxy."}
+    ] },
+    { "section": "6.6", "digest": "dbae265a1ead", "text": "- **Connections:** A provider with either option shares no connection with anoth", "rules": [
+      {"rule": "shares no connection with another provider", "cases": ["wire/transport/client-identity-pkcs8", "wire/transport/err-no-client-identity"]}
+    ] },
+    { "section": "6.6", "digest": "028ab5fcea3e", "text": "- **The key is a secret:** `ClientIdentity` follows the redaction contract of `P", "rules": [
+      {"rule": "prints as `<redacted:client_identity>`", "cases": ["vectors/client-tls/ok-identity-pkcs8"]},
+      {"rule": "keeps no copy of the text, also not in the options it holds", "tests": ["provider-options-hold-no-tls-material"]},
+      {"rule": "so a caller may close it right after", "tests": ["client-identity-may-be-closed-once-the-provider-is-built"]}
+    ] },
+    { "section": "6.6", "digest": "c219d72258e6", "text": "- **Rotation:** A provider keeps the identity and the anchors it was built with.", "rules": [
+      {"rule": "A provider keeps the identity and the anchors it was built with.", "tests": ["client-identity-may-be-closed-once-the-provider-is-built"]}
+    ] },
+    { "section": "6.7", "digest": "fa82fdff85ee", "text": "A server that reads [W3C Trace Context](https://www.w3.org/TR/trace-context/), s", "rules": [
+      {"rule": "a callback that returns nothing, or a `TraceContext", "cases": ["wire/transport/trace-context", "wire/transport/trace-context-none", "wire/transport/trace-context-unset"]}
+    ] },
+    { "section": "6.7", "digest": "938735d8396f", "text": "- **When:** It is called once for each HTTP attempt of every operation, after th", "rules": [
+      {"rule": "once for each HTTP attempt of every operation", "cases": ["wire/transport/trace-context-each-attempt", "wire/transport/trace-context-stream", "wire/transport/trace-context-embed", "wire/transport/trace-context-decide", "wire/transport/trace-context-speech-stream"]},
+      {"rule": "each page of `list_models` ask again", "cases": ["wire/transport/trace-context-list-models-pages"]}
+    ] },
+    { "section": "6.7", "digest": "b2ba089b89ef", "text": "- **Where:** It is called synchronously, on the caller's thread or task, with th", "rules": [
+      {"rule": "with the ambient context of §6.5 visible", "tests": ["trace-context-callback-sees-the-callers-context"]},
+      {"rule": "No lock that `close` needs is held during the call.", "tests": ["trace-context-callback-may-close-the-provider"]}
+    ] },
+    { "section": "6.7", "digest": "fd5a04f3ee07", "text": "- **What is sent:** `traceparent` and `tracestate`, and no other header. A `trac", "rules": [
+      {"rule": "A `traceparent` is sent when it has the form", "cases": ["wire/transport/trace-context", "wire/transport/trace-context-invalid-traceparent"]},
+      {"rule": "A `tracestate` is sent only next to a valid `traceparent`", "cases": ["wire/transport/trace-context-without-tracestate", "wire/transport/trace-context-invalid-traceparent", "wire/transport/trace-context-invalid-tracestate"]}
+    ] },
+    { "section": "6.7", "digest": "3d9298616f02", "text": "- **Containment:** A callback that fails is contained as an observer's is (§6.5)", "rules": [
+      {"rule": "the headers are left out, and the call goes on", "cases": ["wire/transport/trace-context-callback-fails"]},
+      {"rule": "counts as one that failed, and a rejection of that promise is contained too", "tests": ["trace-context-of-another-kind-is-a-failed-callback"]}
+    ] },
+    { "section": "6.7", "digest": "a2a78b7e1ee1", "text": "- **The caller decides who gets it:** It is set per provider and unset by defaul", "rules": [
+      {"rule": "It is set per provider and unset by default.", "cases": ["wire/transport/trace-context-unset"]}
+    ] },
     { "section": "7", "digest": "c29ce65deea7", "text": "| Kind / Mode | Default `base_url` | Endpoint(s) | Auth header(s) | `min_output_" },
     { "section": "7", "digest": "a69e61394237", "text": "| `openai` | `https://api.openai.com` | `POST {base}/v1/responses`; `POST {base}", "rules": [
       {"rule": "| `openai` | `https://api.openai.com` | `POST {base}/v1/responses`; `POST {base}/v1/decisions` (`decide`,", "tests": ["default-hosts"]},
@@ -2124,7 +2257,7 @@
       {"rule": "\"allowedFunctionNames\": [name] }` | `{ \"type\": \"tool\", \"name\": name }`", "cases": ["wire/anthropic/request-named-tool-after-tool-results", "wire/openai-chat/request-named-tool-after-tool-results", "wire/gemini/request-named-tool-after-tool-results", "wire/openai-responses/request-named-tool-after-tool-results", "wire/openrouter/request-named-tool-after-tool-results"]}
     ] },
     { "section": "7", "digest": "0dc14d89cb97", "text": "A model that refuses a form surfaces as the vendor's `400`." },
-    { "section": "7", "digest": "39c287d8e037", "text": "- **Order of schema keys:** The keys of a `json_schema` and of a tool's `input_s", "rules": [
+    { "section": "7", "digest": "75babcce0e98", "text": "- **Order of schema keys:** The keys of a `json_schema` and of a tool's `input_s", "rules": [
       {"rule": "MUST be sent in the order the caller gave them, at every level", "cases": ["wire/anthropic/schema-keys-in-the-given-order", "wire/openai-chat/schema-keys-in-the-given-order", "wire/gemini/schema-keys-in-the-given-order", "wire/gemini/schema-keys-in-the-given-order-with-provider-options", "wire/openai-responses/schema-keys-in-the-given-order", "wire/openai-responses/schema-keys-in-the-given-order-with-provider-options", "wire/openrouter/schema-keys-in-the-given-order"]}
     ] },
     { "section": "7", "digest": "5cd02b88db50", "text": "- **`response_format` `json_schema`:** OpenAI Responses takes `text.format: { ty", "rules": [
