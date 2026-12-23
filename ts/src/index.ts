@@ -195,6 +195,8 @@ export {
   type SseEvent,
   type SseParseError,
 } from "./sse.js";
+export { ClientIdentity } from "./tls.js";
+export type { TraceContext } from "./trace_context.js";
 export {
   ALL_COMPUTER_ENVIRONMENTS,
   ALL_IMAGE_BACKGROUNDS,

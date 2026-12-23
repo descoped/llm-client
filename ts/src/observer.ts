@@ -132,6 +132,15 @@ export function contain(f: () => unknown): void {
   }
 }
 
+/** Whether a callback that must answer at once gave a promise instead. */
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
 /**
  * Reports one finished HTTP attempt of the call in scope, ended `durationMs` after it was sent; a no-op
  * outside an observed call.

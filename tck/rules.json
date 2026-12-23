@@ -449,7 +449,7 @@
     },
     "verification-stays-on-whatever-the-process-says": {
       "in": [
-        "ts/tests/transport-options.test.ts::verifies the server also when NODE_TLS_REJECT_UNAUTHORIZED is 0"
+        "ts/tests/transport-options.test.ts::verifies the server also when the process turned verification off"
       ],
       "why": "Node is the only one of the five with such a setting."
     }
@@ -2130,7 +2130,7 @@
       {"rule": "No option takes an HTTP client", "reason": "The absence of a feature."}
     ] },
     { "section": "6.6", "digest": "e71d91bcd7f6", "text": "- **`trust_anchors_pem`:** PEM text with one or more `CERTIFICATE` blocks; text ", "rules": [
-      {"rule": "text outside the blocks is ignored", "cases": ["vectors/client-tls/ok-anchors-bundle", "vectors/client-tls/ok-anchors-non-ascii-comment", "wire/transport/two-trust-anchors"]},
+      {"rule": "text outside the blocks is ignored", "cases": ["vectors/client-tls/ok-anchors-bundle", "vectors/client-tls/ok-anchors-commented-out", "vectors/client-tls/ok-anchors-non-ascii-comment", "wire/transport/two-trust-anchors"]},
       {"rule": "Each is the certificate of an authority, a root or an intermediate", "cases": ["wire/transport/trust-anchor", "wire/transport/trust-anchor-stream", "wire/transport/intermediate-trust-anchor", "wire/transport/trust-anchor-above-intermediate"]},
       {"rule": "They **replace** the default roots", "cases": ["wire/transport/err-other-authority", "wire/transport/err-untrusted-authority"]}
     ] },
@@ -2139,19 +2139,19 @@
       {"rule": "An `EC PARAMETERS` block", "cases": ["vectors/client-tls/ok-identity-sec1-with-parameters"]},
       {"rule": "EC keys on P-256 and P-384 are accepted in every language", "cases": ["vectors/client-tls/ok-identity-p384", "vectors/client-tls/ok-identity-sec1"]}
     ] },
-    { "section": "6.6", "digest": "b8c9557df05b", "text": "- **What is presented:** The whole chain, in the order given, to a server that a", "rules": [
+    { "section": "6.6", "digest": "7c8c51af0323", "text": "- **What is presented:** The whole chain, in the order given, to a server that a", "rules": [
       {"rule": "The whole chain, in the order given, to a server that asks for a client certificate", "cases": ["wire/transport/client-identity-chain", "wire/transport/client-identity-stream", "wire/transport/err-no-client-identity"]},
       {"rule": "whatever authorities the server names", "cases": ["wire/transport/client-identity-other-names"]},
       {"rule": "The certificates after the first are not checked against each other", "cases": ["vectors/client-tls/ok-identity-chain"]}
     ] },
     { "section": "6.6", "digest": "7ce7c52428cd", "text": "- **Refused as `configuration`, before any network call:** text without a block ", "rules": [
-      {"rule": "text without a block it needs, a block that cannot be read, a block of another kind, an encrypted key", "cases": ["vectors/client-tls/err-identity-empty-chain", "vectors/client-tls/err-identity-empty-key", "vectors/client-tls/err-identity-not-pem-key", "vectors/client-tls/err-identity-certificate-as-key", "vectors/client-tls/err-identity-key-as-chain", "vectors/client-tls/err-identity-key-beside-chain", "vectors/client-tls/err-identity-two-keys", "vectors/client-tls/err-identity-encrypted-key", "vectors/client-tls/err-identity-encrypted-sec1-key", "vectors/client-tls/err-identity-chain-one-unreadable", "vectors/client-tls/err-identity-unreadable-key", "vectors/client-tls/err-identity-unreadable-certificate", "vectors/client-tls/err-anchors-empty", "vectors/client-tls/err-anchors-not-pem", "vectors/client-tls/err-anchors-key", "vectors/client-tls/err-anchors-unreadable", "vectors/client-tls/err-anchors-cut-off", "vectors/client-tls/err-anchors-one-unreadable"]},
+      {"rule": "text without a block it needs, a block that cannot be read, a block of another kind, an encrypted key", "cases": ["vectors/client-tls/err-identity-empty-chain", "vectors/client-tls/err-identity-empty-key", "vectors/client-tls/err-identity-not-pem-key", "vectors/client-tls/err-identity-certificate-as-key", "vectors/client-tls/err-identity-key-as-chain", "vectors/client-tls/err-identity-key-beside-chain", "vectors/client-tls/err-identity-two-keys", "vectors/client-tls/err-identity-encrypted-key", "vectors/client-tls/err-identity-encrypted-sec1-key", "vectors/client-tls/err-identity-chain-one-unreadable", "vectors/client-tls/err-identity-unreadable-key", "vectors/client-tls/err-identity-unreadable-certificate", "vectors/client-tls/err-anchors-empty", "vectors/client-tls/err-anchors-not-pem", "vectors/client-tls/err-anchors-indented", "vectors/client-tls/err-anchors-key", "vectors/client-tls/err-anchors-unreadable", "vectors/client-tls/err-anchors-cut-off", "vectors/client-tls/err-anchors-one-unreadable"]},
       {"rule": "a key that does not belong to the client's own certificate", "cases": ["vectors/client-tls/err-identity-key-of-another-certificate", "vectors/client-tls/err-identity-key-of-another-certificate-ec", "vectors/client-tls/err-identity-rsa-key-for-ec-certificate", "vectors/client-tls/err-identity-chain-in-the-wrong-order"]},
       {"rule": "a closed `ClientIdentity`", "tests": ["closed-client-identity-is-configuration"]},
       {"rule": "either option on a provider whose base URL is `http://`", "cases": ["vectors/client-tls/err-anchors-on-http", "vectors/client-tls/err-identity-on-http"]},
       {"rule": "Checking a `ClientIdentity` reads no trust store", "tests": ["checking-an-identity-reads-no-trust-store"]}
     ] },
-    { "section": "6.6", "digest": "ad68de68b462", "text": "- **Verification stays on:** The certificate chain and the host name are always ", "rules": [
+    { "section": "6.6", "digest": "672e6da2094a", "text": "- **Verification stays on:** The certificate chain and the host name are always ", "rules": [
       {"rule": "The certificate chain and the host name are always verified.", "cases": ["wire/transport/err-other-host", "wire/transport/err-untrusted-authority"]},
       {"rule": "has no effect", "tests": ["verification-stays-on-whatever-the-process-says"]},
       {"rule": "A handshake that fails, on either side, is `LlmProviderError.http`", "cases": ["wire/transport/err-other-authority", "wire/transport/err-no-client-identity"]}

@@ -26,6 +26,7 @@ import {
   bodyDelayHint,
   captureSafeHeaders,
   checkDecisionRequest,
+  ClientIdentity,
   coerceViaToolUse,
   collectStream,
   createProvider,
@@ -137,6 +138,7 @@ import {
   type SafetyCategory,
   type StreamingChunk,
   type ToolChoice,
+  type TraceContext,
 } from "../src/index.js";
 import { TckServerGuard } from "./tck-server-guard.js";
 
@@ -397,6 +399,62 @@ function runCredentialVectors(passed: string[], failed: string[]): void {
       failed.push(c.id);
     }
   }
+}
+
+/** Trust anchors and client identity (spec §6.6): what a provider is built from, and what is refused. */
+function runClientTlsVectors(passed: string[], failed: string[]): void {
+  const doc = loadJson(join(REPO_ROOT, "tck/vectors/client-tls.json")) as { cases: ClientTlsCase[] };
+  for (const c of doc.cases) {
+    try {
+      checkClientTlsCase(c);
+      passed.push(c.id);
+    } catch (err) {
+      console.error(`FAIL ${c.id}:`, err instanceof Error ? err.message : String(err));
+      failed.push(c.id);
+    }
+  }
+}
+
+interface ClientTlsCase {
+  id: string;
+  base_url: string;
+  trust_anchors_pem?: string;
+  client_identity?: { certificate_chain_pem: string; private_key_pem: string };
+  expected: { ok: boolean; redacted_string?: string; must_not_contain?: string; error_kind?: string };
+}
+
+function checkClientTlsCase({ expected, ...c }: ClientTlsCase): void {
+  const profile = ProviderProfile.create({ id: "gateway", kind: "openai_compatible", base_url: c.base_url });
+  using credential = ProviderCredential.apiKey("key");
+  let identity: ClientIdentity | undefined;
+  try {
+    identity =
+      c.client_identity &&
+      ClientIdentity.fromPem(c.client_identity.certificate_chain_pem, c.client_identity.private_key_pem);
+    const options: ClientOptions = {
+      ...(c.trust_anchors_pem !== undefined ? { trustAnchorsPem: c.trust_anchors_pem } : {}),
+      ...(identity !== undefined ? { clientIdentity: identity } : {}),
+    };
+    using _provider = createProvider(profile, credential, options);
+    if (expected.redacted_string !== undefined) {
+      expect([String(identity), inspect(identity), JSON.parse(JSON.stringify(identity))]).toEqual(
+        Array(3).fill(expected.redacted_string),
+      );
+    }
+    if (expected.must_not_contain !== undefined) {
+      expect(inspect(options) + JSON.stringify(options)).not.toContain(expected.must_not_contain);
+    }
+  } catch (err) {
+    if (expected.ok || !(err instanceof LlmClientError)) {
+      throw err;
+    }
+    expect(err.kind).toBe(expected.error_kind);
+    expect(refusalHidesSecret(err, expected.must_not_contain)).toBe(true);
+    return;
+  } finally {
+    identity?.close();
+  }
+  expect(expected.ok, "nothing was refused").toBe(true);
 }
 
 function runReconcileVectors(passed: string[], failed: string[]): void {
@@ -1721,6 +1779,40 @@ class ScriptedPolicy implements RetryPolicy {
   }
 }
 
+/** The text of a file of `tck/tls`. */
+function tlsFile(name: string): string {
+  return readFileSync(join(REPO_ROOT, "tck/tls", name), "utf8");
+}
+
+/** Answers the `traceContext` callback from the scenario, one item for each HTTP attempt (spec §6.7). */
+class ScriptedTraceContext {
+  readonly #answers: Array<TraceContext | null | "fail">;
+  #extraCalls = 0;
+
+  constructor(answers: ReadonlyArray<TraceContext | null | "fail">) {
+    this.#answers = [...answers];
+  }
+
+  next(): TraceContext | null {
+    const answer = this.#answers.shift();
+    if (answer === undefined) {
+      this.#extraCalls += 1;
+      return null;
+    }
+    if (answer === "fail") {
+      throw new Error("the scenario makes the callback fail");
+    }
+    return answer;
+  }
+
+  /** The callback is asked once for each attempt, no more and no less. */
+  check(): void {
+    if (this.#answers.length + this.#extraCalls > 0) {
+      throw new Error(`trace_context: ${this.#answers.length} answers left, ${this.#extraCalls} calls too many`);
+    }
+  }
+}
+
 /** A limiter that admits every attempt, after `waitMs`, and records each acquire and release (spec §8.2). */
 class RecordingLimiter implements Limiter {
   readonly events: unknown[] = [];
@@ -2029,7 +2121,19 @@ async function executeWireScenario(
         throw new Error(`unknown limiter kind ${String(limiterV["kind"])}`);
     }
   }
+  const trustAnchors = co?.["trust_anchors"] as string[] | undefined;
+  const identityFiles = co?.["client_identity"] as
+    | { certificate_chain: string; private_key: string }
+    | undefined;
+  const clientIdentity =
+    identityFiles &&
+    ClientIdentity.fromPem(tlsFile(identityFiles.certificate_chain), tlsFile(identityFiles.private_key));
+  const traceAnswers = co?.["trace_context"] as Array<TraceContext | null | "fail"> | undefined;
+  const traceContexts = traceAnswers && new ScriptedTraceContext(traceAnswers);
   const opts: ClientOptions = {
+    ...(trustAnchors !== undefined ? { trustAnchorsPem: trustAnchors.map(tlsFile).join("") } : {}),
+    ...(clientIdentity !== undefined ? { clientIdentity } : {}),
+    ...(traceContexts !== undefined ? { traceContext: () => traceContexts.next() } : {}),
     ...(chatCapabilitiesOverride !== undefined ? { chatCapabilitiesOverride } : {}),
     ...(typeof co?.["connect_timeout_ms"] === "number"
       ? { connectTimeoutMs: co["connect_timeout_ms"] }
@@ -2238,6 +2342,7 @@ async function executeWireScenario(
     }
     provider.close();
     credential?.close();
+    clientIdentity?.close();
   }
 
   const exp = withMintedIds(sc["expected"] as Record<string, unknown>, received, response);
@@ -2416,6 +2521,7 @@ async function executeWireScenario(
 
   checkObserver(recorder, expectedBlock, secret);
   checkRetryParts(expectedBlock, scriptedPolicy, recordingLimiter);
+  traceContexts?.check();
 
   // Verify server-side outbound wire expectations (headers, query, body, exchange count).
   const verifyRes = await fetch(`${serverUrl}/__tck/session/${begin.session_id}/verify`, {
@@ -2488,6 +2594,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
     try {
       runProfileVectors(passed, failed);
       runCredentialVectors(passed, failed);
+      runClientTlsVectors(passed, failed);
       runRoutingVectors(passed, failed);
       runReconcileVectors(passed, failed);
       runSseVectors(passed, failed);
