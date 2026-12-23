@@ -3222,7 +3222,7 @@
     { "section": "7.5", "digest": "202f2eb5e2a6", "text": "| Field | Type | Meaning |" },
     { "section": "7.5", "digest": "8f093a53a9d8", "text": "| `model` | `string` | Model identifier. |" },
     { "section": "7.5", "digest": "f4f5c762be21", "text": "| `input` | `string` | The text to read. |" },
-    { "section": "7.5", "digest": "4e01483911f0", "text": "| `format` | `\"wav\" \\| \"pcm\" \\| \"mp3\"` | The audio format. Required: the provide", "rules": [
+    { "section": "7.5", "digest": "82bdb60e908d", "text": "| `format` | `\"wav\" \\| \"pcm\" \\| \"mp3\" \\| \"opus\" \\| \"aac\" \\| \"flac\"` | The audio ", "rules": [
       {"rule": "Required: the providers' defaults differ. `pcm` is 16-bit samples without", "cases": ["vectors/request/err-speech-without-format", "vectors/request/err-speech-unknown-format"]}
     ] },
     { "section": "7.5", "digest": "fd4875942a2d", "text": "| `voice` | `string` (optional) | The provider's name for a voice. A model witho", "rules": [
@@ -3255,8 +3255,8 @@
     { "section": "7.5", "digest": "ba3deef5e10c", "text": "Every body is JSON:" },
     { "section": "7.5", "digest": "d5a54355bead", "text": "| Field | `openai_compatible`, `openrouter` | `gemini` |" },
     { "section": "7.5", "digest": "50ddd3125337", "text": "| `input` | `input` | `text` of the one part |" },
-    { "section": "7.5", "digest": "e8e683f06253", "text": "| `format` | `response_format`: `wav`, `pcm`, `mp3` | `responseFormat.audio.mime", "rules": [
-      {"rule": "| `format` | `response_format`: `wav`, `pcm`, `mp3` | `responseFormat.audio.mimeType`: `AUDIO_WAV`,", "cases": ["wire/speech/compat-wav", "wire/speech/openrouter-pcm", "wire/speech/compat-every-field", "wire/speech/gemini-wav", "wire/speech/gemini-every-field", "wire/speech/gemini-mp3"]}
+    { "section": "7.5", "digest": "b9104d468739", "text": "| `format` | `response_format`: `wav`, `pcm`, `mp3`, `opus`, `aac`, `flac` | `re", "rules": [
+      {"rule": "| `format` | `response_format`: `wav`, `pcm`, `mp3`, `opus`, `aac`, `flac` |", "cases": ["wire/speech/compat-wav", "wire/speech/openrouter-pcm", "wire/speech/compat-every-field", "wire/speech/gemini-wav", "wire/speech/gemini-every-field", "wire/speech/gemini-mp3", "wire/speech/compat-opus", "wire/speech/compat-aac", "wire/speech/compat-flac", "wire/speech/err-gemini-opus-refused", "wire/speech/err-gemini-aac", "wire/speech/err-gemini-flac", "wire/speech/err-stream-gemini-flac"]}
     ] },
     { "section": "7.5", "digest": "a9e3f07dd43e", "text": "| `voice` | `voice` | `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` |", "rules": [
       {"rule": "| `voice` | `voice` | `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` |", "cases": ["wire/speech/compat-every-field", "wire/speech/gemini-every-field"]}
@@ -3273,9 +3273,9 @@
     { "section": "7.5", "digest": "78c7df5b3c13", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
       {"rule": "an empty `input`, an empty `voice` or `instructions`, a `speed`", "cases": ["wire/speech/err-already-cancelled", "wire/speech/err-closed", "wire/speech/err-blank-model", "wire/speech/err-empty-input", "wire/speech/err-empty-instructions", "wire/speech/err-empty-voice", "wire/speech/err-speed-negative", "wire/speech/err-speed-zero", "wire/speech/err-provider-options-replace-a-field"]}
     ] },
-    { "section": "7.5", "digest": "72ae2373a441", "text": "**Reading the answer** of `openai_compatible` and `openrouter`: the body of a `2", "rules": [
+    { "section": "7.5", "digest": "2968294de993", "text": "**Reading the answer** of `openai_compatible` and `openrouter`: the body of a `2", "rules": [
       {"rule": "Its `media_type` is the `Content-Type` of the answer, as sent,", "cases": ["wire/speech/compat-wav", "wire/speech/compat-type-in-capitals"]},
-      {"rule": "which is what the recipient assumes without one (RFC 9110", "cases": ["wire/speech/compat-octet-stream", "wire/speech/compat-no-content-type"]},
+      {"rule": "which is what the recipient assumes without one (RFC 9110", "cases": ["wire/speech/compat-octet-stream", "wire/speech/compat-no-content-type", "wire/speech/compat-opus", "wire/speech/compat-aac", "wire/speech/compat-flac"]},
       {"rule": "A `2xx` body that is not stated as `audio` and is a JSON object", "cases": ["wire/speech/err-compat-error-in-2xx", "wire/speech/err-compat-error-in-octet-stream", "wire/speech/err-compat-error-without-content-type"]}
     ] },
     { "section": "7.5", "digest": "cb7e8f57a4c0", "text": "**Reading the answer** of Gemini: the audio is the `inlineData` of the one part ", "rules": [

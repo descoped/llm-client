@@ -63,6 +63,279 @@
       }
     },
     {
+      "id": "wire/speech/compat-opus",
+      "description": "opus is asked for by its name, and an answer of application/octet-stream is audio/ogg",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "openai-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "gpt-4o-mini-tts",
+        "input": "Hello there.",
+        "format": "opus",
+        "voice": "alloy"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "body": {
+              "model": "gpt-4o-mini-tts",
+              "input": "Hello there.",
+              "response_format": "opus",
+              "voice": "alloy"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/octet-stream"
+            },
+            "body_base64": "T2dnUwACAAAAAAAA"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "speech_response": {
+          "audio": "T2dnUwACAAAAAAAA",
+          "media_type": "audio/ogg"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/compat-aac",
+      "description": "aac is asked for by its name, and an answer of application/octet-stream is audio/aac",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "openai-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "gpt-4o-mini-tts",
+        "input": "Hello there.",
+        "format": "aac",
+        "voice": "alloy"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "body": {
+              "model": "gpt-4o-mini-tts",
+              "input": "Hello there.",
+              "response_format": "aac",
+              "voice": "alloy"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/octet-stream"
+            },
+            "body_base64": "//FQgAIf/N4CAExh"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "speech_response": {
+          "audio": "//FQgAIf/N4CAExh",
+          "media_type": "audio/aac"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/compat-flac",
+      "description": "flac is asked for by its name, and an answer of application/octet-stream is audio/flac",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "openai-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "gpt-4o-mini-tts",
+        "input": "Hello there.",
+        "format": "flac",
+        "voice": "alloy"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "body": {
+              "model": "gpt-4o-mini-tts",
+              "input": "Hello there.",
+              "response_format": "flac",
+              "voice": "alloy"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/octet-stream"
+            },
+            "body_base64": "ZkxhQwAAACIQABAA"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "speech_response": {
+          "audio": "ZkxhQwAAACIQABAA",
+          "media_type": "audio/flac"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-gemini-opus-refused",
+      "description": "Opus is asked for as AUDIO_OGG_OPUS, and a model that does not make it says so",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "opus"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello there."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "responseModalities": [
+                  "AUDIO"
+                ],
+                "responseFormat": {
+                  "audio": {
+                    "mimeType": "AUDIO_OGG_OPUS"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "message": "Audio MIME type AUDIO_OGG_OPUS is not supported for models/gemini-3.8-flash-lite-tts",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 400,
+          "message": "INVALID_ARGUMENT: Audio MIME type AUDIO_OGG_OPUS is not supported for models/gemini-3.8-flash-lite-tts"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-gemini-aac",
+      "description": "Gemini's API has no value for aac",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "aac"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-gemini-flac",
+      "description": "Gemini's API has no value for flac",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "flac"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-stream-gemini-flac",
+      "description": "Gemini's API has no value for flac",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "flac"
+      },
+      "exchanges": [],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "configuration"
+        }
+      }
+    },
+    {
       "id": "wire/speech/err-content-encoded",
       "description": "A 200 with Content-Encoding: gzip, although identity was requested, is parse on this operation too",
       "mode": "generate_speech",

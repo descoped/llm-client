@@ -47,7 +47,24 @@ pub(crate) fn preflight(
             "this provider has no field for request.speed; ask for a pace in request.instructions",
         );
     }
+    if kind == ProviderKind::Gemini {
+        gemini_mime_type(request.format)?;
+    }
     Ok(())
+}
+
+/// Gemini's name of an audio format; it has none for every format.
+fn gemini_mime_type(format: SpeechFormat) -> Result<&'static str, LlmProviderError> {
+    match format {
+        SpeechFormat::Wav => Ok("AUDIO_WAV"),
+        SpeechFormat::Pcm => Ok("AUDIO_L16"),
+        SpeechFormat::Mp3 => Ok("AUDIO_MP3"),
+        SpeechFormat::Opus => Ok("AUDIO_OGG_OPUS"),
+        SpeechFormat::Aac | SpeechFormat::Flac => Err(LlmProviderError::configuration(format!(
+            "this provider cannot make {}; ask for wav, pcm, mp3 or opus",
+            format.as_str()
+        ))),
+    }
 }
 
 /// The body of `openai_compatible` and `OpenRouter`; `preferences` is `OpenRouter`'s `provider` object.
@@ -85,11 +102,7 @@ pub(crate) fn gemini_body(request: &SpeechRequest) -> Result<Value, LlmProviderE
     if let Some(style) = &request.instructions {
         part.insert("speechMetadata".into(), json!({ "style": style }));
     }
-    let mime_type = match request.format {
-        SpeechFormat::Wav => "AUDIO_WAV",
-        SpeechFormat::Pcm => "AUDIO_L16",
-        SpeechFormat::Mp3 => "AUDIO_MP3",
-    };
+    let mime_type = gemini_mime_type(request.format)?;
     let mut config = Map::from_iter([("responseModalities".to_string(), json!(["AUDIO"]))]);
     if let Some(voice) = &request.voice {
         config.insert(

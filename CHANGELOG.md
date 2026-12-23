@@ -13,6 +13,8 @@ All notable changes to `descoped/llm-client` are documented here.
   host name are always verified.
 - **Trace context.** `trace_context` is a callback that gives each HTTP attempt its W3C `traceparent` and `tracestate`,
   so a gateway or the Claude API can join the caller's trace.
+- **Text-to-speech as Opus, AAC and FLAC.** `SpeechFormat` has `opus`, `aac` and `flac` next to `wav`, `pcm` and `mp3`.
+  Gemini has no AAC and no FLAC, so a request for one is refused before the call.
 - **Rust: a local server needs no certificates.** On a machine without root certificates, such as a minimal container,
   a provider on `http://127.0.0.1` could not be built. It reads no certificates now. For an `https://` provider on such
   a machine, the error says that none were found.

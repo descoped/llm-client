@@ -1449,12 +1449,19 @@ pub enum SpeechFormat {
     /// 16-bit samples without a header.
     Pcm,
     Mp3,
+    /// Opus in an Ogg container.
+    Opus,
+    Aac,
+    Flac,
 }
 
 closed_names!(SpeechFormat, "speech format", {
     Wav => "wav",
     Pcm => "pcm",
     Mp3 => "mp3",
+    Opus => "opus",
+    Aac => "aac",
+    Flac => "flac",
 });
 
 impl SpeechFormat {
@@ -1464,6 +1471,9 @@ impl SpeechFormat {
             Self::Wav => "audio/wav",
             Self::Pcm => "audio/pcm",
             Self::Mp3 => "audio/mpeg",
+            Self::Opus => "audio/ogg",
+            Self::Aac => "audio/aac",
+            Self::Flac => "audio/flac",
         }
     }
 }

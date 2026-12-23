@@ -2071,6 +2071,13 @@
       "file": "wire/speech.json",
       "cases": [
         "wire/speech/compat-wav",
+        "wire/speech/compat-opus",
+        "wire/speech/compat-aac",
+        "wire/speech/compat-flac",
+        "wire/speech/err-gemini-opus-refused",
+        "wire/speech/err-gemini-aac",
+        "wire/speech/err-gemini-flac",
+        "wire/speech/err-stream-gemini-flac",
         "wire/speech/err-content-encoded",
         "wire/speech/err-redirect-307-not-followed",
         "wire/speech/compat-every-field",

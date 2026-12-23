@@ -2022,7 +2022,7 @@
       }
     },
     {"id": "vectors/request/err-speech-unknown-key", "description": "An unknown key is refused", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello", "format": "wav", "language": "en"}, "expected": {"ok": false}},
-    {"id": "vectors/request/err-speech-unknown-format", "description": "A format outside the closed list is refused", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello", "format": "opus"}, "expected": {"ok": false}},
+    {"id": "vectors/request/err-speech-unknown-format", "description": "A format outside the closed list is refused", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello", "format": "ogg"}, "expected": {"ok": false}},
     {"id": "vectors/request/err-speech-without-format", "description": "The format is required", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello"}, "expected": {"ok": false}},
     {"id": "vectors/request/err-speech-provider-options-not-an-object", "description": "provider_options is an object", "type": "speech_request", "request": {"model": "any-tts", "input": "Hello", "format": "wav", "provider_options": ["language"]}, "expected": {"ok": false}},
     {"id": "vectors/request/ok-mcp", "description": "An mcp entry with two servers, one with allowed tools, decodes", "request": {"model": "claude-haiku-5-5", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hi"}]}], "max_tokens": 64, "provider_tools": [{"kind": "mcp", "servers": [{"name": "docs", "url": "https://mcp.example.com/mcp", "allowed_tools": ["search_docs", "fetch_doc"]}, {"name": "tickets", "url": "https://tools.example.org/mcp"}]}]}, "expected": {"ok": true}},
