@@ -54,10 +54,25 @@ values.
 `configuration` if given an empty list or any other block kind. To replay an assistant turn with all blocks and opaque
 signatures intact, use `to_assistant_message` as described in [Responses](responses.md).
 
-`openai`, `gemini`, and `anthropic` lift the `system` message into a top-level wire field. They fail with
-`configuration` before HTTP send if a request has multiple `system` messages or non-`text` blocks inside one.
-`openai_compatible` and `openrouter` forward `system` messages inline and refuse non-`text` blocks, so use at most one
-text-only `system` message for portability.
+### System messages
+
+An opening `system` message stands before the first `user` or `assistant` message and holds from the start. A later one
+stands after it and holds from its place on, such as "from now on, answer in Norwegian". llm-client never moves a later
+message: it sends it in its place or refuses the request.
+
+| Provider kind | Opening `system` message | Later `system` message |
+|---|---|---|
+| `openai` | At most one, sent as `instructions` | Sent in its place in `input` |
+| `anthropic` | At most one, sent as `system` | Sent in its place in `messages` |
+| `gemini` | At most one, sent as `systemInstruction` | Refused with `configuration`: `contents` has only the roles `user` and `model` |
+| `openai_compatible`, `openrouter` | Any number, sent in their places in `messages` | Sent in its place in `messages` |
+
+- A `system` message holds only `text` blocks. Any other block fails with `configuration` before HTTP send, and so does a
+  second opening message on `openai`, `anthropic` and `gemini`.
+- Anthropic takes a later message only on [some models](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages),
+  and only right after a `user` turn, such as the one with the tool results, or after a paused answer. The next message,
+  if there is one, must be an `assistant` turn. llm-client does not check this: Anthropic's `400` comes back as `status`.
+- For a request that works on every provider, use one opening `system` message and no later one.
 
 ## Images and PDFs
 

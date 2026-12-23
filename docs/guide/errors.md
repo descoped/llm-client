@@ -19,7 +19,7 @@ All five languages expose the same `LlmProviderError` kinds and fields. `upstrea
 | Kind | Fields | Category | Retryable | When it occurs |
 | --- | --- | --- | --- | --- |
 | `cancelled` | *(none)* | Cancellation | No | Caller cancelled via the native cancel mechanism; see [Cancellation](cancellation.md) |
-| `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, failed [preflight](../glossary.md#preflight), or a conversation the provider cannot take, such as one with no messages, a block in a message of the wrong role, or an unknown `tool_use_id` on Gemini |
+| `configuration` | `message` | Caller bug | No | Invalid credential, incompatible auth, closed provider, failed [preflight](../glossary.md#preflight), or a conversation the provider cannot take, such as one with no messages, a block in a message of the wrong role, or an unknown `tool_use_id` or a later [`system` message](requests.md#system-messages) on Gemini |
 | `capability_unsupported` | `capability` | Caller bug | No | Request requires `tool_use`, `structured_outputs`, `streaming`, `prompt_caching`, a [provider tool](provider-tools.md) or [computer use](computer-use.md), and the provider does not advertise it or cannot send it |
 | `context_exceeded` | `model` | Deterministic refusal | No | Input exceeds the model context window, an [embedding](embeddings.md) input exceeds the token limit, or a [decision](decisions.md#errors) state does not fit the model |
 | `filtered` | `reason` (`SafetyCategory`) | Deterministic refusal | No | Vendor refused the request on safety or policy grounds, such as a prompt that OpenAI's or Azure's content policy blocks |

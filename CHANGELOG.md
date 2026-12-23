@@ -33,6 +33,12 @@ All notable changes to `descoped/llm-client` are documented here.
 - **A conversation the provider cannot take is `configuration`.** Empty `messages` and a block in a message of the wrong
   role are refused on every provider before any call. More than one `system` message where the provider takes one, an
   unknown `tool_use_id` on Gemini, and an Anthropic conversation that ends on the wrong turn were `internal`.
+- **A `system` message stays where the caller put it.** `openai`, `gemini` and `anthropic` took the one `system` message
+  from anywhere in `messages` and sent it as the instructions for the whole conversation, so "from now on" became "from
+  the start". Now only an opening message, one before the first `user` or `assistant` message, goes there. A later one is
+  sent in its place on `openai` and `anthropic`, and there can be several. Anthropic takes it only on newer models and
+  after a `user` turn or a paused answer; its `400` comes back as `status`. Gemini has no role for it, so a later one is
+  refused as `configuration` before any call. `openai_compatible` and `openrouter` already sent each in its place.
 - **Gemini on Vertex AI no longer advertises `mcp`.** It has no MCP servers there, so a request with them is
   `capability_unsupported` instead of `configuration`.
 - **Gemini images take `count: 1`.** Gemini makes one image a call; a higher `count` is still refused.
