@@ -295,6 +295,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 	afterID := ""
 	call := listModelsCall()
 
+	classify := func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, "") }
 	for page := 1; page <= MaxModelListPages; page++ {
 		val, err := unaryCall(p.egress, ctx, call,
 			func(reqCtx context.Context) (*http.Request, error) {
@@ -308,8 +309,8 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 				}
 				return httpReq, nil
 			},
-			func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, "") },
-			parseModelsPage("Anthropic"),
+			classify,
+			parseModelsPage(ProviderKindAnthropic, "Anthropic", classify),
 			noUsage[map[string]any],
 		)
 		if err != nil {
@@ -651,7 +652,7 @@ func anthropicConversation(all []Message) ([]Message, error) {
 	}
 	if len(conversation) == 0 ||
 		(conversation[len(conversation)-1].Role != RoleUser && !continuesPausedAnswer(conversation[len(conversation)-1])) {
-		return nil, NewInternalError("Anthropic conversation must end on a user turn or a paused answer")
+		return nil, NewConfigurationError("Anthropic conversation must end on a user turn or a paused answer")
 	}
 	return conversation, nil
 }
@@ -920,8 +921,10 @@ func mapAnthropicStopReason(stopReason string, stopDetails map[string]any) Finis
 }
 
 func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
-	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, anthropicStreamError(errObj, fallbackModel)
+	if err := refuseUpstreamError(ProviderKindAnthropic, val, func(r errorResponse) *LlmProviderError {
+		return classifyAnthropicError(r, fallbackModel)
+	}); err != nil {
+		return nil, err
 	}
 	content := []ContentBlock{}
 	blocks, ok := jsonSlice(val, "content")
@@ -1160,7 +1163,9 @@ func (t *anthropicStreamTranslator) translateEvent(ty string, val map[string]any
 		return t.messageDelta(val), nil
 	case "error":
 		errObj, _ := jsonMap(val, "error")
-		return nil, anthropicStreamError(errObj, t.model)
+		return nil, errorAfterHead(ProviderKindAnthropic, errObj, func(r errorResponse) *LlmProviderError {
+			return classifyAnthropicError(r, t.model)
+		})
 	}
 	return nil, nil
 }
@@ -1324,36 +1329,6 @@ func (t *anthropicStreamTranslator) messageDelta(val map[string]any) []Streaming
 		FinishReason: finishReason,
 		Usage:        usage,
 	})
-}
-
-// anthropicStreamError is the error an error object after a 2xx head gives, of a unary answer or a stream, as
-// the status of its type would.
-func anthropicStreamError(errObj map[string]any, model string) error {
-	errType, _ := jsonString(errObj, "type")
-	msg, ok := jsonString(errObj, "message")
-	if !ok {
-		msg = noErrorMessage
-	}
-	switch errType {
-	case "overloaded_error":
-		return NewTransientError(529, fmt.Sprintf("%s: %s", errType, msg))
-	case "api_error":
-		return NewTransientError(500, fmt.Sprintf("%s: %s", errType, msg))
-	case "timeout_error":
-		return NewTransientError(504, fmt.Sprintf("%s: %s", errType, msg))
-	case "rate_limit_error":
-		return NewRateLimitedErrorWithReason(RateLimitReasonFor(ProviderKindAnthropic, errorBody(errObj)), nil)
-	case "invalid_request_error":
-		if isAnthropicContextOverflow(msg) {
-			return NewContextExceededError(model)
-		}
-		return NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
-	default:
-		if errType != "" {
-			return NewStatusError(400, fmt.Sprintf("%s: %s", errType, msg))
-		}
-		return NewStatusError(400, msg)
-	}
 }
 
 func isAnthropicContextOverflow(msg string) bool {

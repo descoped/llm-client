@@ -92,8 +92,7 @@ type httpEmbedder struct {
 	url          func(model string) (string, error)
 	body         func(req EmbeddingRequest) (map[string]any, error)
 	applyHeaders func(req *http.Request, stream bool) error
-	// textTooLong is the error of a refused text that is too long, nil for every other failure.
-	textTooLong   func(r errorResponse, model string) *LlmProviderError
+	// classifyError is the error of an answer: a text that is too long, then the errors of every operation.
 	classifyError func(r errorResponse, model string) *LlmProviderError
 	read          func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error)
 }
@@ -120,12 +119,7 @@ func (e *httpEmbedder) Embed(ctx context.Context, req EmbeddingRequest) (*Embedd
 			encode:  func() ([]byte, error) { return attemptBody(body, "embeddings request") },
 			headers: func(r *http.Request) error { return e.applyHeaders(r, false) },
 		}.build,
-		func(r errorResponse) *LlmProviderError {
-			if tooLong := e.textTooLong(r, req.Model); tooLong != nil {
-				return tooLong
-			}
-			return e.classifyError(r, req.Model)
-		},
+		func(r errorResponse) *LlmProviderError { return e.classifyError(r, req.Model) },
 		func(raw []byte) (*EmbeddingResponse, error) { return e.read(raw, req) },
 		embedCallUsage,
 	)
@@ -176,32 +170,36 @@ func hasEmbeddingInputType(kind ProviderKind) bool {
 	return false
 }
 
-// openAITextTooLong recognizes a text too long for the model, refused in OpenAI's dialect. type is absent
-// (OpenRouter) or names only a bad request, and code is absent or the number of the status (OpenRouter), so the
-// message decides.
-func openAITextTooLong(r errorResponse, model string) *LlmProviderError {
-	errObj := errorObjectOf400(r)
-	code, _ := jsonString(errObj, "code")
-	errType, _ := jsonString(errObj, "type")
-	message, _ := jsonString(errObj, "message")
-	lower := strings.ToLower(message)
-	if code != "" || (errType != "" && errType != "invalid_request_error") ||
-		(!strings.Contains(lower, "maximum input length") && !strings.Contains(lower, "maximum context length")) {
-		return nil
+// classifyOpenAIEmbeddingError is the error of an embeddings answer in OpenAI's dialect. A text too long for the
+// model comes first: its type is absent (OpenRouter) or names only a bad request, and its code is absent or the
+// number of the status (OpenRouter), so the message decides, OpenRouter's with the provider's.
+func classifyOpenAIEmbeddingError(r errorResponse, model string) *LlmProviderError {
+	stated := errorObjectOf400(r)
+	if r.kind == ProviderKindOpenRouter {
+		stated = withProviderMessage(stated)
 	}
-	return NewContextExceededError(model)
+	code, _ := jsonString(stated, "code")
+	errType, _ := jsonString(stated, "type")
+	message, _ := jsonString(stated, "message")
+	lower := strings.ToLower(message)
+	if code == "" && (errType == "" || errType == "invalid_request_error") &&
+		(strings.Contains(lower, "maximum input length") || strings.Contains(lower, "maximum context length")) {
+		return NewContextExceededError(model)
+	}
+	return classifyOpenAIDialect(r, model)
 }
 
-// geminiTextTooLong recognizes a text too long for a Gemini model that was told not to cut it.
-func geminiTextTooLong(r errorResponse, model string) *LlmProviderError {
-	errObj := errorObjectOf400(r)
-	status, _ := jsonString(errObj, "status")
-	message, _ := jsonString(errObj, "message")
-	if status != "INVALID_ARGUMENT" ||
-		!strings.Contains(strings.ToLower(message), "exceeds the maximum number of tokens") {
-		return nil
+// classifyGeminiEmbeddingError is the error of a Gemini embeddings answer: a text too long for a model that was
+// told not to cut it, then Gemini's errors.
+func classifyGeminiEmbeddingError(r errorResponse, model string) *LlmProviderError {
+	stated := errorObjectOf400(r)
+	status, _ := jsonString(stated, "status")
+	message, _ := jsonString(stated, "message")
+	if status == "INVALID_ARGUMENT" &&
+		strings.Contains(strings.ToLower(message), "exceeds the maximum number of tokens") {
+		return NewContextExceededError(model)
 	}
-	return NewContextExceededError(model)
+	return classifyGeminiError(r, model)
 }
 
 // errorObjectOf400 is the error object in the body of a 400, nil when there is none.
@@ -264,13 +262,15 @@ func geminiEmbeddingBody(req EmbeddingRequest) (map[string]any, error) {
 }
 
 // parseOpenAIEmbeddings reads an answer of OpenAI's dialect.
-func parseOpenAIEmbeddings(raw []byte, req EmbeddingRequest, isOpenRouter bool) (*EmbeddingResponse, error) {
+func parseOpenAIEmbeddings(kind ProviderKind, raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
 	list, rest, err := readEmbeddingAnswer(raw, "data")
 	if err != nil {
 		return nil, err
 	}
-	if errObj, ok := jsonMap(rest, "error"); ok {
-		return nil, classifyChatStreamError(errObj, req.Model, isOpenRouter)
+	if err := refuseUpstreamError(kind, rest, func(r errorResponse) *LlmProviderError {
+		return classifyOpenAIEmbeddingError(r, req.Model)
+	}); err != nil {
+		return nil, err
 	}
 	vectors, err := vectorsInOrder(list, "embedding", req)
 	if err != nil {
@@ -281,7 +281,7 @@ func parseOpenAIEmbeddings(raw []byte, req EmbeddingRequest, isOpenRouter bool) 
 		Model:      nonEmptyString(rest, "model"),
 		Usage:      embeddingUsage(rest, "usage", "prompt_tokens"),
 	}
-	if isOpenRouter {
+	if kind == ProviderKindOpenRouter {
 		if resp.UpstreamRoute, err = parseOpenRouterRoute(rest); err != nil {
 			return nil, err
 		}
@@ -294,8 +294,10 @@ func parseGeminiEmbeddings(raw []byte, req EmbeddingRequest) (*EmbeddingResponse
 	if err != nil {
 		return nil, err
 	}
-	if errObj, ok := jsonMap(rest, "error"); ok {
-		return nil, geminiStreamError(errObj, req.Model)
+	if err := refuseUpstreamError(ProviderKindGemini, rest, func(r errorResponse) *LlmProviderError {
+		return classifyGeminiEmbeddingError(r, req.Model)
+	}); err != nil {
+		return nil, err
 	}
 	vectors, err := vectorsInOrder(list, "values", req)
 	if err != nil {

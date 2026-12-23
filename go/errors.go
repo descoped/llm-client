@@ -40,7 +40,7 @@ type RateLimitReason string
 const (
 	// RateLimitReasonRate: the vendor's rate limit answered 429; retrying later can succeed.
 	RateLimitReasonRate RateLimitReason = "rate"
-	// RateLimitReasonQuota: the 429 says the account's credit, spend or billing limit is reached;
+	// RateLimitReasonQuota: the answer says the account's credit, spend or billing limit is reached;
 	// retrying cannot succeed until the account changes.
 	RateLimitReasonQuota RateLimitReason = "quota"
 	// RateLimitReasonLimiter: the caller's Limiter refused to admit the attempt.

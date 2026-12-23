@@ -323,16 +323,6 @@ func (p *OpenAIChatProvider) applyHeaders(req *http.Request, stream bool) error 
 	return nil
 }
 
-func (p *OpenAIChatProvider) classifyError(r errorResponse, model string) *LlmProviderError {
-	if p.dialect == chatDialectOpenRouter {
-		r.body = withProviderMessage(r.body)
-		if err := classifyOpenRouterError(r, model); err != nil {
-			return err
-		}
-	}
-	return classifyOpenAIError(r, model)
-}
-
 func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse, error) {
 	p := c.p
 	if err := p.checkOpen(ctx); err != nil {
@@ -351,7 +341,7 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model),
 		p.chatRequest(req, bodyMap, false),
-		func(r errorResponse) *LlmProviderError { return p.classifyError(r, req.Model) },
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
 			val, err := readAnswer(rawBody, "Chat Completions")
 			if err != nil {
@@ -360,14 +350,13 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 			// A 2xx body can carry a top-level error instead of a completion (OpenRouter sends one when the
 			// upstream provider fails after the headers went out); it is classified like the same error in a
 			// stream chunk.
-			if errObj, ok := jsonMap(val, "error"); ok {
-				return nil, classifyChatStreamError(errObj, req.Model, p.dialect == chatDialectOpenRouter)
+			if err := refuseOpenAIDialectError(p.Kind(), val, req.Model); err != nil {
+				return nil, err
 			}
 			// A provider that failed after part of the answer: OpenRouter puts the error on the choice.
-			if choices, _ := jsonSlice(val, "choices"); p.dialect == chatDialectOpenRouter && len(choices) > 0 {
-				choice, _ := choices[0].(map[string]any)
-				if errObj, ok := jsonMap(choice, "error"); ok {
-					return nil, classifyChatStreamError(errObj, req.Model, true)
+			if p.dialect == chatDialectOpenRouter {
+				if err := refuseOpenAIDialectError(p.Kind(), chatFirstChoice(val), req.Model); err != nil {
+					return nil, err
 				}
 			}
 			return parseChatBody(val, req.Model, p.dialect == chatDialectOpenRouter)
@@ -394,7 +383,7 @@ func (c chatCompletionsChat) DispatchStream(ctx context.Context, req LlmRequest)
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model),
 		p.chatRequest(req, bodyMap, true),
-		func(r errorResponse) *LlmProviderError { return p.classifyError(r, req.Model) },
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 	)
 	if err != nil {
 		return nil, err
@@ -402,8 +391,8 @@ func (c chatCompletionsChat) DispatchStream(ctx context.Context, req LlmRequest)
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
 	translator := &chatStreamTranslator{
-		isOpenRouter: p.dialect == chatDialectOpenRouter,
-		model:        req.Model,
+		kind:  p.Kind(),
+		model: req.Model,
 	}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
 }
@@ -439,21 +428,15 @@ func (p *OpenAIChatProvider) embeddingBody(req EmbeddingRequest) (map[string]any
 
 func (p *OpenAIChatProvider) Embedder() (Embedder, bool) {
 	return &httpEmbedder{
-		kind:         p.Kind(),
-		egress:       p.egress,
-		checkOpen:    p.checkOpen,
-		url:          func(string) (string, error) { return p.endpointURL("embeddings") },
-		body:         p.embeddingBody,
-		applyHeaders: p.applyHeaders,
-		textTooLong: func(r errorResponse, model string) *LlmProviderError {
-			if p.dialect == chatDialectOpenRouter {
-				r.body = withProviderMessage(r.body)
-			}
-			return openAITextTooLong(r, model)
-		},
-		classifyError: p.classifyError,
+		kind:          p.Kind(),
+		egress:        p.egress,
+		checkOpen:     p.checkOpen,
+		url:           func(string) (string, error) { return p.endpointURL("embeddings") },
+		body:          p.embeddingBody,
+		applyHeaders:  p.applyHeaders,
+		classifyError: classifyOpenAIEmbeddingError,
 		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
-			return parseOpenAIEmbeddings(raw, req, p.dialect == chatDialectOpenRouter)
+			return parseOpenAIEmbeddings(p.Kind(), raw, req)
 		},
 	}, true
 }
@@ -476,9 +459,9 @@ func (p *OpenAIChatProvider) Transcriber() (Transcriber, bool) {
 		url:           func(string) (string, error) { return p.endpointURL("audio/transcriptions") },
 		body:          p.transcriptionBody,
 		applyHeaders:  p.applyHeaders,
-		classifyError: p.classifyError,
+		classifyError: classifyOpenAIDialect,
 		read: func(raw []byte, model string) (*TranscriptionResponse, error) {
-			return parseOpenAITranscript(raw, model, p.dialect == chatDialectOpenRouter)
+			return parseOpenAITranscript(p.Kind(), raw, model)
 		},
 	}, true
 }
@@ -513,9 +496,9 @@ func (p *OpenAIChatProvider) ImageGenerator() (ImageGenerator, bool) {
 		url:           p.imageURL,
 		body:          p.imageBody,
 		applyHeaders:  p.applyHeaders,
-		classifyError: classifyImageError(p.classifyError),
+		classifyError: classifyOpenAIDialect,
 		read: func(raw []byte, model string) (*ImageResponse, error) {
-			return parseOpenAIImages(raw, model, p.dialect == chatDialectOpenRouter)
+			return parseOpenAIImages(p.Kind(), raw, model)
 		},
 	}, true
 }
@@ -560,15 +543,19 @@ func (d openRouterDecider) Decide(ctx context.Context, req DecisionRequest) (*De
 			encode:  func() ([]byte, error) { return attemptBody(body, "System One request") },
 			headers: func(r *http.Request) error { return p.applyHeaders(r, false) },
 		}.build,
-		func(r errorResponse) *LlmProviderError {
-			if err := overContext(r.status, openRouterErrorMessage(r.body), req.Model); err != nil {
-				return err
-			}
-			return p.classifyError(r, req.Model)
-		},
+		func(r errorResponse) *LlmProviderError { return classifyOpenRouterDecisionError(r, req.Model) },
 		func(raw []byte) (*DecisionResponse, error) { return parseOpenRouterDecision(req, raw) },
 		decideCallUsage,
 	)
+}
+
+// classifyOpenRouterDecisionError is the error of OpenRouter's decision route: System One's phrases, then the errors
+// of its chat.
+func classifyOpenRouterDecisionError(r errorResponse, model string) *LlmProviderError {
+	if err := overContext(r.status, openRouterErrorMessage(r.body), model); err != nil {
+		return err
+	}
+	return classifyOpenAIDialect(r, model)
 }
 
 // parseOpenRouterDecision is the answer to req in the body of a 2xx answer from OpenRouter's decision route:
@@ -576,6 +563,11 @@ func (d openRouterDecider) Decide(ctx context.Context, req DecisionRequest) (*De
 func parseOpenRouterDecision(req DecisionRequest, raw []byte) (*DecisionResponse, error) {
 	body, err := readSystemOneBody(raw)
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseUpstreamError(ProviderKindOpenRouter, body, func(r errorResponse) *LlmProviderError {
+		return classifyOpenRouterDecisionError(r, req.Model)
+	}); err != nil {
 		return nil, err
 	}
 	route, err := parseOpenRouterRoute(body)
@@ -590,18 +582,6 @@ func parseOpenRouterDecision(req DecisionRequest, raw []byte) (*DecisionResponse
 	return resp, nil
 }
 
-// openRouterErrorMessage is the message of an OpenRouter error body: error.message with the provider's text
-// after it, or the body's own text when it has no error.message string.
-func openRouterErrorMessage(body []byte) string {
-	named := withProviderMessage(body)
-	val, _ := decodeJSONMap(named)
-	errObj, _ := jsonMap(val, "error")
-	if message, ok := jsonString(errObj, "message"); ok {
-		return message
-	}
-	return string(named)
-}
-
 func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
 	var preferences any
 	if p.dialect == chatDialectOpenRouter {
@@ -614,9 +594,9 @@ func (p *OpenAIChatProvider) SpeechGenerator() (SpeechGenerator, bool) {
 		url:           func(SpeechRequest) (string, error) { return p.endpointURL("audio/speech") },
 		body:          func(req SpeechRequest) (callBody, error) { return openAISpeechBody(req, preferences) },
 		applyHeaders:  p.applyHeaders,
-		classifyError: p.classifyError,
+		classifyError: classifyOpenAIDialect,
 		read: func(contentType string, raw []byte, req SpeechRequest) (*SpeechResponse, error) {
-			return readAudio(contentType, raw, req, p.dialect == chatDialectOpenRouter)
+			return readAudio(p.Kind(), contentType, raw, req)
 		},
 		streamURL:     func(SpeechRequest) (string, error) { return p.endpointURL("audio/speech") },
 		streamDecoder: openAIAudioDecoder,
@@ -645,76 +625,12 @@ func (p *OpenAIChatProvider) ListModels(ctx context.Context) ([]ModelInfo, error
 			}
 			return httpReq, nil
 		},
-		func(r errorResponse) *LlmProviderError { return p.classifyError(r, "") },
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, "") },
 		func(rawBody []byte) ([]ModelInfo, error) {
-			return parseOpenAIModelsList(rawBody, p.dialect == chatDialectOpenRouter)
+			return parseOpenAIModelsList(p.Kind(), rawBody)
 		},
 		noUsage[[]ModelInfo],
 	)
-}
-
-// withProviderMessage returns the error body with the provider's own message after OpenRouter's (spec §7,
-// Provider errors), or the body as it came when it states none.
-func withProviderMessage(body []byte) []byte {
-	val, err := decodeJSONMap(body)
-	if err != nil {
-		return body
-	}
-	errObj, _ := jsonMap(val, "error")
-	meta, _ := jsonMap(errObj, "metadata")
-	message, hasMessage := jsonString(errObj, "message")
-	raw, hasRaw := jsonString(meta, "raw")
-	if !hasMessage || !hasRaw {
-		return body
-	}
-	text := raw
-	if payload, err := decodeJSONMap([]byte(raw)); err == nil {
-		inner, _ := jsonMap(payload, "error")
-		if nested, ok := jsonString(inner, "message"); ok {
-			text = nested
-		} else if top, ok := jsonString(payload, "message"); ok {
-			text = top
-		}
-	}
-	errObj["message"] = message + ": " + text
-	named, err := marshalJSONNoEscape(val)
-	if err != nil {
-		return body
-	}
-	return named
-}
-
-func classifyOpenRouterError(r errorResponse, model string) *LlmProviderError {
-	raw := string(r.body)
-	val, _ := decodeJSONMap(r.body)
-	errObj, _ := jsonMap(val, "error")
-	msg, ok := jsonString(errObj, "message")
-	if !ok {
-		msg = raw
-	}
-	meta, _ := jsonMap(errObj, "metadata")
-	errorType, _ := jsonString(meta, "error_type")
-	if errorType == "context_length_exceeded" {
-		return NewContextExceededError(model)
-	}
-
-	switch r.status {
-	case 402:
-		if source, _ := jsonString(meta, "limit_source"); source == "openrouter_in_flight_budget" {
-			// The account's other calls hold its budget for now: the credit is not spent (spec §7).
-			return NewRateLimitedErrorWithReason(RateLimitReasonRate, r.retryAfterSeconds())
-		}
-		return NewConfigurationError(msg)
-	case 403:
-		if meta["reasons"] != nil || errorType == "content_policy_violation" || errorType == "refusal" {
-			return NewFilteredError(SafetyCategorySafety{})
-		}
-		return nil
-	case 408:
-		return NewTransientError(408, msg)
-	default:
-		return nil
-	}
 }
 
 // chatMediaPart is an image or a document as one content part.
@@ -905,7 +821,7 @@ func chatSystemMessage(msg Message) (map[string]any, error) {
 			text.WriteString(b.Text)
 			continue
 		case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
-			return nil, NewInternalError("system message may contain only text content blocks")
+			return nil, NewConfigurationError("system message may contain only text content blocks")
 		}
 		return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 	}
@@ -951,7 +867,7 @@ func chatUserMessages(msg Message, dialect chatDialect) ([]any, error) {
 			parts = append(parts, part)
 			continue
 		case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
-			return nil, NewInternalError("user message may contain only text, image, document or tool_result blocks")
+			return nil, NewInternalError("a user message with a block of another role passed the pre-flight")
 		}
 		return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 	}
@@ -1008,7 +924,7 @@ func chatAssistantMessage(msg Message, dialect chatDialect, reasoningField *Reas
 			// Chat Completions has no block of its own for a provider's tools.
 			continue
 		case ImageBlock, DocumentBlock, ToolResultBlock:
-			return nil, NewInternalError("assistant message cannot contain image, document or tool_result blocks")
+			return nil, NewInternalError("an assistant message with a block of another role passed the pre-flight")
 		}
 		return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 	}
@@ -1288,7 +1204,7 @@ func mapChatFinishReason(raw string) FinishReason {
 }
 
 func parseChatBody(val map[string]any, fallbackModel string, isOpenRouter bool) (*LlmResponse, error) {
-	if _, ok := jsonSlice(val, "choices"); !ok {
+	if choices, _ := jsonSlice(val, "choices"); len(choices) == 0 {
 		return nil, noAnswer("Chat Completions", "choices")
 	}
 	firstChoice := chatFirstChoice(val)
@@ -1349,6 +1265,32 @@ func chatFirstChoice(val map[string]any) map[string]any {
 	return choice
 }
 
+// chatMessageContent is the text of a message or a delta, empty when there is none. Its content is a string, or null
+// or absent; the library has no block for anything else (spec §7).
+func chatMessageContent(msg map[string]any) (string, error) {
+	text, ok := jsonString(msg, "content")
+	if !ok && msg["content"] != nil {
+		return "", NewParseError("the content of a Chat Completions message is not a string")
+	}
+	return text, nil
+}
+
+// aChatToolCall names an entry of tool_calls in a parse error.
+const aChatToolCall = "a Chat Completions tool call"
+
+// chatCalledFunction is the function of an entry of tool_calls, which must be a function call (spec §7), or nil when
+// it has none.
+func chatCalledFunction(call map[string]any) (map[string]any, error) {
+	if kind := nonEmptyString(call, "type"); kind != nil && *kind != "function" {
+		return nil, NewParseError(aChatToolCall + " has the type " + *kind + ", which the client does not know")
+	}
+	fn, ok := jsonMap(call, "function")
+	if !ok && call["function"] != nil {
+		return nil, NewParseError("the function of a Chat Completions tool call is not a JSON object")
+	}
+	return fn, nil
+}
+
 // isNamedChatCall reports whether an entry of tool_calls names a tool: one that does not is no call (spec §7).
 func isNamedChatCall(rawTC any) bool {
 	tc, _ := rawTC.(map[string]any)
@@ -1368,7 +1310,11 @@ func parseChatMessage(msg map[string]any, frRaw string, isOpenRouter bool) (cont
 		refused = true
 		content = append(content, TextBlock{Text: refusal})
 	}
-	if text, ok := jsonString(msg, "content"); ok && text != "" {
+	text, err := chatMessageContent(msg)
+	if err != nil {
+		return nil, false, false, err
+	}
+	if text != "" {
 		content = append(content, TextBlock{
 			Text:      text,
 			Citations: citationsIn(msg, "annotations", parseChatAnnotation),
@@ -1404,14 +1350,20 @@ func parseChatToolCalls(msg map[string]any, frRaw string) ([]ContentBlock, error
 	tcs, _ := jsonSlice(msg, "tool_calls")
 	var calls []ContentBlock
 	for i, rawTC := range tcs {
-		tc, ok := rawTC.(map[string]any)
-		if !ok {
-			continue
+		tc, err := jsonEntry(rawTC, aChatToolCall)
+		if err != nil {
+			return nil, err
+		}
+		fn, err := chatCalledFunction(tc)
+		if err != nil {
+			return nil, err
+		}
+		if fn == nil {
+			return nil, NewParseError(aChatToolCall + " has no function")
 		}
 		// Only the last call can be cut off (spec §7).
 		cutOff := endsMidCall(frRaw) && i == len(tcs)-1
 		id, _ := jsonString(tc, "id")
-		fn, _ := jsonMap(tc, "function")
 		name, _ := jsonString(fn, "name")
 		argsStr, err := toolArguments(fn, "arguments")
 		if err != nil {
@@ -1477,46 +1429,8 @@ func appendEncryptedReasoning(content []ContentBlock, encrypted string, called b
 	return append(content, ThinkingBlock{Encrypted: &encrypted, Provider: ProviderKindOpenRouter})
 }
 
-// classifyChatStreamError is the error an error object after a 2xx head gives, of a unary answer or a
-// stream (spec §7). A code that is no error status counts as absent.
-func classifyChatStreamError(errObj map[string]any, model string, isOpenRouter bool) *LlmProviderError {
-	rawBytes := errorBody(errObj)
-	status := 400
-	if codeNum, ok := jsonUint64(errObj, "code"); ok && codeNum >= 400 && codeNum <= 599 {
-		status = int(codeNum)
-	}
-	if isOpenRouter {
-		rawBytes = withProviderMessage(rawBytes)
-		if err := classifyOpenRouterError(errorResponse{status: status, body: rawBytes}, model); err != nil {
-			return err
-		}
-	}
-	classified, msg, ok := parseOpenAIError(status, rawBytes, model)
-	if ok {
-		return classified
-	}
-	ty, _ := jsonString(errObj, "type")
-	code, _ := jsonString(errObj, "code")
-	quota := !isOpenRouter && isOpenAIQuotaCode(code)
-	if quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" || status == 429 {
-		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
-	}
-	// The detail names the error's code, or else its type; the status is a field of its own.
-	detail := msg
-	if code == "" && ty != "" {
-		detail = fmt.Sprintf("%s: %s", ty, msg)
-	}
-	if status >= 500 {
-		return NewTransientError(uint16(status), detail)
-	}
-	if serverSide := openAITransientStatus(code, ty); serverSide != 0 {
-		return NewTransientError(serverSide, detail)
-	}
-	return NewStatusError(uint16(status), msg)
-}
-
 type chatStreamTranslator struct {
-	isOpenRouter  bool
+	kind          ProviderKind
 	model         string
 	hasOpenTool   bool
 	openToolIndex uint64
@@ -1560,15 +1474,15 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 		return nil, NewParseError(fmt.Sprintf("invalid Chat SSE JSON: %v", err))
 	}
 
-	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, classifyChatStreamError(errObj, t.model, t.isOpenRouter)
+	if err := refuseOpenAIDialectError(t.kind, val, t.model); err != nil {
+		return nil, err
 	}
 
 	var chunks []StreamingChunk
 	if m, ok := jsonString(val, "model"); ok && m != "" {
 		chunks = append(chunks, ModelIDChunk{Model: m})
 	}
-	if t.isOpenRouter {
+	if t.kind == ProviderKindOpenRouter {
 		route, err := parseOpenRouterRoute(val)
 		if err != nil {
 			return nil, err
@@ -1635,14 +1549,18 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	if text := chatReasoningText(delta); text != "" {
 		chunks = append(chunks, ThinkingDeltaChunk{Text: text})
 	}
-	if t.isOpenRouter && !t.finishEmitted {
+	if t.kind == ProviderKindOpenRouter && !t.finishEmitted {
 		t.reasoningDetails.addDelta(delta)
 	}
 	if refusal, ok := jsonString(delta, "refusal"); ok && refusal != "" {
 		t.sawRefusal = true
 		chunks = t.blocks.push(chunks, textBlockKey{0}, refusal)
 	}
-	if text, ok := jsonString(delta, "content"); ok && text != "" {
+	text, err := chatMessageContent(delta)
+	if err != nil {
+		return nil, err
+	}
+	if text != "" {
 		chunks = t.blocks.push(chunks, textBlockKey{1}, text)
 	}
 	for _, citation := range citationsIn(delta, "annotations", parseChatAnnotation) {
@@ -1650,11 +1568,12 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	}
 	tcs, _ := jsonSlice(delta, "tool_calls")
 	for _, rawTC := range tcs {
-		if tc, ok := rawTC.(map[string]any); ok {
-			var err error
-			if chunks, err = t.translateToolCallDelta(chunks, tc); err != nil {
-				return nil, err
-			}
+		tc, err := jsonEntry(rawTC, aChatToolCall)
+		if err != nil {
+			return nil, err
+		}
+		if chunks, err = t.translateToolCallDelta(chunks, tc); err != nil {
+			return nil, err
 		}
 	}
 	return t.blocks.after(chunks, 0), nil
@@ -1667,7 +1586,10 @@ func (t *chatStreamTranslator) translateToolCallDelta(
 ) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(tc, "index")
 	id, _ := jsonString(tc, "id")
-	fn, _ := jsonMap(tc, "function")
+	fn, err := chatCalledFunction(tc)
+	if err != nil {
+		return nil, err
+	}
 	name, _ := jsonString(fn, "name")
 
 	sameOpenTool := t.hasOpenTool && t.openToolIndex == idx && (id == "" || id == t.openToolID)

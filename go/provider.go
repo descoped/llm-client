@@ -499,7 +499,7 @@ func PreflightCheck(ctx context.Context, chat Chat, kind ProviderKind, authMode 
 	if err := preflightToolDefinitions(req); err != nil {
 		return err
 	}
-	if err := preflightCapabilities(chat, kind, req, streaming); err != nil {
+	if err := preflightCapabilities(chat, kind, authMode, req, streaming); err != nil {
 		return err
 	}
 	if err := preflightSamplingAndReasoning(kind, req); err != nil {
@@ -508,7 +508,7 @@ func PreflightCheck(ctx context.Context, chat Chat, kind ProviderKind, authMode 
 	if err := preflightReasoningBlocks(req); err != nil {
 		return err
 	}
-	if err := preflightMedia(kind, authMode, req); err != nil {
+	if err := preflightMessages(kind, authMode, req); err != nil {
 		return err
 	}
 	if err := preflightProviderTools(kind, authMode, req); err != nil {
@@ -598,7 +598,9 @@ func preflightToolDefinitions(req LlmRequest) error {
 
 // preflightCapabilities refuses what the request asks of a capability the chat lacks, or that the wire of
 // kind has no form for (spec §2.5, step 5).
-func preflightCapabilities(chat Chat, kind ProviderKind, req LlmRequest, streaming bool) error {
+func preflightCapabilities(
+	chat Chat, kind ProviderKind, authMode ProviderAuthMode, req LlmRequest, streaming bool,
+) error {
 	caps := chat.Capabilities()
 	if len(req.Tools) > 0 && !caps.Has(CapabilityToolUse) {
 		return NewCapabilityUnsupportedError(CapabilityToolUse)
@@ -613,7 +615,7 @@ func preflightCapabilities(chat Chat, kind ProviderKind, req LlmRequest, streami
 		return NewCapabilityUnsupportedError(CapabilityPromptCaching)
 	}
 	for _, tool := range req.ProviderTools {
-		if capability := providerToolCapability(tool); !caps.Has(capability) || !hasWireForm(kind, tool) {
+		if capability := providerToolCapability(tool); !caps.Has(capability) || !hasWireForm(kind, authMode, tool) {
 			return NewCapabilityUnsupportedError(capability)
 		}
 	}
@@ -667,15 +669,39 @@ func preflightReasoningBlocks(req LlmRequest) error {
 	return nil
 }
 
-// preflightMedia refuses an image or a document of any message that the provider cannot be sent
-// (spec §2.5, step 8).
-func preflightMedia(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest) error {
+// preflightMessages refuses an empty conversation, a block in a message of the wrong role, and an image or a
+// document of any message that the provider cannot be sent (spec §2.5, step 8).
+func preflightMessages(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest) error {
+	if len(req.Messages) == 0 {
+		return NewConfigurationError("request.messages must not be empty")
+	}
 	for _, msg := range req.Messages {
 		for _, block := range msg.Content {
+			if err := checkBlockRole(msg.Role, block); err != nil {
+				return err
+			}
 			if err := checkMedia(kind, authMode, msg.Role, block); err != nil {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// checkBlockRole refuses a block in a message of the wrong role (spec §2.5, step 8). What a system message holds is
+// checked when the request is built, and an image or a document by checkMedia.
+func checkBlockRole(role Role, block ContentBlock) error {
+	switch block.(type) {
+	case ToolResultBlock:
+		if role == RoleAssistant {
+			return NewConfigurationError("a tool_result block belongs in a user message")
+		}
+	case ToolUseBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
+		if role == RoleUser {
+			return NewConfigurationError(
+				"tool_use, thinking, redacted_thinking and provider_tool blocks belong in assistant messages")
+		}
+	case TextBlock, ImageBlock, DocumentBlock:
 	}
 	return nil
 }
@@ -725,7 +751,7 @@ func providerToolCapability(tool ProviderTool) ChatCapability {
 
 // hasWireForm reports whether the provider's wire has a form for the tool (spec §7), whatever the
 // caller's capabilities say.
-func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
+func hasWireForm(kind ProviderKind, authMode ProviderAuthMode, tool ProviderTool) bool {
 	switch tool.(type) {
 	case WebSearchTool:
 		switch kind {
@@ -757,8 +783,11 @@ func hasWireForm(kind ProviderKind, tool ProviderTool) bool {
 		}
 	case MCPTool:
 		switch kind {
-		case ProviderKindOpenAI, ProviderKindGemini, ProviderKindAnthropic:
+		case ProviderKindOpenAI, ProviderKindAnthropic:
 			return true
+		case ProviderKindGemini:
+			// Vertex AI has no MCP servers in generateContent.
+			return authMode != AuthModeGCPADC
 		case ProviderKindOpenRouter, ProviderKindOpenAICompatible, ProviderKindSystemOne:
 			return false
 		}
@@ -800,7 +829,7 @@ func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequ
 	case FileSearchTool:
 		return checkFileSearch(kind, t)
 	case MCPTool:
-		return checkMCP(kind, authMode, t)
+		return checkMCP(kind, t)
 	case ToolSearchTool:
 	}
 	return nil
@@ -836,12 +865,9 @@ func isTrue(flag *bool) bool {
 	return flag != nil && *flag
 }
 
-func checkMCP(kind ProviderKind, authMode ProviderAuthMode, tool MCPTool) error {
+func checkMCP(kind ProviderKind, tool MCPTool) error {
 	if len(tool.Servers) == 0 {
 		return NewConfigurationError("mcp needs at least one server")
-	}
-	if kind == ProviderKindGemini && authMode == AuthModeGCPADC {
-		return NewConfigurationError("Vertex AI has no MCP servers in generateContent")
 	}
 	names := make(map[string]struct{}, len(tool.Servers))
 	for _, server := range tool.Servers {

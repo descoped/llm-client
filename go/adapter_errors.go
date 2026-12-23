@@ -1,0 +1,224 @@
+package llmclient
+
+import (
+	"maps"
+	"net/http"
+	"strings"
+)
+
+// Errors as the vendors state them (spec §7): the errors of OpenAI's dialect, and the error object of any kind
+// after a 2xx head.
+
+// noErrorMessage is the text of an error object that has no message.
+const noErrorMessage = "upstream stream error"
+
+// refuseUpstreamError refuses an answer, a page of a list or an event of a stream whose top-level error is an
+// object: the call fails with the error that object is, by the operation's own classify.
+func refuseUpstreamError(kind ProviderKind, answer map[string]any, classify classifier) error {
+	if stated, ok := jsonMap(answer, "error"); ok {
+		return errorAfterHead(kind, stated, classify)
+	}
+	return nil
+}
+
+// errorAfterHead is the error of an error object after a 2xx head: that of an answer with this body and the
+// status the object gives, without a delay hint.
+func errorAfterHead(kind ProviderKind, stated map[string]any, classify classifier) *LlmProviderError {
+	if _, ok := jsonString(stated, "message"); !ok {
+		if stated = maps.Clone(stated); stated == nil {
+			stated = map[string]any{}
+		}
+		stated["message"] = noErrorMessage
+	}
+	status := namedStatus(kind, stated)
+	// Any other number counts as absent.
+	if code, ok := jsonUint64(stated, "code"); ok && code >= 400 && code <= 599 {
+		status = int(code)
+	}
+	if status == 0 {
+		status = http.StatusBadRequest
+	}
+	body, _ := marshalJSONNoEscape(map[string]any{"error": stated})
+	return classify(errorResponse{status: status, body: body, kind: kind, afterHead: true})
+}
+
+// namedStatus is the status that the code or the type of an error object names, 0 for none.
+func namedStatus(kind ProviderKind, stated map[string]any) int {
+	code, _ := jsonString(stated, "code")
+	errType, _ := jsonString(stated, "type")
+	switch kind {
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter:
+		message, _ := jsonString(stated, "message")
+		if isOpenAIContextOverflow(code, errType, message) {
+			return http.StatusBadRequest
+		}
+		if code == "rate_limit_exceeded" || errType == "rate_limit_error" {
+			return http.StatusTooManyRequests
+		}
+		return openAITransientStatus(code, errType)
+	case ProviderKindAnthropic:
+		switch errType {
+		case "rate_limit_error":
+			return http.StatusTooManyRequests
+		case "billing_error":
+			return http.StatusPaymentRequired
+		case "overloaded_error":
+			return 529
+		case "api_error":
+			return http.StatusInternalServerError
+		case "timeout_error":
+			return http.StatusGatewayTimeout
+		}
+	case ProviderKindGemini, ProviderKindSystemOne:
+	}
+	return 0
+}
+
+// openAITransientStatus is the status of a server-side failure an OpenAI-family error object names by its code or its
+// type, 0 for any other error (spec §7).
+func openAITransientStatus(code, errType string) int {
+	switch {
+	case code == "overloaded" || errType == "overloaded_error":
+		return 529
+	case code == "server_is_overloaded" || errType == "service_unavailable_error":
+		return http.StatusServiceUnavailable
+	case code == "server_error" || errType == "server_error" || errType == "api_error":
+		return http.StatusInternalServerError
+	}
+	return 0
+}
+
+// isOpenAIContextOverflow is the context-overflow rule of OpenAI's dialect (spec §7), for an error body and a
+// stream's error event. BadRequestError is vLLM's type for every 400 and invalid_request_error older llama.cpp's,
+// so there the message decides.
+func isOpenAIContextOverflow(code, errType, message string) bool {
+	if code == "context_length_exceeded" || errType == "exceed_context_size_error" {
+		return true
+	}
+	if code != "" || (errType != "" && errType != "BadRequestError" && errType != "invalid_request_error") {
+		return false
+	}
+	lower := strings.ToLower(message)
+	return strings.Contains(lower, "exceeds the available context size") ||
+		strings.Contains(lower, "maximum context length") ||
+		strings.Contains(lower, "maximum model length") ||
+		strings.Contains(lower, "longer than the model's context length") ||
+		strings.Contains(lower, "context window") ||
+		strings.Contains(lower, "n_ctx")
+}
+
+// isRefusedPromptCode reports whether an error.code of OpenAI's dialect says the content policy refused the prompt.
+func isRefusedPromptCode(code string) bool {
+	switch code {
+	case "moderation_blocked", "content_policy_violation", "contentFilter", "content_filter":
+		return true
+	}
+	return false
+}
+
+// classifyOpenAIDialect is the error of an answer in OpenAI's dialect, on every kind and in every operation of it.
+func classifyOpenAIDialect(r errorResponse, model string) *LlmProviderError {
+	raw := string(r.body)
+	answer, err := decodeJSONMap(r.body)
+	if err != nil {
+		// A body that is not a JSON object has no error message to match (spec §7).
+		return classifyGenericStatus(r, raw)
+	}
+	stated, _ := jsonMap(answer, "error")
+	isOpenRouter := r.kind == ProviderKindOpenRouter
+	if isOpenRouter {
+		stated = withProviderMessage(stated)
+		if err := classifyOpenRouterError(r, stated, model); err != nil {
+			return err
+		}
+	}
+	code, _ := jsonString(stated, "code")
+	errType, _ := jsonString(stated, "type")
+	message, ok := jsonString(stated, "message")
+	if !ok {
+		message = raw
+	}
+	if r.status == http.StatusBadRequest && isOpenAIContextOverflow(code, errType, message) {
+		return NewContextExceededError(model)
+	}
+	// Not for a refused redirect, whose body says nothing about the call.
+	if r.status >= 400 {
+		if isRefusedPromptCode(code) {
+			return NewFilteredError(SafetyCategorySafety{})
+		}
+		if !isOpenRouter && isOpenAIQuotaCode(code) {
+			return NewRateLimitedErrorWithReason(RateLimitReasonQuota, r.retryAfterSeconds())
+		}
+	}
+	if code != "" {
+		return classifyGenericStatus(r, code+": "+message)
+	}
+	generic := classifyGenericStatus(r, message)
+	if r.afterHead && errType != "" && generic.Kind == ErrKindTransient {
+		// Without a code the text of an error after a 2xx head names the type (spec §2.6).
+		return classifyGenericStatus(r, errType+": "+message)
+	}
+	return generic
+}
+
+// refuseOpenAIDialectError refuses an answer, an event or a choice in OpenAI's dialect that carries an error object.
+func refuseOpenAIDialectError(kind ProviderKind, answer map[string]any, model string) error {
+	return refuseUpstreamError(kind, answer, func(r errorResponse) *LlmProviderError {
+		return classifyOpenAIDialect(r, model)
+	})
+}
+
+// classifyOpenRouterError is what only OpenRouter says, in the metadata of its error object, or nil.
+func classifyOpenRouterError(r errorResponse, stated map[string]any, model string) *LlmProviderError {
+	metadata, _ := jsonMap(stated, "metadata")
+	errorType, _ := jsonString(metadata, "error_type")
+	if errorType == "context_length_exceeded" {
+		return NewContextExceededError(model)
+	}
+	switch r.status {
+	case http.StatusPaymentRequired:
+		if source, _ := jsonString(metadata, "limit_source"); source == "openrouter_in_flight_budget" {
+			// The account's other calls hold its budget for now: the credit is not spent (spec §6.2.4).
+			return NewRateLimitedErrorWithReason(RateLimitReasonRate, r.retryAfterSeconds())
+		}
+	case http.StatusForbidden:
+		if metadata["reasons"] != nil || errorType == "content_policy_violation" || errorType == "refusal" {
+			return NewFilteredError(SafetyCategorySafety{})
+		}
+	}
+	return nil
+}
+
+// withProviderMessage is OpenRouter's error object with the provider's own message after its own (spec §7,
+// Provider errors), or the object as it came when it states none.
+func withProviderMessage(stated map[string]any) map[string]any {
+	metadata, _ := jsonMap(stated, "metadata")
+	message, hasMessage := jsonString(stated, "message")
+	raw, hasRaw := jsonString(metadata, "raw")
+	if !hasMessage || !hasRaw {
+		return stated
+	}
+	text := raw
+	if payload, err := decodeJSONMap([]byte(raw)); err == nil {
+		inner, _ := jsonMap(payload, "error")
+		if nested, ok := jsonString(inner, "message"); ok {
+			text = nested
+		} else if top, ok := jsonString(payload, "message"); ok {
+			text = top
+		}
+	}
+	named := maps.Clone(stated)
+	named["message"] = message + ": " + text
+	return named
+}
+
+// openRouterErrorMessage is the message of an OpenRouter error body: error.message with the provider's text
+// after it, or the body's own text when it has no error.message string.
+func openRouterErrorMessage(body []byte) string {
+	answer, _ := decodeJSONMap(body)
+	stated, _ := jsonMap(answer, "error")
+	if message, ok := jsonString(withProviderMessage(stated), "message"); ok {
+		return message
+	}
+	return string(body)
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -222,7 +223,7 @@ func (c responsesChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 
 	return unaryCall(p.egress, ctx, dispatchCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
-		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
 			val, err := readAnswer(rawBody, "Responses")
 			if err != nil {
@@ -266,7 +267,7 @@ func (c responsesChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 
 	head, err := p.egress.stream(ctx, dispatchStreamCall(req.Model).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, true),
-		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, req.Model) },
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 	)
 	if err != nil {
 		return nil, err
@@ -303,8 +304,8 @@ func (p *OpenAIResponsesProvider) ListModels(ctx context.Context) ([]ModelInfo, 
 			httpReq.Header.Set("Authorization", authVal)
 			return httpReq, nil
 		},
-		func(r errorResponse) *LlmProviderError { return classifyOpenAIError(r, "") },
-		func(rawBody []byte) ([]ModelInfo, error) { return parseOpenAIModelsList(rawBody, false) },
+		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, "") },
+		func(rawBody []byte) ([]ModelInfo, error) { return parseOpenAIModelsList(ProviderKindOpenAI, rawBody) },
 		noUsage[[]ModelInfo],
 	)
 }
@@ -317,10 +318,9 @@ func (p *OpenAIResponsesProvider) Embedder() (Embedder, bool) {
 		url:           p.embeddingsURL,
 		body:          func(req EmbeddingRequest) (map[string]any, error) { return openAIEmbeddingBody(req, "base64", nil) },
 		applyHeaders:  p.applyHeaders,
-		textTooLong:   openAITextTooLong,
-		classifyError: classifyOpenAIError,
+		classifyError: classifyOpenAIEmbeddingError,
 		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
-			return parseOpenAIEmbeddings(raw, req, false)
+			return parseOpenAIEmbeddings(ProviderKindOpenAI, raw, req)
 		},
 	}, true
 }
@@ -335,9 +335,9 @@ func (p *OpenAIResponsesProvider) Transcriber() (Transcriber, bool) {
 			return openAITranscriptionBody(req, audio, "languages[]")
 		},
 		applyHeaders:  p.applyHeaders,
-		classifyError: classifyOpenAIError,
+		classifyError: classifyOpenAIDialect,
 		read: func(raw []byte, model string) (*TranscriptionResponse, error) {
-			return parseOpenAITranscript(raw, model, false)
+			return parseOpenAITranscript(ProviderKindOpenAI, raw, model)
 		},
 	}, true
 }
@@ -356,20 +356,11 @@ func (p *OpenAIResponsesProvider) ImageGenerator() (ImageGenerator, bool) {
 		url:           p.imageURL,
 		body:          openAIImageBody,
 		applyHeaders:  p.applyHeaders,
-		classifyError: classifyImageError(classifyOpenAIError),
+		classifyError: classifyOpenAIDialect,
 		read: func(raw []byte, model string) (*ImageResponse, error) {
-			return parseOpenAIImages(raw, model, false)
+			return parseOpenAIImages(ProviderKindOpenAI, raw, model)
 		},
 	}, true
-}
-
-// classifyOpenAIError classifies a non-2xx OpenAI-family answer.
-func classifyOpenAIError(r errorResponse, model string) *LlmProviderError {
-	if classified, msg, ok := parseOpenAIError(r.status, r.body, model); ok {
-		return classified
-	} else {
-		return classifyGenericStatus(r, msg)
-	}
 }
 
 func responsesWebSearch(tool WebSearchTool) map[string]any {
@@ -827,7 +818,7 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	}
 
 	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, classifyErrorObject(errObj, fallbackModel)
+		return nil, openAIErrorObject(errObj, fallbackModel)
 	}
 	if err := checkResponseEnded(statusStr); err != nil {
 		return nil, err
@@ -1078,46 +1069,17 @@ const eventResponseFailed = "response.failed"
 // failedResponseError is the error a failed response names: it is never an answer (spec §7).
 func failedResponseError(response map[string]any, model string) *LlmProviderError {
 	if errObj, ok := jsonMap(response, "error"); ok {
-		return classifyErrorObject(errObj, model)
+		return openAIErrorObject(errObj, model)
 	}
 	return NewTransientError(500, eventResponseFailed)
 }
 
-// classifyErrorObject is the error an OpenAI error object gives outside an error response: a
-// stream's error event, or the error of a failed response (spec §7).
-func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError {
-	code, _ := jsonString(errObj, "code")
-	ty, _ := jsonString(errObj, "type")
-	if ty == "error" {
-		// The event's own type, not an error type.
-		ty = ""
-	}
-	msg, ok := jsonString(errObj, "message")
-	if !ok {
-		msg = noErrorMessage
-	}
-	if isOpenAIContextOverflow(code, ty, msg) {
-		return NewContextExceededError(model)
-	}
-	if quota := isOpenAIQuotaCode(code); quota || code == "rate_limit_exceeded" || ty == "rate_limit_error" {
-		return NewRateLimitedErrorWithReason(quotaOrRate(quota), nil)
-	}
-	if status := openAITransientStatus(code, ty); status != 0 {
-		// The detail names the error's code (else its type), then its message; the status is a
-		// field of its own.
-		name := code
-		if name == "" {
-			name = ty
-		}
-		if name != "" {
-			return NewTransientError(status, fmt.Sprintf("%s: %s", name, msg))
-		}
-		return NewTransientError(status, msg)
-	}
-	if code != "" {
-		return NewStatusError(400, fmt.Sprintf("%s: %s", code, msg))
-	}
-	return NewStatusError(400, msg)
+// openAIErrorObject is the error of an OpenAI error object after a 2xx head: the error of an answer or of a
+// failed response, or a stream's error event (spec §7).
+func openAIErrorObject(errObj map[string]any, model string) *LlmProviderError {
+	return errorAfterHead(ProviderKindOpenAI, errObj, func(r errorResponse) *LlmProviderError {
+		return classifyOpenAIDialect(r, model)
+	})
 }
 
 // thinkingForm is one of the two forms of a reasoning item's text, by the name of its field.
@@ -1195,9 +1157,11 @@ func (t *responsesStreamTranslator) translateEvent(eventName string, val map[str
 	case "error":
 		errObj, ok := jsonMap(val, "error")
 		if !ok {
-			errObj = val
+			// The event is the error object; its own type is no error type.
+			errObj = maps.Clone(val)
+			delete(errObj, "type")
 		}
-		return nil, classifyErrorObject(errObj, t.model)
+		return nil, openAIErrorObject(errObj, t.model)
 	case "response.created":
 		resp, _ := jsonMap(val, "response")
 		return responsesModelChunks(resp), nil

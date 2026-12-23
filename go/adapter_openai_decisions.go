@@ -181,6 +181,11 @@ func parseOpenAIDecision(req DecisionRequest, raw []byte) (*DecisionResponse, er
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseUpstreamError(ProviderKindOpenAI, body, func(r errorResponse) *LlmProviderError {
+		return classifyOpenAIDecisionError(r, req.Model)
+	}); err != nil {
+		return nil, err
+	}
 	resp := &DecisionResponse{Model: nonEmptyString(body, "model"), Usage: decisionUsage(body)}
 	list, ok := jsonSlice(body, "answers")
 	if !ok {
@@ -300,7 +305,7 @@ func listedProbabilities(value any, count int, indexOf func(any) int) ([]float64
 	return read, checkAddsUpToOne(read)
 }
 
-// classifyOpenAIDecisionError classifies a non-2xx answer of the decision route (spec §7.6, OpenAI, "Errors"): a
+// classifyOpenAIDecisionError classifies an error of the decision route (spec §7.6, OpenAI, "Errors"): a
 // 400 for a state longer than the model reads, which has no code and which only this route sends, and else the openai
 // kind's errors.
 func classifyOpenAIDecisionError(r errorResponse, model string) *LlmProviderError {
@@ -315,5 +320,5 @@ func classifyOpenAIDecisionError(r errorResponse, model string) *LlmProviderErro
 			return NewContextExceededError(model)
 		}
 	}
-	return classifyOpenAIError(r, model)
+	return classifyOpenAIDialect(r, model)
 }
