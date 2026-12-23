@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from decimal import Decimal
 from enum import StrEnum
@@ -33,6 +33,7 @@ from descoped_llm_client.adapters._common import (
     set_options,
     tool_arguments,
     tool_result_output,
+    typed_entry,
     url_citation,
     wire_domains,
     wire_location,
@@ -149,7 +150,7 @@ from descoped_llm_client.types import (
     ProviderKind,
     ProviderTool,
     ProviderToolBlock,
-    ReasoningField,
+    ProviderToolChunk,
     RedactedThinkingBlock,
     ResponseFormatAuto,
     ResponseFormatJsonSchema,
@@ -161,6 +162,7 @@ from descoped_llm_client.types import (
     ThinkingBlock,
     ThinkingDeltaChunk,
     ThinkingEncryptedChunk,
+    ThinkingSignatureChunk,
     TokenUsage,
     ToolChoice,
     ToolChoiceAuto,
@@ -513,7 +515,7 @@ class OpenAiChatProvider(Provider):
             req,
             stream=False,
             dialect=self._dialect,
-            reasoning_field=self._profile.reasoning_field,
+            profile=self._profile,
             options=self._egress.options,
         )
 
@@ -538,7 +540,7 @@ class OpenAiChatProvider(Provider):
             req,
             stream=True,
             dialect=self._dialect,
-            reasoning_field=self._profile.reasoning_field,
+            profile=self._profile,
             options=self._egress.options,
         )
 
@@ -656,12 +658,11 @@ def _read_chat_answer(kind: ProviderKind, raw_body: bytes, model: str) -> LlmRes
         refuse_upstream_error(kind, error, lambda resp: openai_dialect_error(resp, model))
 
     refuse(val.get("error"))
-    is_openrouter = kind is ProviderKind.OPENROUTER
     choice = _first_choice(val)
-    if is_openrouter and choice is not None:
+    if kind is ProviderKind.OPENROUTER and choice is not None:
         # A provider that failed after part of the answer: the error is on the choice.
         refuse(choice.get("error"))
-    return _parse_chat_body(val, model, is_openrouter=is_openrouter)
+    return _parse_chat_body(val, model, kind)
 
 
 def _openrouter_tool(tool: ProviderTool) -> dict[str, Any]:
@@ -785,8 +786,53 @@ def _user_messages(msg: Message, dialect: _ChatDialect) -> list[dict[str, Any]]:
     return wire_messages
 
 
+def _thinking_part(text: str, signature: str | None) -> dict[str, Any]:
+    """A ``thinking`` part of an assistant message's ``content``."""
+    part: dict[str, Any] = {
+        "type": "thinking",
+        "thinking": [{"type": "text", "text": text}] if text else [],
+    }
+    if signature is not None:
+        part["signature"] = signature
+    return part
+
+
+def _content_parts(msg: Message, kind: ProviderKind) -> list[dict[str, Any]] | None:
+    """The ``content`` of an assistant message as a list of parts, or None when no block of this
+    provider ``kind`` goes back only as a part (spec §7)."""
+    parts: list[dict[str, Any]] = []
+    needs_parts = False
+    for block in msg.content:
+        match block:
+            case TextBlock(text=text) if text:
+                parts.append({"type": "text", "text": text})
+            case ThinkingBlock(text=text, signature=str(signature), provider=provider):
+                if provider is kind:
+                    needs_parts = True
+                    parts.append(_thinking_part(text, signature))
+            case ThinkingBlock(text=text, encrypted=None) if text:
+                parts.append(_thinking_part(text, None))
+            case ProviderToolBlock(provider=provider, data=data):
+                if provider is kind:
+                    needs_parts = True
+                    parts.append(data)
+            case (
+                TextBlock()
+                | ThinkingBlock()
+                | RedactedThinkingBlock()
+                | ToolUseBlock()
+                | ImageBlock()
+                | DocumentBlock()
+                | ToolResultBlock()
+            ):
+                pass
+            case _:
+                assert_never(block)
+    return parts if needs_parts else None
+
+
 def _assistant_message(
-    msg: Message, dialect: _ChatDialect, reasoning_field: ReasoningField | None
+    msg: Message, dialect: _ChatDialect, profile: ProviderProfile
 ) -> dict[str, Any]:
     """An assistant message: its text, its tool calls and, where the dialect has a field for it,
     its reasoning."""
@@ -806,15 +852,12 @@ def _assistant_message(
                         "function": {"name": name, "arguments": json_in_string(inp)},
                     }
                 )
-            # Never into the visible `content`. What another provider signed or encrypted is left
-            # out.
             case ThinkingBlock(text=text, signature=None, encrypted=None):
                 reasoning_parts.append(text)
             case ThinkingBlock(encrypted=str(encrypted), provider=ProviderKind.OPENROUTER):
                 reasoning_details.extend(_parse_reasoning_details(encrypted))
             case ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
-                # Another vendor's thinking, and a provider tool's block, which Chat Completions
-                # has no field for: left out of the message.
+                # Only as a part of the content, or left out of the message.
                 pass
             case ImageBlock() | DocumentBlock() | ToolResultBlock():
                 raise LlmProviderError.internal(
@@ -823,12 +866,16 @@ def _assistant_message(
             case _:
                 assert_never(block)
     asst_text = "".join(asst_parts)
+    parts = _content_parts(msg, profile.kind)
     obj: dict[str, Any] = {"role": "assistant"}
-    if asst_text or not tool_calls:
+    if parts is not None:
+        obj["content"] = parts
+    elif asst_text or not tool_calls:
         obj["content"] = asst_text
     if tool_calls:
         obj["tool_calls"] = tool_calls
-    reasoning_text = "".join(reasoning_parts)
+    # The parts hold it when there are any.
+    reasoning_text = "".join(reasoning_parts) if parts is None else ""
     match dialect:
         case _ChatDialect.OPENROUTER:
             if reasoning_details:
@@ -838,8 +885,8 @@ def _assistant_message(
         case _ChatDialect.GENERIC_COMPAT | _ChatDialect.AZURE:
             # Only in the field the profile names, which an Azure profile cannot: some
             # servers refuse a field they do not know.
-            if reasoning_field is not None and reasoning_text:
-                obj[reasoning_field.value] = reasoning_text
+            if profile.reasoning_field is not None and reasoning_text:
+                obj[profile.reasoning_field.value] = reasoning_text
         case _:
             assert_never(dialect)
     return obj
@@ -879,7 +926,7 @@ def _build_chat_body(
     *,
     stream: bool,
     dialect: _ChatDialect,
-    reasoning_field: ReasoningField | None,
+    profile: ProviderProfile,
     options: ClientOptions,
 ) -> dict[str, Any]:
     wire_messages: list[dict[str, Any]] = []
@@ -890,7 +937,7 @@ def _build_chat_body(
             case Role.USER:
                 wire_messages.extend(_user_messages(msg, dialect))
             case Role.ASSISTANT:
-                wire_messages.append(_assistant_message(msg, dialect, reasoning_field))
+                wire_messages.append(_assistant_message(msg, dialect, profile))
             case _:
                 assert_never(msg.role)
 
@@ -1145,13 +1192,88 @@ def _minted_call_id() -> str:
     return f"chat-call:{uuid.uuid4()}"
 
 
-def _content_text(message: dict[str, Any]) -> str | None:
-    """The text of a message or a delta. Its ``content`` is a string, or null or absent when there
-    is none; the library has no block for anything else (spec §7)."""
+def _content_pieces(
+    message: dict[str, Any], kind: ProviderKind
+) -> list[TextBlock | ThinkingBlock | ProviderToolBlock]:
+    """The pieces of the ``content`` of a message or a delta: a string, a list of typed parts, or
+    null or absent when there is none (spec §7)."""
     content = message.get("content")
-    if content is not None and not isinstance(content, str):
-        raise LlmProviderError.parse("the content of a Chat Completions message is not a string")
-    return content or None
+    if content is None or isinstance(content, str):
+        return [TextBlock(text=content)] if content else []
+    if not isinstance(content, list):
+        raise LlmProviderError.parse(
+            "the content of a Chat Completions message is neither a string nor a list"
+        )
+    pieces = [_content_piece(part, kind) for part in content]
+    return [
+        piece
+        for piece in pieces
+        if isinstance(piece, ProviderToolBlock)
+        or piece.text
+        or (isinstance(piece, ThinkingBlock) and piece.signature is not None)
+    ]
+
+
+def _content_piece(raw: Any, kind: ProviderKind) -> TextBlock | ThinkingBlock | ProviderToolBlock:
+    """One part of a ``content`` list; a part without a kind of its own is a provider_tool block."""
+    part, part_type = typed_entry(raw, "a Chat Completions content part")
+    if part_type == "text":
+        text = part.get("text")
+        if not isinstance(text, str):
+            raise LlmProviderError.parse("a Chat Completions text part has no string text")
+        return TextBlock(text=text)
+    thinking = _thinking_text(part.get("thinking")) if part_type == "thinking" else None
+    if thinking is None:
+        return ProviderToolBlock(provider=kind, data=part)
+    signature = non_empty_str(part.get("signature"))
+    return ThinkingBlock(
+        text=thinking, signature=signature, provider=None if signature is None else kind
+    )
+
+
+def _thinking_text(entries: Any) -> str | None:
+    """The joined text of a ``thinking`` part, or None when it holds anything but text entries."""
+    if not isinstance(entries, list):
+        return None
+    texts: list[str] = []
+    for entry in entries:
+        text = entry.get("text") if isinstance(entry, dict) else None
+        if not isinstance(text, str) or entry.get("type") != "text":
+            return None
+        texts.append(text)
+    return "".join(texts)
+
+
+def _join_pieces(
+    content: list[ContentBlock], pieces: Iterable[TextBlock | ThinkingBlock | ProviderToolBlock]
+) -> None:
+    """Adds the pieces of a message's ``content`` to its blocks as the aggregator does (spec
+    §4.2)."""
+    # A refusal before the content is a text block of its own.
+    start = len(content)
+    for piece in pieces:
+        last = content[-1] if content else None
+        if isinstance(piece, TextBlock) and isinstance(last, TextBlock) and len(content) > start:
+            content[-1] = replace(last, text=last.text + piece.text)
+        elif (
+            isinstance(piece, ThinkingBlock)
+            and isinstance(last, ThinkingBlock)
+            and last.signature is None
+        ):
+            content[-1] = replace(piece, text=last.text + piece.text)
+        else:
+            content.append(piece)
+
+
+def _cite_last_text(
+    content: list[ContentBlock], start: int, citations: tuple[Citation, ...]
+) -> None:
+    """Gives the ``citations`` to the last text of the blocks from ``start`` on."""
+    for at in reversed(range(start, len(content))):
+        block = content[at]
+        if isinstance(block, TextBlock):
+            content[at] = replace(block, citations=citations)
+            return
 
 
 def _called_function(call: dict[str, Any]) -> dict[str, Any] | None:
@@ -1230,7 +1352,7 @@ def _add_reasoning_details(content: list[ContentBlock], msg: dict[str, Any]) -> 
 
 
 def _message_content(
-    msg: dict[str, Any], *, is_cut_off: bool, is_openrouter: bool
+    msg: dict[str, Any], kind: ProviderKind, *, is_cut_off: bool
 ) -> list[ContentBlock]:
     """The blocks of an answer's message: its reasoning, its refusal, its text and its tool
     calls."""
@@ -1241,11 +1363,11 @@ def _message_content(
     refusal = _refusal(msg)
     if refusal is not None:
         content.append(TextBlock(text=refusal))
-    text = _content_text(msg)
-    if text is not None:
-        content.append(TextBlock(text=text, citations=_annotation_citations(msg)))
+    start = len(content)
+    _join_pieces(content, _content_pieces(msg, kind))
+    _cite_last_text(content, start, _annotation_citations(msg))
     content.extend(_tool_calls(msg.get("tool_calls"), is_cut_off=is_cut_off))
-    if is_openrouter:
+    if kind is ProviderKind.OPENROUTER:
         _add_reasoning_details(content, msg)
     return content
 
@@ -1253,8 +1375,7 @@ def _message_content(
 def _parse_chat_body(
     val: dict[str, Any],
     fallback_model: str,
-    *,
-    is_openrouter: bool,
+    kind: ProviderKind,
 ) -> LlmResponse:
     if not isinstance(val.get("choices"), list) or not val["choices"]:
         raise no_answer("Chat Completions", "choices")
@@ -1264,9 +1385,7 @@ def _parse_chat_body(
     content: list[ContentBlock] = []
     saw_refusal = False
     if isinstance(msg, dict):
-        content = _message_content(
-            msg, is_cut_off=raw_fr in _ENDS_MID_CALL, is_openrouter=is_openrouter
-        )
+        content = _message_content(msg, kind, is_cut_off=raw_fr in _ENDS_MID_CALL)
         saw_refusal = _refusal(msg) is not None
 
     finish_reason: FinishReason
@@ -1287,7 +1406,7 @@ def _parse_chat_body(
         finish_reason=finish_reason,
         usage=_parse_chat_usage(val.get("usage")),
         model_id=model_id,
-        upstream_route=_parse_openrouter_route(val) if is_openrouter else None,
+        upstream_route=_parse_openrouter_route(val) if kind is ProviderKind.OPENROUTER else None,
     )
 
 
@@ -1420,9 +1539,8 @@ class _ChatStreamTranslator:
         if refusal is not None:
             self._saw_refusal = True
             self._blocks.push(chunks, "refusal", refusal)
-        text = _content_text(delta)
-        if text is not None:
-            self._blocks.push(chunks, "content", text)
+        for piece in _content_pieces(delta, self._kind):
+            self._content_piece(piece, chunks)
         chunks.extend(CitationChunk(citation=c) for c in _annotation_citations(delta))
         tcs = delta.get("tool_calls")
         if isinstance(tcs, list):
@@ -1430,6 +1548,21 @@ class _ChatStreamTranslator:
                 chunks.extend(self._tool_call_delta(json_entry(tc, "a Chat Completions tool call")))
         self._blocks.after(chunks, 0)
         return chunks
+
+    def _content_piece(
+        self, piece: TextBlock | ThinkingBlock | ProviderToolBlock, chunks: list[StreamingChunk]
+    ) -> None:
+        match piece:
+            case TextBlock(text=text):
+                self._blocks.push(chunks, "content", text)
+            case ThinkingBlock(text=text, signature=signature):
+                chunks.append(ThinkingDeltaChunk(text=text))
+                if signature is not None:
+                    chunks.append(ThinkingSignatureChunk(provider=self._kind, signature=signature))
+            case ProviderToolBlock(provider=provider, data=data):
+                chunks.append(ProviderToolChunk(provider=provider, data=data))
+            case _:
+                assert_never(piece)
 
     def _tool_call_delta(self, tc: dict[str, Any]) -> list[StreamingChunk]:
         """A piece of a tool call: its name starts it, with the last id its index had, and its

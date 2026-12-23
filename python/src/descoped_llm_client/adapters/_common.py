@@ -334,6 +334,7 @@ def classify_generic_status(resp: ErrorResponse, message: str) -> LlmProviderErr
         return LlmProviderError.rate_limited(
             RateLimitReason.QUOTA if status == 402 else rate_limit_reason(resp.kind, resp.body),
             None if resp.retry_after_ms is None else ceil_seconds(resp.retry_after_ms),
+            message,
         )
     if status == 408 or 500 <= status <= 599:
         return LlmProviderError.transient(status=status, detail=message)

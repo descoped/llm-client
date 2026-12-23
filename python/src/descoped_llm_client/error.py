@@ -66,6 +66,9 @@ class RateLimitedErrorDetail:
     reason: RateLimitReason
     retry_after_seconds: int | None = None
     kind: Literal["rate_limited"] = "rate_limited"
+    #: The provider's own error text, as a ``status`` error has it; None for ``limiter`` and when
+    #: the provider sent none.
+    message: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,8 +137,8 @@ def _format_provider_error(detail: LlmProviderErrorDetail) -> str:
             return f"context window exceeded for model {model}"
         case FilteredErrorDetail(reason=reason):
             return f"request filtered: {reason}"
-        case RateLimitedErrorDetail(reason=reason):
-            return f"rate limited ({reason.value})"
+        case RateLimitedErrorDetail(reason=reason, message=text):
+            return f"rate limited ({reason.value})" + ("" if text is None else f": {text}")
         case TransientErrorDetail(status=status, detail=msg):
             return f"transient upstream error ({status}): {msg}"
         case UpstreamTimeoutErrorDetail(phase=phase):
@@ -212,8 +215,14 @@ class LlmProviderError(Exception):
         cls,
         reason: RateLimitReason,
         retry_after_seconds: int | None = None,
+        message: str | None = None,
     ) -> LlmProviderError:
-        return cls(RateLimitedErrorDetail(reason=reason, retry_after_seconds=retry_after_seconds))
+        """An empty ``message`` counts as absent."""
+        return cls(
+            RateLimitedErrorDetail(
+                reason=reason, retry_after_seconds=retry_after_seconds, message=message or None
+            )
+        )
 
     @classmethod
     def transient(cls, status: int, detail: str) -> LlmProviderError:

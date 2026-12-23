@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import assert_never
 
 from descoped_llm_client.credential import (
@@ -87,6 +87,9 @@ class Secrets:
             case TransientErrorDetail(status=status, detail=text):
                 clean = self._redact(text)
                 return detail if clean is text else TransientErrorDetail(status, clean)
+            case RateLimitedErrorDetail(message=str(text)):
+                clean = self._redact(text)
+                return detail if clean is text else replace(detail, message=clean)
             case StatusErrorDetail(status=status, message=text):
                 clean = self._redact(text)
                 return detail if clean is text else StatusErrorDetail(status, clean)

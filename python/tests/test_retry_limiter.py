@@ -721,3 +721,11 @@ async def test_a_cancelled_retry_keeps_the_tokens_it_took() -> None:
             await call
     assert info.value.kind == "cancelled"
     assert policy.budget_tokens == 6
+
+
+def test_a_rate_limit_prints_the_text_of_the_provider() -> None:
+    with_text = LlmProviderError.rate_limited(RateLimitReason.QUOTA, None, "Insufficient credits")
+    assert str(with_text) == "rate limited (quota): Insufficient credits"
+    assert (
+        str(LlmProviderError.rate_limited(RateLimitReason.LIMITER, 2)) == "rate limited (limiter)"
+    )

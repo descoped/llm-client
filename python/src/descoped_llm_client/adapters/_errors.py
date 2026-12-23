@@ -13,7 +13,11 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
 )
 from descoped_llm_client.egress import ErrorResponse, ceil_seconds
-from descoped_llm_client.error import LlmProviderError, RateLimitReason
+from descoped_llm_client.error import (
+    LlmProviderError,
+    RateLimitedErrorDetail,
+    RateLimitReason,
+)
 from descoped_llm_client.types import ProviderKind, SafetyCategorySafety, _loads_strict_json
 
 #: The text of an error object that has no message.
@@ -37,7 +41,8 @@ def error_after_head(
     """The error of an error object after a ``2xx`` head: that of an answer with this body and the
     status the object gives, without a delay hint."""
     stated = dict(error)
-    if not isinstance(stated.get("message"), str):
+    has_message = isinstance(stated.get("message"), str)
+    if not has_message:
         stated["message"] = _NO_ERROR_MESSAGE
     code = stated.get("code")
     # Any other number counts as absent.
@@ -46,7 +51,11 @@ def error_after_head(
     else:
         status = _named_status(kind, stated) or 400
     body = json.dumps({"error": stated}).encode()
-    return classify(ErrorResponse(status, body, None, kind, after_head=True))
+    classified = classify(ErrorResponse(status, body, None, kind, after_head=True))
+    if not has_message and isinstance(classified.detail, RateLimitedErrorDetail):
+        # The provider sent no text.
+        return LlmProviderError.rate_limited(classified.detail.reason)
+    return classified
 
 
 def _named_status(kind: ProviderKind, error: Mapping[str, Any]) -> int | None:
@@ -138,12 +147,13 @@ def openai_dialect_error(resp: ErrorResponse, model: str) -> LlmProviderError:
     is_openrouter = resp.kind is ProviderKind.OPENROUTER
     if is_openrouter:
         error = with_provider_message(error)
-        own = _openrouter_error(resp, error, model)
-        if own is not None:
-            return own
     code, error_type = non_empty_str(error.get("code")), non_empty_str(error.get("type"))
     stated_message = error.get("message")
     message = stated_message if isinstance(stated_message, str) else raw
+    text = f"{code}: {message}" if code else message
+    own = _openrouter_error(resp, error, model, text) if is_openrouter else None
+    if own is not None:
+        return own
     if resp.status == 400 and _is_context_overflow(code, error_type, message):
         return LlmProviderError.context_exceeded(model=model)
     # Not for a refused redirect, whose body says nothing about the call.
@@ -151,8 +161,8 @@ def openai_dialect_error(resp: ErrorResponse, model: str) -> LlmProviderError:
         if code in _REFUSED_PROMPT_CODES:
             return LlmProviderError.filtered(SafetyCategorySafety())
         if not is_openrouter and is_openai_quota_code(code):
-            return LlmProviderError.rate_limited(RateLimitReason.QUOTA, _delay_hint(resp))
-    err = classify_generic_status(resp, f"{code}: {message}" if code else message)
+            return LlmProviderError.rate_limited(RateLimitReason.QUOTA, _delay_hint(resp), text)
+    err = classify_generic_status(resp, text)
     if resp.after_head and code is None and error_type and err.kind == "transient":
         # Without a code the text of an error after a 2xx head names the type (spec §2.6).
         return LlmProviderError.transient(status=resp.status, detail=f"{error_type}: {message}")
@@ -164,9 +174,10 @@ def _delay_hint(resp: ErrorResponse) -> int | None:
 
 
 def _openrouter_error(
-    resp: ErrorResponse, error: Mapping[str, Any], model: str
+    resp: ErrorResponse, error: Mapping[str, Any], model: str, text: str
 ) -> LlmProviderError | None:
-    """What only OpenRouter says, in the ``metadata`` of its error object."""
+    """What only OpenRouter says, in the ``metadata`` of its error object; ``text`` is the error's
+    text."""
     stated = error.get("metadata")
     metadata: Mapping[str, Any] = stated if isinstance(stated, dict) else {}
     error_type = metadata.get("error_type")
@@ -174,7 +185,7 @@ def _openrouter_error(
         return LlmProviderError.context_exceeded(model=model)
     if resp.status == 402 and metadata.get("limit_source") == "openrouter_in_flight_budget":
         # The account's other calls hold its budget for now: the credit is not spent (spec §6.2.4).
-        return LlmProviderError.rate_limited(RateLimitReason.RATE, _delay_hint(resp))
+        return LlmProviderError.rate_limited(RateLimitReason.RATE, _delay_hint(resp), text)
     if resp.status == 403 and (
         metadata.get("reasons") is not None or error_type in ("content_policy_violation", "refusal")
     ):
