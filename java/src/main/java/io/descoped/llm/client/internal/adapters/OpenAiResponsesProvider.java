@@ -539,23 +539,10 @@ public final class OpenAiResponsesProvider implements Provider {
                                         null));
     }
 
-    /** Whether an output item is a call of a tool OpenAI runs itself, which is kept whole. */
-    private static boolean isProviderToolItem(String type) {
-        return switch (type) {
-            case "web_search_call",
-                    "code_interpreter_call",
-                    "file_search_call",
-                    "mcp_list_tools",
-                    "mcp_call",
-                    "tool_search_call",
-                    "tool_search_output" ->
-                    true;
-            default -> false;
-        };
-    }
-
     /** The name of a computer call, which has none on the wire. */
     private static final String COMPUTER = "computer";
+    private static final String AN_ITEM = "an OpenAI output item";
+    private static final String A_PART = "a part of an OpenAI message";
     private static final String FUNCTION_CALL = "function_call";
     private static final String ARGUMENTS = "arguments";
     private static final String PHASE = "phase";
@@ -896,13 +883,17 @@ public final class OpenAiResponsesProvider implements Provider {
         }
     }
 
-    /** Adds a message item's text and refusal parts, and tells whether it has a refusal. */
+    /**
+     * Adds a message item's text and refusal parts, and tells whether it has a refusal. A part of
+     * another type cannot go back on its own, so it fails the call (spec §7).
+     */
     private static boolean addMessage(JsonValue.JsonObject item, List<ContentBlock> content) {
         boolean refused = false;
         String phase = AdapterSupport.nonEmpty(item, PHASE).orElse(null);
         for (JsonValue value : item.getArray("content").map(JsonValue.JsonArray::elements).orElse(List.of())) {
-            JsonValue.JsonObject part = value.asObject().orElseGet(JsonValue::emptyObject);
-            switch (part.getString("type").orElse("")) {
+            JsonValue.JsonObject part = AdapterSupport.jsonEntry(value, A_PART);
+            String type = AdapterSupport.entryType(part, A_PART);
+            switch (type) {
                 case "output_text" ->
                         AdapterSupport.nonEmpty(part, "text")
                                 .ifPresent(
@@ -921,9 +912,12 @@ public final class OpenAiResponsesProvider implements Provider {
                     refused = true;
                     addRefusal(part, phase, content);
                 }
-                default -> {
-                    // Another kind of part has no text.
-                }
+                default ->
+                        throw new LlmProviderError.Parse(
+                                        "an OpenAI message has a part of type "
+                                                + type
+                                                + ", which the client does not know")
+                                .toException();
             }
         }
         return refused;
@@ -984,13 +978,8 @@ public final class OpenAiResponsesProvider implements Provider {
                         .orElseThrow(() -> AdapterSupport.noAnswer("Responses", "output"))
                         .elements();
         for (JsonValue itemVal : outputs) {
-            Optional<JsonValue.JsonObject> itemOpt = itemVal.asObject();
-            if (itemOpt.isEmpty()) {
-                continue;
-            }
-            JsonValue.JsonObject item = itemOpt.get();
-            String ty = item.getString("type").orElse("");
-            switch (ty) {
+            JsonValue.JsonObject item = AdapterSupport.jsonEntry(itemVal, AN_ITEM);
+            switch (AdapterSupport.entryType(item, AN_ITEM)) {
                 case "message" -> sawRefusal |= addMessage(item, content);
                 case "reasoning" -> reasoning(item).ifPresent(content::add);
                 case "function_call" -> {
@@ -1047,11 +1036,8 @@ public final class OpenAiResponsesProvider implements Provider {
                     sawRefusal = true;
                     addRefusal(item, null, content);
                 }
-                default -> {
-                    if (isProviderToolItem(ty)) {
-                        content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
-                    }
-                }
+                // Every other item is kept whole, whatever its type is (spec §7).
+                default -> content.add(new ContentBlock.ProviderTool(ProviderKind.OPENAI, item));
             }
         }
 
@@ -1078,7 +1064,8 @@ public final class OpenAiResponsesProvider implements Provider {
                 case FinishReason.EndTurn _,
                         FinishReason.ToolUse _,
                         FinishReason.StopSequence _,
-                        FinishReason.Paused _ ->
+                        FinishReason.Paused _,
+                        FinishReason.MalformedOutput _ ->
                         throw new LlmProviderError.Parse(
                                         "OpenAI function_call cut off in a completed response")
                                 .toException();
@@ -1230,7 +1217,7 @@ public final class OpenAiResponsesProvider implements Provider {
                 case "response.output_item.done" ->
                         itemDone(
                                 outputIndex(val),
-                                val.getObject("item").orElseGet(JsonValue::emptyObject),
+                                AdapterSupport.jsonEntry(val.get("item"), AN_ITEM),
                                 chunks);
                 case "response.output_text.delta" -> textDelta(val, chunks);
                 case "response.output_text.annotation.added" -> {
@@ -1346,11 +1333,7 @@ public final class OpenAiResponsesProvider implements Provider {
                             : opened;
             switch (type) {
                 case FUNCTION_CALL -> functionCallDone(idx, item, chunks);
-                case AdapterSupport.OPENAI_COMPUTER_CALL -> {
-                    if (!item.fields().isEmpty()) {
-                        computerCallDone(item, chunks);
-                    }
-                }
+                case AdapterSupport.OPENAI_COMPUTER_CALL -> computerCallDone(item, chunks);
                 case "reasoning" ->
                         reasoning(item)
                                 .ifPresent(block -> reasoningDone(block, isStreamed, chunks));
@@ -1365,10 +1348,10 @@ public final class OpenAiResponsesProvider implements Provider {
                     addRefusal(item, null, content);
                     textDone(idx, content, isStreamed, chunks);
                 }
+                // Every other item is kept whole, whatever its type is (spec §7).
                 default -> {
-                    if (isProviderToolItem(type) && !item.fields().isEmpty()) {
-                        chunks.add(new StreamingChunk.ProviderTool(ProviderKind.OPENAI, item));
-                    }
+                    AdapterSupport.entryType(item, AN_ITEM);
+                    chunks.add(new StreamingChunk.ProviderTool(ProviderKind.OPENAI, item));
                 }
             }
         }

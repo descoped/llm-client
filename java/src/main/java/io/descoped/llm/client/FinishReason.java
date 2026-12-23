@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Closed 6-variant completion termination reason ({@code spec/v0.3.md} §2.4).
+ * Closed 7-variant completion termination reason ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface FinishReason
         permits FinishReason.EndTurn,
@@ -14,6 +14,7 @@ public sealed interface FinishReason
                 FinishReason.StopSequence,
                 FinishReason.ToolUse,
                 FinishReason.Paused,
+                FinishReason.MalformedOutput,
                 FinishReason.Filtered {
 
     /** Natural end of turn. */
@@ -29,6 +30,11 @@ public sealed interface FinishReason
      * message to continue it.
      */
     Paused PAUSED = new Paused();
+    /**
+     * The provider says that the output broke the form it had to have: the schema of the request, or
+     * that of a tool call. Discard the answer and run none of its tool calls.
+     */
+    MalformedOutput MALFORMED_OUTPUT = new MalformedOutput();
 
     /**
      * Creates a {@link Filtered} finish reason.
@@ -52,6 +58,8 @@ public sealed interface FinishReason
             case StopSequence _ -> JsonValue.objectBuilder().put("kind", "stop_sequence").build();
             case ToolUse _ -> JsonValue.objectBuilder().put("kind", "tool_use").build();
             case Paused _ -> JsonValue.objectBuilder().put("kind", "paused").build();
+            case MalformedOutput _ ->
+                    JsonValue.objectBuilder().put("kind", "malformed_output").build();
             case Filtered(var reason) ->
                     JsonValue.objectBuilder()
                             .put("kind", "filtered")
@@ -102,6 +110,10 @@ public sealed interface FinishReason
                 rejectUnknown(obj, Set.of("kind"));
                 yield PAUSED;
             }
+            case "malformed_output" -> {
+                rejectUnknown(obj, Set.of("kind"));
+                yield MALFORMED_OUTPUT;
+            }
             case "filtered" -> {
                 rejectUnknown(obj, Set.of("kind", Filtered.REASON_KEY));
                 JsonValue r = obj.get(Filtered.REASON_KEY);
@@ -142,6 +154,9 @@ public sealed interface FinishReason
 
     /** The provider stopped in the middle of its own tool calls. */
     record Paused() implements FinishReason {}
+
+    /** The provider says that the output broke the form it had to have. */
+    record MalformedOutput() implements FinishReason {}
 
     /**
      * Output filtered or refused on safety/policy grounds.

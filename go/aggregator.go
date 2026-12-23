@@ -240,7 +240,7 @@ func (a *StreamAggregator) applyMessageDelta(c MessageDeltaChunk) error {
 func isFinishReasonValue(reason FinishReason) bool {
 	switch reason.(type) {
 	case FinishReasonEndTurn, FinishReasonMaxTokens, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused,
-		FinishReasonFiltered:
+		FinishReasonMalformedOutput, FinishReasonFiltered:
 		return true
 	}
 	return false
@@ -258,7 +258,7 @@ func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
 
 	if a.toolUseBuf != nil {
 		switch finishReason.(type) {
-		case FinishReasonMaxTokens, FinishReasonStopSequence, FinishReasonFiltered:
+		case FinishReasonMaxTokens, FinishReasonStopSequence, FinishReasonMalformedOutput, FinishReasonFiltered:
 			a.toolUseBuf = nil
 		case FinishReasonEndTurn, FinishReasonToolUse, FinishReasonPaused:
 			return nil, &AggregatorError{Kind: AggErrUnterminatedToolUse}

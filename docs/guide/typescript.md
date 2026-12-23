@@ -400,7 +400,7 @@ several providers and throws `SchemaDialectError` (exposing `violation.path` and
 `responseParseJson(response)` returns a `JsonValue` or throws
 `LlmClientError` (`parse`). For tool coercion, `coerceViaToolUse(name, description, schema)` returns
 `[ToolDefinition, ToolChoice]`, and `extractCoercedResponse(response, name)` returns the `JsonObject` or throws
-`ToolCoercionError` (`no_tool_use_block` or `tool_name_mismatch`).
+`ToolCoercionError` (`no_tool_use_block`, `tool_name_mismatch`, or `malformed_output`).
 
 ```ts
 import {

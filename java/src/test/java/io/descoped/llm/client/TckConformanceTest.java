@@ -733,6 +733,8 @@ final class TckConformanceTest {
 
     private static JsonValue.JsonObject coercionErrorJson(CoercionError error) {
         return switch (error) {
+            case CoercionError.MalformedOutput _ ->
+                    JsonValue.objectBuilder().put("kind", "malformed_output").build();
             case CoercionError.NoToolUseBlock _ ->
                     JsonValue.objectBuilder().put("kind", "no_tool_use_block").build();
             case CoercionError.ToolNameMismatch(var expected, var found) ->

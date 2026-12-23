@@ -2588,7 +2588,6 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		SafetyCategoryBlocklist{},
 		SafetyCategoryProhibitedContent{},
 		SafetyCategorySensitivePII{},
-		SafetyCategoryMalformedToolCall{},
 		SafetyCategoryCyber{},
 		SafetyCategoryBio{},
 		SafetyCategoryFrontierLLM{},
@@ -2597,7 +2596,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	}
 	requireCanaryHandlesVariants[SafetyCategory](t, "SafetyCategory", safety,
 		SafetyCategorySafety{}, SafetyCategoryRecitation{}, SafetyCategoryBlocklist{},
-		SafetyCategoryProhibitedContent{}, SafetyCategorySensitivePII{}, SafetyCategoryMalformedToolCall{},
+		SafetyCategoryProhibitedContent{}, SafetyCategorySensitivePII{},
 		SafetyCategoryCyber{}, SafetyCategoryBio{}, SafetyCategoryFrontierLLM{},
 		SafetyCategoryGeneralHarms{}, SafetyCategoryOther{})
 
@@ -2607,11 +2606,13 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		FinishReasonStopSequence{},
 		FinishReasonToolUse{},
 		FinishReasonPaused{},
+		FinishReasonMalformedOutput{},
 		FinishReasonFiltered{Reason: SafetyCategorySafety{}},
 	}
 	requireCanaryHandlesVariants[FinishReason](t, "FinishReason", finishReasons,
 		FinishReasonEndTurn{}, FinishReasonMaxTokens{}, FinishReasonStopSequence{},
-		FinishReasonToolUse{}, FinishReasonPaused{}, FinishReasonFiltered{})
+		FinishReasonToolUse{}, FinishReasonPaused{}, FinishReasonMalformedOutput{},
+		FinishReasonFiltered{})
 
 	rfs := []ResponseFormat{
 		ResponseFormatAuto{},

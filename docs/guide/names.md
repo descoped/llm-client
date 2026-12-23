@@ -159,6 +159,7 @@ TypeScript exposes response projections as free functions over plain `LlmRespons
 | Assistant replay message | `resp.to_assistant_message()` | `toAssistantMessage(resp)` | `resp.to_assistant_message()` | `resp.toAssistantMessage()` | `resp.ToAssistantMessage()` |
 | Strict JSON parse | `resp.parse_json()` | `responseParseJson(resp)` | `resp.parse_json()` | `resp.parseJson()` | `resp.DecodeJSON(&dst)` |
 | Finish reason | `FinishReason` | `FinishReason` | `FinishReason` | `FinishReason` | `FinishReason` |
+| Malformed output | `FinishReason::MalformedOutput` | `{ kind: "malformed_output" }` | `FinishReasonMalformedOutput` | `FinishReason.MalformedOutput` | `FinishReasonMalformedOutput` |
 | Safety category | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` |
 | Token usage | `TokenUsage` | `TokenUsage` | `TokenUsage` | `TokenUsage` | `TokenUsage` |
 | Upstream route metadata | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` |
@@ -397,6 +398,7 @@ live in `io.descoped.llm.client.error`.
 | Model routing error | `ModelRouteError` | `ModelRouteError` / `ModelRoutingError` | `ModelRouteError` | `ModelRouteError` / `ModelRouteException` | `*ModelRouteError` |
 | Stream aggregator error | `AggregatorError` | `AggregatorError` / `StreamAggregatorError` | `AggregatorError` | `AggregatorError` / `AggregatorException` | `*AggregatorError` |
 | Tool coercion error | `CoercionError` | `CoercionError` / `ToolCoercionError` | `CoercionError` | `CoercionError` / `CoercionException` | `*CoercionError` |
+| Coercion of malformed output | `CoercionError::MalformedOutput` | `{ kind: "malformed_output" }` | `MalformedOutputDetail` | `CoercionError.MalformedOutput` | `CoercionErrMalformedOutput` |
 | SSE line- and event-limit error | `SseParseError` | `SseParseError` / `SseParserError` | `SseParseError` | `SseParseError` / `SseParseException` | `ErrSSELineTooLong` / `ErrSSEEventTooLarge` |
 | Dialect violation error | `DialectViolation` | `DialectViolation` / `SchemaDialectError` | `DialectViolationError` | `Optional<DialectViolation>` | `*DialectViolation` |
 

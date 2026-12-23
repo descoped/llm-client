@@ -692,6 +692,9 @@ func CoerceViaToolUse(name, description string, schema any) (ToolDefinition, Too
 
 // ExtractCoercedResponse returns the JSON object input of the first ToolUseBlock matching expectedName.
 func ExtractCoercedResponse(resp *LlmResponse, expectedName string) (map[string]any, error) {
+	if _, malformed := resp.FinishReason.(FinishReasonMalformedOutput); malformed {
+		return nil, &CoercionError{Kind: CoercionErrMalformedOutput}
+	}
 	var firstSeen *string
 	for _, block := range resp.Content {
 		if tu, ok := block.(ToolUseBlock); ok {

@@ -222,8 +222,8 @@ pub enum ContentBlock {
     RedactedThinking {
         data: String,
     },
-    /// What a provider did with a tool it runs itself, as its own JSON object. Send it back
-    /// unchanged; only the same provider reads it.
+    /// A piece of an answer in the provider's own JSON: what it did with a tool it runs itself, or a
+    /// block that has no other kind here. Send it back unchanged; only the same provider reads it.
     ProviderTool {
         provider: ProviderKind,
         data: Map<String, Value>,

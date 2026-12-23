@@ -287,7 +287,7 @@ func assertTextFinishReason(t *testing.T, targetName, check string, fr FinishRea
 	switch v := fr.(type) {
 	case FinishReasonEndTurn, FinishReasonMaxTokens, FinishReasonStopSequence:
 		return
-	case FinishReasonToolUse, FinishReasonPaused:
+	case FinishReasonToolUse, FinishReasonPaused, FinishReasonMalformedOutput:
 		t.Fatalf("%s/%s: unexpected finish_reason %q", targetName, check, v.FinishReasonKind())
 	case FinishReasonFiltered:
 		reason := "<nil>"
