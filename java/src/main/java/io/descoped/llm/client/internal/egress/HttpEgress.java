@@ -7,6 +7,8 @@ import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.SpeechChunk;
 import io.descoped.llm.client.SpeechStream;
 import io.descoped.llm.client.TokenUsage;
+import io.descoped.llm.client.TraceContext;
+import io.descoped.llm.client.TraceContextSource;
 import io.descoped.llm.client.egress.RetryContext;
 import io.descoped.llm.client.egress.RetryDecision;
 import io.descoped.llm.client.egress.RetryPolicy;
@@ -18,6 +20,7 @@ import io.descoped.llm.client.error.SseParseException;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.internal.json.Utf8;
 import io.descoped.llm.client.internal.observer.CallObservation;
+import io.descoped.llm.client.internal.tls.ProviderTls;
 import io.descoped.llm.client.limiter.AttemptOutcome;
 import io.descoped.llm.client.limiter.CallInfo;
 import io.descoped.llm.client.limiter.Limiter;
@@ -67,6 +70,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import javax.net.ssl.SSLContext;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -113,17 +117,44 @@ public final class HttpEgress implements AutoCloseable {
             ClientOptions options,
             ProviderProfile profile,
             Supplier<@Nullable SentSecret> ownSecret) {
-        this.options = Objects.requireNonNull(options, "options");
         Objects.requireNonNull(profile, "profile");
+        SSLContext tls =
+                ProviderTls.context(Objects.requireNonNull(options, "options"), profile);
+        this.options = withoutTls(options);
         this.ownSecret = Objects.requireNonNull(ownSecret, "ownSecret");
         this.provider = profile.id();
         this.kind = profile.kind();
-        this.client =
+        HttpClient.Builder builder =
                 HttpClient.newBuilder()
                         .connectTimeout(options.connectTimeout())
                         .followRedirects(HttpClient.Redirect.NEVER)
-                        .proxy(new DirectForPlainHttp(ProxySelector.getDefault()))
-                        .build();
+                        .proxy(new DirectForPlainHttp(ProxySelector.getDefault()));
+        if (tls != null) {
+            builder.sslContext(tls);
+        }
+        this.client = builder.build();
+    }
+
+    /**
+     * The options the provider keeps: without the TLS material, which is read once, here ({@code
+     * spec/v0.3.md} §6.6).
+     */
+    private static ClientOptions withoutTls(ClientOptions options) {
+        return new ClientOptions(
+                options.connectTimeout(),
+                options.unaryDeadline(),
+                options.awaitingResponse(),
+                options.streamIdle(),
+                options.retryPolicy(),
+                options.limiter(),
+                options.chatCapabilitiesOverride(),
+                options.openrouterReferer(),
+                options.openrouterTitle(),
+                options.openrouterProviderPreferences(),
+                options.observer(),
+                null,
+                null,
+                options.traceContext());
     }
 
     /**
@@ -155,7 +186,7 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Returns the configured {@link ClientOptions}.
+     * Returns the configured {@link ClientOptions}, without the TLS material.
      *
      * @return options
      */
@@ -1241,19 +1272,46 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Builds the request, only once the attempt is admitted, and sends it. What was closed while the
-     * call waited fails here and sends nothing; the provider cannot be closed between the two steps.
+     * Builds the request, only once the attempt is admitted, and sends it with the caller's trace
+     * context. What was closed while the call waited fails here and sends nothing. The trace context
+     * is asked for between the two steps, for a request that was built and with no lock held: its
+     * callback may close the provider ({@code spec/v0.3.md} §6.7).
      */
     private CompletableFuture<HttpResponse<RawByteStream>> send(
             CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
+        HttpRequest request = traced(whileOpen(cancel, requestFactory));
+        return whileOpen(cancel, () -> client.sendAsync(request, RawByteStream.bodyHandler()));
+    }
+
+    /** Runs {@code step} while the provider cannot be closed, unless it or the call has ended. */
+    private <T> T whileOpen(CancellationToken cancel, Supplier<T> step) {
         sending.readLock().lock();
         try {
             cancel.throwIfCancelled();
             throwIfClosed();
-            return client.sendAsync(requestFactory.get(), RawByteStream.bodyHandler());
+            return step.get();
         } finally {
             sending.readLock().unlock();
         }
+    }
+
+    /**
+     * {@code request} with the headers of the caller's trace context; one whose callback fails goes
+     * out without them ({@code spec/v0.3.md} §6.7).
+     */
+    private HttpRequest traced(HttpRequest request) {
+        TraceContextSource source = options.traceContext();
+        if (source == null) {
+            return request;
+        }
+        TraceContext context;
+        try {
+            context = source.traceContext();
+        } catch (Throwable t) {
+            rethrowIfFatal(t);
+            return request;
+        }
+        return context == null ? request : TraceHeaders.add(request, context);
     }
 
     /** Waits for the response head of a request that was sent. */

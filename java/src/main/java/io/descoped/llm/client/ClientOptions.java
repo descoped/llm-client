@@ -33,6 +33,12 @@ import org.jspecify.annotations.Nullable;
  * @param openrouterProviderPreferences optional {@code provider} preferences object for OpenRouter
  * @param observer optional hook reporting every HTTP attempt and how each call ended
  *     ({@code spec/v0.3.md} §6.5); a provider without one pays nothing
+ * @param trustAnchorsPem optional PEM certificates of the only authorities the provider trusts
+ *     ({@code spec/v0.3.md} §6.6); unset, it trusts the JDK's default roots
+ * @param clientIdentity optional certificate chain and private key for a server that asks for a
+ *     client certificate ({@code spec/v0.3.md} §6.6)
+ * @param traceContext optional callback that gives each HTTP attempt its {@code traceparent} and
+ *     {@code tracestate} headers ({@code spec/v0.3.md} §6.7); without one neither is sent
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ClientOptions(
@@ -46,7 +52,10 @@ public record ClientOptions(
         @Nullable String openrouterReferer,
         @Nullable String openrouterTitle,
         @Nullable JsonValue openrouterProviderPreferences,
-        @Nullable LlmObserver observer) {
+        @Nullable LlmObserver observer,
+        @Nullable String trustAnchorsPem,
+        @Nullable ClientIdentity clientIdentity,
+        @Nullable TraceContextSource traceContext) {
 
     /** Default connect timeout (30 s). */
     public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(30);
@@ -146,6 +155,9 @@ public record ClientOptions(
         private @Nullable String openrouterTitle;
         private @Nullable JsonValue openrouterProviderPreferences;
         private @Nullable LlmObserver observer;
+        private @Nullable String trustAnchorsPem;
+        private @Nullable ClientIdentity clientIdentity;
+        private @Nullable TraceContextSource traceContext;
 
         private Builder() {}
 
@@ -281,6 +293,47 @@ public record ClientOptions(
         }
 
         /**
+         * Sets the only authorities the provider trusts ({@code spec/v0.3.md} §6.6). They replace
+         * the JDK's default roots and are never added to them: give both to trust both. Host name
+         * verification stays on. Refused on a provider whose base URL is {@code http://}.
+         *
+         * @param trustAnchorsPem PEM text with one or more certificates of root or intermediate
+         *     authorities, or {@code null} for the default roots
+         * @return this builder
+         */
+        public Builder trustAnchorsPem(@Nullable String trustAnchorsPem) {
+            this.trustAnchorsPem = trustAnchorsPem;
+            return this;
+        }
+
+        /**
+         * Sets the certificate chain and private key the provider presents to a server that asks
+         * for a client certificate ({@code spec/v0.3.md} §6.6). The identity stays the caller's,
+         * who may close it once the provider is built. Refused on a provider whose base URL is
+         * {@code http://}.
+         *
+         * @param clientIdentity the identity, or {@code null} for none
+         * @return this builder
+         */
+        public Builder clientIdentity(@Nullable ClientIdentity clientIdentity) {
+            this.clientIdentity = clientIdentity;
+            return this;
+        }
+
+        /**
+         * Sets the callback that gives each HTTP attempt its {@code traceparent} and {@code
+         * tracestate} headers ({@code spec/v0.3.md} §6.7). The provider's vendor or gateway
+         * receives them.
+         *
+         * @param traceContext the callback, or {@code null} to send neither header
+         * @return this builder
+         */
+        public Builder traceContext(@Nullable TraceContextSource traceContext) {
+            this.traceContext = traceContext;
+            return this;
+        }
+
+        /**
          * Builds the immutable {@link ClientOptions}.
          *
          * @return options
@@ -297,7 +350,10 @@ public record ClientOptions(
                     openrouterReferer,
                     openrouterTitle,
                     openrouterProviderPreferences,
-                    observer);
+                    observer,
+                    trustAnchorsPem,
+                    clientIdentity,
+                    traceContext);
         }
     }
 }

@@ -136,6 +136,14 @@ func callFromContext(ctx context.Context) *observedCall {
 	return call
 }
 
+// callerContext is the context the caller passed to the call ctx belongs to.
+func callerContext(ctx context.Context) context.Context {
+	if call := callFromContext(ctx); call != nil {
+		return call.ctx
+	}
+	return ctx
+}
+
 // reportAttempt reports one finished HTTP attempt of the observed call in ctx; it does nothing outside
 // one. status is 0 when no response head arrived; queued is nil when no Limiter is set.
 func reportAttempt(ctx context.Context, status int, headers http.Header, duration time.Duration, retry *RetryWait, queued *time.Duration) {

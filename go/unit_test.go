@@ -474,7 +474,11 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProviderProfile: %v", err)
 	}
-	egress := newHTTPEgress(DefaultClientOptions(), profile, nil)
+	client, err := newHTTPClient(DefaultClientOptions(), profile)
+	if err != nil {
+		t.Fatalf("newHTTPClient: %v", err)
+	}
+	egress := newHTTPEgress(DefaultClientOptions(), profile, nil, client)
 	defer egress.Close()
 
 	// Supply 4 immediate chunks so the reader goroutine fills rawCh (cap 1) and blocks

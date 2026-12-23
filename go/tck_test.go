@@ -1512,7 +1512,9 @@ type wireScenarioRun struct {
 	outcome  string
 	recorder *recordingObserver
 	parts    retryParts
-	secret   string
+	// traceContexts is set when the scenario answers the trace_context callback.
+	traceContexts *scriptedTraceContext
+	secret        string
 	// verifyExchanges asks tck/server whether the session's HTTP exchanges were the expected ones.
 	verifyExchanges func() error
 }
@@ -1556,6 +1558,8 @@ func executeWireScenario(httpClient *http.Client, serverURL string, sc map[strin
 		return err
 	}
 	provider, err := CreateProvider(profile, cred, opts)
+	// The provider has read it.
+	_ = opts.ClientIdentity.Close()
 	if err != nil {
 		return fmt.Errorf("CreateProvider failed: %w", err)
 	}
@@ -1700,6 +1704,9 @@ func (r *wireScenarioRun) clientOptions(profV map[string]any) (ClientOptions, er
 			return opts, err
 		}
 		r.parts = parts
+		if r.traceContexts, err = applyTransportOptions(co, &opts); err != nil {
+			return opts, err
+		}
 	}
 	if faulty, _ := r.sc["faulty_observer"].(bool); faulty {
 		opts.Observer = panickingObserver{}
@@ -1753,13 +1760,16 @@ func decodeWireRequest[Req any](sc map[string]any, what string) (Req, error) {
 }
 
 // checkAfterCall checks what the call left behind: the observer's events, the scripted policy's and
-// recording limiter's records, and the outbound wire expectations tck/server verifies (headers, query,
-// body, exchange count).
+// recording limiter's records, the answers of the trace_context callback, and the outbound wire
+// expectations tck/server verifies (headers, query, body, exchange count).
 func (r *wireScenarioRun) checkAfterCall() error {
 	if err := checkObserver(r.recorder, r.exp, r.secret); err != nil {
 		return err
 	}
 	if err := r.parts.check(r.exp); err != nil {
+		return err
+	}
+	if err := r.traceContexts.check(); err != nil {
 		return err
 	}
 	return r.verifyExchanges()
@@ -2384,6 +2394,7 @@ func TestTCKConformance100Percent(t *testing.T) {
 
 	runProfileVectors(t, root, &passed, &failed)
 	runCredentialVectors(t, root, &passed, &failed)
+	runClientTLSVectors(t, root, &passed, &failed)
 	runRoutingVectors(t, root, &passed, &failed)
 	runReconcileVectors(t, root, &passed, &failed)
 	runSSEVectors(t, root, &passed, &failed)

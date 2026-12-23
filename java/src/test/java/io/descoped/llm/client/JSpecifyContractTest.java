@@ -106,6 +106,9 @@ final class JSpecifyContractTest {
         assertNullableReturn(StreamingChunk.MessageDelta.class.getMethod("finishReason"));
         assertNullableReturn(LlmProviderError.RateLimited.class.getMethod("retryAfterSeconds"));
         assertNullableReturn(ClientOptions.class.getMethod("limiter"));
+        assertNullableReturn(ClientOptions.class.getMethod("clientIdentity"));
+        assertNullableReturn(TraceContextSource.class.getMethod("traceContext"));
+        assertNullableReturn(TraceContext.class.getMethod("tracestate"));
         assertNullableReturn(AttemptEndEvent.class.getMethod("queuedMs"));
         assertNullableReturn(RetryContext.class.getMethod("retryAfter"));
         assertNullableReturn(CallInfo.class.getMethod("model"));
@@ -118,6 +121,7 @@ final class JSpecifyContractTest {
         assertNonNullReturn(LlmRequest.class.getMethod("tools"));
         assertNonNullReturn(ClientOptions.class.getMethod("connectTimeout"));
         assertNonNullReturn(ClientOptions.class.getMethod("retryPolicy"));
+        assertNonNullReturn(TraceContext.class.getMethod("traceparent"));
         assertNonNullReturn(LlmProviderError.RateLimited.class.getMethod("reason"));
         assertNonNullReturn(ProviderProfile.class.getMethod("id"));
     }
