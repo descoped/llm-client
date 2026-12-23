@@ -17,8 +17,12 @@ import (
 )
 
 func call(chat llm.Chat, scenario string) (string, error) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	// Only this scenario cancels: in every other one, closing the stream has to let go of the request by itself.
+	ctx, cancel := context.Background(), func() {}
+	if scenario == "cancel" {
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+	}
 	request := llm.LlmRequest{Model: "m", MaxTokens: 16, Messages: []llm.Message{llm.UserMessage("a")}}
 	switch scenario {
 	case "unary", "sequential", "refused":

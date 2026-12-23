@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 TLS = REPO / "tck" / "tls"
-WORK = Path(tempfile.gettempdir()) / "llm-client-load"
+WORK = HERE / "target"
 LANGUAGES = ("rust", "ts", "python", "java", "go")
 
 # scenario: (calls, what every call must end as, all but the first are open at the server at once)
@@ -64,7 +64,9 @@ def build(name: str) -> None:
     }
     for step in steps[name]:
         args = [str(part) for part in step]
-        done = subprocess.run(args, capture_output=True, text=True, cwd=HERE)
+        # Cargo takes the toolchain pinned for the directory it runs in.
+        cwd = REPO / "rust" if name == "rust" else HERE
+        done = subprocess.run(args, capture_output=True, text=True, cwd=cwd)
         if done.returncode != 0:
             raise SystemExit(f"{name} does not build:\n{done.stdout}{done.stderr}")
 
@@ -107,11 +109,15 @@ def run_client(language: str, url: str, port: int) -> tuple[dict[str, dict], dic
         with ThreadPoolExecutor(1) as clock:
             limit = clock.submit(stop_after, client)
             outcomes = {}
+            stray = ""
             for line in client.stdout:
                 if line.strip() == "done":
                     break
-                entry = json.loads(line)
-                outcomes[entry["scenario"]] = entry["outcomes"]
+                try:
+                    entry = json.loads(line)
+                    outcomes[entry["scenario"]] = entry["outcomes"]
+                except (ValueError, KeyError, TypeError):
+                    stray += line
             # The client still holds its providers: whatever is open now, it did not let go of.
             deadline = time.monotonic() + RELEASE_SECONDS
             counted = stats(port, language)
@@ -121,7 +127,7 @@ def run_client(language: str, url: str, port: int) -> tuple[dict[str, dict], dic
             client.stdin.close()
             limit.result()
         errors.seek(0)
-        written = errors.read()
+        written = stray + errors.read()
     if client.returncode != 0:
         written += f"\nexit code {client.returncode}"
     return outcomes, counted, written.strip()
@@ -151,9 +157,18 @@ def judge(scenario: str, outcomes: dict[str, int], count: dict) -> list[str]:
 
 def check(protocol: str, languages: list[str]) -> list[tuple[str, str, str, dict, list[str]]]:
     rows = []
-    server = subprocess.Popen([str(WORK / "server"), str(TLS)], stdout=subprocess.PIPE, text=True)
+    at_once = [
+        f"{scenario}:{calls - 1}" for scenario, (calls, _, together) in PLAN.items() if together
+    ]
+    binary = WORK / "server"
+    if not binary.exists():
+        raise SystemExit("the server is not built: run without --no-build")
+    server = subprocess.Popen([str(binary), str(TLS), *at_once], stdout=subprocess.PIPE, text=True)
     try:
-        ports = json.loads(server.stdout.readline())
+        line = server.stdout.readline()
+        if not line:
+            raise SystemExit("the server did not start: see its message above")
+        ports = json.loads(line)
         url = f"https://127.0.0.1:{ports[protocol]}"
         for language in languages:
             outcomes, counted, written = run_client(language, url, ports["stats"])

@@ -12,8 +12,8 @@ then is one the client did not let go of.
 
 | Scenario | What the server does | How every call must end |
 |---|---|---|
-| `unary` | answers after 0.8 seconds | `ok`, all but the first open at once |
-| `stream` | sends a chunk every 40 ms, then ends the stream | `ok`, all but the first open at once |
+| `unary` | answers the first call, then holds the others until all of them are open | `ok`, all but the first open at once |
+| `stream` | the same, then sends some chunks and ends the stream | `ok`, all but the first open at once |
 | `close` | keeps the stream open; the client closes it after the first chunk | `closed` |
 | `cancel` | keeps the stream open; the client cancels the call after the first chunk | `cancelled` |
 | `cut` | drops the connection after the first chunk | `http` |
