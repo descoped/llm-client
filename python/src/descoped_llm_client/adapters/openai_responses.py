@@ -9,7 +9,6 @@ from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     StreamBlocks,
     as_nonneg_int,
-    as_token_count,
     citation_span,
     citations_in,
     entries,
@@ -23,12 +22,14 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
     read_answer,
     read_event,
+    reported,
     set_options,
     split_opening_system,
     tool_arguments,
     tool_result_output,
     typed_entry,
     url_citation,
+    usage_count,
     wire_domains,
     wire_location,
 )
@@ -784,18 +785,14 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     return with_options(body, request.provider_options)
 
 
-def _parse_responses_usage(usage_val: Any) -> TokenUsage:
-    if not isinstance(usage_val, dict):
-        return TokenUsage()
-    # OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count!
-    input_tokens = as_token_count(usage_val.get("input_tokens"))
-    output_tokens = as_token_count(usage_val.get("output_tokens"))
-    details = usage_val.get("input_tokens_details")
-    cached_tokens = as_token_count(details.get("cached_tokens")) if isinstance(details, dict) else 0
-    return TokenUsage(
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        cached_tokens=cached_tokens,
+def _parse_responses_usage(usage: Any) -> TokenUsage | None:
+    return reported(
+        TokenUsage(
+            input_tokens=usage_count(usage, "input_tokens"),
+            # OpenAI's output_tokens already include reasoning_tokens: never add them.
+            output_tokens=usage_count(usage, "output_tokens"),
+            cached_tokens=usage_count(usage, "input_tokens_details", "cached_tokens"),
+        )
     )
 
 
@@ -816,7 +813,7 @@ def _failed_response_error(response: dict[str, Any], model: str) -> LlmProviderE
     error = response.get("error")
     if isinstance(error, dict):
         return _error_object(error, model)
-    return LlmProviderError.transient(status=500, detail=_RESPONSE_FAILED)
+    return LlmProviderError.transient(status=None, detail=_RESPONSE_FAILED)
 
 
 def _incomplete_finish_reason(response: Mapping[str, Any]) -> FinishReason:
@@ -1291,6 +1288,5 @@ class _ResponsesStreamTranslator:
             finish_reason = FinishReasonToolUse()
         else:
             finish_reason = FinishReasonEndTurn()
-        usage_val = resp.get("usage")
-        usage = _parse_responses_usage(usage_val) if isinstance(usage_val, dict) else None
+        usage = _parse_responses_usage(resp.get("usage"))
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))

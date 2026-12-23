@@ -73,7 +73,8 @@ class RateLimitedErrorDetail:
 
 @dataclass(frozen=True, slots=True)
 class TransientErrorDetail:
-    status: int
+    #: The HTTP status; None for an error inside a ``2xx`` answer or stream that states none.
+    status: int | None
     detail: str
     kind: Literal["transient"] = "transient"
 
@@ -86,7 +87,8 @@ class UpstreamTimeoutErrorDetail:
 
 @dataclass(frozen=True, slots=True)
 class StatusErrorDetail:
-    status: int
+    #: The HTTP status; None for an error inside a ``2xx`` answer or stream that states none.
+    status: int | None
     message: str
     kind: Literal["status"] = "status"
 
@@ -140,11 +142,13 @@ def _format_provider_error(detail: LlmProviderErrorDetail) -> str:
         case RateLimitedErrorDetail(reason=reason, message=text):
             return f"rate limited ({reason.value})" + ("" if text is None else f": {text}")
         case TransientErrorDetail(status=status, detail=msg):
-            return f"transient upstream error ({status}): {msg}"
+            number = "" if status is None else f" ({status})"
+            return f"transient upstream error{number}: {msg}"
         case UpstreamTimeoutErrorDetail(phase=phase):
             return f"upstream timeout during {phase.value}"
         case StatusErrorDetail(status=status, message=msg):
-            return f"unexpected HTTP status {status}: {msg}"
+            what = "upstream error" if status is None else f"unexpected HTTP status {status}"
+            return f"{what}: {msg}"
         case ParseErrorDetail(detail=msg):
             return f"parse error: {msg}"
         case HttpErrorDetail(detail=msg):
@@ -225,7 +229,7 @@ class LlmProviderError(Exception):
         )
 
     @classmethod
-    def transient(cls, status: int, detail: str) -> LlmProviderError:
+    def transient(cls, status: int | None, detail: str) -> LlmProviderError:
         return cls(TransientErrorDetail(status=status, detail=detail))
 
     @classmethod
@@ -233,7 +237,7 @@ class LlmProviderError(Exception):
         return cls(UpstreamTimeoutErrorDetail(phase=phase))
 
     @classmethod
-    def status_error(cls, status: int, message: str) -> LlmProviderError:
+    def status_error(cls, status: int | None, message: str) -> LlmProviderError:
         return cls(StatusErrorDetail(status=status, message=message))
 
     @classmethod

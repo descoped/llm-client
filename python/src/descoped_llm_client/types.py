@@ -1686,10 +1686,14 @@ def _reasoning(raw: Any) -> ReasoningEffort | None:
 
 @dataclass(frozen=True, slots=True)
 class TokenUsage:
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cached_tokens: int = 0
-    #: Searches the provider reports; None when it reports no count.
+    """What the provider counted for one call; a count it does not report is None, never 0
+    (`spec/v0.3.md` §2.4)."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    #: The part of ``input_tokens`` read from the provider's cache.
+    cached_tokens: int | None = None
+    #: Searches the provider reports.
     web_search_requests: int | None = None
 
     def to_dict(self) -> dict[str, int]:
@@ -1708,15 +1712,10 @@ class TokenUsage:
             frozenset({"input_tokens", "output_tokens", "cached_tokens", "web_search_requests"}),
             "TokenUsage",
         )
-        counts = {
-            key: _require_int(data, key, "TokenUsage")
-            for key in ("input_tokens", "output_tokens", "cached_tokens")
-        }
-        for key, count in counts.items():
-            if count < 0:
-                raise _config_error(f"TokenUsage.{key} must be non-negative")
         return cls(
-            **counts,
+            input_tokens=_optional_nonneg_int(data, "input_tokens", "TokenUsage"),
+            output_tokens=_optional_nonneg_int(data, "output_tokens", "TokenUsage"),
+            cached_tokens=_optional_nonneg_int(data, "cached_tokens", "TokenUsage"),
             web_search_requests=_optional_nonneg_int(data, "web_search_requests", "TokenUsage"),
         )
 
@@ -2120,7 +2119,8 @@ def _block_container_id(block: ContentBlock) -> str | None:
 class LlmResponse:
     content: tuple[ContentBlock, ...]
     finish_reason: FinishReason
-    usage: TokenUsage
+    #: None when the provider reports no count.
+    usage: TokenUsage | None
     model_id: str
     upstream_route: UpstreamRoute | None = None
 
@@ -2251,9 +2251,10 @@ class LlmResponse:
         out: dict[str, Any] = {
             "content": [content_block_to_dict(b) for b in self.content],
             "finish_reason": finish_reason_to_dict(self.finish_reason),
-            "usage": self.usage.to_dict(),
             "model_id": self.model_id,
         }
+        if self.usage is not None:
+            out["usage"] = self.usage.to_dict()
         if self.upstream_route is not None:
             out["upstream_route"] = self.upstream_route.to_dict()
         return out
@@ -2271,7 +2272,8 @@ class LlmResponse:
             raise _config_error("LlmResponse.content must be a list")
         content = tuple(content_block_from_dict(b) for b in raw_content)
         finish_reason = finish_reason_from_dict(data.get("finish_reason"))
-        usage = TokenUsage.from_dict(data.get("usage"))
+        raw_usage = data.get("usage")
+        usage = None if raw_usage is None else TokenUsage.from_dict(raw_usage)
         model_id = _require_str(data, "model_id", "LlmResponse")
         raw_route = data.get("upstream_route")
         upstream_route = None if raw_route is None else UpstreamRoute.from_dict(raw_route)

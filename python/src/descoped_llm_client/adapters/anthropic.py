@@ -10,7 +10,6 @@ from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     StreamBlocks,
     as_nonneg_int,
-    as_token_count,
     as_token_count_or_none,
     citations_in,
     classify_generic_status,
@@ -24,12 +23,14 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
     read_answer,
     read_event,
+    reported,
     set_options,
     split_opening_system,
-    sum_token_counts,
+    sum_of,
     text_and_media,
     tool_arguments,
     typed_entry,
+    usage_count,
     wire_domains,
     wire_location,
 )
@@ -706,27 +707,16 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     return with_options(body, request.provider_options)
 
 
-def _parse_anthropic_usage(usage_val: Any) -> TokenUsage:
-    if not isinstance(usage_val, dict):
-        return TokenUsage()
-    base_in = as_token_count(usage_val.get("input_tokens"))
-    cache_create = as_token_count(usage_val.get("cache_creation_input_tokens"))
-    cache_read = as_token_count(usage_val.get("cache_read_input_tokens"))
-    output_tokens = as_token_count(usage_val.get("output_tokens"))
-    return TokenUsage(
-        input_tokens=sum_token_counts(base_in, cache_create, cache_read),
-        output_tokens=output_tokens,
-        cached_tokens=cache_read,
-        web_search_requests=_web_searches(usage_val),
-    )
-
-
-def _web_searches(usage: Mapping[str, Any]) -> int | None:
-    calls = usage.get("server_tool_use")
-    return (
-        as_token_count_or_none(calls.get("web_search_requests"))
-        if isinstance(calls, dict)
-        else None
+def _parse_anthropic_usage(usage: Any) -> TokenUsage | None:
+    return reported(
+        TokenUsage(
+            input_tokens=sum_of(
+                usage, "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"
+            ),
+            output_tokens=usage_count(usage, "output_tokens"),
+            cached_tokens=usage_count(usage, "cache_read_input_tokens"),
+            web_search_requests=usage_count(usage, "server_tool_use", "web_search_requests"),
+        )
     )
 
 
@@ -1083,8 +1073,7 @@ class _AnthropicStreamTranslator:
         if isinstance(usage_val, dict):
             self._usage = merge_counts(self._usage, usage_val)
         # Without a new count those of `message_start` stand (spec §7).
-        stated = isinstance(usage_val, dict) or self._usage
-        usage = _parse_anthropic_usage(self._usage) if stated else None
+        usage = _parse_anthropic_usage(self._usage)
         if (container := _container_data(delta)) is not None:
             chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=container))
         chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))

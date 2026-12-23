@@ -751,9 +751,9 @@ def _error_from(v: dict[str, Any]) -> LlmProviderError:
             RateLimitReason(v["reason"]), v.get("retry_after_seconds")
         )
     if kind == "transient":
-        return LlmProviderError.transient(status=v.get("status", 0), detail="")
+        return LlmProviderError.transient(status=v.get("status"), detail="")
     if kind == "status":
-        return LlmProviderError.status_error(status=v.get("status", 0), message="")
+        return LlmProviderError.status_error(status=v.get("status"), message="")
     if kind == "upstream_timeout":
         return LlmProviderError.upstream_timeout(UpstreamTimeoutPhase(v["phase"]))
     if kind == "http":
@@ -772,7 +772,8 @@ def _error_projection(error: LlmProviderError) -> dict[str, Any]:
             if seconds is not None:
                 out["retry_after_seconds"] = seconds
         case TransientErrorDetail(status=status) | StatusErrorDetail(status=status):
-            out["status"] = status
+            if status is not None:
+                out["status"] = status
         case UpstreamTimeoutErrorDetail(phase=phase):
             out["phase"] = phase.value
         case _:
@@ -1223,14 +1224,14 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
             if "model" in exp_err:
                 assert m == exp_err["model"]
         case TransientErrorDetail(status=st, detail=detail):
-            if "status" in exp_err:
-                assert st == exp_err["status"]
+            want = exp_err.get("status")
+            assert st == want, f"status mismatch: got {st!r}, exp {want!r}"
             if "detail" in exp_err:
                 want = exp_err["detail"]
                 assert detail == want, f"detail mismatch: got {detail!r}, exp {want!r}"
         case StatusErrorDetail(status=st, message=message):
-            if "status" in exp_err:
-                assert st == exp_err["status"]
+            want = exp_err.get("status")
+            assert st == want, f"status mismatch: got {st!r}, exp {want!r}"
             if "message" in exp_err:
                 want = exp_err["message"]
                 assert message == want, f"message mismatch: got {message!r}, exp {want!r}"
@@ -1506,6 +1507,10 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
     if exp_call is not None:
         mismatch = f"observer: call_end mismatch\ngot: {call}\nexp: {exp_call}"
         assert not _unstated(exp_call, call, "error_kind", "timeout_phase"), mismatch
+        # A stated usage is compared exactly, and one that the case states in no way fails it.
+        if "usage" in exp_call:
+            assert call.get("usage") == exp_call["usage"], mismatch
+        assert "has_usage" in exp_call or "usage" in exp_call or not call["has_usage"], mismatch
         assert _is_subset(exp_call, call), mismatch
     if secret is not None:
         assert secret not in json.dumps([recorder.attempts, recorder.calls]), (

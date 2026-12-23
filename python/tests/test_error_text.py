@@ -234,3 +234,17 @@ async def test_a_speech_answer_nested_too_deep_for_the_parser_is_parse(streaming
             else:
                 await generator.generate_speech(request)
     assert raised.value.kind == "parse"
+
+
+def test_an_error_without_a_status_prints_no_number() -> None:
+    def texts(status: int | None) -> list[str]:
+        return [
+            str(LlmProviderError.status_error(status, "boom")),
+            str(LlmProviderError.transient(status, "busy")),
+        ]
+
+    assert texts(None) == ["upstream error: boom", "transient upstream error: busy"]
+    assert texts(503) == [
+        "unexpected HTTP status 503: boom",
+        "transient upstream error (503): busy",
+    ]

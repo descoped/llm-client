@@ -10,10 +10,10 @@ from urllib.parse import quote
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     StreamBlocks,
-    as_token_count,
     as_token_count_or_none,
     classify_generic_status,
     encode_path_segment,
+    gemini_token_counts,
     has_mcp,
     json_body,
     json_entry,
@@ -24,9 +24,10 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
     read_answer,
     read_event,
+    reported,
     set_options,
     split_opening_system,
-    sum_token_counts,
+    usage_count,
 )
 from descoped_llm_client.adapters._embeddings import (
     EmbeddingConnection,
@@ -846,18 +847,14 @@ def _map_gemini_finish_reason(raw: str) -> FinishReason:
     return FinishReasonEndTurn()
 
 
-def _parse_gemini_usage(usage_val: Any) -> TokenUsage:
-    if not isinstance(usage_val, dict):
-        return TokenUsage()
-    prompt = as_token_count(usage_val.get("promptTokenCount"))
-    tool_use_prompt = as_token_count(usage_val.get("toolUsePromptTokenCount"))
-    cand = as_token_count(usage_val.get("candidatesTokenCount"))
-    thoughts = as_token_count(usage_val.get("thoughtsTokenCount"))
-    cached_tokens = as_token_count(usage_val.get("cachedContentTokenCount"))
-    return TokenUsage(
-        input_tokens=sum_token_counts(prompt, tool_use_prompt),
-        output_tokens=sum_token_counts(cand, thoughts),
-        cached_tokens=cached_tokens,
+def _parse_gemini_usage(val: Mapping[str, Any]) -> TokenUsage | None:
+    input_tokens, output_tokens = gemini_token_counts(val)
+    return reported(
+        TokenUsage(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=usage_count(val, "usageMetadata", "cachedContentTokenCount"),
+        )
     )
 
 
@@ -1050,7 +1047,7 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     ):
         raise no_answer("Gemini", "candidates")
     model_id = non_empty_str(val.get("modelVersion")) or fallback_model
-    usage = _parse_gemini_usage(val.get("usageMetadata"))
+    usage = _parse_gemini_usage(val)
 
     cand = _first_candidate(val)
     if cand is None:
@@ -1209,7 +1206,7 @@ class _GeminiStreamTranslator:
         usage: TokenUsage | None = None
         if isinstance(usage_val, dict):
             self._usage = merge_counts(self._usage, usage_val)
-            usage = _parse_gemini_usage(self._usage)
+            usage = _parse_gemini_usage({"usageMetadata": self._usage})
         if finish_reason is not None or usage is not None:
             chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
         return chunks

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import (
@@ -17,6 +18,8 @@ from descoped_llm_client.error import (
     LlmProviderError,
     RateLimitedErrorDetail,
     RateLimitReason,
+    StatusErrorDetail,
+    TransientErrorDetail,
 )
 from descoped_llm_client.types import ProviderKind, SafetyCategorySafety, _loads_strict_json
 
@@ -47,36 +50,45 @@ def error_after_head(
     code = stated.get("code")
     # Any other number counts as absent.
     if type(code) is int and 400 <= code <= 599:
-        status = code
+        status, known = code, True
     else:
-        status = _named_status(kind, stated) or 400
+        status, known = _named_status(kind, stated)
     body = json.dumps({"error": stated}).encode()
     classified = classify(ErrorResponse(status, body, None, kind, after_head=True))
-    if not has_message and isinstance(classified.detail, RateLimitedErrorDetail):
+    detail = classified.detail
+    if not has_message and isinstance(detail, RateLimitedErrorDetail):
         # The provider sent no text.
-        return LlmProviderError.rate_limited(classified.detail.reason)
+        return LlmProviderError.rate_limited(detail.reason)
+    if not known and isinstance(detail, StatusErrorDetail | TransientErrorDetail):
+        # The provider stated no status (spec §2.6).
+        return LlmProviderError(replace(detail, status=None))
     return classified
 
 
-def _named_status(kind: ProviderKind, error: Mapping[str, Any]) -> int | None:
-    """The status that the ``code`` or the ``type`` of an error object names."""
+def _named_status(kind: ProviderKind, error: Mapping[str, Any]) -> tuple[int, bool]:
+    """The status that the ``code`` or the ``type`` of an error object names, and True; or the one
+    by whose rules the object is read, and False (spec §7)."""
     code, error_type = non_empty_str(error.get("code")), non_empty_str(error.get("type"))
     match kind:
         case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
             if _is_context_overflow(code, error_type, error["message"]):
-                return 400
+                return 400, False
             if code == "rate_limit_exceeded" or error_type == "rate_limit_error":
-                return 429
-            return _openai_transient_status(code, error_type)
+                return 429, True
+            if code == "server_is_overloaded" or error_type == "service_unavailable_error":
+                return 503, True
+            return 500 if _is_server_failure(code, error_type) else 400, False
         case ProviderKind.ANTHROPIC:
-            return _ANTHROPIC_STATUSES.get(error_type or "")
+            status = _ANTHROPIC_STATUSES.get(error_type or "")
+            return (400, False) if status is None else (status, True)
         case ProviderKind.GEMINI | ProviderKind.SYSTEM_ONE:
-            return None
+            return 400, False
         case _:
             assert_never(kind)
 
 
-#: The HTTP status of the Anthropic error types that are not a mistake in the request.
+#: The HTTP status that Anthropic documents for the error types that are not a mistake in the
+#: request.
 _ANTHROPIC_STATUSES: Mapping[str, int] = {
     "rate_limit_error": 429,
     "billing_error": 402,
@@ -86,16 +98,14 @@ _ANTHROPIC_STATUSES: Mapping[str, int] = {
 }
 
 
-def _openai_transient_status(code: str | None, error_type: str | None) -> int | None:
-    """The status of a server-side failure an OpenAI-family error object names by its code or its
-    type, None for any other error (spec §7)."""
-    if code == "overloaded" or error_type == "overloaded_error":
-        return 529
-    if code == "server_is_overloaded" or error_type == "service_unavailable_error":
-        return 503
-    if code == "server_error" or error_type in ("server_error", "api_error"):
-        return 500
-    return None
+def _is_server_failure(code: str | None, error_type: str | None) -> bool:
+    """Whether an error object of OpenAI's dialect names a failure of the server that has no
+    documented status (spec §7)."""
+    return code in ("overloaded", "server_error") or error_type in (
+        "overloaded_error",
+        "server_error",
+        "api_error",
+    )
 
 
 #: The ``error.code`` values of OpenAI's dialect that say the content policy refused the prompt.

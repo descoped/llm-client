@@ -239,7 +239,7 @@ def test_the_json_form_leaves_out_what_is_absent() -> None:
     assert response.answer("b") is response.answers[1]
     assert response.answer("d") is None
     assert DecisionUsage(input_tokens=7, cached_input_tokens=2).to_token_usage() == TokenUsage(
-        input_tokens=7, output_tokens=0, cached_tokens=2
+        input_tokens=7, cached_tokens=2
     )
 
 
