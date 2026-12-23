@@ -17,7 +17,8 @@ import org.jspecify.annotations.Nullable;
  * Caller-configurable HTTP egress, retry policy, limiter, and provider options ({@code
  * spec/v0.3.md} §6.1–6.2).
  *
- * @param connectTimeout TCP connect timeout (default 30 s)
+ * @param connectTimeout limit for opening a connection: TCP, the tunnel of a proxy and TLS together
+ *     (default 30 s)
  * @param unaryDeadline total unary request deadline (default 600 s)
  * @param awaitingResponse streaming response header timeout (default 600 s)
  * @param streamIdle streaming raw-byte inter-chunk idle timeout (default 600 s)

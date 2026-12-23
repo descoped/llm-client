@@ -2,8 +2,11 @@ package io.descoped.llm.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.error.UpstreamTimeoutPhase;
 import io.descoped.llm.client.internal.adapters.OpenAiChatProvider;
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,6 +20,7 @@ import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -131,6 +135,84 @@ class LoopbackProxyTest {
             ProxySelector.setDefault(original);
         }
         assertEquals("https://openrouter.ai/api/v1", OpenAiChatProvider.OPENROUTER_DEFAULT_BASE_URL);
+    }
+
+    /**
+     * The connect timeout is one limit for opening a connection, a proxy's tunnel and TLS included (spec
+     * §6.1). The proxy opens the tunnel to {@code slow.example} late and never one to another host.
+     * Nothing answers the TLS handshake.
+     */
+    @Test
+    void connectTimeoutIsOneLimitForTheTunnelAndTls() throws Exception {
+        ProxySelector original = ProxySelector.getDefault();
+        try (ServerSocket proxy = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            Thread.ofVirtual().start(() -> stallEveryTunnel(proxy));
+            ProxySelector.setDefault(
+                    ProxySelector.of(
+                            new InetSocketAddress(
+                                    InetAddress.getLoopbackAddress(), proxy.getLocalPort())));
+            CompletableFuture<Duration> slow = CompletableFuture.supplyAsync(() -> stalledCall("slow.example"));
+            CompletableFuture<Duration> silent =
+                    CompletableFuture.supplyAsync(() -> stalledCall("silent.example"));
+            Duration most = Duration.ofMillis(1600);
+            assertTrue(slow.get(10, TimeUnit.SECONDS).compareTo(most) < 0, () -> "slow: " + slow.join());
+            assertTrue(silent.get(10, TimeUnit.SECONDS).compareTo(most) < 0, () -> "silent: " + silent.join());
+        } finally {
+            ProxySelector.setDefault(original);
+        }
+    }
+
+    private static Duration stalledCall(String host) {
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
+        ClientOptions options =
+                ClientOptions.builder()
+                        .connectTimeout(Duration.ofSeconds(1))
+                        .unaryDeadline(Duration.ofSeconds(5))
+                        .build();
+        try (Provider provider = LlmProviders.openaiCompatible("https://" + host, "k", options)) {
+            Chat chat = provider.chat().orElseThrow();
+            long started = System.nanoTime();
+            LlmProviderException ended =
+                    assertThrows(
+                            LlmProviderException.class,
+                            () -> chat.dispatch(request, CancellationToken.none()));
+            Duration took = Duration.ofNanos(System.nanoTime() - started);
+            assertEquals(
+                    new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.REQUEST_DEADLINE), ended.error());
+            return took;
+        }
+    }
+
+    private static void stallEveryTunnel(ServerSocket proxy) {
+        while (true) {
+            Socket socket;
+            try {
+                socket = proxy.accept();
+            } catch (IOException closed) {
+                return;
+            }
+            Thread.ofVirtual()
+                    .start(
+                            () -> {
+                                try (socket) {
+                                    InputStream in = socket.getInputStream();
+                                    StringBuilder head = new StringBuilder();
+                                    for (int b; head.indexOf("\r\n\r\n") < 0 && (b = in.read()) >= 0; ) {
+                                        head.append((char) b);
+                                    }
+                                    if (head.indexOf("CONNECT slow.example:443 ") == 0) {
+                                        Thread.sleep(700);
+                                        socket.getOutputStream()
+                                                .write(
+                                                        "HTTP/1.1 200 Connection established\r\n\r\n"
+                                                                .getBytes(StandardCharsets.US_ASCII));
+                                    }
+                                    in.transferTo(OutputStream.nullOutputStream());
+                                } catch (IOException | InterruptedException ended) {
+                                    // The client gave up.
+                                }
+                            });
+        }
     }
 
     /** Adds the request line of every connection to {@code seen} and answers 502. */

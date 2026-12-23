@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"runtime"
@@ -408,6 +409,8 @@ func newTransport(options ClientOptions, profile *ProviderProfile) (*http.Transp
 	if err != nil {
 		return nil, err
 	}
+	// connecting ends the attempt at ConnectTimeout. These two end what net/http still does then: it goes on opening
+	// the connection of a cancelled request.
 	connectTimeout := options.withDefaults().ConnectTimeout
 	dialer := &net.Dialer{
 		Timeout:   connectTimeout,
@@ -1071,24 +1074,40 @@ func (e *httpEgress) attempts(
 type sentAttempt struct {
 	resp *http.Response
 	err  error
-	// stoppedBeforeFire is whether the attempt's timer was stopped before it fired.
+	// stoppedBeforeFire is whether the attempt ended before a timer of it fired.
 	stoppedBeforeFire bool
-	// timedOut is set when the timer fired and cancelled the request.
+	// timedOut is set when a timer fired and cancelled the request.
 	timedOut *atomic.Bool
 	duration time.Duration
 }
 
+// connecting is req with one limit for opening its connection, from the dial to the end of the TLS handshake, a proxy's
+// tunnel included: expire is called when it is over. net/http has a limit for each step, and its own for the tunnel.
+// stop ends the limit when the request is over.
+func connecting(req *http.Request, limit time.Duration, expire func()) (traced *http.Request, stop func() bool) {
+	timer := time.AfterFunc(limit, expire)
+	return req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		// Called again when a kept connection turned out to be closed and net/http opens another.
+		GetConn: func(string) { timer.Reset(limit) },
+		GotConn: func(httptrace.GotConnInfo) { timer.Stop() },
+	})), timer.Stop
+}
+
 // sendAttempt sends the built request (spec §6.2.1, step 2) under stepTimeout, awaiting_response or what
-// is left of a unary call's deadline: when it fires, the timer cancels the request.
+// is left of a unary call's deadline: when it fires, the timer cancels the request. So does ConnectTimeout while the
+// connection is being opened (spec §6.1).
 func (e *httpEgress) sendAttempt(req *http.Request, stepTimeout time.Duration, cancelReq context.CancelFunc) sentAttempt {
 	timedOut := &atomic.Bool{}
-	timer := time.AfterFunc(stepTimeout, func() {
+	expire := func() {
 		timedOut.Store(true)
 		cancelReq()
-	})
+	}
+	timer := time.AfterFunc(stepTimeout, expire)
 	sentAt := time.Now()
-	resp, err := e.transport.RoundTrip(req)
-	stoppedBeforeFire := timer.Stop()
+	traced, stopConnecting := connecting(req, e.options.ConnectTimeout, expire)
+	resp, err := e.transport.RoundTrip(traced)
+	stopConnecting()
+	stoppedBeforeFire := timer.Stop() && !timedOut.Load()
 	return sentAttempt{
 		resp:              resp,
 		err:               err,

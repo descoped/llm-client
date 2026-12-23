@@ -981,7 +981,7 @@ public final class HttpEgress implements AutoCloseable {
             boolean handedOff = false;
             try {
                 long stepTimeoutNanos;
-                CompletableFuture<HttpResponse<RawByteStream>> sent;
+                Sent sent;
                 try {
                     stepTimeoutNanos = remainingNanos(bounds);
                     sent = send(cancel, requestFactory);
@@ -1396,11 +1396,25 @@ public final class HttpEgress implements AutoCloseable {
      * is asked for between the two steps, for a request that was built and with no lock held: its
      * callback may close the provider ({@code spec/v0.3.md} §6.7).
      */
-    private CompletableFuture<HttpResponse<RawByteStream>> send(
-            CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
-        HttpRequest request = traced(sentOnce(whileOpen(cancel, requestFactory)));
-        return whileOpen(cancel, () -> client.sendAsync(request, RawByteStream.bodyHandler()));
+    private Sent send(CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
+        CompletableFuture<Void> connected = new CompletableFuture<>();
+        HttpRequest request = traced(sentOnce(whileOpen(cancel, requestFactory), connected));
+        CompletableFuture<HttpResponse<RawByteStream>> response =
+                whileOpen(cancel, () -> client.sendAsync(request, RawByteStream.bodyHandler()));
+        response.whenComplete((_, _) -> connected.complete(null));
+        return new Sent(response, connected);
     }
+
+    /**
+     * A request that was sent.
+     *
+     * @param response its response head
+     * @param connected completes when its connection is open or the request has ended, at once for a
+     *     {@code GET}
+     */
+    private record Sent(
+            CompletableFuture<HttpResponse<RawByteStream>> response,
+            CompletableFuture<Void> connected) {}
 
     private static final Flow.Subscription NO_SUBSCRIPTION =
             new Flow.Subscription() {
@@ -1419,10 +1433,16 @@ public final class HttpEgress implements AutoCloseable {
      * {@code request}, whose body can be read once if it is a {@code POST}. With its property {@code
      * jdk.httpclient.enableAllMethodRetry} the JDK sends one again whose connection closed, past the
      * retry policy, the limiter and the observer ({@code spec/v0.3.md} §6.1, "One send per attempt").
+     *
+     * <p>{@code connected} completes when the JDK asks for the length of the body: it does so when it
+     * writes the headers, on an open connection. It gives no such sign for a {@code GET}, and an empty
+     * body in its place would send {@code Content-Length: 0} on JDK 25. So a {@code GET} has the JDK's
+     * own connect timeout only, which covers TCP and TLS but not the tunnel of a proxy.
      */
-    private static HttpRequest sentOnce(HttpRequest request) {
+    private static HttpRequest sentOnce(HttpRequest request, CompletableFuture<Void> connected) {
         HttpRequest.BodyPublisher body = request.bodyPublisher().orElse(null);
         if (body == null || !"POST".equals(request.method())) {
+            connected.complete(null);
             return request;
         }
         AtomicBoolean sent = new AtomicBoolean(false);
@@ -1430,6 +1450,7 @@ public final class HttpEgress implements AutoCloseable {
                 new HttpRequest.BodyPublisher() {
                     @Override
                     public long contentLength() {
+                        connected.complete(null);
                         return body.contentLength();
                     }
 
@@ -1479,12 +1500,18 @@ public final class HttpEgress implements AutoCloseable {
         return context == null ? request : TraceHeaders.add(request, context);
     }
 
-    /** Waits for the response head of a request that was sent. */
-    private static HttpResponse<RawByteStream> awaitHead(
-            CompletableFuture<HttpResponse<RawByteStream>> future,
+    /**
+     * Waits for the response head of a request that was sent, and for its connection at most the
+     * connect timeout, a proxy's tunnel and TLS included ({@code spec/v0.3.md} §6.1). The JDK's own
+     * connect timeout covers TCP and TLS, but not the tunnel.
+     */
+    private HttpResponse<RawByteStream> awaitHead(
+            Sent sent,
             CancellationToken cancel,
             long stepTimeoutNanos,
             UpstreamTimeoutPhase timeoutPhase) {
+        long startedNanos = System.nanoTime();
+        CompletableFuture<HttpResponse<RawByteStream>> future = sent.response();
         AtomicBoolean aborted = new AtomicBoolean(false);
         future.whenComplete(
                 (r, _) -> {
@@ -1497,7 +1524,12 @@ public final class HttpEgress implements AutoCloseable {
 
         try (var _ = cancel.onCancel(abortFuture)) {
             cancel.throwIfCancelled();
-            HttpResponse<RawByteStream> resp = future.get(stepTimeoutNanos, TimeUnit.NANOSECONDS);
+            sent.connected()
+                    .get(
+                            Math.min(stepTimeoutNanos, options.connectTimeout().toNanos()),
+                            TimeUnit.NANOSECONDS);
+            long leftNanos = stepTimeoutNanos - (System.nanoTime() - startedNanos);
+            HttpResponse<RawByteStream> resp = future.get(leftNanos, TimeUnit.NANOSECONDS);
             if (cancel.isCancelled()) {
                 aborted.set(true);
                 resp.body().cancel();

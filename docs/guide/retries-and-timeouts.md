@@ -16,7 +16,7 @@ before any network call.
 
 | Option | Default | Validation | Purpose |
 | --- | --- | --- | --- |
-| `connect_timeout` | `30 s` | Finite, `> 0` | Connection timeout, covering TCP connect and TLS handshake (`request_deadline` on unary, `awaiting_response` on streaming) |
+| `connect_timeout` | `30 s` | Finite, `> 0` | Connection timeout, one limit for the TCP connect, the tunnel of a proxy and the TLS handshake together (`request_deadline` on unary, `awaiting_response` on streaming) |
 | `unary_deadline` | `600 s` | Finite, `> 0` | Total unary deadline across admission, connect, retries, send, and body read (`request_deadline`) |
 | `awaiting_response` | `600 s` | Finite, `> 0` | Streaming header timeout per attempt and non-`2xx` stream error body timeout (`awaiting_response`) |
 | `stream_idle` | `600 s` | Finite, `> 0` | Streaming idle timeout between non-empty chunks of raw wire bytes (`stream_idle`) |

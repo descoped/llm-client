@@ -158,6 +158,38 @@ describe("a proxy that stalls", () => {
   }
 });
 
+// One limit for opening the connection, the tunnel and TLS included (spec §6.1): the tunnel opens late, and nothing
+// answers the TLS handshake.
+describe("the connect timeout", () => {
+  const original = https.globalAgent;
+  afterEach(() => {
+    https.globalAgent = original;
+  });
+
+  it("is one limit for the tunnel and TLS", { timeout: 8000 }, async () => {
+    const proxy = net.createServer((socket) => {
+      socket.once("data", (head) => {
+        if (head.toString("latin1").startsWith("CONNECT slow.example:443 ")) {
+          setTimeout(() => socket.write("HTTP/1.1 200 Connection established\r\n\r\n"), 700);
+        }
+      });
+    });
+    const HTTPS_PROXY = `http://127.0.0.1:${await listen(proxy)}`;
+    https.globalAgent = new https.Agent({ proxyEnv: { HTTPS_PROXY } });
+    const call = async (host: string): Promise<number> => {
+      using provider = openaiCompatible(`https://${host}`, "key", { connectTimeoutMs: 1000, unaryDeadlineMs: 5000 });
+      const started = performance.now();
+      await expect(provider.chat!.dispatch(REQUEST)).rejects.toMatchObject({
+        error: { kind: "upstream_timeout", phase: "request_deadline" },
+      });
+      return performance.now() - started;
+    };
+    const [slow, silent] = await Promise.all([call("slow.example"), call("silent.example")]);
+    expect(slow).toBeLessThan(1600);
+    expect(silent).toBeLessThan(1600);
+  });
+});
+
 describe("a server that switches protocols", () => {
   it("fails the call with http", { timeout: 4000 }, async () => {
     const server = net.createServer((socket) => {

@@ -3,6 +3,8 @@ package llmclient
 import (
 	"bufio"
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +12,10 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A plain http:// request (loopback only) goes direct, never through an environment proxy
@@ -171,4 +175,77 @@ func defaultHostsChild(t *testing.T) {
 		}
 		prov.Close()
 	}
+}
+
+// ConnectTimeout is one limit for opening a connection, a proxy's tunnel and TLS included (spec §6.1). The proxy opens
+// the tunnel to slow.example late and never one to another host. Nothing answers the TLS handshake. The calls are made
+// by a child test process, as above.
+func TestConnectTimeoutIsOneLimitForTheTunnelAndTLS(t *testing.T) {
+	if os.Getenv("LLMC_CONNECT_LIMIT_CHILD") == "1" {
+		connectLimitChild(t)
+		return
+	}
+	proxy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	go func() {
+		for {
+			conn, err := proxy.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				r, err := http.ReadRequest(bufio.NewReader(conn))
+				if err != nil {
+					return
+				}
+				if r.Host == "slow.example:443" {
+					time.Sleep(700 * time.Millisecond)
+					_, _ = conn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+				}
+				_, _ = io.Copy(io.Discard, conn)
+			}()
+		}
+	}()
+	proxyURL := "http://" + proxy.Addr().String()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestConnectTimeoutIsOneLimitForTheTunnelAndTLS$", "-test.v")
+	cmd.Env = append(os.Environ(),
+		"LLMC_CONNECT_LIMIT_CHILD=1",
+		"HTTPS_PROXY="+proxyURL, "https_proxy="+proxyURL,
+		"NO_PROXY=", "no_proxy=",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child: %v\n%s", err, out)
+	}
+}
+
+func connectLimitChild(t *testing.T) {
+	opts := DefaultClientOptions()
+	opts.ConnectTimeout = time.Second
+	opts.UnaryDeadline = 5 * time.Second
+	var calls sync.WaitGroup
+	for _, host := range []string{"slow.example", "silent.example"} {
+		calls.Go(func() {
+			provider, err := OpenAICompatible("https://"+host, "k", WithClientOptions(opts))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer provider.Close()
+			started := time.Now()
+			_, err = chatOf(t, provider).Dispatch(t.Context(), pingRequest())
+			took := time.Since(started)
+			var pe *LlmProviderError
+			if !errors.As(err, &pe) || pe.Kind != ErrKindUpstreamTimeout || pe.Phase != TimeoutPhaseRequestDeadline {
+				t.Errorf("%s: got %v, want upstream_timeout", host, err)
+			}
+			if took > 1600*time.Millisecond {
+				t.Errorf("%s: the call took %s", host, took)
+			}
+		})
+	}
+	calls.Wait()
 }
