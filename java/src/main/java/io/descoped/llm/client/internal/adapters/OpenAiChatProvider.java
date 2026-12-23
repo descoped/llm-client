@@ -305,7 +305,6 @@ public final class OpenAiChatProvider implements Provider {
             lifecycle.preflight(this, kind(), authMode, request, false, cancel);
             JsonValue.JsonObject wire = buildBody(request, false, dialect, profile, egress.options());
             String model = request.model();
-            boolean isOpenRouter = dialect == ChatDialect.OPENROUTER;
             return egress.unary(
                     cancel,
                     HttpEgress.CallSpec.dispatch(model),
@@ -324,12 +323,12 @@ public final class OpenAiChatProvider implements Provider {
                         VendorErrors.refuse(kind(), val, classify);
                         // A provider that failed after part of the answer: OpenRouter puts the error on
                         // the choice.
-                        if (isOpenRouter) {
+                        if (dialect == ChatDialect.OPENROUTER) {
                             firstChoice(val)
                                     .ifPresent(
                                             choice -> VendorErrors.refuse(kind(), choice, classify));
                         }
-                        return parseBody(val, model, isOpenRouter);
+                        return parseBody(val, model, kind());
                     },
                     LlmResponse::usage);
         }
@@ -830,8 +829,7 @@ public final class OpenAiChatProvider implements Provider {
                                                                 .build())
                                                 .build());
                             }
-                            // Never into the visible content. What another provider signed or
-                            // encrypted is left out.
+                            // What another provider signed or encrypted is left out.
                             case ContentBlock.Thinking(
                                             var text, var signature, var encrypted, var provider) -> {
                                 if (encrypted != null && provider == ProviderKind.OPENROUTER) {
@@ -840,7 +838,7 @@ public final class OpenAiChatProvider implements Provider {
                                     reasoning.append(text);
                                 }
                             }
-                            // Chat Completions has no block of its own for a provider's tools.
+                            // Only as a part of the content, or left out of the message.
                             case ContentBlock.RedactedThinking _, ContentBlock.ProviderTool _ -> {}
                             case ContentBlock.Image _,
                                     ContentBlock.Document _,
@@ -853,7 +851,12 @@ public final class OpenAiChatProvider implements Provider {
                     }
                     JsonValue.JsonObject.Builder obj =
                             JsonValue.objectBuilder().put("role", "assistant");
-                    if (!textParts.isEmpty() || toolCalls.isEmpty()) {
+                    Optional<JsonValue> parts = ChatContentParts.write(msg.content(), profile.kind());
+                    if (parts.isPresent()) {
+                        obj.put("content", parts.get());
+                        // The parts hold it.
+                        reasoning.setLength(0);
+                    } else if (!textParts.isEmpty() || toolCalls.isEmpty()) {
                         obj.put("content", textParts.toString());
                     }
                     if (!toolCalls.isEmpty()) {
@@ -1107,18 +1110,6 @@ public final class OpenAiChatProvider implements Provider {
 
     private static final String A_TOOL_CALL = "a Chat Completions tool call";
 
-    /**
-     * The text of a message or a delta, empty when there is none. Its {@code content} is a string, or
-     * {@code null} or absent; the library has no block for anything else (spec §7).
-     */
-    private static String messageContent(JsonValue.JsonObject message) {
-        Optional<JsonValue> content = message.optional("content").filter(value -> !value.isNull());
-        if (content.isPresent() && content.get().asString().isEmpty()) {
-            throw AdapterSupport.malformed("the content of a Chat Completions message is not a string");
-        }
-        return content.flatMap(JsonValue::asString).orElse("");
-    }
-
     /** The {@code function} of an entry of {@code tool_calls}, which must be a function call (spec §7). */
     private static Optional<JsonValue.JsonObject> calledFunction(JsonValue.JsonObject call) {
         Optional<String> type =
@@ -1144,7 +1135,8 @@ public final class OpenAiChatProvider implements Provider {
     }
 
     private static LlmResponse parseBody(
-            JsonValue.JsonObject obj, String fallbackModel, boolean isOpenRouter) {
+            JsonValue.JsonObject obj, String fallbackModel, ProviderKind kind) {
+        boolean isOpenRouter = kind == ProviderKind.OPENROUTER;
         List<ContentBlock> content = new ArrayList<>();
         boolean sawRefusal = false;
         boolean sawToolCall = false;
@@ -1170,10 +1162,8 @@ public final class OpenAiChatProvider implements Provider {
                     sawRefusal = true;
                     content.add(ContentBlock.text(refusal));
                 }
-                String text = messageContent(msg);
-                if (!text.isEmpty()) {
-                    content.add(new ContentBlock.Text(text, annotationCitations(msg), null, null));
-                }
+                ChatContentParts.join(
+                        content, ChatContentParts.read(msg), kind, annotationCitations(msg));
                 Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
                 if (tcsOpt.isPresent()) {
                     List<JsonValue> tcs = tcsOpt.get().elements();
@@ -1242,9 +1232,12 @@ public final class OpenAiChatProvider implements Provider {
                                         .anyMatch(OpenAiChatProvider::isNamedCall);
                         if (!called
                                 && !content.isEmpty()
-                                && content.getLast() instanceof ContentBlock.Thinking(var t, _, _, _)) {
+                                && content.getLast()
+                                        instanceof ContentBlock.Thinking(var t, var signature, _, _)) {
                             content.removeLast();
-                            content.add(new ContentBlock.Thinking(t, null, replay, ProviderKind.OPENROUTER));
+                            content.add(
+                                    new ContentBlock.Thinking(
+                                            t, signature, replay, ProviderKind.OPENROUTER));
                         } else {
                             content.add(new ContentBlock.Thinking("", null, replay, ProviderKind.OPENROUTER));
                         }
@@ -1416,6 +1409,21 @@ public final class OpenAiChatProvider implements Provider {
             }
         }
 
+        private void contentPiece(ChatContentParts.Piece piece, List<StreamingChunk> chunks) {
+            switch (piece) {
+                case ChatContentParts.Piece.Text(var text) ->
+                        blocks.push(chunks, ChatText.CONTENT, text);
+                case ChatContentParts.Piece.Thinking(var text, var signature) -> {
+                    chunks.add(new StreamingChunk.ThinkingDelta(text));
+                    if (signature != null) {
+                        chunks.add(new StreamingChunk.ThinkingSignature(kind, signature));
+                    }
+                }
+                case ChatContentParts.Piece.Other(var data) ->
+                        chunks.add(new StreamingChunk.ProviderTool(kind, data));
+            }
+        }
+
         List<StreamingChunk> translate(SseEvent ev) {
             String data = ev.data().trim();
             if (data.isEmpty()) {
@@ -1474,9 +1482,8 @@ public final class OpenAiChatProvider implements Provider {
                                         sawRefusal = true;
                                         blocks.push(chunks, ChatText.REFUSAL, r);
                                     });
-                    String text = messageContent(delta);
-                    if (!text.isEmpty()) {
-                        blocks.push(chunks, ChatText.CONTENT, text);
+                    for (ChatContentParts.Piece piece : ChatContentParts.read(delta)) {
+                        contentPiece(piece, chunks);
                     }
                     for (Citation citation : annotationCitations(delta)) {
                         chunks.add(new StreamingChunk.CitationChunk(citation));

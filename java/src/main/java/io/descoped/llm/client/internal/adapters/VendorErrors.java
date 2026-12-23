@@ -63,7 +63,8 @@ final class VendorErrors {
     static LlmProviderError afterHead(
             ProviderKind kind, JsonValue.JsonObject stated, HttpEgress.ErrorClassifier classify) {
         Map<String, JsonValue> fields = new LinkedHashMap<>(stated.fields());
-        if (stated.getString("message").isEmpty()) {
+        boolean hasMessage = stated.getString("message").isPresent();
+        if (!hasMessage) {
             fields.put("message", JsonValue.of(NO_ERROR_MESSAGE));
         }
         JsonValue.JsonObject error = new JsonValue.JsonObject(fields);
@@ -74,14 +75,19 @@ final class VendorErrors {
                         .map(Long::intValue)
                         .orElseGet(() -> namedStatus(kind, error).orElse(400));
         JsonValue body = JsonValue.objectBuilder().put("error", error).build();
-        return classify.classify(
-                new HttpEgress.ErrorResponse(
-                        status,
-                        NO_HEADERS,
-                        JsonCodec.stringify(body).getBytes(StandardCharsets.UTF_8),
-                        null,
-                        kind,
-                        true));
+        LlmProviderError classified =
+                classify.classify(
+                        new HttpEgress.ErrorResponse(
+                                status,
+                                NO_HEADERS,
+                                JsonCodec.stringify(body).getBytes(StandardCharsets.UTF_8),
+                                null,
+                                kind,
+                                true));
+        // Without a message the provider sent no text.
+        return !hasMessage && classified instanceof LlmProviderError.RateLimited(var reason, var hint, _)
+                ? new LlmProviderError.RateLimited(reason, hint)
+                : classified;
     }
 
     /** The status that the {@code code} or the {@code type} of an error object names. */
@@ -157,15 +163,16 @@ final class VendorErrors {
                 answer.get().getObject("error").orElseGet(JsonValue::emptyObject);
         boolean isOpenRouter = resp.kind() == ProviderKind.OPENROUTER;
         JsonValue.JsonObject error = isOpenRouter ? withProviderMessage(stated) : stated;
+        String code = AdapterSupport.nonEmpty(error, "code").orElse(null);
+        String type = AdapterSupport.nonEmpty(error, "type").orElse(null);
+        String message = error.getString("message").orElse(raw);
+        String text = code == null ? message : code + ": " + message;
         if (isOpenRouter) {
-            Optional<LlmProviderError> own = openRouter(resp, error, model);
+            Optional<LlmProviderError> own = openRouter(resp, error, model, text);
             if (own.isPresent()) {
                 return own.get();
             }
         }
-        String code = AdapterSupport.nonEmpty(error, "code").orElse(null);
-        String type = AdapterSupport.nonEmpty(error, "type").orElse(null);
-        String message = error.getString("message").orElse(raw);
         if (resp.status() == 400 && isContextOverflow(code, type, message)) {
             return new LlmProviderError.ContextExceeded(model);
         }
@@ -175,12 +182,10 @@ final class VendorErrors {
                 return new LlmProviderError.Filtered(SafetyCategory.SAFETY);
             }
             if (!isOpenRouter && AdapterSupport.isOpenAiQuotaCode(code)) {
-                return HttpEgress.rateLimited(RateLimitReason.QUOTA, resp.retryAfter());
+                return HttpEgress.rateLimited(RateLimitReason.QUOTA, resp.retryAfter(), text);
             }
         }
-        LlmProviderError generic =
-                HttpEgress.classifyGenericStatus(
-                        resp, code == null ? message : code + ": " + message);
+        LlmProviderError generic = HttpEgress.classifyGenericStatus(resp, text);
         // Without a code the text of an error after a 2xx head names the type (spec §2.6).
         return resp.afterHead()
                         && code == null
@@ -190,9 +195,12 @@ final class VendorErrors {
                 : generic;
     }
 
-    /** What only OpenRouter says, in the {@code metadata} of its error object. */
+    /**
+     * What only OpenRouter says, in the {@code metadata} of its error object; {@code text} is the error's
+     * text.
+     */
     private static Optional<LlmProviderError> openRouter(
-            HttpEgress.ErrorResponse resp, JsonValue.JsonObject error, String model) {
+            HttpEgress.ErrorResponse resp, JsonValue.JsonObject error, String model, String text) {
         JsonValue.JsonObject metadata =
                 error.getObject("metadata").orElseGet(JsonValue::emptyObject);
         String errorType = metadata.getString("error_type").orElse("");
@@ -204,7 +212,8 @@ final class VendorErrors {
                 && metadata.getString("limit_source")
                         .filter("openrouter_in_flight_budget"::equals)
                         .isPresent()) {
-            return Optional.of(HttpEgress.rateLimited(RateLimitReason.RATE, resp.retryAfter()));
+            return Optional.of(
+                    HttpEgress.rateLimited(RateLimitReason.RATE, resp.retryAfter(), text));
         }
         if (resp.status() == 403
                 && (metadata.optional("reasons").filter(reasons -> !reasons.isNull()).isPresent()

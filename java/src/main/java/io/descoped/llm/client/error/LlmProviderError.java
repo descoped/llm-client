@@ -3,6 +3,7 @@ package io.descoped.llm.client.error;
 import io.descoped.llm.client.ChatCapability;
 import io.descoped.llm.client.SafetyCategory;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
 import org.jspecify.annotations.Nullable;
 
@@ -123,13 +124,38 @@ public sealed interface LlmProviderError
      * @param reason why the call was rate limited
      * @param retryAfterSeconds the delay hint of that {@code 429} (or the limiter's remaining pause),
      *     rounded up to whole seconds, or {@code null} when there is none
+     * @param providerMessage the provider's own error text, as a {@link Status} has it, or {@code null}
+     *     for {@link RateLimitReason#LIMITER} and when the provider sent none; an empty text is none
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record RateLimited(RateLimitReason reason, @Nullable Long retryAfterSeconds)
+    record RateLimited(
+            RateLimitReason reason,
+            @Nullable Long retryAfterSeconds,
+            @Nullable String providerMessage)
             implements LlmProviderError {
         /** Compact constructor checking non-null reason. */
         public RateLimited {
             Objects.requireNonNull(reason, "reason");
+            providerMessage = "".equals(providerMessage) ? null : providerMessage;
+        }
+
+        /**
+         * An error without a text of a provider, such as a limiter's.
+         *
+         * @param reason why the call was rate limited
+         * @param retryAfterSeconds the wait in whole seconds, or {@code null} when there is none
+         */
+        public RateLimited(RateLimitReason reason, @Nullable Long retryAfterSeconds) {
+            this(reason, retryAfterSeconds, null);
+        }
+
+        /**
+         * Returns the optional text of the provider.
+         *
+         * @return optional text of the provider
+         */
+        public Optional<String> providerMessageOpt() {
+            return Optional.ofNullable(providerMessage);
         }
 
         /**

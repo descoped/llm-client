@@ -9,6 +9,7 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.ProfileError;
 import io.descoped.llm.client.error.ProfileException;
+import io.descoped.llm.client.error.RateLimitReason;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -80,6 +81,13 @@ class ErrorTextTest {
         assertEquals(
                 "configuration error: x",
                 new LlmProviderError.Configuration("x").toException().getMessage());
+        assertEquals(
+                "rate limited (quota): Insufficient credits",
+                new LlmProviderError.RateLimited(RateLimitReason.QUOTA, null, "Insufficient credits")
+                        .message());
+        assertEquals(
+                "rate limited (limiter)",
+                new LlmProviderError.RateLimited(RateLimitReason.LIMITER, 2L).message());
         // The record accessors still return the field.
         assertEquals("x", new LlmProviderError.Configuration("x").message());
         assertEquals("Not Found", new LlmProviderError.Status(404, "Not Found").message());

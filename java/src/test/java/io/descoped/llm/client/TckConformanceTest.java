@@ -1013,7 +1013,7 @@ final class TckConformanceTest {
     private static JsonValue.JsonObject errorProjection(LlmProviderError e) {
         JsonValue.JsonObject.Builder out = JsonValue.objectBuilder().put("kind", e.kind());
         switch (e) {
-            case LlmProviderError.RateLimited(var reason, var secs) -> {
+            case LlmProviderError.RateLimited(var reason, var secs, _) -> {
                 out.put("reason", reason.wireValue());
                 if (secs != null) {
                     out.put("retry_after_seconds", (long) secs);
@@ -3305,7 +3305,7 @@ final class TckConformanceTest {
                             "phase mismatch: got " + phase.wireValue() + ", exp " + p.get());
                 }
             }
-            case LlmProviderError.RateLimited(var reason, var secs) -> {
+            case LlmProviderError.RateLimited(var reason, var secs, var message) -> {
                 Optional<String> r = expErr.getString("reason");
                 if (r.isPresent() && !reason.wireValue().equals(r.get())) {
                     throw new AssertionError("reason mismatch: got " + reason + ", exp " + r.get());
@@ -3314,6 +3314,11 @@ final class TckConformanceTest {
                 if (!Objects.equals(s, secs)) {
                     throw new AssertionError(
                             "retry_after_seconds mismatch: got " + secs + ", exp " + s);
+                }
+                // A case with a provider text states it.
+                String m = expErr.getString("message").orElse(null);
+                if (!Objects.equals(m, message)) {
+                    throw new AssertionError("message mismatch: got " + message + ", exp " + m);
                 }
             }
             case LlmProviderError.Cancelled _,

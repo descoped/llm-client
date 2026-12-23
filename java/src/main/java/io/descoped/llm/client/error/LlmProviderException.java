@@ -47,8 +47,8 @@ public final class LlmProviderException extends RuntimeException {
             case LlmProviderError.ContextExceeded(var model) ->
                     "context window exceeded for model " + model;
             case LlmProviderError.Filtered(var reason) -> "request filtered: " + reason;
-            case LlmProviderError.RateLimited(var reason, _) ->
-                    "rate limited (" + reason.wireValue() + ")";
+            case LlmProviderError.RateLimited(var reason, _, var text) ->
+                    "rate limited (" + reason.wireValue() + ")" + (text == null ? "" : ": " + text);
             case LlmProviderError.Transient(var status, var detail) ->
                     "transient upstream error (" + status + "): " + detail;
             case LlmProviderError.UpstreamTimeout(var phase) ->

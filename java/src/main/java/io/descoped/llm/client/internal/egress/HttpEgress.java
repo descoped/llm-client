@@ -701,7 +701,8 @@ public final class HttpEgress implements AutoCloseable {
                     status == 402
                             ? RateLimitReason.QUOTA
                             : RetryPolicy.rateLimitReason(response.kind(), response.body()),
-                    response.retryAfter());
+                    response.retryAfter(),
+                    message);
         }
         if (status == 408 || (status >= 500 && status <= 599)) {
             return new LlmProviderError.Transient(status, message);
@@ -714,10 +715,13 @@ public final class HttpEgress implements AutoCloseable {
      *
      * @param reason why the vendor refused the call
      * @param retryAfter the delay hint, or {@code null}
+     * @param message the vendor's error text, empty when it sent none
      * @return the error
      */
-    public static LlmProviderError rateLimited(RateLimitReason reason, @Nullable Duration retryAfter) {
-        return new LlmProviderError.RateLimited(reason, retryAfter == null ? null : ceilSeconds(retryAfter));
+    public static LlmProviderError rateLimited(
+            RateLimitReason reason, @Nullable Duration retryAfter, String message) {
+        return new LlmProviderError.RateLimited(
+                reason, retryAfter == null ? null : ceilSeconds(retryAfter), message);
     }
 
     /** A delay hint rounded up to whole seconds, as {@code rate_limited.retry_after_seconds} carries it. */
