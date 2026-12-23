@@ -425,7 +425,12 @@ def parse_openai_models_list(
             raise LlmProviderError.parse("models list entry missing non-empty 'id'")
 
         models.append(
-            _openrouter_model(raw_id, item) if include_openrouter_fields else ModelInfo(id=raw_id)
+            _openrouter_model(raw_id, item)
+            if include_openrouter_fields
+            # vLLM and SGLang publish the length they serve the model with.
+            else ModelInfo(
+                id=raw_id, context_window=as_token_count_or_none(item.get("max_model_len"))
+            )
         )
     return models
 

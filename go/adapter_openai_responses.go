@@ -939,21 +939,29 @@ func (o *responsesOutput) addRefusal(refusal map[string]any, phase *string) {
 	}
 }
 
-// addReasoning adds a reasoning item: its summary parts joined by a line break, with its encrypted
-// value; nothing when it has neither.
-func (o *responsesOutput) addReasoning(item map[string]any) {
-	var summaryParts []string
-	summaries, _ := jsonSlice(item, "summary")
-	for _, rawS := range summaries {
-		sm, _ := rawS.(map[string]any)
-		if t, ok := jsonString(sm, "text"); ok {
-			summaryParts = append(summaryParts, t)
+// joinedParts is the text of an item's parts in a field, joined by a line break.
+func joinedParts(item map[string]any, field string) string {
+	var texts []string
+	parts, _ := jsonSlice(item, field)
+	for _, raw := range parts {
+		part, _ := raw.(map[string]any)
+		if t, ok := jsonString(part, "text"); ok {
+			texts = append(texts, t)
 		}
 	}
-	summaryText := strings.Join(summaryParts, "\n")
+	return strings.Join(texts, "\n")
+}
+
+// addReasoning adds a reasoning item: its text, which is its content, or its summary when that has none
+// (spec §7), with its encrypted value; nothing when it has neither.
+func (o *responsesOutput) addReasoning(item map[string]any) {
+	text := joinedParts(item, "content")
+	if text == "" {
+		text = joinedParts(item, "summary")
+	}
 	encrypted := nonEmptyString(item, "encrypted_content")
-	if summaryText != "" || encrypted != nil {
-		block := ThinkingBlock{Text: summaryText}
+	if text != "" || encrypted != nil {
+		block := ThinkingBlock{Text: text}
 		if encrypted != nil {
 			block.Encrypted, block.Provider = encrypted, ProviderKindOpenAI
 		}
@@ -1114,6 +1122,16 @@ func classifyErrorObject(errObj map[string]any, model string) *LlmProviderError 
 	return NewStatusError(400, msg)
 }
 
+// thinkingForm is one of the two forms of a reasoning item's text, by the name of its field.
+type thinkingForm string
+
+const (
+	// thinkingContent is the model's own text.
+	thinkingContent thinkingForm = "content"
+	// thinkingSummary is a summary of it.
+	thinkingSummary thinkingForm = "summary"
+)
+
 type responsesStreamTranslator struct {
 	model     string
 	openItems map[uint64]string
@@ -1121,10 +1139,13 @@ type responsesStreamTranslator struct {
 	phases map[uint64]*string
 	// callArgs holds the joined argument deltas of each open function_call, by output index.
 	callArgs map[uint64]*strings.Builder
-	// streamed holds the output indexes of the open items whose text or summary came in deltas.
+	// streamed holds the output indexes of the open items whose text came in deltas.
 	streamed map[uint64]bool
-	// heldBreaks holds back the line breaks between the parts of a summary, by output index: they go before
-	// the next delta of the item, and are dropped when no delta came (spec §7).
+	// thinkingForms holds the form of each open reasoning item's first delta, by output index: the other is
+	// not read.
+	thinkingForms map[uint64]thinkingForm
+	// heldBreaks holds back the line breaks between the parts of a reasoning text, by output index: they go
+	// before the next delta of the item, and are dropped when no delta came (spec §7).
 	heldBreaks  map[uint64][]StreamingChunk
 	sawRefusal  bool
 	sawToolCall bool
@@ -1197,27 +1218,53 @@ func (t *responsesStreamTranslator) translateEvent(eventName string, val map[str
 		return t.functionCallArgumentsDelta(val)
 	case "response.function_call_arguments.done":
 		return t.functionCallArgumentsDone(val)
+	case "response.content_part.added":
+		part, _ := jsonMap(val, "part")
+		if ty, _ := jsonString(part, "type"); ty == "reasoning_text" {
+			t.thinkingPart(val, "content_index", thinkingContent)
+		}
+	case "response.reasoning_text.delta":
+		return t.thinkingDelta(val, thinkingContent), nil
 	case "response.reasoning_summary_part.added":
-		// Unary joins the parts of a summary with a line break; so does the stream (spec §7).
-		if index, _ := jsonUint64(val, "summary_index"); index > 0 {
-			idx, _ := jsonUint64(val, "output_index")
-			if t.heldBreaks == nil {
-				t.heldBreaks = map[uint64][]StreamingChunk{}
-			}
-			t.heldBreaks[idx] = append(t.heldBreaks[idx], ThinkingDeltaChunk{Text: "\n"})
-		}
+		t.thinkingPart(val, "summary_index", thinkingSummary)
 	case "response.reasoning_summary_text.delta":
-		if delta, ok := responsesEventDelta(val); ok {
-			t.markStreamed(val)
-			idx, _ := jsonUint64(val, "output_index")
-			breaks := t.heldBreaks[idx]
-			delete(t.heldBreaks, idx)
-			return append(breaks, ThinkingDeltaChunk{Text: delta}), nil
-		}
+		return t.thinkingDelta(val, thinkingSummary), nil
 	case "response.completed", "response.incomplete", eventResponseFailed:
 		return t.responseFinished(eventName, val)
 	}
 	return nil, nil
+}
+
+// thinkingPart begins the next part of a reasoning text. Unary joins the parts with a line break; so does
+// the stream (spec §7).
+func (t *responsesStreamTranslator) thinkingPart(val map[string]any, indexKey string, form thinkingForm) {
+	idx, _ := jsonUint64(val, "output_index")
+	if known, ok := t.thinkingForms[idx]; ok && known != form {
+		return
+	}
+	if index, _ := jsonUint64(val, indexKey); index > 0 {
+		if t.heldBreaks == nil {
+			t.heldBreaks = map[uint64][]StreamingChunk{}
+		}
+		t.heldBreaks[idx] = append(t.heldBreaks[idx], ThinkingDeltaChunk{Text: "\n"})
+	}
+}
+
+// thinkingDelta is a piece of a reasoning text.
+func (t *responsesStreamTranslator) thinkingDelta(val map[string]any, form thinkingForm) []StreamingChunk {
+	idx, _ := jsonUint64(val, "output_index")
+	delta, ok := responsesEventDelta(val)
+	if known, seen := t.thinkingForms[idx]; !ok || seen && known != form {
+		return nil
+	}
+	if t.thinkingForms == nil {
+		t.thinkingForms = map[uint64]thinkingForm{}
+	}
+	t.thinkingForms[idx] = form
+	t.markStreamed(val)
+	breaks := t.heldBreaks[idx]
+	delete(t.heldBreaks, idx)
+	return append(breaks, ThinkingDeltaChunk{Text: delta})
 }
 
 // responsesEventDelta is an event's delta; false when it is empty.
@@ -1282,6 +1329,7 @@ func (t *responsesStreamTranslator) outputItemDone(val map[string]any) ([]Stream
 	delete(t.openItems, idx)
 	delete(t.phases, idx)
 	delete(t.streamed, idx)
+	delete(t.thinkingForms, idx)
 	var breaks []StreamingChunk
 	if streamed {
 		breaks = t.heldBreaks[idx]

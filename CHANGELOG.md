@@ -4,6 +4,13 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+- **Thinking from open models on the `openai` provider.** A server that sends the model's thinking itself, as vLLM does,
+  puts it in the `content` of a `reasoning` item and streams it as `response.reasoning_text.delta`. The client read only
+  the `summary`, so the thinking was missing, in `dispatch` and on a stream. It is now the text of the `thinking` block.
+- **The context window of a model on vLLM and SGLang.** `list_models` reads the `max_model_len` they publish as
+  `context_window`, on `openai` and `openai_compatible`.
+- **Documentation:** the providers page says how to start vLLM for tool calls and reasoning.
+
 ## 0.3.2 - 2026-12-23
 
 Published: Rust, TypeScript, Python, Java, Go

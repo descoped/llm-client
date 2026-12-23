@@ -207,9 +207,15 @@ export function parseOpenAiModelsList(
     if (id === undefined) {
       throw LlmClientError.parse("models list entry missing non-empty 'id'");
     }
-    models.push({ id, ...(includeOpenRouterFields ? openRouterFacts(obj) : {}) });
+    models.push({ id, ...(includeOpenRouterFields ? openRouterFacts(obj) : serverFacts(obj)) });
   }
   return models;
+}
+
+/** What a server of an OpenAI API publishes about a model: vLLM and SGLang its length (spec §7.1). */
+function serverFacts(obj: Record<string, unknown>): Omit<ModelInfo, "id"> {
+  const contextWindow = nonNegIntField(obj, "max_model_len");
+  return contextWindow === undefined ? {} : { context_window: contextWindow };
 }
 
 /** The facts OpenRouter publishes about a model (spec §7.1). */

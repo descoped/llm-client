@@ -374,6 +374,8 @@ pub(crate) fn parse_openai_models_list(
                 });
             info.tool_use = has("tools");
             info.structured_outputs = has("structured_outputs");
+        } else {
+            info.context_window = obj.get("max_model_len").and_then(token_count);
         }
         models.push(info);
     }

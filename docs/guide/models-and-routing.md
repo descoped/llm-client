@@ -30,7 +30,8 @@ and vendor-published metadata. Gemini's leading `models/` prefix is stripped fro
 | Field | Anthropic | Gemini | OpenRouter | OpenAI and compatible |
 |---|---|---|---|---|
 | `display_name` | yes | yes | yes | — |
-| `context_window`, `max_output` | yes | yes | yes | — |
+| `context_window` | yes | yes | yes | vLLM and SGLang |
+| `max_output` | yes | yes | yes | — |
 | `input_modalities` | yes | — | yes | — |
 | `output_modalities` | — | — | yes | — |
 | `reasoning_efforts` | yes | — | yes | — |
@@ -39,7 +40,8 @@ and vendor-published metadata. Gemini's leading `models/` prefix is stripped fro
 | `web_search`, `code_execution` | yes | — | — | — |
 
 Unpublished fields are absent (`None`), which indicates unknown metadata rather than `false`: OpenAI's endpoint returns
-only model IDs, so capability fields remain `None`. `llm-client` never infers metadata from model names.
+only model IDs, so every other field remains `None`. vLLM and SGLang also publish the length they serve a model with
+(`max_model_len`), which is its `context_window`. `llm-client` never infers metadata from model names.
 
 `input_modalities` and `output_modalities` normalize standard values to `text`, `image`, `audio`, `video`, and
 `document` (PDFs map to `document`); unrecognized vendor values pass through verbatim. `reasoning_efforts` lists the

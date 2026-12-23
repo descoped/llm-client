@@ -159,6 +159,140 @@
       }
     },
     {
+      "id": "wire/list-models/openai-compat-context-window",
+      "description": "vLLM and SGLang publish the length they serve a model with as max_model_len; null, as for a LoRA adapter, is unreported",
+      "mode": "list_models",
+      "profile": {
+        "id": "local-models",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "forbidden_headers": [
+              "authorization",
+              "api-key"
+            ]
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "qwen3-1.7b",
+                  "object": "model",
+                  "owned_by": "vllm",
+                  "root": "/models/qwen3-1.7b",
+                  "parent": null,
+                  "max_model_len": 16384
+                },
+                {
+                  "id": "qwen3-1.7b-lora",
+                  "object": "model",
+                  "owned_by": "vllm",
+                  "root": "/models/lora",
+                  "parent": "qwen3-1.7b",
+                  "max_model_len": null
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "qwen3-1.7b",
+            "context_window": 16384,
+            "display_name": null,
+            "max_output": null
+          },
+          {
+            "id": "qwen3-1.7b-lora",
+            "context_window": null,
+            "display_name": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "wire/list-models/openai-context-window",
+      "description": "The openai kind reads max_model_len too, from a server with a Responses API",
+      "mode": "list_models",
+      "profile": {
+        "id": "openai-models",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "required_headers": {
+              "authorization": "Bearer sk-tck-openai"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "qwen3-1.7b",
+                  "object": "model",
+                  "owned_by": "vllm",
+                  "root": "/models/qwen3-1.7b",
+                  "parent": null,
+                  "max_model_len": 16384
+                },
+                {
+                  "id": "qwen3-1.7b-lora",
+                  "object": "model",
+                  "owned_by": "vllm",
+                  "root": "/models/lora",
+                  "parent": "qwen3-1.7b",
+                  "max_model_len": null
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "models": [
+          {
+            "id": "qwen3-1.7b",
+            "context_window": 16384,
+            "display_name": null,
+            "max_output": null
+          },
+          {
+            "id": "qwen3-1.7b-lora",
+            "context_window": null,
+            "display_name": null,
+            "max_output": null
+          }
+        ]
+      }
+    },
+    {
       "id": "wire/list-models/err-compat-data-null",
       "description": "Older releases of Ollama list data: null when no model is installed; a data that is no array is parse, never an empty list",
       "mode": "list_models",

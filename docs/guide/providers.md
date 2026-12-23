@@ -119,9 +119,9 @@ Use `openai` (Responses API) for vendor OpenAI, stateless Responses servers such
 v1 route. Omit `/v1` from `base_url`; the adapter appends `/v1/responses` and `/v1/models` and always sends
 `store: false`.
 
-The Responses adapter surfaces reasoning summaries and encrypted reasoning blocks. It requires an `api_key` credential,
-so a keyless local server requires a placeholder ASCII key. Among custom Responses endpoints, only Ollama has been
-live-tested; Azure OpenAI's v1 route is implemented per vendor documentation.
+The Responses adapter surfaces reasoning, as a summary or as the text itself, and encrypted reasoning blocks. It
+requires an `api_key` credential, so a keyless local server requires a placeholder ASCII key. Among custom Responses
+endpoints, Ollama and vLLM have been live-tested; Azure OpenAI's v1 route is implemented per vendor documentation.
 
 Use `openai_compatible` (Chat Completions) for keyless loopback servers, Chat Completions endpoints, and Azure OpenAI
 deployments configured with `deployment` and `api_version`. Setting both Azure fields switches the adapter to the
@@ -146,6 +146,14 @@ behaviours:
   the profile to replay reasoning on subsequent turns.
 - **Unsupported inputs as HTTP `500`.** `llama-server` rejects unsupported images with HTTP `500`, which maps to
   `transient` and is retried by `ResilientRetry`.
+
+vLLM works through both kinds. It needs settings at start for some calls, and the reply is wrong without them:
+
+- **Tool calls** need `--enable-auto-tool-choice` and the `--tool-call-parser` of the model. vLLM enforces `required`
+  and a named tool. Under `none` the model still sees the tools and can write a call as text; omit `tools` instead, or
+  start vLLM with `--exclude-tools-when-tool-choice-none`.
+- **Reasoning** needs the `--reasoning-parser` of the model; without it the reasoning is part of the text. Set
+  `reasoning_field` to `reasoning` to replay it through `openai_compatible`.
 
 Additional endpoint support on local servers:
 

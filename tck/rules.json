@@ -940,7 +940,7 @@
     { "section": "2.5", "digest": "202f2eb5e2a6", "text": "| Field | Type | Meaning |" },
     { "section": "2.5", "digest": "bd22333b534e", "text": "| `id` | `string` | Model identifier. |" },
     { "section": "2.5", "digest": "feb4bc1ea190", "text": "| `display_name` | `string` (optional) | Human-readable name. |" },
-    { "section": "2.5", "digest": "3ec1dabdbbb0", "text": "| `context_window` | `integer` (optional) | Context window in tokens; Anthropic " },
+    { "section": "2.5", "digest": "11434f5dbda1", "text": "| `context_window` | `integer` (optional) | Context window in tokens; Anthropic " },
     { "section": "2.5", "digest": "452ad17fe6ed", "text": "| `max_output` | `integer` (optional) | Largest output, in tokens. |" },
     { "section": "2.5", "digest": "4b83c686e3ba", "text": "| `input_modalities` | `string[]` (optional) | Kinds of data the model takes. |" },
     { "section": "2.5", "digest": "4b02e5d84227", "text": "| `output_modalities` | `string[]` (optional) | Kinds of data the model gives. |" },
@@ -2365,12 +2365,15 @@
     { "section": "7", "digest": "58e8119d9a11", "text": "- A `tool_result` with `is_error: true` wraps its output as `{\"error\": output}`.", "rules": [
       {"rule": "A `tool_result` with `is_error: true` wraps its output as `{\"error\":", "cases": ["wire/openai-responses/request-named-tool-after-tool-results", "wire/openai-responses/replay-tool-arguments-canonical-json"]}
     ] },
-    { "section": "7", "digest": "94dbcd47f0c9", "text": "- `thinking` blocks map to and from `{ type: \"reasoning\", summary: text.isEmpty ", "rules": [
+    { "section": "7", "digest": "8af77c590c51", "text": "- A `thinking` block is sent as `{ type: \"reasoning\", summary: text.isEmpty ? []", "rules": [
+      {"rule": "its text is the text of `content` (`reasoning_text` parts,", "cases": ["wire/openai-responses/unary-reasoning-text", "wire/openai-responses/unary-reasoning-text-parts-and-summary"]},
       {"rule": "the adapter MUST still emit `\"summary\": []`. A block with", "cases": ["wire/openai-responses/replay-empty-thinking-summary-array", "wire/openai-responses/replay-thinking-without-content", "wire/openai-responses/reasoning-and-search-replayed-in-place"]},
-      {"rule": "Several `summary` parts are one `thinking` text, joined with `\\n`:", "cases": ["wire/openai-responses/unary-reasoning-summary-parts", "wire/openai-responses/streaming-reasoning-summary-parts"]},
+      {"rule": "Several `summary` parts are one `thinking` text, joined with `\\n`, and so are several `content` parts:", "cases": ["wire/openai-responses/unary-reasoning-summary-parts", "wire/openai-responses/streaming-reasoning-summary-parts", "wire/openai-responses/unary-reasoning-text-parts-and-summary", "wire/openai-responses/streaming-reasoning-text-parts-and-summary"]},
+      {"rule": "`response.reasoning_text.delta` brings the text of `content` and", "cases": ["wire/openai-responses/streaming-reasoning-text", "wire/openai-responses/streaming-reasoning-text-only-in-the-item"]},
+      {"rule": "the form that comes first is its text and the other is not read", "cases": ["wire/openai-responses/streaming-reasoning-text-parts-and-summary"]},
       {"rule": "A block with neither holds nothing the provider can read", "cases": ["wire/openai-responses/unary-adjacent-reasoning-items", "wire/openai-responses/streaming-adjacent-reasoning-items"]}
     ] },
-    { "section": "7", "digest": "6b710cca6a2b", "text": "- **Items on a stream:** `response.output_item.done` holds the whole item, and a", "rules": [
+    { "section": "7", "digest": "1f63fc0f2fe9", "text": "- **Items on a stream:** `response.output_item.done` holds the whole item, and a", "rules": [
       {"rule": "are sent as one `tool_use_delta`, from `response.function_call_arguments.done` or else from", "cases": ["wire/openai-responses/streaming-arguments-without-deltas"]},
       {"rule": "for which no delta came are sent as `dispatch` reads them", "tests": ["answers"]},
       {"rule": "An item that no `response.output_item.added` announced is read in the", "tests": ["answers"]}
@@ -2644,11 +2647,11 @@
       {"rule": "(inheriting `unary_deadline`, the retry policy and limiter (§6.2), no redirects,", "cases": ["wire/list-models/retry-429-then-ok", "wire/list-models/err-redirect-302-not-followed", "wire/list-models/err-content-encoded", "wire/list-models/cookies-are-not-sent-back"]}
     ] },
     { "section": "7.1", "digest": "56a4c74e1925", "text": "| Provider Kind / Mode | HTTP request | Auth and headers | Pagination | JSON to " },
-    { "section": "7.1", "digest": "8afc3e9162ff", "text": "| `openai` | `GET {base}/v1/models` | `Authorization: Bearer <key>` | Single pag", "rules": [
-      {"rule": "| `openai` | `GET {base}/v1/models` | `Authorization: Bearer <key>` |", "cases": ["wire/list-models/openai-single-page"]}
+    { "section": "7.1", "digest": "e278bc134852", "text": "| `openai` | `GET {base}/v1/models` | `Authorization: Bearer <key>` | Single pag", "rules": [
+      {"rule": "| `openai` | `GET {base}/v1/models` | `Authorization: Bearer <key>` |", "cases": ["wire/list-models/openai-single-page", "wire/list-models/openai-context-window"]}
     ] },
-    { "section": "7.1", "digest": "d5a1edf098f5", "text": "| `openai_compatible` (generic / loopback) | `GET {base}/v1/models` | `Authoriza", "rules": [
-      {"rule": "| `openai_compatible` (generic / loopback) | `GET {base}/v1/models` | `Authorization:", "cases": ["wire/list-models/openai-compat-loopback-keyless", "wire/list-models/err-compat-data-null"]}
+    { "section": "7.1", "digest": "e3e843573116", "text": "| `openai_compatible` (generic / loopback) | `GET {base}/v1/models` | `Authoriza", "rules": [
+      {"rule": "| `openai_compatible` (generic / loopback) | `GET {base}/v1/models` | `Authorization:", "cases": ["wire/list-models/openai-compat-loopback-keyless", "wire/list-models/openai-compat-context-window", "wire/list-models/err-compat-data-null"]}
     ] },
     { "section": "7.1", "digest": "5a5b7705aa1a", "text": "| `openai_compatible` (Azure) | `GET {base}/openai/models?api-version={api_versi", "rules": [
       {"rule": "| `openai_compatible` (Azure) | `GET {base}/openai/models?api-version={api_version}` | `api-key: <key>` (never", "cases": ["wire/list-models/azure-models"]}
@@ -2669,7 +2672,8 @@
     { "section": "7.1", "digest": "3f942a219cc4", "text": "| `anthropic` | `GET {base}/v1/models?limit=1000` | `x-api-key: <key>` or `Autho", "rules": [
       {"rule": "| `anthropic` | `GET {base}/v1/models?limit=1000` | `x-api-key: <key>` or `Authorization:", "cases": ["wire/list-models/anthropic-oauth-paginated", "wire/list-models/anthropic-published-facts"]}
     ] },
-    { "section": "7.1", "digest": "288dc8790751", "text": "**Published facts per entry.** Anthropic, Gemini and OpenRouter publish facts ab", "rules": [
+    { "section": "7.1", "digest": "5ce8cf798ef1", "text": "**Published facts per entry.** Anthropic, Gemini and OpenRouter publish facts ab", "rules": [
+      {"rule": "as `max_model_len`, which is its `context_window`", "cases": ["wire/list-models/openai-compat-context-window", "wire/list-models/openai-context-window"]},
       {"rule": "A `system_one` list in another shape is `parse`: a server", "cases": ["wire/decisions/err-list-models-openai-shape", "wire/decisions/list-models-llamacpp"]}
     ] },
     { "section": "7.1", "digest": "242bb1949adc", "text": "| `ModelInfo` field | `anthropic` | `gemini` | `openrouter` |" },
