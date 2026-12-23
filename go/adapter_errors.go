@@ -116,7 +116,8 @@ func isOpenAIContextOverflow(code, errType, message string) bool {
 // isRefusedPromptCode reports whether an error.code of OpenAI's dialect says the content policy refused the prompt.
 func isRefusedPromptCode(code string) bool {
 	switch code {
-	case "moderation_blocked", "content_policy_violation", "contentFilter", "content_filter":
+	case "moderation_blocked", "content_policy_violation", "image_content_policy_violation", "contentFilter",
+		"content_filter":
 		return true
 	}
 	return false
