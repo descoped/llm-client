@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/big"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1310,17 +1311,47 @@ func sameJSON(got, want any) error {
 	if err != nil {
 		return err
 	}
-	var gotVal, wantVal any
-	if err := json.Unmarshal(gotBytes, &gotVal); err != nil {
+	gotVal, err := decodeAnyPreserveNumbers(gotBytes)
+	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(wantBytes, &wantVal); err != nil {
+	wantVal, err := decodeAnyPreserveNumbers(wantBytes)
+	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(gotVal, wantVal) {
+	if !reflect.DeepEqual(exactNumbers(gotVal), exactNumbers(wantVal)) {
 		return fmt.Errorf("got: %s\nexp: %s", gotBytes, wantBytes)
 	}
 	return nil
+}
+
+// exactNumber is the value of a JSON number, written one way: 1 and 1.0 are the same, and no digit is lost.
+type exactNumber string
+
+// exactNumbers replaces every number of a decoded JSON value by its exactNumber.
+func exactNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		exact, ok := new(big.Rat).SetString(v.String())
+		if !ok {
+			return v
+		}
+		return exactNumber(exact.RatString())
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = exactNumbers(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = exactNumbers(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // verifySession asks tck/server whether the requests of the session were the expected ones.

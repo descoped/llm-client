@@ -1391,10 +1391,12 @@ where
     Ok(written)
 }
 
-/// Equal as JSON values: `1` and `1.0` are the same number.
+/// Equal as JSON values: `1` and `1.0` are the same number, and two integers are compared exactly.
 fn same_json(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(a), Value::Number(b)) => a == b || a.as_f64() == b.as_f64(),
+        (Value::Number(a), Value::Number(b)) if a.is_f64() || b.is_f64() => {
+            a.as_f64() == b.as_f64()
+        }
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
         }
