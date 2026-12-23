@@ -226,6 +226,7 @@ export class StreamAggregator {
       switch (finishReason.kind) {
         case "max_tokens":
         case "stop_sequence":
+        case "malformed_output":
         case "filtered":
           this.#toolUseBuf = undefined;
           break;

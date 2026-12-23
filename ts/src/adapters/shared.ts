@@ -904,6 +904,9 @@ export function readGeminiCandidate(
   if (finish?.kind === "max_tokens") {
     throw LlmClientError.parse(`the ${what} answer is cut off at the model's output limit`);
   }
+  if (finish?.kind === "malformed_output") {
+    throw LlmClientError.parse(`Gemini says that the ${what} answer is malformed`);
+  }
   if (candidate === undefined) {
     throw noAnswer(what, "candidate");
   }
@@ -938,6 +941,28 @@ export function eventObject(data: string, what: string): Record<string, unknown>
 /** The error of a `2xx` answer that lacks the field its content is in (spec §7). */
 export function noAnswer(what: string, field: string): LlmClientError {
   return LlmClientError.parse(`the ${what} answer has no ${field}`);
+}
+
+/** One entry of an answer's content, as `what` calls it: the object it must be (spec §7). */
+export function jsonEntry(entry: unknown, what: string): Record<string, unknown> {
+  const object = asRecord(entry);
+  if (object === undefined) {
+    throw LlmClientError.parse(`${what} is not a JSON object`);
+  }
+  return object;
+}
+
+/** An entry that must state its type, and that type. */
+export function typedEntry(
+  entry: unknown,
+  what: string,
+): readonly [object: Record<string, unknown>, type: string] {
+  const object = jsonEntry(entry, what);
+  const type = asNonEmptyString(object["type"]);
+  if (type === undefined) {
+    throw LlmClientError.parse(`${what} has no type`);
+  }
+  return [object, type];
 }
 
 /** The JSON object of an answer; `what` names the answer. */

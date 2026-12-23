@@ -1,5 +1,5 @@
 use crate::error::CoercionError;
-use crate::types::{ContentBlock, LlmResponse, ToolChoice, ToolDefinition};
+use crate::types::{ContentBlock, FinishReason, LlmResponse, ToolChoice, ToolDefinition};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -611,6 +611,9 @@ pub fn extract_coerced_response<'a>(
     response: &'a LlmResponse,
     expected_name: &str,
 ) -> Result<&'a Map<String, Value>, CoercionError> {
+    if response.finish_reason == FinishReason::MalformedOutput {
+        return Err(CoercionError::MalformedOutput);
+    }
     let mut first_seen: Option<&str> = None;
     for block in &response.content {
         if let ContentBlock::ToolUse { name, input, .. } = block {

@@ -20,6 +20,7 @@ from descoped_llm_client.types import (
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
+    FinishReasonMalformedOutput,
     FinishReasonMaxTokens,
     FinishReasonPaused,
     FinishReasonStopSequence,
@@ -227,7 +228,12 @@ class StreamAggregator:
 
         if self._tool_use_buf is not None:
             match finish_reason:
-                case FinishReasonMaxTokens() | FinishReasonStopSequence() | FinishReasonFiltered():
+                case (
+                    FinishReasonMaxTokens()
+                    | FinishReasonStopSequence()
+                    | FinishReasonMalformedOutput()
+                    | FinishReasonFiltered()
+                ):
                     self._tool_use_buf = None
                 case FinishReasonEndTurn() | FinishReasonToolUse() | FinishReasonPaused():
                     raise AggregatorError(UnterminatedToolUseDetail())

@@ -3636,6 +3636,20 @@
         "model_id": "claude-haiku-5-5"
       },
       "expected": { "error": { "kind": "no_tool_use_block" } }
+    },
+    {
+      "id": "vectors/schema/err-coerce-malformed-output",
+      "description": "The input of a call in an answer the provider calls malformed is not returned",
+      "operation": "coerce_roundtrip",
+      "tool_name": "emit_result",
+      "schema": { "type": "object", "properties": { "score": { "type": "integer" } } },
+      "response": {
+        "content": [{ "kind": "tool_use", "id": "call_1", "name": "emit_result", "input": { "score": 95 } }],
+        "finish_reason": { "kind": "malformed_output" },
+        "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 },
+        "model_id": "claude-opus-5-6"
+      },
+      "expected": { "error": { "kind": "malformed_output" } }
     }
   ]
 }

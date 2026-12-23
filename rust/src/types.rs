@@ -904,8 +904,6 @@ pub enum SafetyCategory {
     #[serde(deserialize_with = "no_fields")]
     SensitivePii,
     #[serde(deserialize_with = "no_fields")]
-    MalformedToolCall,
-    #[serde(deserialize_with = "no_fields")]
     Cyber,
     #[serde(deserialize_with = "no_fields")]
     Bio,
@@ -933,6 +931,10 @@ pub enum FinishReason {
     /// message to continue it.
     #[serde(deserialize_with = "no_fields")]
     Paused,
+    /// The provider says that the output broke the form it had to have: the schema of the request, or that
+    /// of a tool call. Discard the answer and run none of its tool calls (`spec/v0.3.md` §2.4).
+    #[serde(deserialize_with = "no_fields")]
+    MalformedOutput,
     Filtered {
         reason: SafetyCategory,
     },
@@ -1760,8 +1762,14 @@ impl LlmResponse {
     }
 
     /// Parses the text of the final answer strictly as JSON (no markdown-fence stripping), failing closed
-    /// with [`LlmProviderError::Parse`] on empty or malformed JSON.
+    /// with [`LlmProviderError::Parse`] on empty or malformed JSON, and on an answer that ended as
+    /// [`FinishReason::MalformedOutput`], whatever its text is.
     pub fn parse_json(&self) -> Result<Value, LlmProviderError> {
+        if self.finish_reason == FinishReason::MalformedOutput {
+            return Err(LlmProviderError::parse(
+                "the provider says that the output is malformed",
+            ));
+        }
         let text = self.final_text();
         serde_json::from_str::<Value>(&text)
             .map_err(|e| LlmProviderError::parse(format!("response text is not valid JSON: {e}")))

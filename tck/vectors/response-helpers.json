@@ -717,6 +717,17 @@
           "error_kind": "parse"
         }
       }
+    },
+    {
+      "id": "vectors/response-helpers/parse-json-err-malformed-output",
+      "description": "parse_json() refuses an answer the provider calls malformed, also when its text is valid JSON",
+      "response": {
+        "content": [{ "kind": "text", "text": "{\"ok\": true}" }],
+        "finish_reason": { "kind": "malformed_output" },
+        "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 },
+        "model_id": "test-model"
+      },
+      "expected": { "parse_json": { "outcome": "error", "error_kind": "parse" } }
     }
   ]
 }

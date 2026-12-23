@@ -680,6 +680,9 @@ fn run_schema_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Vec<St
                                     "found": found,
                                 }))
                         }
+                        Err(CoercionError::MalformedOutput) => {
+                            exp.get("error") == Some(&json!({"kind": "malformed_output"}))
+                        }
                     }
             }
             other => panic!("unknown schema op {other}"),
@@ -3131,7 +3134,6 @@ fn closed_vocabulary_exhaustive_canaries() {
         SafetyCategory::Blocklist,
         SafetyCategory::ProhibitedContent,
         SafetyCategory::SensitivePii,
-        SafetyCategory::MalformedToolCall,
         SafetyCategory::Cyber,
         SafetyCategory::Bio,
         SafetyCategory::FrontierLlm,
@@ -3145,7 +3147,6 @@ fn closed_vocabulary_exhaustive_canaries() {
             | SafetyCategory::Blocklist
             | SafetyCategory::ProhibitedContent
             | SafetyCategory::SensitivePii
-            | SafetyCategory::MalformedToolCall
             | SafetyCategory::Cyber
             | SafetyCategory::Bio
             | SafetyCategory::FrontierLlm

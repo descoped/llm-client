@@ -7,10 +7,12 @@ from typing import Any
 
 from descoped_llm_client.error import (
     CoercionError,
+    MalformedOutputDetail,
     NoToolUseBlockDetail,
     ToolNameMismatchDetail,
 )
 from descoped_llm_client.types import (
+    FinishReasonMalformedOutput,
     LlmResponse,
     ToolChoiceTool,
     ToolDefinition,
@@ -514,6 +516,8 @@ def coerce_via_tool_use(
 
 def extract_coerced_response(response: LlmResponse, expected_name: str) -> dict[str, Any]:
     """Extract the JSON object input of the first ToolUseBlock matching expected_name."""
+    if isinstance(response.finish_reason, FinishReasonMalformedOutput):
+        raise CoercionError(MalformedOutputDetail())
     first_seen: str | None = None
     for block in response.content:
         if isinstance(block, ToolUseBlock):

@@ -5,7 +5,7 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any, assert_never
+from typing import Any, Literal, assert_never
 from urllib.parse import quote
 
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
@@ -19,6 +19,7 @@ from descoped_llm_client.adapters._common import (
     extract_single_system_text,
     has_mcp,
     json_body,
+    json_entry,
     json_in_string,
     mcp_token,
     merge_counts,
@@ -94,6 +95,7 @@ from descoped_llm_client.types import (
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
+    FinishReasonMalformedOutput,
     FinishReasonMaxTokens,
     FinishReasonToolUse,
     ImageBlock,
@@ -117,7 +119,6 @@ from descoped_llm_client.types import (
     ResponseFormatJsonSchema,
     Role,
     SafetyCategoryBlocklist,
-    SafetyCategoryMalformedToolCall,
     SafetyCategoryOther,
     SafetyCategoryProhibitedContent,
     SafetyCategoryRecitation,
@@ -653,7 +654,7 @@ def _gemini_part(block: ContentBlock, id_to_name: Mapping[str, str]) -> dict[str
             # (spec §7), so neither is sent.
             sent = (
                 provider is ProviderKind.GEMINI
-                and _is_provider_tool_part(tool_data)
+                and not _is_metadata(tool_data)
                 and not _is_untyped_tool_part(tool_data)
             )
             return tool_data if sent else None
@@ -833,8 +834,8 @@ def _map_gemini_finish_reason(raw: str) -> FinishReason:
         return FinishReasonFiltered(reason=SafetyCategoryProhibitedContent())
     if raw == "SPII":
         return FinishReasonFiltered(reason=SafetyCategorySensitivePii())
-    if raw == "MALFORMED_FUNCTION_CALL":
-        return FinishReasonFiltered(reason=SafetyCategoryMalformedToolCall())
+    if raw in ("MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "MALFORMED_RESPONSE"):
+        return FinishReasonMalformedOutput()
     if isinstance(raw, str):
         return FinishReasonFiltered(reason=SafetyCategoryOther(reason=raw))
     return FinishReasonEndTurn()
@@ -853,15 +854,6 @@ def _parse_gemini_usage(usage_val: Any) -> TokenUsage:
         output_tokens=sum_token_counts(cand, thoughts),
         cached_tokens=cached_tokens,
     )
-
-
-_PROVIDER_TOOL_PARTS = (
-    "toolCall",
-    "toolResponse",
-    "executableCode",
-    "codeExecutionResult",
-    "inlineData",
-)
 
 
 def _wire_mcp_servers(mcp: Mcp) -> dict[str, Any]:
@@ -885,10 +877,10 @@ def _is_untyped_tool_part(part: Mapping[str, Any]) -> bool:
     )
 
 
-def _is_provider_tool_part(part: Mapping[str, Any]) -> bool:
-    """A part in which Gemini reports a call of its own tools, the answer to one, or a file one
-    made."""
-    return any(name in part for name in _PROVIDER_TOOL_PARTS)
+def _is_metadata(data: Mapping[str, Any]) -> bool:
+    """Whether the data of a ``provider_tool`` block is the metadata of an answer, which is no part
+    of it (spec §7)."""
+    return all(name in ("groundingMetadata", "urlContextMetadata") for name in data)
 
 
 def _chunk_source(chunk: Mapping[str, Any]) -> Citation | None:
@@ -1003,12 +995,33 @@ def _first_candidate(val: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def _candidate_parts(cand: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The parts of a candidate's content that are objects."""
+    """The parts of a candidate's content."""
     cand_content = cand.get("content")
     parts = cand_content.get("parts") if isinstance(cand_content, dict) else None
     if not isinstance(parts, list):
         return []
-    return [p for p in parts if isinstance(p, dict)]
+    return [json_entry(p, "a Gemini part") for p in parts]
+
+
+#: What a part of an answer is (spec §7); ``whole`` is one that no other kind of block holds.
+_PartForm = Literal["thought", "call", "text", "whole", "empty"]
+
+
+def _part_form(p: Mapping[str, Any]) -> _PartForm:
+    """What ``p`` is. A field that is ``null`` counts as absent, and a part with no field but the
+    marks of a thought holds nothing."""
+    has_text = isinstance(p.get("text"), str)
+    holds_more = any(
+        value is not None and name not in ("thought", "thoughtSignature")
+        for name, value in p.items()
+    )
+    if p.get("thought") is True:
+        return "thought" if has_text or not holds_more else "whole"
+    if isinstance(p.get("functionCall"), dict):
+        return "call"
+    if has_text:
+        return "text"
+    return "whole" if holds_more else "empty"
 
 
 def _refused_prompt_finish(val: Mapping[str, Any]) -> FinishReason | None:
@@ -1096,28 +1109,32 @@ def _add_piece(content: list[ContentBlock], block: ContentBlock, grounding: _Gro
 
 
 def _part_block(p: dict[str, Any], grounding: _Grounding) -> ContentBlock | None:
-    """One part of an answer as a content block; None for a part with nothing to keep."""
+    """One part of an answer as a content block; None for one that holds nothing."""
     sig = non_empty_str(p.get("thoughtSignature"))
-    if p.get("thought") is True:
-        raw_t = p.get("text")
-        text = raw_t if isinstance(raw_t, str) else ""
-        if text or sig is not None:
+    text = non_empty_str(p.get("text")) or ""
+    form = _part_form(p)
+    match form:
+        case "thought":
+            if not text and sig is None:
+                return None
             provider = None if sig is None else ProviderKind.GEMINI
             return ThinkingBlock(text=text, signature=sig, provider=provider)
-        return None
-    fc = p.get("functionCall")
-    if isinstance(fc, dict):
-        return _tool_use_block(fc, sig)
-    text = p.get("text")
-    if isinstance(text, str) and (text or sig is not None):
-        grounding.add_text(text)
-        # A signature ends the block, as in a thought.
-        if sig is not None:
-            grounding.close_text()
-        return TextBlock(text=text, signature=sig)
-    if _is_provider_tool_part(p):
-        return ProviderToolBlock(provider=ProviderKind.GEMINI, data=p)
-    return None
+        case "call":
+            return _tool_use_block(p["functionCall"], sig)
+        case "text":
+            if not text and sig is None:
+                return None
+            grounding.add_text(text)
+            # A signature ends the block, as in a thought.
+            if sig is not None:
+                grounding.close_text()
+            return TextBlock(text=text, signature=sig)
+        case "whole":
+            return ProviderToolBlock(provider=ProviderKind.GEMINI, data=p)
+        case "empty":
+            return None
+        case _:
+            assert_never(form)
 
 
 def _tool_use_block(fc: dict[str, Any], sig: str | None) -> ToolUseBlock:
@@ -1197,23 +1214,32 @@ class _GeminiStreamTranslator:
     def _part_chunks(self, p: dict[str, Any]) -> list[StreamingChunk]:
         """The chunks of one part of a candidate."""
         sig = non_empty_str(p.get("thoughtSignature"))
-        if p.get("thought") is True:
-            return self._thought_chunks(non_empty_str(p.get("text")), sig)
-        fc = p.get("functionCall")
-        if isinstance(fc, dict):
-            return self._call_chunks(fc, sig)
-        text = p.get("text")
-        if isinstance(text, str) and (text or sig is not None):
-            self._grounding.add_text(text)
-            chunks: list[StreamingChunk] = [TextDeltaChunk(text=text)] if text else []
-            if sig is not None:
+        text = non_empty_str(p.get("text"))
+        form = _part_form(p)
+        match form:
+            case "thought":
+                return self._thought_chunks(text, sig)
+            case "call":
+                return self._call_chunks(p["functionCall"], sig)
+            case "text":
+                return self._text_chunks(text, sig)
+            case "whole":
                 self._grounding.close_text()
-                chunks.append(TextSignatureChunk(signature=sig))
-            return chunks
-        if _is_provider_tool_part(p):
+                return [ProviderToolChunk(provider=ProviderKind.GEMINI, data=p)]
+            case "empty":
+                return []
+            case _:
+                assert_never(form)
+
+    def _text_chunks(self, text: str | None, sig: str | None) -> list[StreamingChunk]:
+        if text is None and sig is None:
+            return []
+        self._grounding.add_text(text or "")
+        chunks: list[StreamingChunk] = [] if text is None else [TextDeltaChunk(text=text)]
+        if sig is not None:
             self._grounding.close_text()
-            return [ProviderToolChunk(provider=ProviderKind.GEMINI, data=p)]
-        return []
+            chunks.append(TextSignatureChunk(signature=sig))
+        return chunks
 
     def _thought_chunks(self, text: str | None, sig: str | None) -> list[StreamingChunk]:
         chunks: list[StreamingChunk] = []

@@ -421,7 +421,6 @@ export type SafetyCategory =
   | { readonly kind: "blocklist" }
   | { readonly kind: "prohibited_content" }
   | { readonly kind: "sensitive_pii" }
-  | { readonly kind: "malformed_tool_call" }
   | { readonly kind: "cyber" }
   | { readonly kind: "bio" }
   | { readonly kind: "frontier_llm" }
@@ -438,6 +437,11 @@ export type FinishReason =
    * message to continue it.
    */
   | { readonly kind: "paused" }
+  /**
+   * The provider says that the output broke the form it had to have: the schema of the request, or that
+   * of a tool call. Discard the answer and run none of its tool calls (spec §2.4).
+   */
+  | { readonly kind: "malformed_output" }
   | { readonly kind: "filtered"; readonly reason: SafetyCategory };
 
 export interface TokenUsage {
@@ -729,9 +733,13 @@ function finalText(resp: LlmResponse): string {
 
 /**
  * Strictly parses the text of the final answer as JSON (NO markdown-fence stripping).
- * Throws `LlmClientError.parse(...)` on empty, fenced, or invalid JSON.
+ * Throws `LlmClientError.parse(...)` on empty, fenced, or invalid JSON, and on an answer that ended as
+ * `malformed_output`, whatever its text is.
  */
 export function responseParseJson(resp: LlmResponse): JsonValue {
+  if (resp.finish_reason.kind === "malformed_output") {
+    throw LlmClientError.parse("the provider says that the output is malformed");
+  }
   const raw = finalText(resp);
   if (raw.trim().length === 0) {
     throw LlmClientError.parse("response contains no JSON text");
@@ -1977,7 +1985,6 @@ export function parseSafetyCategory(value: unknown): SafetyCategory {
     case "blocklist":
     case "prohibited_content":
     case "sensitive_pii":
-    case "malformed_tool_call":
     case "cyber":
     case "bio":
     case "frontier_llm":
@@ -2004,6 +2011,7 @@ export function parseFinishReason(value: unknown): FinishReason {
     case "stop_sequence":
     case "tool_use":
     case "paused":
+    case "malformed_output":
       rejectUnknownKeys(obj, FINISH_SIMPLE_KEYS, `FinishReason.${kind}`);
       return { kind };
     case "filtered":

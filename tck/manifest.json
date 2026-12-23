@@ -493,7 +493,8 @@
         "vectors/response-helpers/parse-json-err-number-overflows-double",
         "vectors/response-helpers/parse-json-err-non-finite",
         "vectors/response-helpers/parse-json-err-integer-overflows-double",
-        "vectors/response-helpers/parse-json-err-lone-surrogate"
+        "vectors/response-helpers/parse-json-err-lone-surrogate",
+        "vectors/response-helpers/parse-json-err-malformed-output"
       ]
     },
     {
@@ -840,7 +841,8 @@
         "vectors/schema/coerce-named-call-beside-another",
         "vectors/schema/coerce-first-of-two-named-calls",
         "vectors/schema/err-coerce-only-other-calls",
-        "vectors/schema/err-coerce-no-call"
+        "vectors/schema/err-coerce-no-call",
+        "vectors/schema/err-coerce-malformed-output"
       ]
     },
     {
@@ -916,7 +918,9 @@
         "vectors/aggregator/err-invalid-tool-args-lone-surrogate",
         "vectors/aggregator/err-invalid-tool-args-lone-surrogate-key",
         "vectors/aggregator/tool-args-surrogate-pair-escape",
-        "vectors/aggregator/tool-args-nested-100-levels"
+        "vectors/aggregator/tool-args-nested-100-levels",
+        "vectors/aggregator/malformed-output-discards-open-tool",
+        "vectors/aggregator/malformed-output-with-tool-use"
       ]
     },
     {
@@ -1164,7 +1168,16 @@
         "wire/anthropic/err-401-repeats-the-oauth-token",
         "wire/anthropic/err-400-repeats-the-mcp-token",
         "wire/anthropic/stop-reason-schema-enforcement-failed",
-        "wire/anthropic/err-context-exceeded-input-too-long"
+        "wire/anthropic/err-context-exceeded-input-too-long",
+        "wire/anthropic/unknown-blocks-unary",
+        "wire/anthropic/unknown-blocks-stream",
+        "wire/anthropic/unknown-blocks-replayed",
+        "wire/anthropic/compaction-stream",
+        "wire/anthropic/err-stream-unknown-delta-of-unknown-block",
+        "wire/anthropic/unknown-call-cut-off-unary",
+        "wire/anthropic/stop-reason-unknown",
+        "wire/anthropic/schema-enforcement-failed-earlier-call-unary",
+        "wire/anthropic/schema-enforcement-failed-earlier-call-stream"
       ]
     },
     {
@@ -1347,7 +1360,7 @@
         "wire/gemini/message-phase-left-out",
         "wire/gemini/err-tool-result-unknown-id",
         "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
-        "wire/gemini/malformed-function-call-filtered",
+        "wire/gemini/malformed-function-call",
         "wire/gemini/err-context-exceeded-400",
         "wire/gemini/streaming-prompt-blocked-filtered",
         "wire/gemini/prompt-blocked-unary",
@@ -1452,7 +1465,12 @@
         "wire/gemini/path-segment-reserved-characters",
         "wire/gemini/unary-without-model-version",
         "wire/gemini/unary-picture-without-code-execution",
-        "wire/gemini/unary-empty-thought-signature"
+        "wire/gemini/unary-empty-thought-signature",
+        "wire/gemini/unknown-parts-unary",
+        "wire/gemini/unknown-parts-stream",
+        "wire/gemini/unknown-parts-replayed",
+        "wire/gemini/unexpected-tool-call-unary",
+        "wire/gemini/malformed-response-stream"
       ]
     },
     {
@@ -1821,7 +1839,12 @@
         "wire/openai-responses/unary-incomplete-without-details",
         "wire/openai-responses/request-tool-defer-loading-off",
         "wire/openai-responses/base-url-with-a-path",
-        "wire/openai-responses/head-later-than-connect-timeout"
+        "wire/openai-responses/head-later-than-connect-timeout",
+        "wire/openai-responses/unknown-items-unary",
+        "wire/openai-responses/unknown-items-stream",
+        "wire/openai-responses/unknown-items-replayed",
+        "wire/openai-responses/err-unary-unknown-message-part",
+        "wire/openai-responses/err-stream-unknown-message-part"
       ]
     },
     {
@@ -2137,7 +2160,9 @@
         "wire/speech/stream-compat-outlasts-unary-deadline",
         "wire/speech/err-stream-compat-cancel-mid-stream",
         "wire/speech/err-body-over-256mib",
-        "wire/speech/stream-compat-json-error-typed-as-audio"
+        "wire/speech/stream-compat-json-error-typed-as-audio",
+        "wire/speech/err-gemini-malformed-response",
+        "wire/speech/err-stream-gemini-malformed-response"
       ]
     },
     {
@@ -2236,7 +2261,8 @@
         "wire/transcription/err-500-not-retried",
         "wire/transcription/err-200-html",
         "wire/transcription/err-200-empty-body",
-        "wire/transcription/err-body-over-32mib"
+        "wire/transcription/err-body-over-32mib",
+        "wire/transcription/err-gemini-malformed-response"
       ]
     },
     {
@@ -2330,7 +2356,8 @@
         "wire/images/err-500-not-retried",
         "wire/images/err-200-html",
         "wire/images/err-200-empty-body",
-        "wire/images/err-provider-options-stream"
+        "wire/images/err-provider-options-stream",
+        "wire/images/err-gemini-malformed-response"
       ]
     },
     {

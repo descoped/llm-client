@@ -220,4 +220,6 @@ pub enum CoercionError {
     NoToolUseBlock,
     #[error("expected tool '{expected}', found '{found}'")]
     ToolNameMismatch { expected: String, found: String },
+    #[error("the provider says that the output is malformed")]
+    MalformedOutput,
 }

@@ -3092,7 +3092,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       { kind: "blocklist" },
       { kind: "prohibited_content" },
       { kind: "sensitive_pii" },
-      { kind: "malformed_tool_call" },
       { kind: "cyber" },
       { kind: "bio" },
       { kind: "frontier_llm" },
@@ -3106,7 +3105,6 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "blocklist":
         case "prohibited_content":
         case "sensitive_pii":
-        case "malformed_tool_call":
         case "cyber":
         case "bio":
         case "frontier_llm":
@@ -3149,6 +3147,8 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
       { kind: "max_tokens" },
       { kind: "stop_sequence" },
       { kind: "tool_use" },
+      { kind: "paused" },
+      { kind: "malformed_output" },
       { kind: "filtered", reason: { kind: "safety" } },
     ];
     for (const fr of frList) {
@@ -3158,6 +3158,7 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "stop_sequence":
         case "tool_use":
         case "paused":
+        case "malformed_output":
         case "filtered":
           break;
         default:

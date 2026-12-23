@@ -569,6 +569,9 @@ export function coerceViaToolUse(
 
 /** Extracts the JSON object input of the first `ContentBlock.tool_use` matching `expectedName`. */
 export function extractCoercedResponse(response: LlmResponse, expectedName: string): JsonObject {
+  if (response.finish_reason.kind === "malformed_output") {
+    throw new ToolCoercionError({ kind: "malformed_output" });
+  }
   let firstSeen: string | undefined;
   for (const block of response.content) {
     if (block.kind === "tool_use") {

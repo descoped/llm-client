@@ -305,11 +305,6 @@ class SafetyCategorySensitivePii:
 
 
 @dataclass(frozen=True, slots=True)
-class SafetyCategoryMalformedToolCall:
-    kind: Literal["malformed_tool_call"] = "malformed_tool_call"
-
-
-@dataclass(frozen=True, slots=True)
 class SafetyCategoryCyber:
     kind: Literal["cyber"] = "cyber"
 
@@ -341,7 +336,6 @@ SafetyCategory: TypeAlias = (
     | SafetyCategoryBlocklist
     | SafetyCategoryProhibitedContent
     | SafetyCategorySensitivePii
-    | SafetyCategoryMalformedToolCall
     | SafetyCategoryCyber
     | SafetyCategoryBio
     | SafetyCategoryFrontierLlm
@@ -358,7 +352,6 @@ def safety_category_to_dict(cat: SafetyCategory) -> dict[str, Any]:
             | SafetyCategoryBlocklist()
             | SafetyCategoryProhibitedContent()
             | SafetyCategorySensitivePii()
-            | SafetyCategoryMalformedToolCall()
             | SafetyCategoryCyber()
             | SafetyCategoryBio()
             | SafetyCategoryFrontierLlm()
@@ -389,8 +382,6 @@ def safety_category_from_dict(value: Any) -> SafetyCategory:
             return SafetyCategoryProhibitedContent()
         case "sensitive_pii":
             return SafetyCategorySensitivePii()
-        case "malformed_tool_call":
-            return SafetyCategoryMalformedToolCall()
         case "cyber":
             return SafetyCategoryCyber()
         case "bio":
@@ -435,6 +426,14 @@ class FinishReasonPaused:
 
 
 @dataclass(frozen=True, slots=True)
+class FinishReasonMalformedOutput:
+    """The provider says that the output broke the form it had to have: the schema of the request,
+    or that of a tool call. Discard the answer and run none of its tool calls (spec §2.4)."""
+
+    kind: Literal["malformed_output"] = "malformed_output"
+
+
+@dataclass(frozen=True, slots=True)
 class FinishReasonFiltered:
     reason: SafetyCategory
     kind: Literal["filtered"] = "filtered"
@@ -446,6 +445,7 @@ FinishReason: TypeAlias = (
     | FinishReasonStopSequence
     | FinishReasonToolUse
     | FinishReasonPaused
+    | FinishReasonMalformedOutput
     | FinishReasonFiltered
 )
 
@@ -458,6 +458,7 @@ def finish_reason_to_dict(fr: FinishReason) -> dict[str, Any]:
             | FinishReasonStopSequence()
             | FinishReasonToolUse()
             | FinishReasonPaused()
+            | FinishReasonMalformedOutput()
         ):
             return {"kind": fr.kind}
         case FinishReasonFiltered(reason=reason):
@@ -484,6 +485,8 @@ def finish_reason_from_dict(value: Any) -> FinishReason:
             return FinishReasonToolUse()
         case "paused":
             return FinishReasonPaused()
+        case "malformed_output":
+            return FinishReasonMalformedOutput()
         case _:
             raise _config_error(f"unknown FinishReason kind '{kind}'")
 
@@ -2225,7 +2228,11 @@ class LlmResponse:
         return "".join(parts)
 
     def parse_json(self) -> Any:
-        """Parse the text of the final answer strictly as JSON (no markdown-fence stripping)."""
+        """Parse the text of the final answer strictly as JSON (no markdown-fence stripping).
+
+        An answer that ended as ``malformed_output`` is refused, whatever its text is."""
+        if isinstance(self.finish_reason, FinishReasonMalformedOutput):
+            raise _parse_error("the provider says that the output is malformed")
         raw = self._final_text()
         try:
             return _loads_strict_json(raw)

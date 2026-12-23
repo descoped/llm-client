@@ -559,7 +559,7 @@ class AggregatorError(Exception):
         return LlmProviderError.parse(str(self))
 
 
-# --- Closed CoercionError variants (2) ---
+# --- Closed CoercionError variants (3) ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -574,7 +574,14 @@ class ToolNameMismatchDetail:
     kind: Literal["tool_name_mismatch"] = "tool_name_mismatch"
 
 
-CoercionErrorDetail: TypeAlias = NoToolUseBlockDetail | ToolNameMismatchDetail
+@dataclass(frozen=True, slots=True)
+class MalformedOutputDetail:
+    kind: Literal["malformed_output"] = "malformed_output"
+
+
+CoercionErrorDetail: TypeAlias = (
+    NoToolUseBlockDetail | ToolNameMismatchDetail | MalformedOutputDetail
+)
 
 
 def _format_coercion_error(detail: CoercionErrorDetail) -> str:
@@ -583,12 +590,14 @@ def _format_coercion_error(detail: CoercionErrorDetail) -> str:
             return "response contained no tool_use block"
         case ToolNameMismatchDetail(expected=exp, found=found):
             return f"expected tool '{exp}', found '{found}'"
+        case MalformedOutputDetail():
+            return "the provider says that the output is malformed"
         case _:
             assert_never(detail)
 
 
 class CoercionError(Exception):
-    """Closed 2-variant explicit tool-coercion extraction error."""
+    """Closed 3-variant explicit tool-coercion extraction error."""
 
     def __init__(self, detail: CoercionErrorDetail) -> None:
         self.detail: CoercionErrorDetail = detail
@@ -604,7 +613,7 @@ class CoercionError(Exception):
     @property
     def kind(self) -> str:
         match self.detail:
-            case NoToolUseBlockDetail() | ToolNameMismatchDetail():
+            case NoToolUseBlockDetail() | ToolNameMismatchDetail() | MalformedOutputDetail():
                 return self.detail.kind
             case _:
                 assert_never(self.detail)

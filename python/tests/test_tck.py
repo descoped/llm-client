@@ -64,6 +64,7 @@ from descoped_llm_client import (
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
+    FinishReasonMalformedOutput,
     FinishReasonMaxTokens,
     FinishReasonPaused,
     FinishReasonStopSequence,
@@ -129,7 +130,6 @@ from descoped_llm_client import (
     SafetyCategoryCyber,
     SafetyCategoryFrontierLlm,
     SafetyCategoryGeneralHarms,
-    SafetyCategoryMalformedToolCall,
     SafetyCategoryOther,
     SafetyCategoryProhibitedContent,
     SafetyCategoryRecitation,
@@ -2214,7 +2214,6 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
         SafetyCategoryBlocklist(),
         SafetyCategoryProhibitedContent(),
         SafetyCategorySensitivePii(),
-        SafetyCategoryMalformedToolCall(),
         SafetyCategoryCyber(),
         SafetyCategoryBio(),
         SafetyCategoryFrontierLlm(),
@@ -2229,7 +2228,6 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 | SafetyCategoryBlocklist()
                 | SafetyCategoryProhibitedContent()
                 | SafetyCategorySensitivePii()
-                | SafetyCategoryMalformedToolCall()
                 | SafetyCategoryCyber()
                 | SafetyCategoryBio()
                 | SafetyCategoryFrontierLlm()
@@ -2311,6 +2309,7 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
         FinishReasonStopSequence(),
         FinishReasonToolUse(),
         FinishReasonPaused(),
+        FinishReasonMalformedOutput(),
         FinishReasonFiltered(reason=SafetyCategorySafety()),
     ]
     for fr in fr_cases:
@@ -2321,6 +2320,7 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 | FinishReasonStopSequence()
                 | FinishReasonToolUse()
                 | FinishReasonPaused()
+                | FinishReasonMalformedOutput()
                 | FinishReasonFiltered()
             ):
                 pass
