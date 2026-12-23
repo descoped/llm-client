@@ -39,6 +39,7 @@ import {
 import { isStrictConformant } from "../schema.js";
 import type { SseEvent } from "../sse.js";
 import {
+  defined,
   type EmbeddingRequest,
   type EmbeddingResponse,
   type ImageRequest,
@@ -66,6 +67,7 @@ import {
   type MediaBlock,
 } from "../types.js";
 import {
+  reportedUsage,
   asNonEmptyString,
   asRecord,
   asString,
@@ -1100,22 +1102,14 @@ class StreamedReasoningDetails {
   }
 }
 
-function parseChatUsage(usageVal: unknown): TokenUsage {
-  const u = asRecord(usageVal);
-  if (u === undefined) {
-    return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
-  }
-  const input_tokens = nonNegIntField(u, "prompt_tokens") ?? 0;
-  const output_tokens = nonNegIntField(u, "completion_tokens") ?? 0;
-  const details = asRecord(u["prompt_tokens_details"]);
-  const cached_tokens = nonNegIntField(details, "cached_tokens") ?? 0;
-  const searches = nonNegIntField(asRecord(u["server_tool_use_details"]), "web_search_requests");
-  return {
-    input_tokens,
-    output_tokens,
-    cached_tokens,
-    ...(searches !== undefined ? { web_search_requests: searches } : {}),
-  };
+function parseChatUsage(usage: unknown): TokenUsage | undefined {
+  const counts = asRecord(usage);
+  return reportedUsage({
+    input_tokens: nonNegIntField(counts, "prompt_tokens"),
+    output_tokens: nonNegIntField(counts, "completion_tokens"),
+    cached_tokens: nonNegIntField(asRecord(counts?.["prompt_tokens_details"]), "cached_tokens"),
+    web_search_requests: nonNegIntField(asRecord(counts?.["server_tool_use_details"]), "web_search_requests"),
+  });
 }
 
 /**
@@ -1226,7 +1220,7 @@ function parseChatBody(
   return {
     content,
     finish_reason: finishReason,
-    usage: parseChatUsage(root["usage"]),
+    ...defined("usage", parseChatUsage(root["usage"])),
     model_id: modelId,
     ...(upstreamRoute !== undefined ? { upstream_route: upstreamRoute } : {}),
   };
@@ -1562,10 +1556,13 @@ class ChatStreamTranslator {
       this.#choice(choice, chunks);
     }
 
-    const usage = asRecord(root["usage"]);
-    if (usage !== undefined) {
-      this.#usage = mergeCounts(this.#usage, usage);
-      chunks.push({ kind: "message_delta", usage: parseChatUsage(this.#usage) });
+    const stated = asRecord(root["usage"]);
+    if (stated !== undefined) {
+      this.#usage = mergeCounts(this.#usage, stated);
+      const usage = parseChatUsage(this.#usage);
+      if (usage !== undefined) {
+        chunks.push({ kind: "message_delta", usage });
+      }
     }
 
     return chunks;

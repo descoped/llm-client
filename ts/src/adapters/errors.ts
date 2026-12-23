@@ -38,68 +38,92 @@ export function errorAfterHead(
   const error = { ...stated, message: message ?? NO_ERROR_MESSAGE };
   // Any other number counts as absent.
   const code = nonNegIntField(error, "code");
-  const status = code !== undefined && code >= 400 && code <= 599 ? code : namedStatus(kind, error);
+  const { status, known }: StatusOf =
+    code !== undefined && code >= 400 && code <= 599 ? { status: code, known: true } : namedStatus(kind, error);
   const classified = classify({
-    status: status ?? 400,
+    status,
     body: utf8Encoder.encode(JSON.stringify({ error })),
     retryAfterMs: undefined,
     kind,
     afterHead: true,
   });
-  // Without a message the provider sent no text.
-  return message === undefined && classified.error.kind === "rate_limited"
-    ? LlmClientError.rateLimited(classified.error.reason)
-    : classified;
+  const err = classified.error;
+  if (message === undefined && err.kind === "rate_limited") {
+    // The provider sent no text.
+    return LlmClientError.rateLimited(err.reason);
+  }
+  // The provider stated no status (spec §2.6).
+  if (!known && err.kind === "status") {
+    return LlmClientError.status(undefined, err.message);
+  }
+  if (!known && err.kind === "transient") {
+    return LlmClientError.transient(undefined, err.detail);
+  }
+  return classified;
 }
 
-/** The status that the `code` or the `type` of an error object names. */
-function namedStatus(kind: ProviderKind, error: Record<string, unknown>): number | undefined {
+/**
+ * The status of an error object after a `2xx` head: the `known` one, which the object states or the provider
+ * documents for the name in it, or else the one by whose rules the object is read.
+ */
+interface StatusOf {
+  readonly status: number;
+  readonly known: boolean;
+}
+
+const known = (status: number): StatusOf => ({ status, known: true });
+
+const readAs = (status: number): StatusOf => ({ status, known: false });
+
+/** The status that the `code` or the `type` of an error object names (spec §7). */
+function namedStatus(kind: ProviderKind, error: Record<string, unknown>): StatusOf {
   const { code, type, message = "" } = namedFields(error);
   switch (kind) {
     case "openai":
     case "openai_compatible":
     case "openrouter":
       if (isContextOverflow(code, type, message)) {
-        return 400;
+        return readAs(400);
       }
-      return code === "rate_limit_exceeded" || type === "rate_limit_error"
-        ? 429
-        : openAiTransientStatus(code, type);
+      if (code === "rate_limit_exceeded" || type === "rate_limit_error") {
+        return known(429);
+      }
+      if (code === "server_is_overloaded" || type === "service_unavailable_error") {
+        return known(503);
+      }
+      return readAs(isServerFailure(code, type) ? 500 : 400);
     case "anthropic":
       switch (type) {
         case "rate_limit_error":
-          return 429;
+          return known(429);
         case "billing_error":
-          return 402;
+          return known(402);
         case "overloaded_error":
-          return 529;
+          return known(529);
         case "api_error":
-          return 500;
+          return known(500);
         case "timeout_error":
-          return 504;
+          return known(504);
         default:
-          return undefined;
+          return readAs(400);
       }
     case "gemini":
     case "system_one":
-      return undefined;
+      return readAs(400);
     default:
       return assertNever(kind, "unhandled ProviderKind");
   }
 }
 
-/**
- * The status of a server-side failure an OpenAI-family error object names by its code or its type, and
- * `undefined` for any other error (spec §7).
- */
-function openAiTransientStatus(code: string | undefined, type: string | undefined): number | undefined {
-  if (code === "overloaded" || type === "overloaded_error") {
-    return 529;
-  }
-  if (code === "server_is_overloaded" || type === "service_unavailable_error") {
-    return 503;
-  }
-  return code === "server_error" || type === "server_error" || type === "api_error" ? 500 : undefined;
+/** Whether an error object of OpenAI's dialect names a failure of the server that has no documented status. */
+function isServerFailure(code: string | undefined, type: string | undefined): boolean {
+  return (
+    code === "overloaded" ||
+    code === "server_error" ||
+    type === "overloaded_error" ||
+    type === "server_error" ||
+    type === "api_error"
+  );
 }
 
 /** The OpenAI-family `error.code` values that say the account's quota or spend limit is reached. */

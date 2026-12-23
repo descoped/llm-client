@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRequest, openaiCompatible, ProviderCredential, ProviderProfile } from "../src/index.js";
+import { createRequest, LlmClientError, openaiCompatible, ProviderCredential, ProviderProfile } from "../src/index.js";
 
 // Error text must never echo caller-supplied URLs or identifiers (`user:password@` userinfo, a key pasted into a
 // reference field).
@@ -37,6 +37,17 @@ describe("error text never echoes caller input", () => {
 
   it.each([`sk-${CANARY} `, ` sk-${CANARY}`])("a header secret with an edge space is refused: %#", (key) => {
     expect(text(() => ProviderCredential.apiKey(key))).not.toContain(CANARY);
+  });
+});
+
+describe("the text of an error", () => {
+  it("an error without a status prints no number", () => {
+    const text = (status: number | undefined): string[] => [
+      LlmClientError.status(status, "boom").message,
+      LlmClientError.transient(status, "busy").message,
+    ];
+    expect(text(undefined)).toEqual(["upstream error: boom", "transient upstream error: busy"]);
+    expect(text(503)).toEqual(["unexpected HTTP status 503: boom", "transient upstream error (503): busy"]);
   });
 });
 

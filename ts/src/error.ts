@@ -40,9 +40,10 @@ export type LlmProviderError =
        */
       readonly message?: string;
     }
-  | { readonly kind: "transient"; readonly status: number; readonly detail: string }
+  /** `status` is absent for an error inside a `2xx` answer or stream that states none, as in a `status` error. */
+  | { readonly kind: "transient"; readonly status?: number; readonly detail: string }
   | { readonly kind: "upstream_timeout"; readonly phase: UpstreamTimeoutPhase }
-  | { readonly kind: "status"; readonly status: number; readonly message: string }
+  | { readonly kind: "status"; readonly status?: number; readonly message: string }
   | { readonly kind: "parse"; readonly detail: string }
   | { readonly kind: "http"; readonly detail: string }
   | { readonly kind: "internal"; readonly detail: string };
@@ -65,11 +66,11 @@ export function formatLlmProviderError(err: LlmProviderError): string {
       return `rate limited (${err.reason}${wait})${text}`;
     }
     case "transient":
-      return `transient upstream error (${err.status}): ${err.detail}`;
+      return `transient upstream error${err.status !== undefined ? ` (${err.status})` : ""}: ${err.detail}`;
     case "upstream_timeout":
       return `upstream timeout during ${err.phase}`;
     case "status":
-      return `unexpected HTTP status ${err.status}: ${err.message}`;
+      return `${err.status !== undefined ? `unexpected HTTP status ${err.status}` : "upstream error"}: ${err.message}`;
     case "parse":
       return `parse error: ${err.detail}`;
     case "http":
@@ -124,16 +125,16 @@ export class LlmClientError extends Error {
     });
   }
 
-  static transient(status: number, detail: string): LlmClientError {
-    return new LlmClientError({ kind: "transient", status, detail });
+  static transient(status: number | undefined, detail: string): LlmClientError {
+    return new LlmClientError({ kind: "transient", ...(status !== undefined ? { status } : {}), detail });
   }
 
   static upstreamTimeout(phase: UpstreamTimeoutPhase): LlmClientError {
     return new LlmClientError({ kind: "upstream_timeout", phase });
   }
 
-  static status(status: number, message: string): LlmClientError {
-    return new LlmClientError({ kind: "status", status, message });
+  static status(status: number | undefined, message: string): LlmClientError {
+    return new LlmClientError({ kind: "status", ...(status !== undefined ? { status } : {}), message });
   }
 
   static parse(detail: string): LlmClientError {

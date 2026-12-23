@@ -19,6 +19,7 @@ import type {
   Transcriber,
 } from "./provider.js";
 import type { RetrySource } from "./retry.js";
+import { defined } from "./types.js";
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
@@ -88,8 +89,7 @@ export interface CallEndEvent {
   readonly ttft_ms?: number;
   /**
    * With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens. Absent for
-   * `list_models`, and for the other calls that are no chat when the provider reports
-   * no tokens.
+   * `list_models`, and when the provider reports no count.
    */
   readonly usage?: TokenUsage;
   /** `transcribe` only: the length of the recording, when the provider reports it. */
@@ -177,8 +177,6 @@ export function reportAttemptEnd(
 
 /** What the egress and the observer read of a stream's chunks, whatever the stream carries. */
 export interface ChunkReading<C> {
-  /** The usage of a stream before any chunk has stated one. */
-  readonly noUsage: TokenUsage | undefined;
   /** Whether the chunk is output, for the time to the first one. */
   isOutput(chunk: C): boolean;
   /** The usage the chunk states; the last one stated is the stream's. */
@@ -187,14 +185,12 @@ export interface ChunkReading<C> {
 
 /** The chunks of `dispatch_stream`: the latest non-null `usage` of a `message_delta` is what `StreamAggregator` keeps. */
 export const CHAT_CHUNKS: ChunkReading<StreamingChunk> = {
-  noUsage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0 },
   isOutput: isChatOutput,
   usage: (chunk) => (chunk.kind === "message_delta" ? chunk.usage : undefined),
 };
 
 /** The chunks of `generate_speech_stream`: audio is output, and the `end` chunk has the usage. */
 export const SPEECH_CHUNKS: ChunkReading<SpeechChunk> = {
-  noUsage: undefined,
   isOutput: (chunk) => {
     switch (chunk.type) {
       case "audio":
@@ -524,19 +520,17 @@ class ObservedProvider implements Provider {
 
 /** The tokens of an `embed` call as an event and a limiter get them: it has no output. */
 export function callUsage(usage: EmbeddingResponse["usage"]): TokenUsage | undefined {
-  return usage === undefined
-    ? undefined
-    : { input_tokens: usage.input_tokens, output_tokens: 0, cached_tokens: 0 };
+  return usage === undefined ? undefined : { input_tokens: usage.input_tokens };
 }
 
-/** The tokens of a `decide` call as an event and a limiter get them: a count it does not have is `0` there. */
+/** The tokens of a `decide` call as an event and a limiter get them. */
 export function decisionTokens(usage: DecisionResponse["usage"]): TokenUsage | undefined {
   return usage === undefined
     ? undefined
     : {
         input_tokens: usage.input_tokens,
-        output_tokens: usage.output_tokens ?? 0,
-        cached_tokens: usage.cached_input_tokens ?? 0,
+        ...defined("output_tokens", usage.output_tokens),
+        ...defined("cached_tokens", usage.cached_input_tokens),
       };
 }
 
@@ -547,9 +541,8 @@ export function countedTokens(
   return usage?.input_tokens === undefined && usage?.output_tokens === undefined
     ? undefined
     : {
-        input_tokens: usage.input_tokens ?? 0,
-        output_tokens: usage.output_tokens ?? 0,
-        cached_tokens: 0,
+        ...defined("input_tokens", usage.input_tokens),
+        ...defined("output_tokens", usage.output_tokens),
       };
 }
 
@@ -569,7 +562,7 @@ function observedStream<C>(
       let closed = false;
       let firstOutputMs: number | undefined;
       // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
-      let usage = reading.noUsage;
+      let usage: TokenUsage | undefined;
       const settle = (outcome: CallOutcome, error: unknown): void => {
         if (!finished) {
           finished = true;

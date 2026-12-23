@@ -5,6 +5,7 @@ import { assertNever } from "../exhaustive.js";
 import type { ProviderKind } from "../profile.js";
 import { compareCodePoints } from "../routing.js";
 import {
+  defined,
   isReasoningEffort,
   isPlainObject,
   type Citation,
@@ -17,6 +18,7 @@ import {
   parseWireJson,
   type StreamingChunk,
   textDelta,
+  type TokenUsage,
   type UserLocation,
   writtenAsInteger,
   type ContentBlock,
@@ -145,14 +147,6 @@ export function nonNegIntField(obj: object | undefined, key: string): number | u
 
 /** The largest token count every language reads exactly: 2^53 - 1, the I-JSON range (RFC 7493 §2.2). */
 const MAX_TOKEN_COUNT = Number.MAX_SAFE_INTEGER;
-
-/** A total of vendor usage counts, at most `MAX_TOKEN_COUNT` (spec §7). */
-export function sumTokenCounts(...counts: number[]): number {
-  return Math.min(
-    counts.reduce((sum, n) => sum + n, 0),
-    MAX_TOKEN_COUNT,
-  );
-}
 
 /**
  * The JSON of the body of a `2xx` answer: bytes that are not UTF-8, or that start with a byte order mark, fail as
@@ -764,13 +758,30 @@ export function entries(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value) ? value.map((entry) => asRecord(entry) ?? {}) : [];
 }
 
-/** The sum of the named counts, or `undefined` when there is none of them. */
-function sumOf(
+/**
+ * The total of the named usage counts that are reported, at most `MAX_TOKEN_COUNT`; `undefined` when none of them
+ * is (spec §2.4, §7).
+ */
+export function sumOf(
   counts: Record<string, unknown> | undefined,
   ...names: readonly string[]
 ): number | undefined {
   const found = names.map((name) => nonNegIntField(counts, name)).filter((n) => n !== undefined);
-  return found.length > 0 ? sumTokenCounts(...found) : undefined;
+  const total = found.reduce((sum, n) => sum + n, 0);
+  return found.length > 0 ? Math.min(total, MAX_TOKEN_COUNT) : undefined;
+}
+
+/** The `usage` of these counts; `undefined` when none of them is reported (spec §7). */
+export function reportedUsage(counts: {
+  readonly [K in keyof TokenUsage]: TokenUsage[K] | undefined;
+}): TokenUsage | undefined {
+  const usage: TokenUsage = {
+    ...defined("input_tokens", counts.input_tokens),
+    ...defined("output_tokens", counts.output_tokens),
+    ...defined("cached_tokens", counts.cached_tokens),
+    ...defined("web_search_requests", counts.web_search_requests),
+  };
+  return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
 /** The input and output tokens of a Gemini answer (spec §8). */

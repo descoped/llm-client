@@ -354,10 +354,12 @@ function cachePrompt(): string {
   return `${text}Reply with exactly the single word OK.`;
 }
 
-function reportOk(targetName: string, model: string, check: string, usage: TokenUsage): void {
-  console.info(
-    `[smoke] target=${targetName} model=${model} check=${check} ok input_tokens=${usage.input_tokens} output_tokens=${usage.output_tokens}`,
-  );
+/** The usage of each call, `undefined` where the provider reported none. */
+type Usages = ReadonlyArray<TokenUsage | undefined>;
+
+/** The total of one count over the calls that report it. */
+function total(usages: Usages, count: keyof TokenUsage): number {
+  return usages.reduce((sum, usage) => sum + (usage?.[count] ?? 0), 0);
 }
 
 export async function runSmokeTarget(
@@ -377,13 +379,13 @@ export async function runSmokeTarget(
   const unaryResp = await chat.dispatch(pongRequest);
   expect(unaryResp.model_id.trim().length, `${targetName} unary_text: non-empty model_id`).toBeGreaterThan(0);
   expect(concatText(unaryResp.content).trim().length, `${targetName} unary_text: non-empty text`).toBeGreaterThan(0);
-  expect(unaryResp.usage.input_tokens, `${targetName} unary_text: input_tokens > 0`).toBeGreaterThan(0);
-  expect(unaryResp.usage.output_tokens, `${targetName} unary_text: output_tokens > 0`).toBeGreaterThan(0);
+  expect(unaryResp.usage?.input_tokens, `${targetName} unary_text: input_tokens > 0`).toBeGreaterThan(0);
+  expect(unaryResp.usage?.output_tokens, `${targetName} unary_text: output_tokens > 0`).toBeGreaterThan(0);
   expect(
     ALLOWED_TEXT_FINISH_REASONS.has(unaryResp.finish_reason.kind),
     `${targetName} unary_text: finish_reason ${unaryResp.finish_reason.kind}`,
   ).toBe(true);
-  reportOk(targetName, model, "unary_text", unaryResp.usage);
+  report(targetName, model, "unary_text", [unaryResp.usage]);
 
   // 2. stream_text
   const stream = await chat.dispatchStream(pongRequest);
@@ -403,7 +405,7 @@ export async function runSmokeTarget(
     ALLOWED_TEXT_FINISH_REASONS.has(streamResp.finish_reason.kind),
     `${targetName} stream_text: finish_reason ${streamResp.finish_reason.kind}`,
   ).toBe(true);
-  reportOk(targetName, model, "stream_text", streamResp.usage);
+  report(targetName, model, "stream_text", [streamResp.usage]);
 
   // 3. tool_roundtrip
   const toolPrompt = "Use the get_weather tool to check the weather in Oslo.";
@@ -460,11 +462,7 @@ export async function runSmokeTarget(
     ALLOWED_TEXT_FINISH_REASONS.has(turn2Resp.finish_reason.kind),
     `${targetName} tool_roundtrip turn 2: finish_reason ${turn2Resp.finish_reason.kind}`,
   ).toBe(true);
-  reportOk(targetName, model, "tool_roundtrip", {
-    ...turn1Resp.usage,
-    input_tokens: turn1Resp.usage.input_tokens + turn2Resp.usage.input_tokens,
-    output_tokens: turn1Resp.usage.output_tokens + turn2Resp.usage.output_tokens,
-  });
+  report(targetName, model, "tool_roundtrip", [turn1Resp.usage, turn2Resp.usage]);
 
   // 4. structured_output
   const structuredReq = createRequest({
@@ -496,7 +494,7 @@ export async function runSmokeTarget(
     expect(parsed["ok"], `${targetName} structured_output: ok === true`).toBe(true);
     expect(parsed["answer"], `${targetName} structured_output: answer === 42`).toBe(42);
   }
-  reportOk(targetName, model, "structured_output", structuredResp.usage);
+  report(targetName, model, "structured_output", [structuredResp.usage]);
 
   // prompt_cache, for anthropic (whose wire the flag changes), openai and gemini (which cache a
   // long prompt on their own). The same request twice; the second reads what the first cached.
@@ -511,14 +509,15 @@ export async function runSmokeTarget(
     });
     const first = await chat.dispatch(cacheReq);
     const second = await chat.dispatch(cacheReq);
-    const cached = second.usage.cached_tokens;
-    if ((cached === 0 && promptCache.cacheGuaranteed) || cached > second.usage.input_tokens) {
+    const cached = total([second.usage], "cached_tokens");
+    if ((cached === 0 && promptCache.cacheGuaranteed) || cached > total([second.usage], "input_tokens")) {
       throw new Error(
-        `${targetName} prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got cached=${cached} input=${second.usage.input_tokens}`,
+        `${targetName} prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got ${JSON.stringify(second.usage)}`,
       );
     }
+    const usages = [first.usage, second.usage];
     console.info(
-      `[smoke] target=${targetName} model=${model} check=prompt_cache ok input_tokens=${first.usage.input_tokens + second.usage.input_tokens} output_tokens=${first.usage.output_tokens + second.usage.output_tokens} cached_tokens=${first.usage.cached_tokens + cached}${cached === 0 ? " not_cached" : ""}`,
+      `[smoke] target=${targetName} model=${model} check=prompt_cache ok input_tokens=${total(usages, "input_tokens")} output_tokens=${total(usages, "output_tokens")} cached_tokens=${total(usages, "cached_tokens")}${cached === 0 ? " not_cached" : ""}`,
     );
   }
 
@@ -618,9 +617,9 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function report(targetName: string, model: string, check: string, usages: readonly TokenUsage[]): void {
-  const input = usages.reduce((sum, u) => sum + u.input_tokens, 0);
-  const output = usages.reduce((sum, u) => sum + u.output_tokens, 0);
+function report(targetName: string, model: string, check: string, usages: Usages): void {
+  const input = total(usages, "input_tokens");
+  const output = total(usages, "output_tokens");
   console.info(
     `[smoke] target=${targetName} model=${model} check=${check} ok input_tokens=${input} output_tokens=${output}`,
   );
@@ -634,11 +633,11 @@ function reportParams(
   targetName: string,
   model: string,
   check: string,
-  usages: readonly TokenUsage[],
+  usages: Usages,
   seen: readonly string[],
 ): void {
-  const input = usages.reduce((sum, u) => sum + u.input_tokens, 0);
-  const output = usages.reduce((sum, u) => sum + u.output_tokens, 0);
+  const input = total(usages, "input_tokens");
+  const output = total(usages, "output_tokens");
   console.info(
     `[smoke] target=${targetName} model=${model} check=${check} ok input_tokens=${input} output_tokens=${output} ${seen.join(",")}`,
   );
@@ -905,13 +904,7 @@ async function decide(
   if (urgency.score === undefined || !(urgency.score >= 0 && urgency.score <= 2)) {
     throw new Error(`the score is not from 0 to 2: ${urgency.score}`);
   }
-  return (
-    usage && {
-      input_tokens: usage.input_tokens,
-      output_tokens: usage.output_tokens ?? 0,
-      cached_tokens: usage.cached_input_tokens ?? 0,
-    }
-  );
+  return usage;
 }
 
 /**
@@ -921,7 +914,7 @@ async function runSystemOne(provider: Provider, targetName: string, model: strin
   const usage = await decide(provider, model, { kind: "text", text: DECISION_TEXT }).catch((e: unknown) => {
     throw new Error(`${targetName}/decisions ${errorText(e)}`);
   });
-  report(targetName, model, "decisions", usage === undefined ? [] : [usage]);
+  report(targetName, model, "decisions", [usage]);
 }
 
 /** The provider's chat, which every adapter but `system_one` gives out. */
@@ -934,7 +927,7 @@ function chatOf(provider: Provider): Chat {
 }
 
 /** The `speech` check: `smoke-media.json`'s sentence read aloud, which must come back as WAV. */
-async function speak(provider: Provider, speechModel: string, voice: string | undefined): Promise<TokenUsage> {
+async function speak(provider: Provider, speechModel: string, voice: string | undefined): Promise<TokenUsage | undefined> {
   const generator = provider.speechGenerator;
   if (generator === undefined) {
     throw new Error("the provider gives out no speech generator");
@@ -953,8 +946,7 @@ async function speak(provider: Provider, speechModel: string, voice: string | un
   ) {
     throw new Error(`not WAV: ${resp.media_type} of ${audio.length} bytes`);
   }
-  const { input_tokens = 0, output_tokens = 0 } = resp.usage ?? {};
-  return { input_tokens, output_tokens, cached_tokens: 0 };
+  return resp.usage;
 }
 
 /**
@@ -965,7 +957,7 @@ async function speakStream(
   provider: Provider,
   speechModel: string,
   voice: string | undefined,
-): Promise<TokenUsage> {
+): Promise<TokenUsage | undefined> {
   const generator = provider.speechGenerator;
   if (generator === undefined) {
     throw new Error("the provider gives out no speech generator");
@@ -1010,8 +1002,7 @@ async function speakStream(
   if (audioBytes === 0) {
     throw new Error("the stream has no audio");
   }
-  const { input_tokens = 0, output_tokens = 0 } = end.usage ?? {};
-  return { input_tokens, output_tokens, cached_tokens: 0 };
+  return end.usage;
 }
 
 export async function runEdges(
@@ -1050,7 +1041,7 @@ export async function runEdges(
   // reasoning: every level, one call each; `none` sends thinking disabled, so its reply holds
   // no thinking (Gemini refuses `none` before the network). A model may refuse any level.
   {
-    const usages: TokenUsage[] = [];
+    const usages: Array<TokenUsage | undefined> = [];
     const seen: string[] = [];
     for (const level of REASONING_LEVELS) {
       const req = createRequest({ model, messages: pongMessages, max_tokens: 256, reasoning: level });
@@ -1105,7 +1096,7 @@ export async function runEdges(
 
   // sampling: temperature, top_p and top_k, one call each; a model may refuse any of them.
   {
-    const usages: TokenUsage[] = [];
+    const usages: Array<TokenUsage | undefined> = [];
     const seen: string[] = [];
     const variants: readonly [string, Sampling][] = [
       ["temperature", { temperature: 0.5 }],
@@ -1305,7 +1296,7 @@ export async function runEdges(
   {
     const messages = [systemMessage(SYSTEM_PROMPT), userMessage(SMOKE_TOOLS.task)];
     const called = new Set<string>();
-    const usages: TokenUsage[] = [];
+    const usages: Array<TokenUsage | undefined> = [];
     let failedResults = 0;
     let answer: LlmResponse;
     for (;;) {
@@ -1881,9 +1872,7 @@ export async function runEdges(
     if (outcome !== "context_exceeded") {
       throw fail("embeddings", `expected context_exceeded for a long text, got ${outcome}`);
     }
-    report(targetName, model, "embeddings", [
-      { input_tokens: resp.usage.input_tokens, output_tokens: 0, cached_tokens: 0 },
-    ]);
+    report(targetName, model, "embeddings", [resp.usage]);
   }
 
   // transcription: the recording comes back as text, with word times and a speaker where the provider has them.
@@ -1917,8 +1906,7 @@ export async function runEdges(
     if (resp.usage === undefined) {
       throw fail("transcription", "no usage");
     }
-    const { input_tokens = 0, output_tokens = 0 } = resp.usage;
-    report(targetName, model, "transcription", [{ input_tokens, output_tokens, cached_tokens: 0 }]);
+    report(targetName, model, "transcription", [resp.usage]);
   }
 
   // image: one image from a text, and that image changed.
@@ -1927,7 +1915,7 @@ export async function runEdges(
     if (generator === undefined) {
       throw fail("image", "the provider gives out no image generator");
     }
-    const usages: TokenUsage[] = [];
+    const usages: Array<TokenUsage | undefined> = [];
     let made: MediaSource | undefined;
     for (const prompt of [SMOKE_MEDIA.image_prompt, SMOKE_MEDIA.image_edit_prompt]) {
       const resp = await generator
@@ -1950,8 +1938,7 @@ export async function runEdges(
       if (resp.usage === undefined) {
         throw fail("image", "no usage");
       }
-      const { input_tokens = 0, output_tokens = 0 } = resp.usage;
-      usages.push({ input_tokens, output_tokens, cached_tokens: 0 });
+      usages.push(resp.usage);
     }
     report(targetName, model, "image", usages);
   }

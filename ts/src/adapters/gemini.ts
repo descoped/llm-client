@@ -26,6 +26,7 @@ import {
 } from "../provider.js";
 import type { SseEvent } from "../sse.js";
 import {
+  defined,
   isPlainObject,
   type Citation,
   type ComputerEnvironment,
@@ -52,6 +53,8 @@ import {
   citedText,
 } from "../types.js";
 import {
+  geminiTokenCounts,
+  reportedUsage,
   asNonEmptyString,
   asRecord,
   asString,
@@ -67,7 +70,6 @@ import {
   noAnswer,
   publishedFacts,
   StreamBlocks,
-  sumTokenCounts,
   citation,
   citationsIn,
   mcpToken,
@@ -996,21 +998,13 @@ function mapGeminiFinishReason(raw: string): FinishReason {
   }
 }
 
-function parseGeminiUsage(usageVal: unknown): TokenUsage {
-  const u = asRecord(usageVal);
-  if (u === undefined) {
-    return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
-  }
-  const prompt = nonNegIntField(u, "promptTokenCount") ?? 0;
-  const toolUsePrompt = nonNegIntField(u, "toolUsePromptTokenCount") ?? 0;
-  const cand = nonNegIntField(u, "candidatesTokenCount") ?? 0;
-  const thoughts = nonNegIntField(u, "thoughtsTokenCount") ?? 0;
-  const cached_tokens = nonNegIntField(u, "cachedContentTokenCount") ?? 0;
-  return {
-    input_tokens: sumTokenCounts(prompt, toolUsePrompt),
-    output_tokens: sumTokenCounts(cand, thoughts),
-    cached_tokens,
-  };
+function parseGeminiUsage(root: Record<string, unknown>): TokenUsage | undefined {
+  const [input_tokens, output_tokens] = geminiTokenCounts(root);
+  return reportedUsage({
+    input_tokens,
+    output_tokens,
+    cached_tokens: nonNegIntField(asRecord(root["usageMetadata"]), "cachedContentTokenCount"),
+  });
 }
 
 /** The finish reason of a prompt Gemini blocked, from `promptFeedback.blockReason`. */
@@ -1150,7 +1144,7 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
   }
 
   const modelId = asNonEmptyString(root["modelVersion"]) ?? fallbackModel;
-  const usage = parseGeminiUsage(root["usageMetadata"]);
+  const usage = parseGeminiUsage(root);
 
   const cand = firstCandidate(root);
   if (cand === undefined) {
@@ -1161,7 +1155,7 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
     return {
       content: [],
       finish_reason: blocked,
-      usage,
+      ...defined("usage", usage),
       model_id: modelId,
     };
   }
@@ -1196,7 +1190,7 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
   return {
     content,
     finish_reason: finishReason,
-    usage,
+    ...defined("usage", usage),
     model_id: modelId,
   };
 }
@@ -1256,7 +1250,7 @@ class GeminiStreamTranslator {
     if (metadata !== undefined) {
       this.#usage = mergeCounts(this.#usage, metadata);
     }
-    const usage = metadata !== undefined ? parseGeminiUsage(this.#usage) : undefined;
+    const usage = metadata !== undefined ? parseGeminiUsage({ usageMetadata: this.#usage }) : undefined;
 
     chunks.push(...messageDelta(finishReason, usage));
     return chunks;

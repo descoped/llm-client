@@ -58,6 +58,7 @@ import {
   parseChatCapability,
   parseDelayHint,
   parseStreamingChunk,
+  type TokenUsage,
   ProfileValidationError,
   ProviderCredential,
   ProviderProfile,
@@ -927,7 +928,7 @@ function buildShippedPolicy(params: Record<string, unknown>): RetryPolicy {
 
 /** An `LlmProviderError` from its TCK form `{kind, reason?, retry_after_seconds?, status?, phase?}`. */
 function errorFrom(v: Record<string, unknown>): LlmProviderError {
-  const status = typeof v["status"] === "number" ? v["status"] : 0;
+  const status = typeof v["status"] === "number" ? { status: v["status"] } : {};
   switch (v["kind"]) {
     case "rate_limited":
       return {
@@ -938,9 +939,9 @@ function errorFrom(v: Record<string, unknown>): LlmProviderError {
           : {}),
       };
     case "transient":
-      return { kind: "transient", status, detail: "" };
+      return { kind: "transient", ...status, detail: "" };
     case "status":
-      return { kind: "status", status, message: "" };
+      return { kind: "status", ...status, message: "" };
     case "upstream_timeout":
       return { kind: "upstream_timeout", phase: v["phase"] as UpstreamTimeoutPhase };
     case "http":
@@ -963,7 +964,7 @@ function errorProjection(e: LlmProviderError): Record<string, unknown> {
       };
     case "transient":
     case "status":
-      return { kind: e.kind, status: e.status };
+      return { kind: e.kind, ...(e.status !== undefined ? { status: e.status } : {}) };
     case "upstream_timeout":
       return { kind: e.kind, phase: e.phase };
     case "cancelled":
@@ -1051,7 +1052,7 @@ function outcomeFrom(v: Record<string, unknown>): AttemptOutcome {
     ...(typeof v["retry_after_ms"] === "number" ? { retry_after_ms: v["retry_after_ms"] } : {}),
     safe_headers: {},
     ...(v["usage"] === true
-      ? { usage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0 } }
+      ? { usage: { input_tokens: 0 } }
       : {}),
   };
 }
@@ -1687,6 +1688,14 @@ function hasUnstated(expected: unknown, actual: object, fields: readonly string[
   return fields.some((f) => !(f in want) && got[f] !== undefined);
 }
 
+/** Whether the event has exactly the `usage` that the case states, and none when it states neither that nor `has_usage`. */
+function hasUsageOf(expected: Record<string, unknown>, usage: TokenUsage | undefined): boolean {
+  if ("usage" in expected) {
+    return deepEqual(expected["usage"], usage);
+  }
+  return "has_usage" in expected || usage === undefined;
+}
+
 function checkObserver(
   recorder: Recorder,
   expected: Record<string, unknown>,
@@ -1732,7 +1741,9 @@ function checkObserver(
   const expCall = obs["call_end"];
   if (
     expCall !== undefined &&
-    (hasUnstated(expCall, call, ["error_kind", "timeout_phase"]) || !isSubset(expCall, call))
+    (hasUnstated(expCall, call, ["error_kind", "timeout_phase"]) ||
+      !hasUsageOf(expCall as Record<string, unknown>, call.usage) ||
+      !isSubset(expCall, call))
   ) {
     throw new Error(
       `observer: call_end mismatch\ngot: ${JSON.stringify(call)}\nexp: ${JSON.stringify(expCall)}`,
@@ -1993,7 +2004,7 @@ function checkError(caughtErr: LlmClientError, expErr: Record<string, unknown>):
       }
       break;
     case "transient":
-      if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
+      if (e.status !== expErr["status"]) {
         throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
       }
       if (typeof expErr["detail"] === "string" && e.detail !== expErr["detail"]) {
@@ -2027,7 +2038,7 @@ function checkError(caughtErr: LlmClientError, expErr: Record<string, unknown>):
       }
       break;
     case "status":
-      if (typeof expErr["status"] === "number" && e.status !== expErr["status"]) {
+      if (e.status !== expErr["status"]) {
         throw new Error(`status mismatch: got ${e.status}, exp ${expErr["status"]}`);
       }
       if (typeof expErr["message"] === "string" && e.message !== expErr["message"]) {

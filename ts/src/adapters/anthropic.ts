@@ -20,6 +20,7 @@ import {
 } from "../provider.js";
 import type { SseEvent } from "../sse.js";
 import {
+  defined,
   isPlainObject,
   citedText,
   type Citation,
@@ -45,6 +46,7 @@ import {
   type MediaSource,
 } from "../types.js";
 import {
+  reportedUsage,
   asNonEmptyString,
   asRecord,
   asString,
@@ -64,7 +66,7 @@ import {
   providerToolBlock,
   publishedFacts,
   setOptions,
-  sumTokenCounts,
+  sumOf,
   StreamBlocks,
   wireLocation,
   textAndMedia,
@@ -749,34 +751,14 @@ function wireReasoning(reasoning: ReasoningEffort): {
   }
 }
 
-/** The counts of a `usage` object, each `undefined` when it is not reported. */
-interface AnthropicCounts {
-  readonly input?: number | undefined;
-  readonly cacheCreation?: number | undefined;
-  readonly cacheRead?: number | undefined;
-  readonly output?: number | undefined;
-  readonly searches?: number | undefined;
-}
-
-function readCounts(usageVal: unknown): AnthropicCounts {
-  const u = asRecord(usageVal);
-  return {
-    input: nonNegIntField(u, "input_tokens"),
-    cacheCreation: nonNegIntField(u, "cache_creation_input_tokens"),
-    cacheRead: nonNegIntField(u, "cache_read_input_tokens"),
-    output: nonNegIntField(u, "output_tokens"),
-    searches: nonNegIntField(asRecord(u?.["server_tool_use"]), "web_search_requests"),
-  };
-}
-
-function tokenUsage(counts: AnthropicCounts): TokenUsage {
-  const cacheRead = counts.cacheRead ?? 0;
-  return {
-    input_tokens: sumTokenCounts(counts.input ?? 0, counts.cacheCreation ?? 0, cacheRead),
-    output_tokens: counts.output ?? 0,
-    cached_tokens: cacheRead,
-    ...(counts.searches !== undefined ? { web_search_requests: counts.searches } : {}),
-  };
+function parseAnthropicUsage(usage: unknown): TokenUsage | undefined {
+  const counts = asRecord(usage);
+  return reportedUsage({
+    input_tokens: sumOf(counts, "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"),
+    output_tokens: nonNegIntField(counts, "output_tokens"),
+    cached_tokens: nonNegIntField(counts, "cache_read_input_tokens"),
+    web_search_requests: nonNegIntField(asRecord(counts?.["server_tool_use"]), "web_search_requests"),
+  });
 }
 
 /** A search result that backs a text; other kinds of location have no URL. */
@@ -933,7 +915,7 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
   return {
     content,
     finish_reason: finishReason,
-    usage: tokenUsage(readCounts(root["usage"])),
+    ...defined("usage", parseAnthropicUsage(root["usage"])),
     model_id: modelId,
   };
 }
@@ -1196,12 +1178,9 @@ class AnthropicStreamTranslator {
     const stopDetails = delta?.["stop_details"];
     const finishReason =
       stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;
-    const rawUsage = asRecord(root["usage"]);
-    this.#counts = mergeCounts(this.#counts, rawUsage ?? {});
     // Without a new count those of `message_start` stand (spec §7).
-    const held = Object.keys(this.#counts).length > 0;
-    const usage =
-      rawUsage !== undefined || held ? tokenUsage(readCounts(this.#counts)) : undefined;
+    this.#counts = mergeCounts(this.#counts, asRecord(root["usage"]) ?? {});
+    const usage = parseAnthropicUsage(this.#counts);
     chunks.push({
       kind: "message_delta",
       ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),

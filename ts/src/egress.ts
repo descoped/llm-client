@@ -500,7 +500,10 @@ function sendNodeHttpRequest(
       }
 
       try {
-        const status = res.statusCode ?? 500;
+        const status = res.statusCode;
+        if (status === undefined) {
+          throw new Error("the answer has no status");
+        }
         let body: ReadableStream<Uint8Array> | null = null;
         if (status === 204 || status === 205 || status === 304) {
           // No body (RFC 9110).
@@ -1389,7 +1392,7 @@ export class HttpEgress {
     let readerDone = false;
     let teardownPromise: Promise<void> | undefined;
     // The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
-    let usage = reading.noUsage;
+    let usage: TokenUsage | undefined;
 
     const onAbort = (): void => {
       void teardown();

@@ -33,6 +33,7 @@ import {
 import { isStrictConformant } from "../schema.js";
 import type { SseEvent } from "../sse.js";
 import {
+  defined,
   isPlainObject,
   citedText,
   type Citation,
@@ -53,6 +54,7 @@ import {
   type MediaBlock,
 } from "../types.js";
 import {
+  reportedUsage,
   asNonEmptyString,
   asRecord,
   asString,
@@ -691,17 +693,14 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
   return withOptions(body, request);
 }
 
-function parseResponsesUsage(usageVal: unknown): TokenUsage {
-  const u = asRecord(usageVal);
-  if (u === undefined) {
-    return { input_tokens: 0, output_tokens: 0, cached_tokens: 0 };
-  }
-  // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count.
-  const input_tokens = nonNegIntField(u, "input_tokens") ?? 0;
-  const output_tokens = nonNegIntField(u, "output_tokens") ?? 0;
-  const details = asRecord(u["input_tokens_details"]);
-  const cached_tokens = nonNegIntField(details, "cached_tokens") ?? 0;
-  return { input_tokens, output_tokens, cached_tokens };
+function parseResponsesUsage(usage: unknown): TokenUsage | undefined {
+  const counts = asRecord(usage);
+  return reportedUsage({
+    input_tokens: nonNegIntField(counts, "input_tokens"),
+    // OpenAI's output_tokens already include reasoning_tokens: never add them.
+    output_tokens: nonNegIntField(counts, "output_tokens"),
+    cached_tokens: nonNegIntField(asRecord(counts?.["input_tokens_details"]), "cached_tokens"),
+  });
 }
 
 /**
@@ -717,7 +716,7 @@ function failedResponseError(response: Record<string, unknown>, model: string): 
   const error = asRecord(response["error"]);
   return error !== undefined
     ? errorObject(error, model)
-    : LlmClientError.transient(500, "response.failed");
+    : LlmClientError.transient(undefined, "response.failed");
 }
 
 function mapIncompleteReason(reason: string | undefined): FinishReason {
@@ -966,7 +965,7 @@ function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string
   return {
     content: output.content,
     finish_reason: finishReason,
-    usage: parseResponsesUsage(root["usage"]),
+    ...defined("usage", parseResponsesUsage(root["usage"])),
     model_id: modelId,
   };
 }
@@ -1338,12 +1337,10 @@ class ResponsesStreamTranslator {
     } else {
       finishReason = { kind: "end_turn" };
     }
-    const rawUsage = asRecord(resp["usage"]);
-    const usage = rawUsage !== undefined ? parseResponsesUsage(rawUsage) : undefined;
     chunks.push({
       kind: "message_delta",
       finish_reason: finishReason,
-      ...(usage !== undefined ? { usage } : {}),
+      ...defined("usage", parseResponsesUsage(resp["usage"])),
     });
   }
 }

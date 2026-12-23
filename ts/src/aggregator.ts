@@ -246,7 +246,7 @@ export class StreamAggregator {
     return {
       content: [...this.#content],
       finish_reason: finishReason,
-      usage: this.#usage ?? { input_tokens: 0, output_tokens: 0, cached_tokens: 0 },
+      ...(this.#usage !== undefined ? { usage: this.#usage } : {}),
       model_id: this.#modelId ?? "",
       ...(this.#upstreamRoute !== undefined ? { upstream_route: this.#upstreamRoute } : {}),
     };
