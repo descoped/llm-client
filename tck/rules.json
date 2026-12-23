@@ -569,9 +569,9 @@
       {"rule": "and refuse every later call with `LlmProviderError.configuration`", "cases": ["wire/speech/err-stream-closed"]}
     ] },
     { "section": "1.6", "digest": "7d90e38d198e", "text": "The closed-provider check runs after cancellation and before pre-flight validati", "rules": [
-      {"rule": "The closed-provider check runs after cancellation and before pre-flight validation.", "cases": ["wire/preflight/order-cancelled-before-closed"]},
+      {"rule": "The closed-provider check runs after cancellation and before pre-flight validation.", "cases": ["wire/preflight/order-cancelled-before-closed", "wire/preflight/order-closed-before-capability"]},
       {"rule": "closed-provider check runs after cancellation and before pre-flight validation. Each", "cases": ["wire/decisions/err-cancelled-before-closed", "wire/embeddings/err-cancelled-before-closed", "wire/images/err-cancelled-before-closed", "wire/list-models/err-cancelled-before-closed", "wire/speech/err-cancelled-before-closed", "wire/transcription/err-cancelled-before-closed", "wire/preflight/order-cancelled-before-closed"]},
-      {"rule": "before pre-flight validation. Each language wipes secret memory using its", "reason": "Both checks give `configuration`, so no caller can tell them apart."}
+      {"rule": "before pre-flight validation. Each language wipes secret memory using its", "cases": ["wire/preflight/order-closed-before-capability"]}
     ] },
     { "section": "1.6", "digest": "70f409259117", "text": "- **Rust:** wraps secrets in `zeroize::Zeroizing` and wipes on drop.", "rules": [
       {"rule": "**Rust:** wraps secrets in `zeroize::Zeroizing` and wipes on drop.", "reason": "How memory is wiped cannot be seen from outside."}

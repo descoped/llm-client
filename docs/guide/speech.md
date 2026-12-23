@@ -66,8 +66,8 @@ audio/wav gemini-3.8-flash-lite-tts SpeechUsage(input_tokens=11, output_tokens=8
 | `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) | yes | yes |
 
 Azure uses the `openai_compatible` adapter. Gemini has no `speed` wire field and rejects it with `configuration` during
-preflight; specify speaking pace in `instructions` instead. It rejects `aac` and `flac` in the same way: the Gemini API
-has no value for them. Any other format is sent, and a model that cannot make it answers with HTTP `400`.
+preflight; specify speaking pace in `instructions` instead. It rejects `opus`, `aac` and `flac` in the same way: the
+Gemini API has no value for them. Any other format is sent, and a model that cannot make it answers with HTTP `400`.
 
 Preflight also rejects unknown keys, a blank `model`, empty `input`, blank `voice` or `instructions`, and non-positive
 or non-finite `speed` with `configuration`.

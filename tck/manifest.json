@@ -2083,6 +2083,7 @@
         "wire/preflight/tool-name-unit-separator-not-blank",
         "wire/preflight/err-closed-provider",
         "wire/preflight/order-cancelled-before-closed",
+        "wire/preflight/order-closed-before-capability",
         "wire/preflight/err-closed-provider-stream",
         "wire/preflight/order-cancelled-before-model",
         "wire/preflight/order-tool-names-before-capability",
@@ -2689,6 +2690,11 @@
     },
     {
       "case": "wire/preflight/err-closed-provider",
+      "languages": ["rust"],
+      "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
+    },
+    {
+      "case": "wire/preflight/order-closed-before-capability",
       "languages": ["rust"],
       "reason": "Rust has no close (spec §1.7): dropping the provider refuses nothing"
     },
