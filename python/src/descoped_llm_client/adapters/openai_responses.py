@@ -13,7 +13,6 @@ from descoped_llm_client.adapters._common import (
     citation_span,
     citations_in,
     entries,
-    extract_single_system_text,
     json_body,
     json_entry,
     json_in_string,
@@ -25,6 +24,7 @@ from descoped_llm_client.adapters._common import (
     read_answer,
     read_event,
     set_options,
+    split_opening_system,
     tool_arguments,
     tool_result_output,
     typed_entry,
@@ -573,16 +573,15 @@ def _computer_screenshot(media: tuple[ImageBlock | DocumentBlock, ...]) -> dict[
     return {"type": "computer_screenshot", "image_url": media_url(media[0].source)}
 
 
-def _wire_role(role: Role) -> tuple[str, str] | None:
-    """The role of a message on the wire and the type of its text parts; None for the system
-    message, which travels as ``instructions``."""
+def _wire_role(role: Role) -> tuple[str, str]:
+    """The role of a message on the wire and the type of its text parts."""
     match role:
         case Role.USER:
             return "user", "input_text"
         case Role.ASSISTANT:
             return "assistant", "output_text"
         case Role.SYSTEM:
-            return None
+            return "system", "input_text"
         case _:
             assert_never(role)
 
@@ -644,10 +643,7 @@ def _reasoning_item(block: ThinkingBlock) -> dict[str, Any] | None:
 def _message_items(msg: Message, toolsets: Mapping[str, str]) -> list[dict[str, Any]]:
     """The input items of one message: its text, images and documents as one message item,
     split by every block that is an item of its own."""
-    wire_role = _wire_role(msg.role)
-    if wire_role is None:
-        return []
-    role, text_part_type = wire_role
+    role, text_part_type = _wire_role(msg.role)
     items: list[dict[str, Any]] = []
     pending_parts: list[dict[str, Any]] = []
     pending_phase: str | None = None
@@ -752,11 +748,11 @@ def _text_format(rf: ResponseFormat) -> dict[str, Any] | None:
 
 
 def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any]:
-    instructions = extract_single_system_text(request.messages)
+    instructions, conversation = split_opening_system(request.messages)
     toolsets = toolsets_by_id(request.messages)
     body: dict[str, Any] = {
         "model": request.model,
-        "input": [item for msg in request.messages for item in _message_items(msg, toolsets)],
+        "input": [item for msg in conversation for item in _message_items(msg, toolsets)],
         "max_output_tokens": request.max_tokens,
         "store": False,
         "stream": stream,
