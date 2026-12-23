@@ -4751,7 +4751,7 @@
     },
     {
       "id": "wire/list-models/err-openai-error-in-200",
-      "description": "A 200 page that is an error object is that error: a type that names a server failure is transient",
+      "description": "A 200 page that is an error object is that error: a type that names a server failure is transient, without a status",
       "mode": "list_models",
       "profile": { "id": "openai-models", "kind": "openai" },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
@@ -4774,7 +4774,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "transient", "status": 500, "detail": "server_error: The server had an error" }
+        "error": { "kind": "transient", "detail": "server_error: The server had an error" }
       }
     },
     {

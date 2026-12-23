@@ -36,7 +36,8 @@
         "vectors/cassette/jcs-provider-options-request",
         "vectors/cassette/jcs-mcp-request",
         "vectors/cassette/jcs-tool-search-request",
-        "vectors/cassette/jcs-mcp-request-with-authorization"
+        "vectors/cassette/jcs-mcp-request-with-authorization",
+        "vectors/cassette/replay-usage-left-out"
       ]
     },
     {
@@ -925,7 +926,8 @@
         "vectors/aggregator/tool-args-surrogate-pair-escape",
         "vectors/aggregator/tool-args-nested-100-levels",
         "vectors/aggregator/malformed-output-discards-open-tool",
-        "vectors/aggregator/malformed-output-with-tool-use"
+        "vectors/aggregator/malformed-output-with-tool-use",
+        "vectors/aggregator/usage-with-counts-left-out"
       ]
     },
     {
@@ -1743,7 +1745,9 @@
         "wire/openai-chat/err-content-object",
         "wire/openai-chat/err-402-repeats-the-key",
         "wire/openai-chat/err-402-without-text",
-        "wire/openai-chat/err-stream-error-code-402-without-message"
+        "wire/openai-chat/err-stream-error-code-402-without-message",
+        "wire/openai-chat/unary-without-usage",
+        "wire/openai-chat/streaming-without-usage"
       ]
     },
     {
@@ -2030,7 +2034,8 @@
         "wire/openrouter/content-parts-stream",
         "wire/openrouter/content-parts-replayed",
         "wire/openrouter/err-content-part-without-type",
-        "wire/openrouter/later-system-message"
+        "wire/openrouter/later-system-message",
+        "wire/openrouter/usage-zero-cached-tokens"
       ]
     },
     {

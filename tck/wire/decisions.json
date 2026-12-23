@@ -550,7 +550,7 @@
     },
     {
       "id": "wire/decisions/without-confidence",
-      "description": "A local server answers without confidence: none is made up, and its zero output count stays zero",
+      "description": "A local server answers without confidence: none is made up, and its zero output count stays zero, also in the call event, which has no cached tokens",
       "mode": "decide",
       "profile": {
         "id": "system-one",
@@ -726,6 +726,15 @@
           "usage": {
             "input_tokens": 196,
             "output_tokens": 0
+          }
+        },
+        "observer": {
+          "attempts": [{ "operation": "decide", "attempt": 1, "http_status": 200 }],
+          "call_end": {
+            "operation": "decide",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": { "input_tokens": 196, "output_tokens": 0 }
           }
         }
       }
@@ -10204,7 +10213,7 @@
     },
     {
       "id": "wire/decisions/err-200-error-body",
-      "description": "A System One server's 200 with an error object is that error and no answer; without a code it is status 400",
+      "description": "A System One server's 200 with an error object is that error and no answer; without a code it is a status error without a status",
       "mode": "decide",
       "profile": { "id": "system-one", "kind": "system_one" },
       "credential": { "kind": "api_key", "key": "ts-tck-key" },
@@ -10246,7 +10255,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "status", "status": 400, "message": "The model is not loaded" }
+        "error": { "kind": "status", "message": "The model is not loaded" }
       }
     },
     {
@@ -10411,7 +10420,7 @@
     },
     {
       "id": "wire/decisions/err-openai-server-error-in-200",
-      "description": "A type that names a server failure is transient on a decision",
+      "description": "A type that names a server failure is transient on a decision, without a status: OpenAI documents none for it",
       "mode": "decide",
       "profile": { "id": "openai-decide", "kind": "openai" },
       "credential": { "kind": "api_key", "key": "sk-tck" },
@@ -10444,7 +10453,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "transient", "status": 500, "detail": "server_error: The server had an error" }
+        "error": { "kind": "transient", "detail": "server_error: The server had an error" }
       }
     }
   ]

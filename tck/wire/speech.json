@@ -1084,8 +1084,7 @@
             "has_usage": true,
             "usage": {
               "input_tokens": 4,
-              "output_tokens": 32,
-              "cached_tokens": 0
+              "output_tokens": 32
             }
           }
         }

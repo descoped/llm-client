@@ -106,9 +106,7 @@
             "attempts": 1,
             "has_ttft": false,
             "usage": {
-              "input_tokens": 2,
-              "output_tokens": 0,
-              "cached_tokens": 0
+              "input_tokens": 2
             }
           }
         }
@@ -2816,9 +2814,7 @@
             "attempts": 1,
             "has_ttft": false,
             "usage": {
-              "input_tokens": 2,
-              "output_tokens": 0,
-              "cached_tokens": 0
+              "input_tokens": 2
             }
           }
         }

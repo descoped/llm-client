@@ -317,8 +317,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "qwen3-coder"
         }
@@ -1085,8 +1084,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "qwen3-coder"
         }
@@ -1194,8 +1192,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "qwen3-coder"
         }

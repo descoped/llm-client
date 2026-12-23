@@ -518,9 +518,7 @@
             "kind": "end_turn"
           },
           "usage": {
-            "input_tokens": 0,
-            "output_tokens": 9007199254740991,
-            "cached_tokens": 0
+            "output_tokens": 9007199254740991
           },
           "model_id": "gpt-6.2-sol-2026-11"
         },
@@ -544,9 +542,7 @@
             "outcome": "ok",
             "attempts": 1,
             "usage": {
-              "input_tokens": 0,
-              "output_tokens": 9007199254740991,
-              "cached_tokens": 0
+              "output_tokens": 9007199254740991
             }
           }
         }
@@ -1026,7 +1022,7 @@
         "response": {
           "content": [{"kind": "text", "text": "Hi"}],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 1, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 1 },
           "model_id": "gpt-6-luna"
         },
         "chunks": [
@@ -1036,7 +1032,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 5, "output_tokens": 1, "cached_tokens": 0 }
+            "usage": { "input_tokens": 5, "output_tokens": 1 }
           }
         ]
       }
@@ -1077,7 +1073,6 @@
         "response": {
           "content": [{"kind": "text", "text": "Hi"}],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "gpt-6-luna"
         },
         "chunks": [
@@ -1141,7 +1136,7 @@
         "response": {
           "content": [{"kind": "tool_use", "id": "call_1", "name": "get_weather", "input": {"city": "Oslo"}}],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 },
+          "usage": { "input_tokens": 9, "output_tokens": 12 },
           "model_id": "gpt-6-luna"
         },
         "chunks": [
@@ -1153,7 +1148,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "tool_use" },
-            "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 }
+            "usage": { "input_tokens": 9, "output_tokens": 12 }
           }
         ]
       }
@@ -1220,7 +1215,7 @@
             { "kind": "text", "text": "Hi" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 9 },
           "model_id": "gpt-6-luna"
         }
       }
@@ -1335,7 +1330,7 @@
             { "kind": "text", "text": "Hi" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 9 },
           "model_id": "gpt-6-luna"
         },
         "chunks": [
@@ -1352,7 +1347,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 }
+            "usage": { "input_tokens": 5, "output_tokens": 9 }
           }
         ]
       }
@@ -1426,7 +1421,7 @@
             { "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 },
+          "usage": { "input_tokens": 9, "output_tokens": 12 },
           "model_id": "gpt-6-luna"
         },
         "chunks": [
@@ -1440,7 +1435,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "tool_use" },
-            "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 }
+            "usage": { "input_tokens": 9, "output_tokens": 12 }
           }
         ]
       }
@@ -1858,6 +1853,7 @@
           "call_end": {
             "operation": "dispatch_stream",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 2
           }
         }
@@ -1909,7 +1905,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Pong" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 3, "output_tokens": 2, "cached_tokens": 0 },
+          "usage": { "input_tokens": 3, "output_tokens": 2 },
           "model_id": "gpt-6.2-sol"
         },
         "observer": {
@@ -1945,7 +1941,7 @@
             "model": "gpt-6.2-sol",
             "outcome": "ok",
             "attempts": 2,
-            "usage": { "input_tokens": 3, "output_tokens": 2, "cached_tokens": 0 }
+            "usage": { "input_tokens": 3, "output_tokens": 2 }
           }
         }
       }
@@ -2218,7 +2214,7 @@
           {"kind": "model_id", "model": "gpt-6.2-sol"},
           {"kind": "text_delta", "text": "Hel"}
         ],
-        "error": { "kind": "status", "status": 400, "message": "upstream stream error" }
+        "error": { "kind": "status", "message": "upstream stream error" }
       }
     },
 
@@ -2359,12 +2355,12 @@
           {"kind": "model_id", "model": "gpt-6.2-sol"},
           {"kind": "text_delta", "text": "Alive"},
           {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 1, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 1}}
         ],
         "response": {
           "content": [{ "kind": "text", "text": "Alive" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 4, "output_tokens": 1, "cached_tokens": 0 },
+          "usage": { "input_tokens": 4, "output_tokens": 1 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -2525,12 +2521,12 @@
           {"kind": "text_delta", "text": "a"},
           {"kind": "text_delta", "text": "a"},
           {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 60, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 60}}
         ],
         "response": {
           "content": [{ "kind": "text", "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 4, "output_tokens": 60, "cached_tokens": 0 },
+          "usage": { "input_tokens": 4, "output_tokens": 60 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -2965,8 +2961,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -3039,7 +3034,7 @@
           {"kind": "model_id", "model": "gpt-6.2-sol"},
           {"kind": "text_delta", "text": "Alive"},
           {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 1, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 4, "output_tokens": 1}}
         ],
         "response": {
           "content": [
@@ -3053,8 +3048,7 @@
           },
           "usage": {
             "input_tokens": 4,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -3311,7 +3305,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 12, "output_tokens": 32, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 32 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -3367,12 +3361,12 @@
           {"kind": "tool_use_start", "id": "call_cut_1", "name": "write_doc"},
           {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"},
           {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}, "usage": {"input_tokens": 12, "output_tokens": 32}}
         ],
         "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 12, "output_tokens": 32, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 32 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -3439,7 +3433,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 12, "output_tokens": 32, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 32 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -3495,12 +3489,12 @@
           {"kind": "tool_use_start", "id": "call_cut_1", "name": "write_doc"},
           {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"},
           {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}, "usage": {"input_tokens": 12, "output_tokens": 32}}
         ],
                 "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 12, "output_tokens": 32, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 32 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -3566,7 +3560,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 12, "output_tokens": 32, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 32 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -3622,12 +3616,12 @@
           {"kind": "tool_use_start", "id": "call_cut_1", "name": "write_doc"},
           {"kind": "tool_use_delta", "partial_args": "{\"body\":\"trun"},
           {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}, "usage": {"input_tokens": 12, "output_tokens": 32}}
         ],
                 "response": {
           "content": [{ "kind": "text", "text": "Working..." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 12, "output_tokens": 32, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 32 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -3824,7 +3818,7 @@
           {"kind": "tool_use_start", "id": "call_inc_1", "name": "write_doc"},
           {"kind": "tool_use_delta", "partial_args": "{\"body\":\"done\"}"},
           {"kind": "model_id", "model": "gpt-6.2-sol"},
-          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 12, "output_tokens": 32, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 12, "output_tokens": 32}}
         ],
         "error": {
           "kind": "parse"
@@ -3890,14 +3884,13 @@
         "outcome": "error",
         "error": {
           "kind": "transient",
-          "status": 500,
           "detail": "server_error: The model failed to generate a response."
         }
       }
     },
     {
       "id": "wire/openai-responses/err-failed-response-invalid-prompt",
-      "description": "A failed response with a code that is neither a limit nor a server fault is status 400 with the code and message",
+      "description": "A failed response with a code that is neither a limit nor a server fault is a status error with the code and message, without a status",
       "mode": "unary",
       "profile": { "id": "openai-tck", "kind": "openai" },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
@@ -3952,12 +3945,12 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "status", "status": 400, "message": "invalid_prompt: Invalid prompt." }
+        "error": { "kind": "status", "message": "invalid_prompt: Invalid prompt." }
       }
     },
     {
       "id": "wire/openai-responses/err-failed-response-without-error",
-      "description": "A failed response that names no error is transient",
+      "description": "A failed response that names no error is transient, without a status",
       "mode": "unary",
       "profile": { "id": "openai-tck", "kind": "openai" },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
@@ -4012,7 +4005,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "transient", "status": 500, "detail": "response.failed" }
+        "error": { "kind": "transient", "detail": "response.failed" }
       }
     },
     {
@@ -4071,7 +4064,6 @@
         "outcome": "error",
         "error": {
           "kind": "transient",
-          "status": 500,
           "detail": "server_error: The model failed to generate a response."
         },
         "chunks": [
@@ -4552,7 +4544,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Done step 2" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 4, "cached_tokens": 0 },
+          "usage": { "input_tokens": 20, "output_tokens": 4 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -4626,7 +4618,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Done step 2" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 4, "cached_tokens": 0 },
+          "usage": { "input_tokens": 20, "output_tokens": 4 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -4805,8 +4797,7 @@
           },
           "usage": {
             "input_tokens": 20,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -5147,7 +5138,7 @@
             { "kind": "text", "text": "Two pairs." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 40, "cached_tokens": 0 },
+          "usage": { "input_tokens": 20, "output_tokens": 40 },
           "model_id": "gpt-6-luna"
         }
       }
@@ -5216,7 +5207,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 20, "output_tokens": 40, "cached_tokens": 0 }
+            "usage": { "input_tokens": 20, "output_tokens": 40 }
           }
         ],
         "response": {
@@ -5230,7 +5221,7 @@
             { "kind": "text", "text": "Two pairs." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 40, "cached_tokens": 0 },
+          "usage": { "input_tokens": 20, "output_tokens": 40 },
           "model_id": "gpt-6-luna"
         }
       }
@@ -6066,8 +6057,7 @@
           },
           "usage": {
             "input_tokens": 4,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -6194,8 +6184,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -6596,8 +6585,7 @@
           },
           "usage": {
             "input_tokens": 40,
-            "output_tokens": 5,
-            "cached_tokens": 0
+            "output_tokens": 5
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -6934,8 +6922,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -6959,6 +6946,7 @@
           "call_end": {
             "operation": "dispatch",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 2
           }
         }
@@ -7234,8 +7222,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -7259,6 +7246,7 @@
           "call_end": {
             "operation": "dispatch",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 2
           }
         }
@@ -7688,8 +7676,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -7888,8 +7875,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -8215,7 +8201,7 @@
           {"kind": "model_id", "model": "gpt-6.2-sol"},
           {"kind": "text_delta", "text": "Hi"},
           {"kind": "text_delta", "text": " there"},
-          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 3, "output_tokens": 2, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 3, "output_tokens": 2}}
         ],
         "response": {
           "content": [
@@ -8229,8 +8215,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -8564,7 +8549,7 @@
     },
     {
       "id": "wire/openai-responses/err-stream-error-event-server-error",
-      "description": "A mid-stream error event with code server_error is transient 500; the detail is the code and the message, without the status",
+      "description": "A mid-stream error event with code server_error is transient without a status; the detail is the code and the message",
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
@@ -8621,14 +8606,13 @@
         ],
         "error": {
           "kind": "transient",
-          "status": 500,
           "detail": "server_error: The server had an error while processing your request"
         }
       }
     },
     {
       "id": "wire/openai-responses/err-stream-error-event-overloaded",
-      "description": "A mid-stream error event with code overloaded is transient 529; the detail is the code and the message",
+      "description": "A mid-stream error event with code overloaded is transient without a status; the detail is the code and the message",
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
@@ -8688,7 +8672,6 @@
         ],
         "error": {
           "kind": "transient",
-          "status": 529,
           "detail": "overloaded: The engine is overloaded"
         }
       }
@@ -8768,7 +8751,7 @@
     },
     {
       "id": "wire/openai-responses/err-stream-error-event-api-error-type",
-      "description": "A mid-stream error event with error type api_error and no code is transient 500; the detail is the type and the message",
+      "description": "A mid-stream error event with error type api_error and no code is transient without a status; the detail is the type and the message",
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
@@ -8828,14 +8811,13 @@
         ],
         "error": {
           "kind": "transient",
-          "status": 500,
           "detail": "api_error: Internal error"
         }
       }
     },
     {
       "id": "wire/openai-responses/err-stream-error-event-status-field-ignored",
-      "description": "A mid-stream error event with a status field but no code or type is a status 400: the status field is not read",
+      "description": "A mid-stream error event with a status field but no code or type is a status error without a status: the status field is not read",
       "mode": "stream",
       "profile": {
         "id": "openai-tck",
@@ -8895,7 +8877,6 @@
         ],
         "error": {
           "kind": "status",
-          "status": 400,
           "message": "Service unavailable"
         }
       }
@@ -9012,8 +8993,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -9112,7 +9092,6 @@
         ],
         "error": {
           "kind": "transient",
-          "status": 500,
           "detail": "server_error: boom"
         },
         "policy_contexts": [],
@@ -9524,8 +9503,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -9563,8 +9541,7 @@
             "has_ttft": false,
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         }
@@ -9659,8 +9636,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -9698,8 +9674,7 @@
             "has_ttft": false,
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         }
@@ -9781,8 +9756,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -9820,8 +9794,7 @@
             "has_ttft": false,
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         }
@@ -10547,8 +10520,7 @@
             },
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         ],
@@ -10564,8 +10536,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -10603,8 +10574,7 @@
             "has_ttft": true,
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         }
@@ -10700,8 +10670,7 @@
             },
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         ],
@@ -10717,8 +10686,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -10756,8 +10724,7 @@
             "has_ttft": true,
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         }
@@ -10854,8 +10821,7 @@
             },
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         ],
@@ -10871,8 +10837,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -10910,8 +10875,7 @@
             "has_ttft": true,
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         }
@@ -11008,8 +10972,7 @@
             },
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         ],
@@ -11025,8 +10988,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         },
@@ -11064,8 +11026,7 @@
             "has_ttft": true,
             "usage": {
               "input_tokens": 3,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         }
@@ -12113,7 +12074,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -12708,7 +12669,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -12856,7 +12817,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "find_places", "input": { "near": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -12987,7 +12948,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "{\"answer\":\"Sunny\"}" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -13256,8 +13217,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -13533,8 +13493,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -13675,8 +13634,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -13735,7 +13693,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 222, "output_tokens": 9 },
           "model_id": "meta-llama/llama-3.3-70b-instruct"
         }
       }
@@ -13797,7 +13755,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 222, "output_tokens": 9 },
           "model_id": "meta-llama/llama-3.3-70b-instruct"
         },
         "chunks": [
@@ -13810,7 +13768,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "tool_use" },
-            "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 }
+            "usage": { "input_tokens": 222, "output_tokens": 9 }
           }
         ]
       }
@@ -13886,7 +13844,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Pong" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 },
+          "usage": { "input_tokens": 4, "output_tokens": 2 },
           "model_id": "gpt-6.2-sol"
         },
         "observer": {
@@ -13894,7 +13852,7 @@
             { "operation": "dispatch", "attempt": 1, "retry": { "delay_ms": 0, "source": "backoff" } },
             { "operation": "dispatch", "attempt": 2, "http_status": 200 }
           ],
-          "call_end": { "operation": "dispatch", "outcome": "ok", "attempts": 2 }
+          "call_end": { "operation": "dispatch", "outcome": "ok", "has_usage": true, "attempts": 2 }
         }
       }
     },
@@ -13990,7 +13948,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Pong" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 },
+          "usage": { "input_tokens": 4, "output_tokens": 2 },
           "model_id": "gpt-6.2-sol"
         },
         "observer": {
@@ -14003,7 +13961,7 @@
             },
             { "operation": "dispatch", "attempt": 2, "http_status": 200 }
           ],
-          "call_end": { "operation": "dispatch", "outcome": "ok", "attempts": 2 }
+          "call_end": { "operation": "dispatch", "outcome": "ok", "has_usage": true, "attempts": 2 }
         }
       }
     },
@@ -14049,7 +14007,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 }
+            "usage": { "input_tokens": 4, "output_tokens": 2 }
           }
         ]
       }
@@ -14157,7 +14115,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "No" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -14406,8 +14364,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -17370,8 +17327,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -20263,8 +20219,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 32,
-            "cached_tokens": 0
+            "output_tokens": 32
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -20372,8 +20327,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 32,
-            "cached_tokens": 0
+            "output_tokens": 32
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -20556,8 +20510,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -20740,8 +20693,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -20831,8 +20783,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -20930,7 +20881,7 @@
             { "kind": "text", "text": "After" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -21041,7 +20992,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 }
+            "usage": { "input_tokens": 10, "output_tokens": 5 }
           }
         ],
         "response": {
@@ -21075,7 +21026,7 @@
             { "kind": "text", "text": "After" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -21184,7 +21135,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Done" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "gpt-6.2-sol"
         }
       }

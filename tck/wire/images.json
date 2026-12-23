@@ -101,8 +101,7 @@
             "has_usage": true,
             "usage": {
               "input_tokens": 12,
-              "output_tokens": 196,
-              "cached_tokens": 0
+              "output_tokens": 196
             }
           }
         }
@@ -1664,8 +1663,7 @@
             "has_usage": true,
             "usage": {
               "input_tokens": 7,
-              "output_tokens": 1403,
-              "cached_tokens": 0
+              "output_tokens": 1403
             }
           }
         }
@@ -4827,7 +4825,7 @@
     },
     {
       "id": "wire/images/err-gemini-error-in-200",
-      "description": "An error object without a code in a 200 is status 400, as on Gemini's chat",
+      "description": "An error object without a code in a 200 is a status error without a status, as on Gemini's chat",
       "mode": "generate_image",
       "profile": { "id": "gemini-image", "kind": "gemini" },
       "credential": { "kind": "api_key", "key": "AIza-tck" },
@@ -4847,7 +4845,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "status", "status": 400, "message": "Something went wrong." }
+        "error": { "kind": "status", "message": "Something went wrong." }
       }
     },
     {

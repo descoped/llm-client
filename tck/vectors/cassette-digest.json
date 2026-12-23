@@ -1813,6 +1813,127 @@
         "mcp-docs-canary-7d41",
         "mcp-tickets-canary-2b96"
       ]
+    },
+    {
+      "id": "vectors/cassette/replay-usage-left-out",
+      "description": "A recorded response without a usage, or without some of its counts, comes back without them",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "streaming"
+        ],
+        "entries": [
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "no usage"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          },
+          {
+            "request_digest": "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            "response": {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "one count"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "usage": {
+                "output_tokens": 2
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_response": {
+            "content": [
+              {
+                "kind": "text",
+                "text": "no usage"
+              }
+            ],
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "model_id": "gpt-6.2-sol"
+          }
+        },
+        {
+          "op": "dispatch",
+          "request": {
+            "model": "gpt-6.2-sol",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "kind": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ],
+            "max_tokens": 256,
+            "tools": [],
+            "response_format": {
+              "kind": "auto"
+            },
+            "sampling": {}
+          },
+          "expected_response": {
+            "content": [
+              {
+                "kind": "text",
+                "text": "one count"
+              }
+            ],
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "output_tokens": 2
+            },
+            "model_id": "gpt-6.2-sol"
+          }
+        }
+      ]
     }
   ]
 }

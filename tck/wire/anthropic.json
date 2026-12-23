@@ -255,6 +255,7 @@
           "call_end": {
             "operation": "dispatch",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 2
           }
         }
@@ -448,6 +449,7 @@
           "call_end": {
             "operation": "dispatch",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 2
           }
         }
@@ -614,8 +616,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 6,
-            "cached_tokens": 0
+            "output_tokens": 6
           },
           "model_id": "claude-sonnet-4-5"
         },
@@ -630,6 +631,7 @@
           "call_end": {
             "operation": "dispatch",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 1
           }
         }
@@ -1016,8 +1018,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         },
@@ -1044,7 +1045,6 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
               "output_tokens": 9
             }
@@ -1112,7 +1112,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Saving it." }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 676, "output_tokens": 70, "cached_tokens": 0 },
+          "usage": { "input_tokens": 676, "output_tokens": 70 },
           "model_id": "claude-haiku-4-5"
         }
       }
@@ -1356,8 +1356,7 @@
           },
           "usage": {
             "input_tokens": 4,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "claude-opus-4-8-202610"
         }
@@ -1449,8 +1448,7 @@
           },
           "usage": {
             "input_tokens": 4,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "claude-opus-4-8-202610"
         }
@@ -1556,8 +1554,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         }
@@ -1648,8 +1645,7 @@
           },
           "usage": {
             "input_tokens": 4,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "claude-opus-4-8-202610"
         }
@@ -1765,8 +1761,7 @@
           },
           "usage": {
             "input_tokens": 4,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "claude-opus-4-8-202610"
         }
@@ -2675,7 +2670,7 @@
     },
     {
       "id": "wire/anthropic/streaming-error-event-permission-error",
-      "description": "An error type that no server-side failure or rate limit has is status 400 inside the stream",
+      "description": "An error type that no server-side failure or rate limit has is a status error inside the stream, without a status: the event states none",
       "mode": "stream",
       "profile": {
         "id": "anthropic-tck",
@@ -2731,7 +2726,6 @@
         "outcome": "error",
         "error": {
           "kind": "status",
-          "status": 400,
           "message": "permission_error: Your API key does not have permission to use the specified resource."
         },
         "chunks": [
@@ -3145,8 +3139,7 @@
           },
           "usage": {
             "input_tokens": 4,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "claude-opus-4-8-202610"
         }
@@ -3246,7 +3239,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "claude-haiku-4-5"
         }
       }
@@ -3947,7 +3940,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "claude-haiku-4-5"
         }
       }
@@ -4074,7 +4067,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "find_places", "input": { "near": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "claude-haiku-4-5"
         }
       }
@@ -4189,7 +4182,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "{\"answer\":\"Sunny\"}" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "claude-haiku-4-5"
         }
       }
@@ -4447,8 +4440,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-4-5"
         }
@@ -4690,7 +4682,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Sunny in Oslo; Bergen timed out." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "claude-haiku-4-5"
         }
       }
@@ -4860,8 +4852,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-4-5"
         }
@@ -5035,8 +5026,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-4-5"
         }
@@ -5181,8 +5171,7 @@
           },
           "usage": {
             "input_tokens": 20,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "claude-haiku-5-5"
         }
@@ -5307,8 +5296,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         }
@@ -5352,7 +5340,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "One, two" }],
           "finish_reason": { "kind": "stop_sequence" },
-          "usage": { "input_tokens": 8, "output_tokens": 4, "cached_tokens": 0 },
+          "usage": { "input_tokens": 8, "output_tokens": 4 },
           "model_id": "claude-sonnet-4-5"
         }
       }
@@ -5461,8 +5449,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         },
@@ -5485,7 +5472,6 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
               "output_tokens": 9
             }
@@ -5530,7 +5516,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "The first part" }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 8, "output_tokens": 6, "cached_tokens": 0 },
+          "usage": { "input_tokens": 8, "output_tokens": 6 },
           "model_id": "claude-sonnet-4-5"
         }
       }
@@ -5602,13 +5588,13 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "max_tokens" },
-            "usage": { "input_tokens": 8, "output_tokens": 6, "cached_tokens": 0 }
+            "usage": { "input_tokens": 8, "output_tokens": 6 }
           }
         ],
         "response": {
           "content": [{ "kind": "text", "text": "Saving" }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 8, "output_tokens": 6, "cached_tokens": 0 },
+          "usage": { "input_tokens": 8, "output_tokens": 6 },
           "model_id": "claude-sonnet-4-5"
         }
       }
@@ -5651,7 +5637,7 @@
         "response": {
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "other", "reason": "reasoning_extraction" } },
-          "usage": { "input_tokens": 8, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 8, "output_tokens": 0 },
           "model_id": "claude-sonnet-4-5"
         }
       }
@@ -5745,8 +5731,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         },
@@ -5772,7 +5757,6 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
               "output_tokens": 9
             }
@@ -5856,8 +5840,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         }
@@ -5939,8 +5922,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         }
@@ -6022,8 +6004,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         }
@@ -6067,7 +6048,7 @@
         "response": {
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 8, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 8, "output_tokens": 0 },
           "model_id": "claude-sonnet-4-5"
         }
       }
@@ -6122,7 +6103,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 }
+            "usage": { "input_tokens": 4, "output_tokens": 2 }
           }
         ]
       }
@@ -6234,7 +6215,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "No" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "claude-haiku-4-5"
         }
       }
@@ -6457,8 +6438,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-4-5"
         }
@@ -6991,7 +6971,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Any time." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 9000, "output_tokens": 4, "cached_tokens": 0 },
+          "usage": { "input_tokens": 9000, "output_tokens": 4 },
           "model_id": "claude-haiku-5-5"
         }
       }
@@ -7104,8 +7084,7 @@
           },
           "usage": {
             "input_tokens": 9000,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "claude-haiku-5-5"
         }
@@ -7606,8 +7585,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         },
@@ -7638,7 +7616,6 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
               "output_tokens": 9
             }
@@ -9309,8 +9286,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "claude-haiku-5-5"
         }
@@ -9407,7 +9383,7 @@
             { "kind": "text", "text": "The page cannot be read." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 3000, "output_tokens": 60, "cached_tokens": 0, "web_search_requests": 0 },
+          "usage": { "input_tokens": 3000, "output_tokens": 60, "web_search_requests": 0 },
           "model_id": "claude-haiku-5-5"
         }
       }
@@ -9459,7 +9435,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "I'll search." }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 2886, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 2886, "output_tokens": 30 },
           "model_id": "claude-haiku-5-5"
         }
       }
@@ -9637,8 +9613,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "claude-sonnet-4-5"
         }
@@ -11235,7 +11210,7 @@
             { "kind": "tool_use", "id": "toolu_1", "name": "get_weather", "input": { "city": "Oslo" } }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 },
+          "usage": { "input_tokens": 9, "output_tokens": 12 },
           "model_id": "claude-sonnet-4-5"
         },
         "chunks": [
@@ -11249,7 +11224,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "tool_use" },
-            "usage": { "input_tokens": 9, "output_tokens": 12, "cached_tokens": 0 }
+            "usage": { "input_tokens": 9, "output_tokens": 12 }
           }
         ]
       }
@@ -12307,7 +12282,7 @@
             { "kind": "text", "text": "After" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "claude-opus-5-6"
         }
       }
@@ -12426,7 +12401,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 }
+            "usage": { "input_tokens": 10, "output_tokens": 5 }
           }
         ],
         "response": {
@@ -12469,7 +12444,7 @@
             { "kind": "text", "text": "After" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "claude-opus-5-6"
         }
       }
@@ -12587,7 +12562,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Done" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "claude-opus-5-6"
         }
       }
@@ -12656,7 +12631,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 }
+            "usage": { "input_tokens": 10, "output_tokens": 5 }
           }
         ],
         "response": {
@@ -12673,7 +12648,7 @@
             { "kind": "text", "text": "Hi" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "claude-opus-5-6"
         }
       }
@@ -12774,7 +12749,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Before" }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "claude-opus-5-6"
         }
       }
@@ -12819,7 +12794,7 @@
             "kind": "filtered",
             "reason": { "kind": "other", "reason": "invented_stop_reason" }
           },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "claude-opus-5-6"
         }
       }
@@ -12878,7 +12853,7 @@
             { "kind": "tool_use", "id": "toolu_1", "name": "write_note", "input": { "body": "first" } }
           ],
           "finish_reason": { "kind": "malformed_output" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "claude-opus-5-6"
         }
       }
@@ -12953,7 +12928,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "malformed_output" },
-            "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 }
+            "usage": { "input_tokens": 10, "output_tokens": 5 }
           }
         ],
         "response": {
@@ -12961,7 +12936,7 @@
             { "kind": "tool_use", "id": "toolu_1", "name": "write_note", "input": { "body": "first" } }
           ],
           "finish_reason": { "kind": "malformed_output" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "claude-opus-5-6"
         }
       }
