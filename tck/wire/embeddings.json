@@ -617,7 +617,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "insufficient_quota: You exceeded your current quota, please check your plan and billing details."
         }
       }
     },
@@ -3567,7 +3568,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" } }
     },
     {
       "id": "wire/embeddings/err-gemini-402",
@@ -3592,7 +3593,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "PAYMENT_REQUIRED: Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing." } }
     },
     {
       "id": "wire/embeddings/err-content-filter",

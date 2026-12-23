@@ -4795,7 +4795,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" } }
     },
     {
       "id": "wire/images/err-gemini-402",
@@ -4823,7 +4823,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "PAYMENT_REQUIRED: Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing." } }
     },
     {
       "id": "wire/images/err-gemini-error-in-200",

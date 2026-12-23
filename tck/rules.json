@@ -1193,10 +1193,12 @@
     { "section": "2.6", "digest": "5982d6a817fd", "text": "| `filtered` | `reason` | No | Vendor refused the request on safety or policy gr", "rules": [
       {"rule": "Vendor refused the request on safety or policy grounds. |", "cases": ["wire/openrouter/err-403-moderation-reasons", "wire/openrouter/err-403-null-reasons-status", "wire/openrouter/err-403-typed-content-policy-violation", "wire/openrouter/err-403-typed-refusal", "wire/images/err-openai-moderation"]}
     ] },
-    { "section": "2.6", "digest": "d876512b784e", "text": "| `rate_limited` | `reason`, `retry_after_seconds?` | `rate` and `limiter`: yes;", "rules": [
+    { "section": "2.6", "digest": "1f01467261cd", "text": "| `rate_limited` | `reason`, `retry_after_seconds?`, `message?` | `rate` and `li", "rules": [
       {"rule": "when the vendor's rate limit answered `429` and the retry policy stopped", "cases": ["wire/openai-responses/err-retry-429-exhausted-7-attempts", "wire/openai-responses/err-429-insufficient-quota-not-retried", "wire/openai-responses/aimd-refuses-while-paused"]},
-      {"rule": "rounded up to whole seconds, when there is one. |", "cases": ["wire/gemini/err-429-retry-info-delay-hint", "wire/openai-responses/aimd-refuses-while-paused"]},
-      {"rule": "spend or billing limit is reached (a `402`, or what §6.2.4 names", "cases": ["wire/anthropic/err-402-billing-error", "wire/gemini/err-402-prepaid-credits", "wire/openai-responses/err-402-spent-credit", "wire/openai-chat/err-402-insufficient-balance", "wire/openrouter/err-402-insufficient-credits", "wire/openai-responses/err-403-insufficient-quota"]}
+      {"rule": "rounded up to whole seconds, when there is one.", "cases": ["wire/gemini/err-429-retry-info-delay-hint", "wire/openai-responses/aimd-refuses-while-paused"]},
+      {"rule": "spend or billing limit is reached (a `402`, or what §6.2.4 names", "cases": ["wire/anthropic/err-402-billing-error", "wire/gemini/err-402-prepaid-credits", "wire/openai-responses/err-402-spent-credit", "wire/openai-chat/err-402-insufficient-balance", "wire/openrouter/err-402-insufficient-credits", "wire/openai-responses/err-403-insufficient-quota"]},
+      {"rule": "`message` holds the vendor's own error text, as `status` has it", "cases": ["wire/anthropic/err-402-billing-error", "wire/openai-responses/err-429-insufficient-quota-not-retried", "wire/gemini/err-429-daily-quota-not-retried", "wire/openrouter/err-402-in-flight-budget", "wire/decisions/err-rate-limited", "wire/openai-chat/err-stream-rate-limit-exceeded", "wire/openai-chat/err-200-error-body-402"]},
+      {"rule": "`limiter` has none", "cases": ["wire/openai-responses/aimd-refuses-while-paused"]}
     ] },
     { "section": "2.6", "digest": "4e61b8a7c5a4", "text": "| `transient` | `status`, `detail` | Yes | Vendor returned a `5xx` status or a `", "rules": [
       {"rule": "Vendor returned a `5xx` status or a `408`, or an error inside a `2xx`", "cases": ["wire/openai-responses/err-transient-503-no-retry", "wire/gemini/err-500-internal", "wire/openrouter/err-408-request-timeout-transient", "wire/anthropic/err-408", "wire/gemini/err-408", "wire/openai-responses/err-408", "wire/openai-chat/err-408"]}
@@ -1218,15 +1220,17 @@
     { "section": "2.6", "digest": "6a5455b5d14f", "text": "| `internal` | `detail` | No | A broken invariant, such as an invalid decision o", "rules": [
       {"rule": "A broken invariant, such as an invalid decision", "cases": ["vectors/cassette/replay-miss-internal", "wire/openai-responses/scripted-invalid-decision-is-internal"]}
     ] },
-    { "section": "2.6", "digest": "7b5d01746764", "text": "The `message` of a `status` error and the `detail` of a `transient` error carry ", "rules": [
+    { "section": "2.6", "digest": "3ef40bdadeba", "text": "The `message` of a `status` error and the `detail` of a `transient` error carry ", "rules": [
       {"rule": "carry the vendor's own error text, after the vendor's error code, type or status name", "cases": ["wire/gemini/err-503-unavailable-detail", "wire/anthropic/streaming-midstream-overloaded-error", "wire/openai-responses/err-stream-error-event-server-error", "wire/openai-chat/err-200-error-body-server-error-transient"]},
       {"rule": "is a field of its own and is not repeated in that text", "cases": ["wire/gemini/err-503-unavailable-detail", "wire/openai-responses/err-transient-503-no-retry"]},
       {"rule": "An error object after a `2xx` head that states no message gives the text", "cases": ["wire/openai-responses/err-stream-error-event-without-message"]},
       {"rule": "The body of a non-`2xx` answer in OpenAI's dialects gives its string `code`, and no type when it has none", "cases": ["wire/embeddings/err-500-not-retried", "wire/images/err-500-not-retried", "wire/list-models/err-500-not-retried", "wire/speech/err-500-not-retried", "wire/transcription/err-500-not-retried"]},
-      {"rule": "The HTTP status is a field of its own and is not repeated in that text.", "cases": ["wire/gemini/err-504-deadline-exceeded", "wire/openrouter/err-502-provider-unavailable", "wire/openrouter/err-502-upstream-transient"]}
+      {"rule": "The HTTP status is a field of its own and is not repeated in that text.", "cases": ["wire/gemini/err-504-deadline-exceeded", "wire/openrouter/err-502-provider-unavailable", "wire/openrouter/err-502-upstream-transient"]},
+      {"rule": "and is absent when the vendor sent no text", "cases": ["wire/openai-chat/err-402-without-text", "wire/openai-responses/err-429-body-content-encoded"]},
+      {"rule": "and a `rate_limited` error without a `message`", "cases": ["wire/openai-chat/err-stream-error-code-402-without-message"]}
     ] },
     { "section": "2.6", "digest": "95b6003b33d7", "text": "**A credential the vendor repeats:** a server can write the key it was sent into", "rules": [
-      {"rule": "Every occurrence, in the text of an error, of a secret that the call sent", "cases": ["wire/openai-chat/err-401-repeats-the-key", "wire/openai-chat/err-500-repeats-the-key", "wire/openai-chat/err-stream-401-repeats-the-key", "wire/openai-chat/err-stream-error-event-repeats-the-key"]},
+      {"rule": "Every occurrence, in the text of an error, of a secret that the call sent", "cases": ["wire/openai-chat/err-401-repeats-the-key", "wire/openai-chat/err-500-repeats-the-key", "wire/openai-chat/err-stream-401-repeats-the-key", "wire/openai-chat/err-stream-error-event-repeats-the-key", "wire/openai-chat/err-402-repeats-the-key"]},
       {"rule": "the key or token of the provider's credential, and the token of each MCP", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key", "wire/anthropic/err-401-repeats-the-oauth-token", "wire/anthropic/err-400-repeats-the-mcp-token", "wire/gemini/err-stream-401-repeats-the-gcp-token"]},
       {"rule": "The secret is matched exactly, byte for byte, and never by a pattern", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]},
       {"rule": "where one secret contains another, the longer is replaced first.", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]},
@@ -2483,9 +2487,9 @@
       {"rule": "so is a Gemini answer with neither a candidate nor", "tests": ["answers"]},
       {"rule": "Chat Completions servers leave `finish_reason` out, so there an absent", "cases": ["wire/openai-chat/empty-finish-reason", "wire/openai-responses/streaming-completed-without-status", "wire/openai-chat/streaming-done-closes-open-tool-call"]}
     ] },
-    { "section": "7", "digest": "6bb8c2817865", "text": "- **Blocks without a kind of their own:** A vendor can add new kinds of output w", "rules": [
-      {"rule": "becomes a `provider_tool` block with the whole object as `data`, in its place among the others", "cases": ["wire/anthropic/unknown-blocks-unary", "wire/anthropic/unknown-blocks-stream", "wire/openai-responses/unknown-items-unary", "wire/openai-responses/unknown-items-stream", "wire/gemini/unknown-parts-unary", "wire/gemini/unknown-parts-stream"]},
-      {"rule": "and goes back unchanged", "cases": ["wire/anthropic/unknown-blocks-replayed", "wire/openai-responses/unknown-items-replayed", "wire/gemini/unknown-parts-replayed"]}
+    { "section": "7", "digest": "7c7e0dc40d05", "text": "- **Blocks without a kind of their own:** A vendor can add new kinds of output w", "rules": [
+      {"rule": "becomes a `provider_tool` block with the whole object as `data`, in its place among the others", "cases": ["wire/anthropic/unknown-blocks-unary", "wire/anthropic/unknown-blocks-stream", "wire/openai-responses/unknown-items-unary", "wire/openai-responses/unknown-items-stream", "wire/gemini/unknown-parts-unary", "wire/gemini/unknown-parts-stream", "wire/openai-chat/content-parts-unknown-type", "wire/openai-chat/content-parts-unknown-type-stream", "wire/openai-chat/content-parts-reference-between-text"]},
+      {"rule": "and goes back unchanged", "cases": ["wire/anthropic/unknown-blocks-replayed", "wire/openai-responses/unknown-items-replayed", "wire/gemini/unknown-parts-replayed", "wire/openai-chat/content-parts-provider-tool-replayed"]}
     ] },
     { "section": "7", "digest": "b8cc9156a497", "text": "- A stream brings a delta for such a block that the client cannot put into it.", "rules": [
       {"rule": "A stream brings a delta for such a block that the client cannot put into it.", "cases": ["wire/anthropic/err-stream-unknown-delta-of-unknown-block"]}
@@ -2493,8 +2497,9 @@
     { "section": "7", "digest": "4ff9a0c93017", "text": "- A `message` item of OpenAI has a part of a type the client does not know: only", "rules": [
       {"rule": "A `message` item of OpenAI has a part of a type the client does not know", "cases": ["wire/openai-responses/err-unary-unknown-message-part", "wire/openai-responses/err-stream-unknown-message-part"]}
     ] },
-    { "section": "7", "digest": "cbc5cbb781a6", "text": "- An entry of a content list is no JSON object, or it is a block, an item or a `", "rules": [
-      {"rule": "An entry of a content list is no JSON object", "tests": ["answers"]}
+    { "section": "7", "digest": "8cbf1d5df2af", "text": "- An entry of a content list is no JSON object, or it is a block, an item, a `me", "rules": [
+      {"rule": "An entry of a content list is no JSON object", "tests": ["answers"]},
+      {"rule": "or it is a block, an item, a `message` part or a Chat Completions part without", "cases": ["wire/openai-chat/err-content-part-not-an-object", "wire/openai-chat/err-content-part-without-type", "wire/openrouter/err-content-part-without-type"]}
     ] },
     { "section": "7", "digest": "679f01be4c45", "text": "The error names the type and quotes nothing else of the answer. What belongs to ", "rules": [
       {"rule": "The error names the type and quotes nothing else of the answer.", "tests": ["an-error-names-the-unknown-type"]},
@@ -2648,8 +2653,9 @@
     { "section": "7", "digest": "3d77a2c14512", "text": "- **Reasoning output:** a non-empty string `reasoning_content` (DeepSeek), or el", "rules": [
       {"rule": "becomes a `thinking` block before the text and the tool calls", "cases": ["wire/openai-chat/reasoning-content-stream", "wire/openai-chat/reasoning-field-unary"]}
     ] },
-    { "section": "7", "digest": "507fe9104487", "text": "- **Reasoning replay:** the text of an assistant message's `thinking` blocks tha", "rules": [
-      {"rule": "is joined and sent back in the message field the profile's", "cases": ["wire/openai-chat/reasoning-content-replayed", "wire/openai-chat/reasoning-field-replayed", "wire/openai-chat/reasoning-not-replayed-unset"]}
+    { "section": "7", "digest": "f58b4f30c0bb", "text": "- **Reasoning replay:** the text of an assistant message's `thinking` blocks tha", "rules": [
+      {"rule": "is joined and sent back in the message field the profile's", "cases": ["wire/openai-chat/reasoning-content-replayed", "wire/openai-chat/reasoning-field-replayed", "wire/openai-chat/reasoning-not-replayed-unset"]},
+      {"rule": "value of another provider, and every `redacted_thinking` block, is left out", "cases": ["wire/openai-chat/content-parts-of-another-provider-left-out"]}
     ] },
     { "section": "7", "digest": "1f8dca1c0658", "text": "- Streaming requests set `stream: true` and `stream_options: { include_usage: tr", "rules": [
       {"rule": "Streaming requests set `stream: true` and `stream_options: { include_usage: true", "cases": ["wire/openai-chat/streaming-usage-and-done"]}
@@ -2668,8 +2674,36 @@
       {"rule": "It hides nothing: the `content` and the `tool_calls` that come", "cases": ["wire/openai-chat/unary-refusal", "wire/openai-chat/unary-refusal-beside-content", "wire/openai-chat/streaming-refusal-beside-content", "wire/openai-chat/streaming-refusal-parity"]},
       {"rule": "only the last tool call can be cut off. It is kept when", "cases": ["wire/openai-chat/length-cut-after-tool-name-stream", "wire/openai-chat/length-cut-after-tool-name-unary", "wire/openai-chat/length-cut-between-tool-calls-stream", "wire/openai-chat/length-cut-between-tool-calls-unary", "wire/openai-chat/streaming-content-filter-cuts-tool-call", "wire/openai-chat/streaming-content-filter-with-tool-call", "wire/openai-chat/unary-content-filter-cuts-tool-call", "wire/openai-chat/unary-content-filter-with-tool-call"]}
     ] },
-    { "section": "7", "digest": "ef6e45c867e7", "text": "- **Nothing is dropped without a sign:** The `content` of a `message` or a `delt", "rules": [
-      {"rule": "Anything else, such as a list of parts, is `parse`", "cases": ["wire/openai-chat/err-content-list", "wire/openai-chat/err-stream-content-list", "wire/openrouter/err-content-list"]},
+    { "section": "7", "digest": "4f5bfec3d222", "text": "- **Content parts:** The `content` of a `message` or a `delta` is a string, a li", "rules": [
+      {"rule": "and one stream of it can hold both lists and strings", "cases": ["wire/openai-chat/content-parts-stream", "wire/openai-chat/content-parts-reference-between-text-stream", "wire/openrouter/content-parts-stream"]},
+      {"rule": "The parts are read in their order, the same in `dispatch` and on a", "cases": ["wire/openai-chat/content-parts-thinking-and-text", "wire/openai-chat/content-parts-reference-between-text", "wire/openai-chat/content-parts-reference-between-text-stream", "wire/openrouter/content-parts-thinking-and-text"]}
+    ] },
+    { "section": "7", "digest": "9df5208340ee", "text": "- `{ \"type\": \"text\", \"text\": text }` is text. Text next to text is one `text` bl", "rules": [
+      {"rule": "Text next to text is one `text` block", "cases": ["wire/openai-chat/content-parts-text-is-one-block", "wire/openai-chat/content-parts-stream"]}
+    ] },
+    { "section": "7", "digest": "3d71ea170693", "text": "- `{ \"type\": \"thinking\", \"thinking\": [{ \"type\": \"text\", \"text\": text }, …] }` is", "rules": [
+      {"rule": "with the part's `signature` when it is a non-empty string", "cases": ["wire/openai-chat/content-parts-signed-thinking", "wire/openrouter/content-parts-thinking-and-text"]},
+      {"rule": "is one block up to and including a signature", "cases": ["wire/openai-chat/content-parts-signed-thinking", "wire/openai-chat/content-parts-signed-thinking-stream"]},
+      {"rule": "On a stream the part is a `thinking_delta`, and a `thinking_signature` when it has one", "cases": ["wire/openai-chat/content-parts-stream", "wire/openai-chat/content-parts-signed-thinking-stream", "wire/openrouter/content-parts-stream"]},
+      {"rule": "A part with neither text nor signature gives nothing.", "tests": ["answers"]}
+    ] },
+    { "section": "7", "digest": "167365b13de6", "text": "- Any other part, and a `thinking` part whose `thinking` is not a list of such t", "rules": [
+      {"rule": "Any other part", "cases": ["wire/openai-chat/content-parts-unknown-type", "wire/openai-chat/content-parts-unknown-type-stream", "wire/openai-chat/content-parts-reference-between-text"]},
+      {"rule": "is not a list of such text entries", "cases": ["wire/openai-chat/content-parts-thinking-with-reference"]}
+    ] },
+    { "section": "7", "digest": "cfed36681126", "text": "- A `text` part whose `text` is not a string is `parse`.", "rules": [
+      {"rule": "whose `text` is not a string is `parse`", "cases": ["wire/openai-chat/err-content-text-part-without-text", "wire/openai-chat/err-stream-content-text-part-without-text"]}
+    ] },
+    { "section": "7", "digest": "925c2c0ac32b", "text": "The citations of `annotations` belong to the last text of the `content`.", "rules": [
+      {"rule": "belong to the last text of the `content`", "cases": ["wire/openai-chat/content-parts-with-annotations"]}
+    ] },
+    { "section": "7", "digest": "d3b24da2ad2c", "text": "- **Content parts replay:** An assistant message that holds a `thinking` block w", "rules": [
+      {"rule": "sends `content` as a list of parts in the order of its blocks", "cases": ["wire/openai-chat/content-parts-signed-thinking-replayed", "wire/openai-chat/content-parts-provider-tool-replayed", "wire/openrouter/content-parts-replayed"]},
+      {"rule": "the reasoning is in the parts and not also in the `reasoning_field`", "cases": ["wire/openai-chat/content-parts-unsigned-thinking-replayed"]},
+      {"rule": "Every other message sends `content` as a string", "cases": ["wire/openai-chat/content-parts-of-another-provider-left-out"]}
+    ] },
+    { "section": "7", "digest": "07828a9ffd13", "text": "- **Nothing is dropped without a sign:** `content` that is a number, a boolean o", "rules": [
+      {"rule": "`content` that is a number, a boolean or an object is `parse`", "cases": ["wire/openai-chat/err-content-object"]},
       {"rule": "So is a tool call that is not a function call", "cases": ["wire/openai-chat/err-custom-tool-call", "wire/openai-chat/err-stream-custom-tool-call"]},
       {"rule": "and in `dispatch` one without a `function`", "cases": ["wire/openai-chat/err-tool-call-without-function"]},
       {"rule": "an entry of `tool_calls` that is no JSON object", "tests": ["answers"]}
@@ -2842,8 +2876,9 @@
     { "section": "7", "digest": "b599de949112", "text": "- The value comes last in `content`, as the aggregator places a `thinking_encryp", "rules": [
       {"rule": "The value comes last in `content`, as the aggregator places", "cases": ["wire/openrouter/reasoning-details-truncated-tool-stream", "wire/openrouter/reasoning-details-truncated-tool-unary", "wire/openrouter/reasoning-beside-text-stream", "wire/openrouter/reasoning-details-replayed", "wire/openrouter/reasoning-details-stream", "wire/openrouter/reasoning-details-stream-joined", "wire/openrouter/reasoning-details-stream-summary-joined", "wire/openrouter/reasoning-details-unary"]}
     ] },
-    { "section": "7", "digest": "2490bcaa0204", "text": "- On replay, the items of all `encrypted` values that are a JSON array of object", "rules": [
-      {"rule": "On replay, the items of all `encrypted` values that are", "cases": ["wire/openrouter/reasoning-details-replayed", "wire/openrouter/reasoning-text-replayed"]}
+    { "section": "7", "digest": "c323601e9f6e", "text": "- On replay, the items of all `encrypted` values that are a JSON array of object", "rules": [
+      {"rule": "On replay, the items of all `encrypted` values that are", "cases": ["wire/openrouter/reasoning-details-replayed", "wire/openrouter/reasoning-text-replayed"]},
+      {"rule": "except in a message that sends content parts, which hold it", "cases": ["wire/openrouter/content-parts-replayed"]}
     ] },
     { "section": "7", "digest": "442c21e646e0", "text": "- Projects `usage.cost` into `LlmResponse.upstream_route.settled_cost_usd`: a st", "rules": [
       {"rule": "a string cost verbatim (an empty one counts as absent), and a number", "cases": ["wire/openrouter/settled-cost-plain-decimal-stream", "wire/openrouter/settled-cost-plain-decimal-unary", "wire/openrouter/unary-preferences-and-settled-cost", "vectors/decisions/parse-openrouter-cost-and-receipt", "vectors/decisions/parse-openrouter-cost-exponent", "vectors/decisions/parse-openrouter-cost-string"]},
@@ -3662,7 +3697,7 @@
     { "section": "8.2", "digest": "b7c28320542c", "text": "For each scenario session, the loopback server verifies the outbound HTTP method", "rules": [
       {"rule": "For each scenario session, the loopback server verifies the outbound", "reason": "Describes the suite; `tck/server` has tests of its own."}
     ] },
-    { "section": "8.2", "digest": "d4dc5146e582", "text": "`expected.error` states the error's `kind` and every field a caller reads of it," },
+    { "section": "8.2", "digest": "8257d271a597", "text": "`expected.error` states the error's `kind` and every field a caller reads of it," },
     { "section": "8.2", "digest": "abd87aec2656", "text": "Scenarios may also verify the observer contract (§6.5) via `expected.observer`:" },
     { "section": "8.2", "digest": "5558f2739a86", "text": "- `attempts` asserts the exact number of `AttemptEndEvent`s, matching each as a " },
     { "section": "8.2", "digest": "7f7b8516e19b", "text": "- `call_end` asserts a subset match on `CallEndEvent` (using `has_ttft` in place" },

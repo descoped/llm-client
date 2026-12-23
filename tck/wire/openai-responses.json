@@ -3113,7 +3113,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "rate", "retry_after_seconds": 12 },
+        "error": { "kind": "rate_limited", "reason": "rate", "retry_after_seconds": 12, "message": "limit 7 final" },
         "observer": {
           "attempts": [
             {
@@ -4136,7 +4136,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "rate" },
+        "error": { "kind": "rate_limited", "reason": "rate", "message": "rate_limit_exceeded: Rate limit reached." },
         "chunks": [
           { "kind": "model_id", "model": "gpt-6.2-sol" },
           { "kind": "text_delta", "text": "Working..." },
@@ -6539,7 +6539,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "quota",
-          "retry_after_seconds": 0
+          "retry_after_seconds": 0,
+          "message": "insufficient_quota: m"
         },
         "observer": {
           "attempts": [
@@ -6984,7 +6985,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 0
+          "retry_after_seconds": 0,
+          "message": "rate_limit_exceeded: Rate limit reached"
         },
         "observer": {
           "attempts": [
@@ -7203,7 +7205,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 0
+          "retry_after_seconds": 0,
+          "message": "rate_limit_exceeded: m"
         },
         "observer": {
           "attempts": [
@@ -7287,7 +7290,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 3
+          "retry_after_seconds": 3,
+          "message": "rate_limit_exceeded: m"
         },
         "observer": {
           "attempts": [
@@ -7397,7 +7401,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 3
+          "retry_after_seconds": 3,
+          "message": "rate_limit_exceeded: m"
         },
         "policy_contexts": [
           {
@@ -9065,7 +9070,8 @@
         ],
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "rate_limit_exceeded: Rate limit reached for requests"
         },
         "observer": {
           "attempts": [
@@ -9151,7 +9157,8 @@
         ],
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "insufficient_quota: You exceeded your current quota, please check your plan and billing details."
         },
         "observer": {
           "attempts": [
@@ -20756,7 +20763,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "quota" },
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" },
         "observer": {
           "attempts": [{ "attempt": 1, "http_status": 402 }],
           "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
@@ -20817,7 +20824,7 @@
           { "kind": "model_id", "model": "gpt-6.2-sol" },
           { "kind": "model_id", "model": "gpt-6.2-sol" }
         ],
-        "error": { "kind": "rate_limited", "reason": "quota" }
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" }
       }
     },
     {
@@ -20851,7 +20858,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "insufficient_quota: You exceeded your current quota." } }
     },
     {
       "id": "wire/openai-responses/err-400-moderation-blocked",

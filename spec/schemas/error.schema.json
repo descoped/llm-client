@@ -79,7 +79,8 @@
           "properties": {
             "kind": { "const": "rate_limited" },
             "reason": { "enum": ["rate", "quota", "limiter"] },
-            "retry_after_seconds": { "type": ["integer", "null"], "minimum": 0 }
+            "retry_after_seconds": { "type": ["integer", "null"], "minimum": 0 },
+            "message": { "type": ["string", "null"], "minLength": 1 }
           }
         },
         {

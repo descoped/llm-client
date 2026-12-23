@@ -1698,12 +1698,33 @@
         "wire/openai-chat/err-stream-error-content-filter",
         "wire/openai-chat/err-408",
         "wire/openai-chat/err-stream-error-code-408",
-        "wire/openai-chat/err-content-list",
-        "wire/openai-chat/err-stream-content-list",
         "wire/openai-chat/err-custom-tool-call",
         "wire/openai-chat/err-stream-custom-tool-call",
         "wire/openai-chat/err-tool-call-without-function",
-        "wire/openai-chat/err-empty-choices"
+        "wire/openai-chat/err-empty-choices",
+        "wire/openai-chat/content-parts-thinking-and-text",
+        "wire/openai-chat/content-parts-stream",
+        "wire/openai-chat/content-parts-reference-between-text",
+        "wire/openai-chat/content-parts-reference-between-text-stream",
+        "wire/openai-chat/content-parts-text-is-one-block",
+        "wire/openai-chat/content-parts-signed-thinking",
+        "wire/openai-chat/content-parts-signed-thinking-stream",
+        "wire/openai-chat/content-parts-signed-thinking-replayed",
+        "wire/openai-chat/content-parts-provider-tool-replayed",
+        "wire/openai-chat/content-parts-unsigned-thinking-replayed",
+        "wire/openai-chat/content-parts-of-another-provider-left-out",
+        "wire/openai-chat/content-parts-thinking-with-reference",
+        "wire/openai-chat/content-parts-with-annotations",
+        "wire/openai-chat/content-parts-unknown-type",
+        "wire/openai-chat/content-parts-unknown-type-stream",
+        "wire/openai-chat/err-content-part-not-an-object",
+        "wire/openai-chat/err-content-part-without-type",
+        "wire/openai-chat/err-content-text-part-without-text",
+        "wire/openai-chat/err-stream-content-text-part-without-text",
+        "wire/openai-chat/err-content-object",
+        "wire/openai-chat/err-402-repeats-the-key",
+        "wire/openai-chat/err-402-without-text",
+        "wire/openai-chat/err-stream-error-code-402-without-message"
       ]
     },
     {
@@ -1979,7 +2000,10 @@
         "wire/openrouter/request-required-tool",
         "wire/openrouter/request-auto-tool",
         "wire/openrouter/err-400-content-policy-violation",
-        "wire/openrouter/err-content-list"
+        "wire/openrouter/content-parts-thinking-and-text",
+        "wire/openrouter/content-parts-stream",
+        "wire/openrouter/content-parts-replayed",
+        "wire/openrouter/err-content-part-without-type"
       ]
     },
     {

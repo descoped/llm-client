@@ -3954,7 +3954,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 40
+          "retry_after_seconds": 40,
+          "message": "RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details."
         },
         "policy_contexts": [
           {
@@ -4067,7 +4068,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 2
+          "retry_after_seconds": 2,
+          "message": "RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details."
         },
         "policy_contexts": [
           {
@@ -4325,7 +4327,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details."
         },
         "observer": {
           "attempts": [
@@ -4430,7 +4433,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details."
         },
         "observer": {
           "attempts": [
@@ -4779,7 +4783,8 @@
         ],
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details."
         }
       }
     },
@@ -5555,7 +5560,8 @@
         ],
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details."
         },
         "observer": {
           "attempts": [
@@ -13199,7 +13205,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "quota" },
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "PAYMENT_REQUIRED: Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing." },
         "observer": {
           "attempts": [{ "attempt": 1, "http_status": 402 }],
           "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
@@ -13248,7 +13254,7 @@
           { "kind": "model_id", "model": "gemini-3.8-flash" },
           { "kind": "text_delta", "text": "Po" }
         ],
-        "error": { "kind": "rate_limited", "reason": "quota" }
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "PAYMENT_REQUIRED: Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing." }
       }
     },
     {
@@ -13281,7 +13287,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "PAYMENT_REQUIRED: Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing." } }
     },
     {
       "id": "wire/gemini/err-408",

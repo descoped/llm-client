@@ -6834,7 +6834,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" } }
     },
     {
       "id": "wire/transcription/err-content-filter",

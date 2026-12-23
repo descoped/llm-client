@@ -117,7 +117,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "quota" }
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "Insufficient credits" }
       }
     },
     {
@@ -323,7 +323,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 7
+          "retry_after_seconds": 7,
+          "message": "Your running requests already use your in-flight budget"
         }
       }
     },
@@ -386,7 +387,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "quota" }
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "This request costs more than your budget" }
       }
     },
     {
@@ -635,7 +636,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "quota" }
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "Insufficient credits" }
       }
     },
     {
@@ -2922,7 +2923,8 @@
         ],
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "Rate limit exceeded"
         }
       }
     },
@@ -2980,7 +2982,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "quota" },
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "Insufficient credits" },
         "chunks": [
           {
             "kind": "model_id",
@@ -5887,14 +5889,14 @@
       "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
     },
     {
-      "id": "wire/openrouter/err-content-list",
-      "description": "A content that is a list of parts is parse on OpenRouter too",
+      "id": "wire/openrouter/content-parts-thinking-and-text",
+      "description": "A content list is read on OpenRouter too, and an unknown part is a provider_tool block of its kind",
       "mode": "unary",
       "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
       "credential": { "kind": "api_key", "key": "sk-or-tck" },
       "request": {
-        "model": "openai/gpt-6.2-sol",
-        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "No funds" }] }],
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
         "max_tokens": 32,
         "tools": [],
         "response_format": { "kind": "auto" },
@@ -5909,21 +5911,268 @@
             "body_json": {
               "id": "c1",
               "object": "chat.completion",
-              "model": "local-model",
+              "model": "mistral-large-4-0",
               "choices": [
                 {
                   "index": 0,
                   "message": {
                     "role": "assistant",
                     "content": [
-                      { "type": "text", "text": "Hi" },
-                      { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } }
+                      {
+                        "type": "thinking",
+                        "thinking": [{ "type": "text", "text": "Okay, let's try to figure out John's age." }],
+                        "signature": "c2lnLTE="
+                      },
+                      { "type": "text", "text": "John is 12 years old." },
+                      { "type": "reference", "reference_ids": [0] }
                     ]
                   },
                   "finish_reason": "stop"
                 }
               ],
-              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Okay, let's try to figure out John's age.",
+              "signature": "c2lnLTE=",
+              "provider": "openrouter"
+            },
+            { "kind": "text", "text": "John is 12 years old." },
+            {
+              "kind": "provider_tool",
+              "provider": "openrouter",
+              "data": { "type": "reference", "reference_ids": [0] }
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0",
+          "upstream_route": { "provider_receipt": "c1" }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/content-parts-stream",
+      "description": "The same answer on a stream that goes from lists to strings",
+      "mode": "stream",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"Okay, let's try to figure out John's age.\"}],\"signature\":\"c2lnLTE=\"},{\"type\":\"text\",\"text\":\"John \"}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"is 12 years old.\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"reference\",\"reference_ids\":[0]}]},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":30}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "c1" } },
+          { "kind": "thinking_delta", "text": "Okay, let's try to figure out John's age." },
+          { "kind": "thinking_signature", "provider": "openrouter", "signature": "c2lnLTE=" },
+          { "kind": "text_delta", "text": "John " },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "c1" } },
+          { "kind": "text_delta", "text": "is 12 years old." },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "c1" } },
+          {
+            "kind": "provider_tool",
+            "provider": "openrouter",
+            "data": { "type": "reference", "reference_ids": [0] }
+          },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "upstream_route", "route": { "provider_receipt": "c1" } },
+          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 } }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Okay, let's try to figure out John's age.",
+              "signature": "c2lnLTE=",
+              "provider": "openrouter"
+            },
+            { "kind": "text", "text": "John is 12 years old." },
+            {
+              "kind": "provider_tool",
+              "provider": "openrouter",
+              "data": { "type": "reference", "reference_ids": [0] }
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0",
+          "upstream_route": { "provider_receipt": "c1" }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/content-parts-replayed",
+      "description": "The parts go back in content, and reasoning_details stays a field of its own",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Okay, let's try to figure out John's age.",
+                "signature": "c2lnLTE=",
+                "provider": "openrouter"
+              },
+              { "kind": "text", "text": "John is 12 years old." },
+              {
+                "kind": "provider_tool",
+                "provider": "openrouter",
+                "data": { "type": "reference", "reference_ids": [0] }
+              },
+              {
+                "kind": "thinking",
+                "text": "Check it.",
+                "encrypted": "[{\"index\":0,\"text\":\"Check it.\",\"type\":\"reasoning.text\"}]",
+                "provider": "openrouter"
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "And next year?" }] }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions",
+            "body": {
+              "model": "mistral-large-4-0",
+              "messages": [
+                { "role": "user", "content": "How old is John?" },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "thinking",
+                      "thinking": [{ "type": "text", "text": "Okay, let's try to figure out John's age." }],
+                      "signature": "c2lnLTE="
+                    },
+                    { "type": "text", "text": "John is 12 years old." },
+                    { "type": "reference", "reference_ids": [0] }
+                  ],
+                  "reasoning_details": [{ "type": "reasoning.text", "text": "Check it.", "index": 0 }]
+                },
+                { "role": "user", "content": "And next year?" }
+              ],
+              "max_tokens": 32,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "He is 13 then." },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "He is 13 then." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0",
+          "upstream_route": { "provider_receipt": "c1" }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/err-content-part-without-type",
+      "description": "A part without a type is parse on OpenRouter too",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": [{ "text": "John is 12." }] },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
             }
           }
         }

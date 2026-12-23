@@ -4854,7 +4854,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 7
+          "retry_after_seconds": 7,
+          "message": "Rate limit exceeded"
         }
       }
     },
@@ -6151,7 +6152,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "Rate limit exceeded for model `liquid/d1.2`."
         }
       }
     },
@@ -8663,7 +8665,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "rate_limit_exceeded: Rate limit reached for gpt-6-luna."
         }
       }
     },
@@ -9992,7 +9995,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "quota" },
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "max tokens exceeded: payment required" },
         "observer": {
           "attempts": [{ "attempt": 1, "http_status": 402 }],
           "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
@@ -10024,7 +10027,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Insufficient credits" } }
     },
     {
       "id": "wire/decisions/err-200-error-body-402",
@@ -10068,7 +10071,7 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" } }
     },
     {
       "id": "wire/decisions/err-openai-content-filter",
