@@ -420,40 +420,63 @@ public final class AdapterSupport {
     }
 
     /**
-     * Extracts at most one text-only {@link Role#SYSTEM} message ({@code spec/v0.3.md} §7).
+     * The messages of a request without the opening {@link Role#SYSTEM} message ({@code
+     * spec/v0.3.md} §2.4).
      *
-     * @param messages conversation messages
-     * @return optional concatenated system text
+     * @param systemText the text of the opening message, empty without one
+     * @param messages the messages from the first user or assistant message on, which hold the
+     *     later system messages in their places
      */
-    public static Optional<String> extractSingleSystemText(List<Message> messages) {
-        String found = null;
-        for (Message msg : messages) {
-            if (msg.role() != Role.SYSTEM) {
-                continue;
-            }
-            if (found != null) {
-                throw new LlmProviderError.Configuration("at most one system message is allowed")
-                        .toException();
-            }
-            StringBuilder buf = new StringBuilder();
-            for (ContentBlock block : msg.content()) {
-                switch (block) {
-                    case ContentBlock.Text(var text, _, _, _) -> buf.append(text);
-                    case ContentBlock.Image _,
-                            ContentBlock.Document _,
-                            ContentBlock.ToolUse _,
-                            ContentBlock.ToolResult _,
-                            ContentBlock.Thinking _,
-                            ContentBlock.RedactedThinking _,
-                            ContentBlock.ProviderTool _ ->
-                            throw new LlmProviderError.Configuration(
-                                            "system message may contain only text content blocks")
-                                    .toException();
-                }
-            }
-            found = buf.toString();
+    record Conversation(Optional<String> systemText, List<Message> messages) {}
+
+    /**
+     * Splits the opening {@link Role#SYSTEM} message from the conversation ({@code spec/v0.3.md}
+     * §2.4). Every system message holds text alone, and more than one opening message is refused.
+     *
+     * @param messages the messages of a request
+     * @return the opening text and the messages after it
+     */
+    static Conversation splitOpeningSystem(List<Message> messages) {
+        int start = 0;
+        while (start < messages.size() && messages.get(start).role() == Role.SYSTEM) {
+            start++;
         }
-        return Optional.ofNullable(found);
+        if (start > 1) {
+            throw new LlmProviderError.Configuration(
+                            "at most one system message is allowed before the first user or"
+                                    + " assistant message")
+                    .toException();
+        }
+        List<Message> conversation = messages.subList(start, messages.size());
+        for (Message msg : conversation) {
+            if (msg.role() == Role.SYSTEM) {
+                systemText(msg);
+            }
+        }
+        return new Conversation(
+                start == 0 ? Optional.empty() : Optional.of(systemText(messages.getFirst())),
+                conversation);
+    }
+
+    /** The text blocks of a system message, joined; any other block is refused. */
+    private static String systemText(Message msg) {
+        StringBuilder buf = new StringBuilder();
+        for (ContentBlock block : msg.content()) {
+            switch (block) {
+                case ContentBlock.Text(var text, _, _, _) -> buf.append(text);
+                case ContentBlock.Image _,
+                        ContentBlock.Document _,
+                        ContentBlock.ToolUse _,
+                        ContentBlock.ToolResult _,
+                        ContentBlock.Thinking _,
+                        ContentBlock.RedactedThinking _,
+                        ContentBlock.ProviderTool _ ->
+                        throw new LlmProviderError.Configuration(
+                                        "system message may contain only text content blocks")
+                                .toException();
+            }
+        }
+        return buf.toString();
     }
 
     /**
