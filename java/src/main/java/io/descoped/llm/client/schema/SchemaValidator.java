@@ -2,6 +2,7 @@ package io.descoped.llm.client.schema;
 
 import static io.descoped.llm.client.internal.CodePointOrder.CODE_POINT_ORDER;
 
+import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -136,7 +137,12 @@ public final class SchemaValidator {
         if (!"object".equals(root.getString("type").orElse(null)) || root.containsKey("anyOf")) {
             return false;
         }
-        return isStrictNode(root, root.getObject("$defs").orElse(JsonValue.emptyObject()), 0);
+        try {
+            return isStrictNode(root, root.getObject("$defs").orElse(JsonValue.emptyObject()), 0);
+        } catch (StackOverflowError _) {
+            throw new LlmProviderError.Configuration("a tool schema is nested too deeply")
+                    .toException();
+        }
     }
 
     /** Whether a node and all below it are in OpenAI's strict subset; {@code level} counts the objects around it. */

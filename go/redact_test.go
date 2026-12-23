@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A secret the vendor repeats is kept out of the call's error (spec §2.6). The TCK pins one key in each error the
@@ -309,11 +312,76 @@ func TestAStreamWipesItsSecretsHoweverItEnds(t *testing.T) {
 	}
 }
 
+// A stream that nobody can read or close any more ends with the garbage collection, whatever its server still sends.
+func TestAStreamDroppedBeforeItsFirstReadClosesItsConnection(t *testing.T) {
+	gone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(gone)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for r.Context().Err() == nil {
+			_, _ = io.WriteString(w, openChunk)
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Millisecond)
+		}
+	}))
+	defer server.Close()
+	released := make(chan struct{})
+	options := DefaultClientOptions()
+	options.Limiter = releaseLimiter(func(AttemptOutcome) { close(released) })
+	provider := keyedLoopback(t, server.URL, options)
+	func() {
+		chat, _ := provider.Chat()
+		request := LlmRequest{Model: "m", MaxTokens: 16, Messages: []Message{UserMessage("a")}}
+		if _, err := chat.DispatchStream(context.Background(), request); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	deadline := time.After(5 * time.Second)
+	for open := []chan struct{}{gone, released}; len(open) > 0; {
+		runtime.GC()
+		select {
+		case <-open[0]:
+			open = open[1:]
+		case <-time.After(20 * time.Millisecond):
+		case <-deadline:
+			server.CloseClientConnections()
+			t.Fatal("the dropped stream holds its connection or its permit")
+		}
+	}
+}
+
+// releaseLimiter admits every attempt and is told each release.
+type releaseLimiter func(AttemptOutcome)
+
+func (l releaseLimiter) Acquire(context.Context, CallInfo) (Permit, error) { return l, nil }
+func (l releaseLimiter) Release(outcome AttemptOutcome)                    { l(outcome) }
+
 // translatorFunc is a translator of a stream that states no usage.
 type translatorFunc func(SSEEvent) ([]StreamingChunk, error)
 
 func (f translatorFunc) translate(ev SSEEvent) ([]StreamingChunk, error) { return f(ev) }
 func (translatorFunc) usage() *TokenUsage                                { return nil }
+
+// A read that fails because the request timed out is still cancelled once the caller has cancelled (spec §1.7).
+func TestACancellationWinsOverTheTimeoutOfARefusedStreamsBody(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, cancelRequest := context.WithCancel(ctx)
+	defer cancelRequest()
+	body := readerFunc(func([]byte) (int, error) {
+		<-request.Done() // stream_idle has run out
+		cancel()
+		return 0, request.Err()
+	})
+	_, err := readStreamBody(ctx, &http.Response{Body: io.NopCloser(body)}, cancelRequest, time.Millisecond, 1)
+	if err == nil || err.Kind != ErrKindCancelled {
+		t.Fatalf("got %v, want cancelled", err)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // encoding/json names at most the character it stopped at, never the rest of a token: a piece of a key would not be
 // found by a search for the whole key.
@@ -351,7 +419,7 @@ func TestAnAnswerThatIsNotJSONLeavesNoPieceOfTheKey(t *testing.T) {
 func TestAnErrorAboutToolArgumentsQuotesNoneOfThem(t *testing.T) {
 	for _, args := range []string{
 		`"` + redactTestKey + `"`, `["` + redactTestKey + `"]`, redactTestKey, `{"a":` + redactTestKey + `}`,
-		`{"a":"` + redactTestKey, `{}` + redactTestKey, "4717",
+		`{"a":"` + redactTestKey, `{}` + redactTestKey, "4717", `{"a":4717e678901}`,
 	} {
 		aggregator := NewStreamAggregator()
 		for _, chunk := range []StreamingChunk{

@@ -204,8 +204,8 @@ func decodeStreamedToolInput(argsStr string) (map[string]any, error) {
 	if dec.Decode(&trailing) != io.EOF {
 		return nil, &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "unexpected trailing tokens in tool args"}
 	}
-	if err := checkFiniteNumbers(parsed); err != nil {
-		return nil, &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: err.Error()}
+	if checkFiniteNumbers(parsed) != nil {
+		return nil, &AggregatorError{Kind: AggErrInvalidToolArgs, Detail: "a number in the tool args is out of range for a double"}
 	}
 	if parsed == nil { // a tool without arguments (spec §4.2)
 		parsed = map[string]any{}

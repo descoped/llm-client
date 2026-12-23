@@ -956,17 +956,8 @@ function acquirePermit(
   });
 }
 
-/**
- * Ends a stream that is garbage-collected before it ended: its permit is released as cancelled, its secrets are
- * wiped and its connection is closed.
- */
-const ABANDONED_STREAMS = new FinalizationRegistry<
-  Pick<StreamHead, "permit" | "secrets" | "controller">
->(({ permit, secrets, controller }) => {
-  secrets.wipe();
-  permit.release({ kind: "cancelled" });
-  controller.abort(CANCEL_SENTINEL);
-});
+/** Tears down a stream that is garbage-collected before it ended. Nothing the teardown holds may hold the stream. */
+const ABANDONED_STREAMS = new FinalizationRegistry<() => Promise<void>>((teardown) => void teardown());
 
 /** The options a provider keeps: the TLS options are read once, when it is built (spec §6.6). */
 export type EgressOptions = Omit<ResolvedClientOptions, "trustAnchorsPem" | "clientIdentity">;
@@ -1599,7 +1590,7 @@ export class HttpEgress {
         const inner = generate();
         // The iterator keeps the stream reachable, so a stream is only collected when no iterator of it is.
         const iterator: AsyncIterator<C> & { readonly owner: AsyncIterable<C> } = {
-          owner: stream,
+          owner: this,
           next: () => inner.next(),
           // The generator takes a close only after the read it waits in: the teardown ends that read.
           async return(value?: unknown): Promise<IteratorResult<C>> {
@@ -1614,7 +1605,7 @@ export class HttpEgress {
         return iterator;
       },
     };
-    ABANDONED_STREAMS.register(stream, { permit, secrets, controller });
+    ABANDONED_STREAMS.register(stream, teardown);
     return stream;
   }
 }

@@ -133,6 +133,10 @@ class AnswersTest {
                 new Case("a call of the computer with only an item id, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"id\":\"cu_1\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"id\":\"cu_1\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok tool_use -/- [tool_use cu_1]"),
                 new Case("a call of the computer without any id", "openai", false, "{\"status\":\"completed\",\"output\":[{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}]}", "ok tool_use -/- [tool_use openai-call:*]"),
                 new Case("a call of the computer without any id, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok tool_use -/- [tool_use openai-call:*]"),
+                new Case("a call that ends after its response, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"\",\"status\":\"in_progress\",\"call_id\":\"c\"}}\n{\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{}\"}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\",\"call_id\":\"c\"}}", "ok tool_use -/- [tool_use c]"),
+                new Case("a text whose item ends twice, in a stream", "openai", true, "{\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"}]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn -/- [text]"),
+                new Case("an index that is negative, in a stream", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"f\",\"arguments\":\"{\"}}]}}]}\n{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":-1,\"function\":{\"arguments\":\"}\"}}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n[DONE]", "ok tool_use -/- [tool_use a]"),
+                new Case("an index that is negative, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":-1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n{\"type\":\"content_block_stop\",\"index\":-1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n{\"type\":\"message_stop\"}", "ok tool_use -/- [tool_use a]"),
                 new Case("a provider tool item that was never added", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_1\",\"status\":\"completed\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn -/- [provider_tool]"),
                 new Case("an id before the name is not another call's", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}}]}\n{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"name\":\"g\",\"arguments\":\"{}\"}}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n[DONE]", "ok tool_use -/- [tool_use chat-call:*]"),
                 new Case("an id and no name is no call", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n[DONE]", "ok end_turn -/- []"),
@@ -446,6 +450,13 @@ class AnswersTest {
                 new Call("an error object in a body", "gemini", "transcribe", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"),
                 new Call("an error object in a body", "gemini", "generate_image", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"),
                 new Call("an error object in a body", "gemini", "generate_speech", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"),
+                new Call("an error object beside a vector that is null", "openai_compatible", "embed", "{\"error\":{\"code\":503,\"message\":\"busy\"},\"data\":[{\"index\":0,\"embedding\":null}]}", "transient 503 busy"),
+                new Call("an error object beside a list that is an object", "openai_compatible", "embed", "{\"error\":{\"code\":503,\"message\":\"busy\"},\"data\":{}}", "transient 503 busy"),
+                new Call("an error object beside a vector that is null", "gemini", "embed", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"},\"embeddings\":[{\"values\":null}]}", "transient 503 UNAVAILABLE: busy"),
+                new Call("a file that is no JSON object", "gemini", "generate_image", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":\"x\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}", "ok"),
+                new Call("a file that is no JSON object", "gemini", "generate_speech", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":\"x\"},{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}", "ok"),
+                new Call("a file that is no JSON object", "gemini", "generate_speech_stream", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":\"x\"},{\"inlineData\":{\"mimeType\":\"audio/mpeg\",\"data\":\"AAAA\"}}]},\"finishReason\":\"STOP\"}]}", "audio end"),
+                new Call("a transcription that is no JSON object", "gemini", "transcribe", "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\",\"audioTranscription\":\"x\"}]},\"finishReason\":\"STOP\"}]}", "parse"),
                 new Call("an empty finishReason", "gemini", "transcribe", "{\"candidates\":[{\"content\":{\"parts\":[{\"audioTranscription\":{\"text\":\"a\"}}]},\"finishReason\":\"\"}]}", "parse"),
                 new Call("a finishReason of STOP", "gemini", "transcribe", "{\"candidates\":[{\"content\":{\"parts\":[{\"audioTranscription\":{\"text\":\"a\"}}]},\"finishReason\":\"STOP\"}]}", "ok"),
                 new Call("an empty finishReason", "gemini", "generate_image", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"AAAA\"}}]},\"finishReason\":\"\"}]}", "parse"),
@@ -704,5 +715,66 @@ class AnswersTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** How a consumer ends a stream. */
+    @FunctionalInterface
+    private interface End {
+        void of(ChunkStream stream, CancellationToken cancel);
+    }
+
+    private record Ended(String name, String lastEvent, End end) {}
+
+    @Test
+    void aStreamIsTornDownBeforeItsCallIsReported() throws IOException {
+        List<Ended> cases =
+                List.of(
+                        new Ended("read to its end", "[DONE]", (stream, _) -> stream.collect()),
+                        new Ended("failed", "{", (stream, _) -> drain(stream)),
+                        new Ended(
+                                "cancelled",
+                                "[DONE]",
+                                (stream, cancel) -> {
+                                    cancel.cancel();
+                                    drain(stream);
+                                }),
+                        new Ended("closed", "[DONE]", (stream, _) -> stream.close()));
+        for (Ended c : cases) {
+            List<String> order = new CopyOnWriteArrayList<>();
+            ClientOptions options =
+                    ClientOptions.builder()
+                            .limiter((_, _) -> _ -> order.add("released"))
+                            .observer(
+                                    new LlmObserver() {
+                                        @Override
+                                        public void onCallEnd(CallEndEvent event) {
+                                            order.add("reported");
+                                        }
+                                    })
+                            .build();
+            answered(
+                    "openai_compatible",
+                    true,
+                    "{\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n" + c.lastEvent(),
+                    options,
+                    provider -> {
+                        CancellationToken cancel = CancellationToken.create();
+                        c.end().of(
+                                provider.chat().orElseThrow().dispatchStream(REQUEST, cancel),
+                                cancel);
+                        return "";
+                    });
+            assertEquals(List.of("released", "reported"), order, c.name());
+        }
+    }
+
+    private static void drain(ChunkStream stream) {
+        assertThrows(
+                LlmProviderException.class,
+                () -> {
+                    while (stream.next().isPresent()) {
+                        // Reads on.
+                    }
+                });
     }
 }

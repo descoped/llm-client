@@ -156,6 +156,11 @@ public final class AdapterSupport {
                         });
     }
 
+    /** The index in a stream's event; one that is missing or no index is 0. */
+    static long index(JsonValue.JsonObject event, String key) {
+        return event.getLong(key).filter(n -> n >= 0L).orElse(0L);
+    }
+
     /**
      * Reads a vendor token count: a non-negative integer up to {@link #MAX_TOKEN_COUNT}, or empty
      * when the value is negative, fractional, larger or not a number, which counts as unreported
@@ -216,7 +221,14 @@ public final class AdapterSupport {
      */
     public static String jsonInString(JsonValue value) {
         StringBuilder out = new StringBuilder();
-        writeInString(value, out);
+        try {
+            writeInString(value, out);
+        } catch (StackOverflowError _) {
+            // Jackson reads no answer that is nested so deeply.
+            throw new LlmProviderError.Configuration(
+                            "request is not encodable: JSON nested too deeply to write")
+                    .toException();
+        }
         return out.toString();
     }
 
@@ -531,13 +543,21 @@ public final class AdapterSupport {
 
     /**
      * Serializes a request body to UTF-8 JSON; a string in it that is not well-formed Unicode is
-     * {@code configuration}, never sent with {@code ?} in its place.
+     * {@code configuration}, never sent with {@code ?} in its place, and so is one nested too deeply.
      *
      * @param body the request body
      * @return its UTF-8 bytes
      */
     public static byte[] jsonBody(JsonValue body) {
-        return requireWellFormed(JsonCodec.stringify(body)).getBytes(StandardCharsets.UTF_8);
+        String json;
+        try {
+            json = JsonCodec.stringify(body);
+        } catch (IllegalArgumentException ex) {
+            throw new LlmProviderError.Configuration(
+                            "request is not encodable: " + ex.getMessage())
+                    .toException();
+        }
+        return requireWellFormed(json).getBytes(StandardCharsets.UTF_8);
     }
 
     /**

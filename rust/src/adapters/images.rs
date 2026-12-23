@@ -304,6 +304,7 @@ pub(crate) fn parse_gemini(
         // A thought is a draft.
         .filter(|part| part.get("thought") != Some(&Value::Bool(true)))
         .filter_map(|part| part.get("inlineData"))
+        .filter(|file| file.is_object())
         .map(|file| {
             let data = file.get("data").and_then(Value::as_str).unwrap_or_default();
             image(data, non_empty(file, "mimeType"))

@@ -294,8 +294,7 @@ func (s *chunkReader[C]) next() (C, bool, error) {
 		return none, false, nil
 	}
 	if item.err != nil {
-		s.ended(CallOutcomeError, item.err)
-		_ = s.close()
+		s.failed(item.err)
 		return none, false, item.err
 	}
 	s.sawChunk(item.chunk)
@@ -316,6 +315,15 @@ func (s *chunkReader[C]) ended(outcome CallOutcome, err error) {
 	}
 }
 
+// failed tears the stream down and then reports the error that ended its call (spec §6.5).
+func (s *chunkReader[C]) failed(err error) {
+	closed := s.closed.Load()
+	s.teardown()
+	if s.watch != nil && !closed {
+		s.watch.finish(CallOutcomeError, err)
+	}
+}
+
 func (s *chunkReader[C]) all() iter.Seq2[C, error] {
 	return func(yield func(C, error) bool) {
 		defer func() { _ = s.close() }()
@@ -325,7 +333,7 @@ func (s *chunkReader[C]) all() iter.Seq2[C, error] {
 				break
 			}
 			if item.err != nil {
-				s.ended(CallOutcomeError, item.err)
+				s.failed(item.err)
 				var none C
 				yield(none, item.err)
 				return
@@ -340,14 +348,18 @@ func (s *chunkReader[C]) all() iter.Seq2[C, error] {
 }
 
 func (s *chunkReader[C]) close() error {
+	s.teardown()
+	s.ended(CallOutcomeAbandoned, nil)
+	return nil
+}
+
+func (s *chunkReader[C]) teardown() {
 	s.closeOnce.Do(func() {
 		s.closed.Store(true)
 		if s.closeFn != nil {
 			s.closeFn()
 		}
 	})
-	s.ended(CallOutcomeAbandoned, nil)
-	return nil
 }
 
 // ChunkStream is a typed streaming iterator with Close() and range-over-func support. The library's providers

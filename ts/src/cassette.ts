@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ProviderAuthMode } from "./credential.js";
-import { LlmClientError } from "./error.js";
+import { LlmClientError, walkJson } from "./error.js";
 import { assertNever } from "./exhaustive.js";
 import type { ProviderKind } from "./profile.js";
 import { compareCodePoints, compareCodeUnits } from "./routing.js";
@@ -307,7 +307,7 @@ export function requestToJson(request: LlmRequest): JsonObject {
 
 /** Computes the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest. */
 export function requestDigest(request: LlmRequest): string {
-  const canonical = jcsCanonicalize(requestToJson(request));
+  const canonical = walkJson("configuration", () => jcsCanonicalize(requestToJson(request)));
   // RFC 8785 takes I-JSON, whose text is well-formed.
   if (hasLoneSurrogate(canonical)) {
     throw LlmClientError.internal("request text is not well-formed Unicode");

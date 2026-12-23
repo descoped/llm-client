@@ -6,23 +6,29 @@ The TCK has cases for the inputs that a provider documents.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import localcontext
+from typing import Any
 
 import pytest
 
 from descoped_llm_client import (
     ApiKeyCredential,
     AttemptEndEvent,
+    AttemptOutcome,
     CallEndEvent,
+    CallInfo,
     CallOutcome,
+    CancellationToken,
     ClientOptions,
     LlmProviderError,
     LlmRequest,
     LlmResponse,
     Message,
     MessageDeltaChunk,
+    Permit,
     Provider,
     ProviderKind,
     ProviderProfile,
@@ -545,6 +551,34 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         True,
         '{"type":"response.output_item.added","output_index":0,"item":{"type":"computer_call","status":"completed","actions":[]}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"computer_call","status":"completed","actions":[]}}\n{"type":"response.completed","response":{"status":"completed"}}',
         "ok tool_use -/- [tool_use openai-call:*]",
+    ),
+    (
+        "a call that ends after its response, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"f","arguments":"","status":"in_progress","call_id":"c"}}\n{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}\n{"type":"response.completed","response":{"status":"completed"}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","name":"f","arguments":"{}","status":"completed","call_id":"c"}}',
+        "ok tool_use -/- [tool_use c]",
+    ),
+    (
+        "a text whose item ends twice, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"a"}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"message","status":"completed","content":[{"type":"output_text","text":"a"}]}}\n{"type":"response.output_item.done","output_index":0,"item":{"type":"message","status":"completed","content":[{"type":"output_text","text":"a"}]}}\n{"type":"response.completed","response":{"status":"completed"}}',
+        "ok end_turn -/- [text]",
+    ),
+    (
+        "an index that is negative, in a stream",
+        "openai_compatible",
+        True,
+        '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"f","arguments":"{"}}]}}]}\n{"choices":[{"delta":{"tool_calls":[{"index":-1,"function":{"arguments":"}"}}]}}]}\n{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n[DONE]',
+        "ok tool_use -/- [tool_use a]",
+    ),
+    (
+        "an index that is negative, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"f","input":{}}}\n{"type":"content_block_delta","index":-1,"delta":{"type":"input_json_delta","partial_json":"{}"}}\n{"type":"content_block_stop","index":-1}\n{"type":"message_delta","delta":{"stop_reason":"tool_use"}}\n{"type":"message_stop"}',
+        "ok tool_use -/- [tool_use a]",
     ),
     (
         "a provider tool item that was never added",
@@ -2142,6 +2176,55 @@ CALLS: list[tuple[str, str, str, str, str]] = [
         "transient 503 UNAVAILABLE: busy",
     ),
     (
+        "an error object beside a vector that is null",
+        "openai_compatible",
+        "embed",
+        '{"error":{"code":503,"message":"busy"},"data":[{"index":0,"embedding":null}]}',
+        "transient 503 busy",
+    ),
+    (
+        "an error object beside a list that is an object",
+        "openai_compatible",
+        "embed",
+        '{"error":{"code":503,"message":"busy"},"data":{}}',
+        "transient 503 busy",
+    ),
+    (
+        "an error object beside a vector that is null",
+        "gemini",
+        "embed",
+        '{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"},"embeddings":[{"values":null}]}',
+        "transient 503 UNAVAILABLE: busy",
+    ),
+    (
+        "a file that is no JSON object",
+        "gemini",
+        "generate_image",
+        '{"candidates":[{"content":{"parts":[{"inlineData":"x"},{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "ok",
+    ),
+    (
+        "a file that is no JSON object",
+        "gemini",
+        "generate_speech",
+        '{"candidates":[{"content":{"parts":[{"inlineData":"x"},{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "ok",
+    ),
+    (
+        "a file that is no JSON object",
+        "gemini",
+        "generate_speech_stream",
+        '{"candidates":[{"content":{"parts":[{"inlineData":"x"},{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}',
+        "audio end",
+    ),
+    (
+        "a transcription that is no JSON object",
+        "gemini",
+        "transcribe",
+        '{"candidates":[{"content":{"parts":[{"text":"a","audioTranscription":"x"}]},"finishReason":"STOP"}]}',
+        "parse",
+    ),
+    (
         "an empty finishReason",
         "gemini",
         "transcribe",
@@ -2549,3 +2632,47 @@ def test_usage_nested_too_deeply_is_a_parse_error() -> None:
 def test_a_cost_is_not_rounded_by_the_decimal_context_of_the_caller() -> None:
     with localcontext(prec=6):
         assert _format_decimal_cost(0.0123456789) == "0.0123456789"
+
+
+class _Order:
+    """Notes, in order, when a call's permit is released and when the call is reported."""
+
+    def __init__(self) -> None:
+        self.seen: list[str] = []
+
+    async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
+        return self
+
+    def release(self, outcome: AttemptOutcome) -> None:
+        self.seen.append("released")
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        pass
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        self.seen.append("reported")
+
+
+@pytest.mark.parametrize("end", ["done", "failed", "cancelled", "closed"])
+async def test_a_stream_is_torn_down_before_its_call_is_reported(end: str) -> None:
+    order, cancel = _Order(), CancellationToken()
+
+    async def call(provider: Provider) -> str:
+        chat = provider.chat()
+        assert chat is not None
+        stream: Any = await chat.dispatch_stream(_REQUEST, cancel)
+        if end == "closed":
+            await stream.aclose()
+            return ""
+        if end == "cancelled":
+            cancel.cancel()
+        with contextlib.suppress(LlmProviderError):
+            async for _ in stream:
+                pass
+        return ""
+
+    chunk = '{"choices":[{"delta":{"content":"a"}}]}'
+    body = f"{chunk}\n" + ("{" if end == "failed" else "[DONE]")
+    options = ClientOptions(limiter=order, observer=order)
+    await _answered("openai_compatible", True, body, call, options)
+    assert order.seen == ["released", "reported"]

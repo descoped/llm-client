@@ -53,7 +53,10 @@ def error_after_head(
         status, known = code, True
     else:
         status, known = _named_status(kind, stated)
-    body = json.dumps({"error": stated}).encode()
+    try:
+        body = json.dumps({"error": stated}).encode()
+    except RecursionError:
+        return LlmProviderError.parse("the error of the answer is nested too deeply")
     classified = classify(ErrorResponse(status, body, None, kind, after_head=True))
     detail = classified.detail
     if not has_message and isinstance(detail, RateLimitedErrorDetail):

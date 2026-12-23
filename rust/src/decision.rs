@@ -24,8 +24,10 @@ pub const MAX_QUESTION_ID_LEN: usize = 64;
 pub struct DecisionRequest {
     /// Always the caller's.
     pub model: String,
+    #[serde(deserialize_with = "crate::types::object")]
     pub state: DecisionState,
     /// In the order asked; each is answered on its own, about the same state.
+    #[serde(deserialize_with = "crate::types::objects")]
     pub questions: Vec<Question>,
     /// Settings of the provider the request has no field for (spec §7, "Provider options").
     #[serde(
@@ -68,6 +70,7 @@ pub enum DecisionState {
     /// Texts, JSON values and images together, in the order given; an image alone is one part. Refused where
     /// [`DecisionCapabilities::state_parts`] is `false`.
     Parts {
+        #[serde(deserialize_with = "crate::types::objects")]
         parts: Vec<StatePart>,
     },
 }
@@ -101,6 +104,7 @@ pub enum StatePart {
     },
     /// An image, as its bytes or by its address.
     Image {
+        #[serde(deserialize_with = "crate::types::object")]
         source: MediaSource,
     },
 }
@@ -137,6 +141,7 @@ pub enum Question {
     Choice {
         id: String,
         instructions: String,
+        #[serde(deserialize_with = "crate::types::objects")]
         options: Vec<ChoiceOption>,
     },
     /// A level on a scale, lowest first, known by its index.

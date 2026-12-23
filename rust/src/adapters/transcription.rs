@@ -312,7 +312,10 @@ pub(crate) fn parse_gemini(
         ..TranscriptionResponse::default()
     };
     for part in parts {
-        let Some(heard) = part.get("audioTranscription") else {
+        let Some(heard) = part
+            .get("audioTranscription")
+            .filter(|heard| heard.is_object())
+        else {
             if non_empty(part, "text").is_some() {
                 return Err(LlmProviderError::parse(
                     "the model answered with text instead of a transcript: it does not transcribe",

@@ -10,6 +10,7 @@ from urllib.parse import quote
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     StreamBlocks,
+    answer_in_string,
     as_token_count_or_none,
     classify_generic_status,
     encode_path_segment,
@@ -17,7 +18,6 @@ from descoped_llm_client.adapters._common import (
     has_mcp,
     json_body,
     json_entry,
-    json_in_string,
     mcp_token,
     merge_counts,
     no_answer,
@@ -1268,10 +1268,7 @@ class _GeminiStreamTranslator:
     def _call_chunks(self, fc: dict[str, Any], sig: str | None) -> list[StreamingChunk]:
         """A whole function call: Gemini sends each call in one part."""
         call_id, name = _call_identity(fc)
-        try:
-            args_str = json_in_string(_call_args(fc))
-        except RecursionError as exc:
-            raise LlmProviderError.parse("a tool call's input is nested too deep") from exc
+        args_str = answer_in_string(_call_args(fc))
         self._grounding.close_text()
         chunks: list[StreamingChunk] = [
             ToolUseStartChunk(id=call_id, name=name),

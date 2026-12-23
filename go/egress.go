@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -926,7 +927,7 @@ func readStreamBody(
 	})
 	defer timer.Stop()
 	body, err := io.ReadAll(io.LimitReader(idleReader{resp.Body, timer, idle}, limit+1))
-	if ctx.Err() != nil && !timedOut.Load() {
+	if ctx.Err() != nil {
 		return nil, NewCancelledError()
 	}
 	if err != nil {
@@ -1521,13 +1522,13 @@ func spawnStream[C any](
 	unwatch := context.AfterFunc(ctx, p.permit.releaseCancelled)
 
 	// Close waits for the producer to stop, so the stream's permit is released when Close returns.
-	closeFn := func() {
+	closeFn := sync.OnceFunc(func() {
 		close(p.consumerDone)
 		p.cancelReq()
 		<-producerDone
 		unwatch()
 		p.permit.releaseCancelled()
-	}
+	})
 
 	go func() {
 		defer close(producerDone)
@@ -1536,6 +1537,8 @@ func spawnStream[C any](
 
 	reader := newChunkReader(ctx, p.outCh, closeFn, isOutput)
 	reader.stated = p.permit.stated
+	// Dropped without Close, nobody can end the stream any more. A goroutine of its own, since all cleanups share one.
+	runtime.AddCleanup(reader, func(end func()) { go end() }, closeFn)
 	reader.settle = func(err error) {
 		unwatch()
 		switch {

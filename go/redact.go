@@ -69,10 +69,17 @@ func (s *sentSecrets) redact(text string) string {
 // clean is err without any of the secrets in its text; err itself is not changed.
 func (s *sentSecrets) clean(err *LlmProviderError) *LlmProviderError {
 	switch err.Kind {
-	case ErrKindCancelled, ErrKindCapabilityUnsupported, ErrKindContextExceeded, ErrKindFiltered,
-		ErrKindUpstreamTimeout:
+	case ErrKindCancelled, ErrKindCapabilityUnsupported, ErrKindContextExceeded, ErrKindUpstreamTimeout:
 		// No text of the vendor's: a model the caller named, or a closed value.
 		return err
+	case ErrKindFiltered:
+		other, ok := err.Reason.(SafetyCategoryOther)
+		if !ok {
+			return err
+		}
+		cleaned := *err
+		cleaned.Reason = SafetyCategoryOther{Reason: s.redact(other.Reason)}
+		return &cleaned
 	case ErrKindRateLimited, ErrKindConfiguration, ErrKindTransient, ErrKindStatus, ErrKindParse, ErrKindHTTP, ErrKindInternal:
 	}
 	cleaned := *err

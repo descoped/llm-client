@@ -297,6 +297,24 @@ class WellFormedTextTest {
         }
     }
 
+    /** A tool part of Gemini without a type is not sent back, so its text is never written. */
+    @Test
+    void geminiToolPartThatIsNoObjectIsLeftOutOfAReplay() {
+        JsonValue.JsonObject part = JsonValue.objectBuilder().put("toolResponse", LONE).build();
+        LlmRequest req =
+                request(
+                        "m",
+                        Message.user("a"),
+                        new Message(
+                                Role.ASSISTANT,
+                                List.of(new ContentBlock.ProviderTool(ProviderKind.GEMINI, part))),
+                        Message.user("b"));
+        try (Provider provider = LlmProviders.gemini("key", CLOSED, null)) {
+            assertInstanceOf(
+                    LlmProviderError.Http.class, errorOf(() -> provider.chat().orElseThrow().dispatch(req)));
+        }
+    }
+
     @Test
     void anthropicCursorThatIsNotWellFormedIsParse() throws Exception {
         String page =

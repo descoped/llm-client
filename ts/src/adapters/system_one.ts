@@ -49,7 +49,7 @@ import {
   asNonEmptyString,
   asRecord,
   decodeUtf8Lossy,
-  jsonInString,
+  answerInString,
   parseVendorBody,
   nonNegIntField,
   parseVendorJson,
@@ -564,7 +564,7 @@ export function readAnswer(question: Question, answer: Fields, wire: AnswerWire)
   }
   if (found !== wireType) {
     throw parse(
-      `its type is ${found === undefined ? "absent" : jsonInString(found)}, not ${wireType} or refusal`,
+      `its type is ${found === undefined ? "absent" : answerInString(found)}, not ${wireType} or refusal`,
     );
   }
   const confidence = optional(answer.take("confidence"), (v) => {
@@ -776,7 +776,15 @@ export function errorText(body: Uint8Array): string {
     }
   }
   if (isPlainObject(detail)) {
-    return codedMessage(detail) ?? jsonInString(detail);
+    const text = codedMessage(detail);
+    if (text !== undefined) {
+      return text;
+    }
+    try {
+      return answerInString(detail);
+    } catch {
+      return decodeUtf8Lossy(body);
+    }
   }
   if (isPlainObject(error)) {
     const text = codedMessage(error);

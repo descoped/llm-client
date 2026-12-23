@@ -4,17 +4,18 @@
 
 use descoped_llm_client::{
     AimdCore, AimdLimiter, AimdParams, AttemptEndEvent, AttemptOutcome, CallEndEvent, CallInfo,
-    CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProviderError, LlmRequest, Message,
-    Operation, Permit, Provider, ProviderKind, ProviderProfile, ProviderProfileParams,
-    RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
-    RetryPolicy, RetrySource, TraceContext, TraceContextSource, collect_stream, create_provider,
-    parse_delay_hint,
+    CancellationToken, ChunkStream, ClientOptions, Limiter, LlmObserver, LlmProviderError,
+    LlmRequest, Message, Operation, Permit, Provider, ProviderKind, ProviderProfile,
+    ProviderProfileParams, RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext,
+    RetryDecision, RetryParams, RetryPolicy, RetrySource, TraceContext, TraceContextSource,
+    collect_stream, create_provider, parse_delay_hint,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
+use tokio_stream::StreamExt;
 
 #[derive(Debug, Default)]
 struct Attempts(Mutex<Vec<AttemptEndEvent>>);
@@ -884,31 +885,123 @@ impl LlmObserver for Order {
     }
 }
 
-#[tokio::test]
-async fn a_dropped_stream_is_torn_down_before_its_call_is_reported() {
-    let (base_url, server) = answer_once(
-        "text/event-stream",
-        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n",
-    );
+const STREAM_CHUNK: &str = r#"data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}"#;
+
+/// Opens a stream of `events` on a provider with `options`, reads it by `end`, and drops it.
+async fn end_stream(
+    events: &'static str,
+    options: ClientOptions,
+    end: impl AsyncFnOnce(&mut ChunkStream, &CancellationToken),
+) {
+    let (base_url, server) = answer_once("text/event-stream", events);
     let profile = ProviderProfile::new(
         ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
             .with_base_url(base_url),
     )
     .unwrap();
+    let provider = create_provider(profile, None, options).unwrap();
+    let cancel = CancellationToken::new();
+    let mut stream = provider
+        .chat()
+        .expect("a chat provider")
+        .dispatch_stream(request(), &cancel)
+        .await
+        .unwrap();
+    end(&mut stream, &cancel).await;
+    drop(stream);
+    server.join().unwrap();
+}
+
+async fn drain(stream: &mut ChunkStream) {
+    while let Some(Ok(_)) = stream.next().await {}
+}
+
+#[tokio::test]
+async fn a_stream_is_torn_down_before_its_call_is_reported() {
+    let done: &'static str = format!("{STREAM_CHUNK}\n\ndata: [DONE]\n\n").leak();
+    let broken: &'static str = format!("{STREAM_CHUNK}\n\ndata: {{\n\n").leak();
     let order = Order::default();
-    let options = ClientOptions {
+    let options = || ClientOptions {
         observer: Some(Arc::new(order.clone())),
         limiter: Some(Arc::new(order.clone())),
         ..ClientOptions::default()
     };
-    let provider = create_provider(profile, None, options).unwrap();
-    let stream = provider
-        .chat()
-        .expect("a chat provider")
-        .dispatch_stream(request(), &CancellationToken::new())
-        .await
+    let ended = || std::mem::take(&mut *order.0.lock().unwrap());
+    end_stream(done, options(), async |stream, _| drain(stream).await).await;
+    assert_eq!(ended(), ["released", "reported"], "read to its end");
+    end_stream(broken, options(), async |stream, _| drain(stream).await).await;
+    assert_eq!(ended(), ["released", "reported"], "failed");
+    end_stream(done, options(), async |stream, cancel| {
+        cancel.cancel();
+        drain(stream).await;
+    })
+    .await;
+    assert_eq!(ended(), ["released", "reported"], "cancelled");
+    end_stream(done, options(), async |_, _| {}).await;
+    assert_eq!(ended(), ["released", "reported"], "dropped");
+}
+
+/// The error of each call.
+#[derive(Debug, Clone, Default)]
+struct Errors(Arc<Mutex<Vec<Option<&'static str>>>>);
+
+impl LlmObserver for Errors {
+    fn on_attempt_end(&self, _event: &AttemptEndEvent) {}
+    fn on_call_end(&self, event: &CallEndEvent) {
+        self.0.lock().unwrap().push(event.error_kind);
+    }
+}
+
+/// The runtime a stream was opened on reads it: without it, what arrived so far is not the whole answer.
+#[test]
+fn a_stream_whose_runtime_has_shut_down_fails() {
+    let errors = Errors::default();
+    let options = ClientOptions {
+        observer: Some(Arc::new(errors.clone())),
+        ..ClientOptions::default()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut request = [0; 8192];
+        let _ = conn.read(&mut request).unwrap();
+        write!(
+            conn,
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n{STREAM_CHUNK}\n\n"
+        )
         .unwrap();
-    drop(stream);
+        // Until the client closes the connection, with its runtime.
+        while conn.read(&mut request).is_ok_and(|read| read > 0) {}
+    });
+    let profile = ProviderProfile::new(
+        ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+            .with_base_url(base_url),
+    )
+    .unwrap();
+    let provider = create_provider(profile, None, options).unwrap();
+    let first = tokio::runtime::Runtime::new().unwrap();
+    let mut stream = first.block_on(async {
+        provider
+            .chat()
+            .expect("a chat provider")
+            .dispatch_stream(request(), &CancellationToken::new())
+            .await
+            .unwrap()
+    });
+    drop(first);
     server.join().unwrap();
-    assert_eq!(*order.0.lock().unwrap(), ["released", "reported"]);
+    let last = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut last = None;
+        while let Some(item) = stream.next().await {
+            last = Some(item);
+        }
+        last
+    });
+    assert!(
+        matches!(last, Some(Err(LlmProviderError::Http { .. }))),
+        "{last:?}"
+    );
+    assert_eq!(errors.0.lock().unwrap().len(), 1);
+    assert!(errors.0.lock().unwrap()[0].is_some());
 }

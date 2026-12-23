@@ -1,7 +1,7 @@
 use crate::credential::ProviderCredential;
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
-use serde::de::Error as _;
+use serde::de::{Error as _, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -33,6 +33,82 @@ fn optional_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u
     Ok(Option::<Count>::deserialize(deserializer)?.map(|Count(n)| n))
 }
 
+/// A value that is read from a JSON object only. serde reads a struct also from a list of its fields in
+/// order, which the strict form of a request is not (`spec/v0.3.md` §1.5).
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(ObjectOnly(deserializer)).map(Object)
+    }
+}
+
+struct ObjectOnly<D>(D);
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for ObjectOnly<D> {
+    type Error = D::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, D::Error> {
+        self.0.deserialize_map(visitor)
+    }
+
+    fn is_human_readable(&self) -> bool {
+        self.0.is_human_readable()
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit
+        unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+/// A field whose value is a JSON object.
+pub(crate) fn object<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Object::deserialize(d).map(|Object(value)| value)
+}
+
+/// An optional field whose value is a JSON object.
+fn optional_object<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::deserialize(d)?.map(|Object(value)| value))
+}
+
+/// An [`optional_object`] with a default.
+fn object_or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(optional_object(d)?.unwrap_or_default())
+}
+
+/// A field that lists JSON objects.
+pub(crate) fn objects<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let list: Vec<Object<T>> = Vec::deserialize(d)?;
+    Ok(list.into_iter().map(|Object(value)| value).collect())
+}
+
+/// An optional field that lists JSON objects.
+fn objects_or_default<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let list: Vec<Object<T>> = null_as_default(d)?;
+    Ok(list.into_iter().map(|Object(value)| value).collect())
+}
+
 /// A JSON Schema: a JSON object (`spec/v0.3.md` §2.4).
 fn json_object<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
     Map::deserialize(deserializer).map(Value::Object)
@@ -56,6 +132,7 @@ closed_names!(Role, "role", {
 #[serde(deny_unknown_fields)]
 pub struct Message {
     pub role: Role,
+    #[serde(deserialize_with = "objects")]
     pub content: Vec<ContentBlock>,
 }
 
@@ -156,7 +233,7 @@ pub enum ContentBlock {
         #[serde(
             default,
             skip_serializing_if = "Vec::is_empty",
-            deserialize_with = "null_as_default"
+            deserialize_with = "objects_or_default"
         )]
         citations: Vec<Citation>,
         /// What OpenAI says the text is, as it names it: `commentary`, a remark on the way to the
@@ -169,10 +246,12 @@ pub enum ContentBlock {
     },
     /// An image for the model to read, in a `user` message or a tool result.
     Image {
+        #[serde(deserialize_with = "object")]
         source: MediaSource,
     },
     /// A PDF for the model to read, in a `user` message or a tool result.
     Document {
+        #[serde(deserialize_with = "object")]
         source: MediaSource,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filename: Option<String>,
@@ -240,7 +319,7 @@ where
 }
 
 fn deserialize_media<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ContentBlock>, D::Error> {
-    let media: Vec<ContentBlock> = null_as_default(d)?;
+    let media: Vec<ContentBlock> = objects_or_default(d)?;
     for block in &media {
         match block {
             ContentBlock::Image { .. } | ContentBlock::Document { .. } => {}
@@ -518,10 +597,18 @@ pub struct WebSearch {
     pub allowed_domains: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_domains: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub user_location: Option<UserLocation>,
     /// Only pages of this time. Only the Gemini API takes it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub time_range: Option<TimeRange>,
 }
 
@@ -578,6 +665,7 @@ pub struct FileSearch {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mcp {
+    #[serde(deserialize_with = "objects")]
     pub servers: Vec<McpServer>,
 }
 
@@ -786,25 +874,34 @@ closed_names!(ReasoningEffort, "reasoning effort", {
 #[serde(deny_unknown_fields)]
 pub struct LlmRequest {
     pub model: String,
+    #[serde(deserialize_with = "objects")]
     pub messages: Vec<Message>,
     #[serde(deserialize_with = "count")]
     pub max_tokens: u32,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "objects_or_default")]
     pub tools: Vec<ToolDefinition>,
     /// Tools the provider runs itself; omitted from the JSON form when empty.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "null_as_default"
+        deserialize_with = "objects_or_default"
     )]
     pub provider_tools: Vec<ProviderTool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub computer_use: Option<ComputerUse>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub tool_choice: Option<ToolChoice>,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "object_or_default")]
     pub response_format: ResponseFormat,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "object_or_default")]
     pub sampling: Sampling,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningEffort>,
@@ -1092,21 +1189,38 @@ fn is_false(value: &bool) -> bool {
 pub struct TranscriptionRequest {
     pub model: String,
     /// The recording: base64 data of an `audio/*` type, or a URL where the provider fetches one.
+    #[serde(deserialize_with = "object")]
     pub audio: MediaSource,
     /// The languages that may be spoken, as the provider names them (`en`). Most providers take one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub languages: Vec<String>,
     /// Names and terms to expect.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub vocabulary: Vec<String>,
     /// What the recording is about, in plain text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     /// Asks for the start and end of every word.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "is_false"
+    )]
     pub word_timestamps: bool,
     /// Asks who says what.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "is_false"
+    )]
     pub speakers: bool,
     /// Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7).
     #[serde(
@@ -1295,10 +1409,18 @@ pub struct ImageRequest {
     /// What the image shows, or what to change.
     pub prompt: String,
     /// Images to edit or to work from.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "objects_or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub images: Vec<MediaSource>,
     /// The size in pixels. Gemini takes `aspect_ratio` and `resolution` instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub size: Option<ImageSize>,
     /// The shape, such as `16:9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1664,6 +1786,7 @@ impl std::fmt::Debug for SpeechChunk {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LlmResponse {
+    #[serde(deserialize_with = "objects")]
     pub content: Vec<ContentBlock>,
     pub finish_reason: FinishReason,
     /// `None` when the provider reports no count.

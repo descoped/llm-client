@@ -46,6 +46,9 @@ All notable changes to `descoped/llm-client` are documented here.
   no count at all, in `dispatch` and on a stream alike. A reported `0` stays `0`, and a cassette with a `0` still loads
   with it. A cassette with a `usage` that has no count is refused. In Go the counts and `Usage` are pointers, and in
   Java the counts are nullable `Long`s and `TokenUsage.ZERO` is gone.
+- **Upgrade the OpenTelemetry package together with the client.** Version 0.3.0 and earlier read the old counts. With
+  this client, the one of Java loses the span and the call metrics of every call that has token counts, the one of
+  Python those of every call without a cached count, and the one of Go does not compile. The calls themselves work.
 - **OpenTelemetry: a reported 0 is on the span.** `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` are set
   when the event has the count, also when it is 0. The cache count and the counters still take only a count above 0, as
   the conventions ask.
@@ -140,12 +143,32 @@ All notable changes to `descoped/llm-client` are documented here.
   answer's error or end had already arrived, the stream gave that error or ended normally.
 - **Go and Python: a redirect with an address that cannot be read is `status`.** It was `http`, which `ResilientRetry`
   sends again. In Python an address without a host, such as `mailto:`, did the same.
-- **Python: JSON nested too deeply to encode is `configuration`.** A schema or an argument like that raised
-  `RecursionError`. Reading a stream while another task closes it is `cancelled` and no longer an error of `httpx`.
-- **Rust: `on_call_end` comes after the stream is torn down.** For a stream dropped early it came before the connection
-  was closed and the limiter's permit was released.
-- **TypeScript: a stream that is garbage-collected closes its connection.** A caller that dropped a stream without
-  closing it left the connection open. Its place at the limiter was already given back.
+- **JSON nested too deeply to encode is `configuration`.** In Python, TypeScript and Java a schema, an argument or
+  `provider_options` like that raised `RecursionError`, `RangeError`, `StackOverflowError` or an exception of Jackson.
+  In an answer it is `parse`. A cassette of Python copies an answer of any depth.
+- **Python: reading a stream while another task closes it is `cancelled`** and no longer an error of `httpx`.
+- **Rust and Go: `on_call_end` comes after the stream is torn down.** For a stream dropped early in Rust, and one that
+  failed or was cancelled in Go, it came before the connection was closed.
+- **A stream that is garbage-collected closes its connection.** A caller that dropped a stream without closing it left
+  the connection open in TypeScript, Python, Java and Go. In Java and Go its place at the limiter was lost too.
+- **Java: a stream cancelled while a read waits gives back its place at the limiter at once,** and wipes its copy of the
+  key. Both waited until the caller closed the stream.
+- **Java and Go: a `POST` that an HTTP/2 server refuses is sent once per attempt.** The HTTP library of the language
+  sent it again by itself, up to thousands of times in Go, past `NoRetry`, the limiter and the observer. It is `http`
+  now, and the retry policy decides.
+- **TypeScript: a stream reports its call once.** A second iteration of a stream that had ended reported it again.
+- **TypeScript: `transcribe` with a `prompt` of `null`** sent the text "null".
+- **Rust: a stream whose runtime has shut down fails with `http`.** It ended as if the answer were complete.
+- **Go: a cancellation wins over a timeout** also while the body of a refused speech stream is read, and the error about
+  the arguments of a tool call no longer quotes a number in them.
+- **`null` counts as absent in every request.** Some optional fields of the image, speech, transcription and embedding
+  requests refused it when a request was read from JSON. In Rust a list is refused where a request takes an object.
+- **The reason of a `filtered` error is redacted.** It could hold a key that the provider repeated.
+- **The five clients read malformed answers alike.** A comparison with generated answers found rare differences:
+  - Rust: an `error` object beside vectors that cannot be read gives the provider's error.
+  - TypeScript: a call that ends after its response, or a text whose item ends twice, on the `openai` provider.
+  - Java: a block with a negative index, and a Gemini part that is no object in a replayed message.
+  - Go: an Anthropic event without a `type` in its data takes the name of the event.
 - **Go: the `Usage` of a stream's last chunk is a copy.** On the `openai` provider, a caller that changed it also
   changed the counts that the observer and the limiter get.
 - **Java: numbers of JSON are equal by their exact value.** Two large numbers with the same nearest `double` were equal.

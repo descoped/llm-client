@@ -5,7 +5,7 @@
 //! and the `openai` decider reads its body, its usage and its numbers with the readers here.
 
 use crate::adapters::provider_options::with_options;
-use crate::adapters::{take_key, token_count, upstream_error};
+use crate::adapters::{canonical_json, take_key, token_count, upstream_error};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
     Answer, ChoiceProbability, DecisionCapabilities, DecisionRequest, DecisionResponse,
@@ -771,7 +771,7 @@ fn error_text(body: &[u8]) -> String {
         return text;
     }
     if let Some(Value::Object(object)) = detail {
-        return coded_message(object).unwrap_or_else(|| detail.map_or_else(raw, Value::to_string));
+        return coded_message(object).unwrap_or_else(|| canonical_json(object.clone()));
     }
     if let Some(Value::Object(object)) = error
         && let Some(text) = coded_message(object)

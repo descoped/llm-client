@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -10,7 +9,39 @@ pub enum JsonValue {
     Number(String),
     String(String),
     Array(Vec<JsonValue>),
-    Object(BTreeMap<String, JsonValue>),
+    Object(Object),
+}
+
+/// The entries of an object in the order they were written, so a body is served as a fixture writes it.
+#[derive(Debug, Clone, Default)]
+pub struct Object(Vec<(String, JsonValue)>);
+
+impl Object {
+    pub fn get(&self, key: &str) -> Option<&JsonValue> {
+        self.0
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value)
+    }
+
+    /// Adds an entry; the caller has checked that the key is new.
+    pub fn insert(&mut self, key: String, value: JsonValue) {
+        self.0.push((key, value));
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &JsonValue)> {
+        self.0.iter().map(|(name, value)| (name, value))
+    }
+}
+
+/// Two objects are equal whatever the order of their keys is.
+impl PartialEq for Object {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self
+                .iter()
+                .all(|(name, value)| other.get(name) == Some(value))
+    }
 }
 
 impl JsonValue {
@@ -35,7 +66,7 @@ impl JsonValue {
         }
     }
 
-    pub fn as_object(&self) -> Option<&BTreeMap<String, JsonValue>> {
+    pub fn as_object(&self) -> Option<&Object> {
         match self {
             JsonValue::Object(m) => Some(m),
             _ => None,
@@ -156,7 +187,7 @@ pub fn assert_contains(
 ) {
     match (expected, actual) {
         (JsonValue::Object(exp_map), JsonValue::Object(act_map)) => {
-            for (k, exp_v) in exp_map {
+            for (k, exp_v) in exp_map.iter() {
                 let child_path = format!("{path}/{k}");
                 match act_map.get(k) {
                     Some(act_v) => assert_contains(&child_path, exp_v, act_v, errors),
@@ -497,7 +528,7 @@ impl<'a> Parser<'a> {
 
     fn parse_object(&mut self) -> Result<JsonValue, ParseError> {
         self.next(); // '{'
-        let mut map = BTreeMap::new();
+        let mut map = Object::default();
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.next();
@@ -511,7 +542,7 @@ impl<'a> Parser<'a> {
                 return Err(ParseError("expected ':' after object key".into()));
             }
             let val = self.parse_value()?;
-            if map.contains_key(&key) {
+            if map.get(&key).is_some() {
                 return Err(ParseError(format!("duplicate object key {key:?}")));
             }
             map.insert(key, val);
@@ -531,9 +562,11 @@ mod tests {
 
     #[test]
     fn roundtrips_nested_json_and_escapes() {
-        let raw = r#"{"a":[1,true,null,"hi\n\"there\""],"b":{"c":0.25}}"#;
+        let raw = r#"{"b":[1,true,null,"hi\n\"there\""],"a":{"d":0.25,"c":1}}"#;
         let parsed = parse(raw).expect("valid json");
         assert_eq!(parsed.to_json_string(), raw);
+        let reordered = r#"{"a":{"c":1,"d":0.25},"b":[1,true,null,"hi\n\"there\""]}"#;
+        assert_eq!(parse(reordered).expect("valid json"), parsed);
     }
 
     #[test]

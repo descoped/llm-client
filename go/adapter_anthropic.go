@@ -1146,8 +1146,8 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 	if err := refuseUpstreamError(ProviderKindAnthropic, val, t.classify); err != nil {
 		return nil, err
 	}
-	ty, _ := jsonString(val, "type")
-	if ty == "" && ev.Event != nil {
+	ty, ok := jsonString(val, "type")
+	if !ok && ev.Event != nil {
 		ty = *ev.Event
 	}
 	chunks, err := t.translateEvent(ty, val)

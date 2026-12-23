@@ -786,9 +786,8 @@ AimdSnapshot { limit: 64.0, in_flight: 0, waiting: 0, paused_until_ms: None }
 
 See [Cancellation](cancellation.md) for cancellation guarantees across retries and streams.
 
-`CancellationToken` is re-exported at the crate root from `tokio_util::sync`. Every async call (`dispatch`,
-`dispatch_stream`, `list_models`) takes `&CancellationToken`, so clone the token or create a `child_token()` to cancel
-from another task.
+`CancellationToken` is re-exported at the crate root from `tokio_util::sync`. Every async call takes a
+`&CancellationToken`, so clone the token or create a `child_token()` to cancel from another task.
 
 ```rust
 use descoped_llm_client::{

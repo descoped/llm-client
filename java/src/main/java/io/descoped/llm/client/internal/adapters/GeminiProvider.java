@@ -1040,9 +1040,10 @@ public final class GeminiProvider implements Provider {
         return Stream.of("toolCall", "toolResponse")
                 .anyMatch(
                         name ->
-                                part.getObject(name)
-                                        .filter(call -> !call.containsKey("toolType"))
-                                        .isPresent());
+                                part.containsKey(name)
+                                        && part.getObject(name)
+                                                .filter(call -> call.containsKey("toolType"))
+                                                .isEmpty());
     }
 
     /**

@@ -2,7 +2,7 @@ mod json;
 mod multipart;
 mod tls;
 
-use json::{JsonValue, assert_contains};
+use json::{JsonValue, Object, assert_contains};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -189,7 +189,7 @@ fn parse_scenario(val: &JsonValue) -> Result<Scenario, String> {
             let known = ["break_connection", "delay_headers_ms"];
             if resp_v
                 .as_object()
-                .is_none_or(|fields| fields.keys().any(|key| !known.contains(&key.as_str())))
+                .is_none_or(|fields| fields.iter().any(|(key, _)| !known.contains(&key.as_str())))
             {
                 return Err(format!(
                     "scenario {id}: a response that breaks before_head has no other field than delay_headers_ms"
@@ -310,7 +310,7 @@ fn string_map(
     let mut map = BTreeMap::new();
     let Some(v) = val else { return Ok(map) };
     let obj = v.as_object().ok_or("expected JSON object for string map")?;
-    for (k, val) in obj {
+    for (k, val) in obj.iter() {
         let s = val
             .as_str()
             .ok_or("expected string value in map")?
@@ -725,7 +725,7 @@ fn body_has_path(body: &JsonValue, path: &str) -> bool {
 
 /// Answers with `{"error": message}`.
 fn write_error(stream: &mut impl Write, status: u16, message: String) {
-    let mut m = BTreeMap::new();
+    let mut m = Object::default();
     m.insert("error".into(), JsonValue::String(message));
     write_json_response(stream, status, &JsonValue::Object(m));
 }
@@ -756,7 +756,7 @@ fn begin_session(stream: &mut impl Write, state: &ServerState, req: &ParsedHttpR
             errors: Vec::new(),
         },
     );
-    let mut m = BTreeMap::new();
+    let mut m = Object::default();
     m.insert("session_id".into(), JsonValue::String(sid.clone()));
     m.insert(
         "base_url".into(),
@@ -780,7 +780,7 @@ fn verify_session(stream: &mut impl Write, state: &ServerState, sid: &str) {
         ));
     }
     let ok = sess.errors.is_empty();
-    let mut m = BTreeMap::new();
+    let mut m = Object::default();
     m.insert("ok".into(), JsonValue::Bool(ok));
     m.insert(
         "exchanges_completed".into(),
@@ -904,7 +904,7 @@ fn handle_connection(stream: &mut (impl Read + Write), state: &ServerState) {
     };
 
     if req.method == "GET" && req.path == "/__tck/health" {
-        let mut m = BTreeMap::new();
+        let mut m = Object::default();
         m.insert("ok".into(), JsonValue::Bool(true));
         m.insert(
             "scenarios".into(),

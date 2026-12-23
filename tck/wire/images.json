@@ -4517,6 +4517,56 @@
       }
     },
     {
+      "id": "wire/images/err-gemini-finish-reason-repeats-the-key",
+      "description": "A finishReason that no category fits is filtered with the reason, and a key repeated in it is redacted",
+      "mode": "generate_image",
+      "profile": {
+        "id": "gemini-image",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.1-flash-lite-image",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "finishReason": "refused for AIza-tck",
+                  "index": 0
+                }
+              ],
+              "modelVersion": "gemini-3.1-flash-lite-image"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered",
+          "reason": {
+            "kind": "other",
+            "reason": "refused for <redacted:api_key>"
+          }
+        }
+      }
+    },
+    {
       "id": "wire/images/err-401-repeats-the-key",
       "description": "An image call refused with a 401 that repeats the key is status, with the key redacted, and is sent once",
       "mode": "generate_image",

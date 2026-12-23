@@ -1,5 +1,6 @@
 package io.descoped.llm.client.internal.egress;
 
+import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.error.LlmProviderError;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -56,6 +57,8 @@ public final class SentSecrets implements AutoCloseable {
             case LlmProviderError.Http(var detail) -> new LlmProviderError.Http(redact(detail));
             case LlmProviderError.Internal(var detail) ->
                     new LlmProviderError.Internal(redact(detail));
+            case LlmProviderError.Filtered(SafetyCategory.Other(var reason)) ->
+                    new LlmProviderError.Filtered(new SafetyCategory.Other(redact(reason)));
             // No text of the vendor's: a model the caller named, or a closed value.
             case LlmProviderError.Cancelled _,
                     LlmProviderError.CapabilityUnsupported _,

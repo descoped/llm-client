@@ -8,6 +8,7 @@ from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     StreamBlocks,
+    answer_in_string,
     as_nonneg_int,
     citation_span,
     citations_in,
@@ -1249,7 +1250,7 @@ class _ResponsesStreamTranslator:
         inp = _computer_input(item)
         if inp is not None:
             self._saw_tool_call = True
-            chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(inp)))
+            chunks.append(ToolUseDeltaChunk(partial_args=answer_in_string(inp)))
             chunks.append(ToolUseStopChunk())
 
     def _annotation_added(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:

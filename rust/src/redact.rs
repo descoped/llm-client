@@ -2,6 +2,7 @@
 
 use crate::credential::ProviderCredential;
 use crate::error::LlmProviderError;
+use crate::types::SafetyCategory;
 use std::fmt;
 use zeroize::Zeroizing;
 
@@ -96,6 +97,13 @@ impl Secrets {
             },
             LlmProviderError::Internal { detail } => LlmProviderError::Internal {
                 detail: self.redact(detail),
+            },
+            LlmProviderError::Filtered {
+                reason: SafetyCategory::Other { reason },
+            } => LlmProviderError::Filtered {
+                reason: SafetyCategory::Other {
+                    reason: self.redact(reason),
+                },
             },
             // No text of the vendor's: a model the caller named, or a closed value.
             LlmProviderError::Cancelled

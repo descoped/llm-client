@@ -9,13 +9,13 @@ from urllib.parse import quote
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     StreamBlocks,
+    answer_in_string,
     as_nonneg_int,
     as_token_count_or_none,
     citations_in,
     classify_generic_status,
     has_mcp,
     json_body,
-    json_in_string,
     mcp_token,
     merge_counts,
     no_answer,
@@ -927,7 +927,7 @@ class _AnthropicStreamTranslator:
             # Without a piece the input is the one the block started with.
             started = _tool_use_block(data).input
             if started and not open_block.fragments:
-                chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(started)))
+                chunks.append(ToolUseDeltaChunk(partial_args=answer_in_string(started)))
             chunks.append(ToolUseStopChunk())
             return
         if open_block.fragments:

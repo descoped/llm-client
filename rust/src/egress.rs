@@ -697,19 +697,11 @@ impl<C> CancelBiasedStream<C> {
         }
     }
 
-    /// The consumer read the stream's last item: an error, or the end.
-    fn finish(&mut self, error: Option<&LlmProviderError>) {
+    /// The consumer read the stream's last item, an error.
+    fn fail(&mut self, error: LlmProviderError) -> Poll<Option<Result<C, LlmProviderError>>> {
         self.done = true;
-        match error {
-            Some(error) => self.permit.release(Some(error.clone()), None),
-            None => match self.ended.lock().ok().and_then(|mut slot| slot.take()) {
-                Some(usage) => {
-                    self.permit.stated(usage);
-                    self.permit.release(None, None);
-                }
-                None => self.permit.release(Some(LlmProviderError::Cancelled), None),
-            },
-        }
+        self.permit.release(Some(error.clone()), None);
+        Poll::Ready(Some(Err(error)))
     }
 }
 
@@ -721,19 +713,27 @@ impl<C> Stream for CancelBiasedStream<C> {
             return Poll::Ready(None);
         }
         if self.cancel.is_cancelled() || self.cancelled_fut.as_mut().poll(cx).is_ready() {
-            self.finish(Some(&LlmProviderError::Cancelled));
-            return Poll::Ready(Some(Err(LlmProviderError::Cancelled)));
+            return self.fail(LlmProviderError::Cancelled);
         }
         match self.rx.poll_recv(cx) {
             Poll::Ready(Some(Stated { item, usage })) => {
                 self.permit.stated(usage);
-                if let Err(error) = &item {
-                    self.finish(Some(error));
+                match item {
+                    Ok(chunk) => Poll::Ready(Some(Ok(chunk))),
+                    Err(error) => self.fail(error),
                 }
-                Poll::Ready(Some(item))
             }
             Poll::Ready(None) => {
-                self.finish(None);
+                let ended = self.ended.lock().ok().and_then(|mut slot| slot.take());
+                // Without an end the reading task is gone, with the runtime it ran on.
+                let Some(usage) = ended else {
+                    return self.fail(LlmProviderError::http(
+                        "the runtime that read the stream has shut down",
+                    ));
+                };
+                self.done = true;
+                self.permit.stated(usage);
+                self.permit.release(None, None);
                 Poll::Ready(None)
             }
             Poll::Pending => Poll::Pending,
@@ -805,7 +805,9 @@ impl HttpEgress {
         let mut builder = Client::builder()
             .default_headers(identity)
             .connect_timeout(options.connect_timeout)
-            .redirect(reqwest::redirect::Policy::none());
+            .redirect(reqwest::redirect::Policy::none())
+            // One send per attempt (spec §6.1), also when the application turns on reqwest's HTTP/2.
+            .retry(reqwest::retry::never());
         if profile
             .base_url()
             .and_then(|url| url.get(..7))

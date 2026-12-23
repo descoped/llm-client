@@ -48,11 +48,14 @@ public final class JcsCanonicalizer {
      */
     public static String requestDigest(LlmRequest request) {
         Objects.requireNonNull(request, "request");
-        String canonical = canonicalize(request.toJson());
         try {
+            String canonical = canonicalize(request.toJson());
             MessageDigest sha = MessageDigest.getInstance("SHA-256");
             sha.update(StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(canonical)));
             return HexFormat.of().formatHex(sha.digest());
+        } catch (StackOverflowError _) {
+            throw new LlmProviderError.Configuration("the request's JSON is nested too deeply")
+                    .toException();
         } catch (CharacterCodingException _) {
             // RFC 8785 takes I-JSON, whose text is well-formed.
             throw new LlmProviderError.Internal("request text is not well-formed Unicode")

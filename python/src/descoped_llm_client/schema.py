@@ -7,6 +7,7 @@ from typing import Any
 
 from descoped_llm_client.error import (
     CoercionError,
+    LlmProviderError,
     MalformedOutputDetail,
     NoToolUseBlockDetail,
     ToolNameMismatchDetail,
@@ -412,7 +413,11 @@ def is_strict_conformant(schema: Any) -> bool:
     if schema.get("type") != "object" or "anyOf" in schema:
         return False
     definitions = schema.get(_DEFS)
-    return _is_strict_node(schema, definitions if isinstance(definitions, Mapping) else {}, 0)
+    try:
+        return _is_strict_node(schema, definitions if isinstance(definitions, Mapping) else {}, 0)
+    except RecursionError:
+        pass
+    raise LlmProviderError.configuration("a tool schema is nested too deeply")
 
 
 def _node_types(node: Mapping[str, Any]) -> list[str] | None:

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.descoped.llm.client.egress.NoRetry;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.internal.egress.HttpEgress;
@@ -18,8 +19,10 @@ import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
 import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
@@ -27,10 +30,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyFactory;
 import java.security.KeyStore;
+import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -42,6 +49,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -425,6 +437,111 @@ class TransportOptionsTest {
                 ProviderProfileParams.builder("gateway", ProviderKind.OPENAI_COMPATIBLE)
                         .baseUrl(baseUrl)
                         .build());
+    }
+
+    /**
+     * A {@code POST} that an HTTP/2 server refuses before it processes it is not sent again inside
+     * its attempt (spec section 6.1), and HTTP/2 is offered at all. The shared server speaks no
+     * HTTP/2.
+     */
+    @ParameterizedTest
+    @CsvSource({"RST_STREAM", "GOAWAY"})
+    void aPostIsSentOncePerAttemptOverHttp2(String refusal) throws Exception {
+        AtomicInteger posts = new AtomicInteger();
+        try (SSLServerSocket listener = http2Listener();
+                Provider provider =
+                        LlmProviders.create(
+                                profile("https://127.0.0.1:" + listener.getLocalPort()),
+                                null,
+                                ClientOptions.builder()
+                                        .retryPolicy(NoRetry.INSTANCE)
+                                        .trustAnchorsPem(TckConformanceTest.tlsFile("authority.pem"))
+                                        .build())) {
+            Thread.ofVirtual().start(() -> refusePosts(listener, posts, refusal));
+            Chat chat = provider.chat().orElseThrow();
+            LlmProviderException thrown =
+                    assertTimeoutPreemptively(
+                            Duration.ofSeconds(10),
+                            () -> assertThrows(LlmProviderException.class, () -> chat.dispatch(PING)));
+            assertInstanceOf(LlmProviderError.Http.class, thrown.error());
+            assertEquals(1, posts.get());
+        }
+    }
+
+    private static SSLServerSocket http2Listener() throws Exception {
+        String key = TckConformanceTest.tlsFile("server.key").replaceAll("-----[A-Z ]+-----", "");
+        var certificate =
+                CertificateFactory.getInstance("X.509")
+                        .generateCertificate(
+                                new ByteArrayInputStream(
+                                        TckConformanceTest.tlsFile("server.pem").getBytes(UTF_8)));
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(null, null);
+        store.setKeyEntry(
+                "server",
+                KeyFactory.getInstance(certificate.getPublicKey().getAlgorithm())
+                        .generatePrivate(
+                                new PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(key))),
+                new char[0],
+                new Certificate[] {certificate});
+        KeyManagerFactory keys =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keys.init(store, new char[0]);
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(keys.getKeyManagers(), null, null);
+        SSLServerSocket listener =
+                (SSLServerSocket)
+                        context.getServerSocketFactory()
+                                .createServerSocket(0, 50, InetAddress.getLoopbackAddress());
+        SSLParameters parameters = listener.getSSLParameters();
+        parameters.setApplicationProtocols(new String[] {"h2"});
+        listener.setSSLParameters(parameters);
+        return listener;
+    }
+
+    /** Counts the complete requests on HTTP/2 connections (RFC 9113) and refuses each. */
+    private static void refusePosts(SSLServerSocket listener, AtomicInteger posts, String refusal) {
+        try {
+            while (true) {
+                SSLSocket socket = (SSLSocket) listener.accept();
+                Thread.ofVirtual().start(() -> refusePosts(socket, posts, refusal));
+            }
+        } catch (IOException _) {
+            // The test closed it.
+        }
+    }
+
+    private static void refusePosts(SSLSocket socket, AtomicInteger posts, String refusal) {
+        try (socket) {
+            socket.startHandshake();
+            if (!"h2".equals(socket.getApplicationProtocol())) {
+                return;
+            }
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            OutputStream out = socket.getOutputStream();
+            out.write(new byte[] {0, 0, 0, 0x4, 0, 0, 0, 0, 0}); // SETTINGS
+            in.skipNBytes("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".length());
+            while (true) {
+                int lengthAndType = in.readInt();
+                int flags = in.readUnsignedByte();
+                int stream = in.readInt();
+                in.skipNBytes(lengthAndType >>> 8);
+                if ((lengthAndType & 0xff) == 0 && (flags & 1) != 0) { // the last DATA
+                    posts.incrementAndGet();
+                    ByteBuffer frame =
+                            "GOAWAY".equals(refusal)
+                                    ? ByteBuffer.allocate(17).putInt(8 << 8 | 0x7)
+                                    : ByteBuffer.allocate(13)
+                                            .putInt(4 << 8 | 0x3)
+                                            .put((byte) 0)
+                                            .putInt(stream)
+                                            .putInt(0x7); // REFUSED_STREAM
+                    out.write(frame.array());
+                }
+            }
+        } catch (IOException _) {
+            // The client closed it.
+        }
     }
 
     /** A self-signed certificate and its key as PEM, made by the JDK's keytool. */

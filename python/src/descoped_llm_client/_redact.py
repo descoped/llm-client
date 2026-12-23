@@ -28,6 +28,7 @@ from descoped_llm_client.error import (
     TransientErrorDetail,
     UpstreamTimeoutErrorDetail,
 )
+from descoped_llm_client.types import SafetyCategoryOther
 
 
 @dataclass(slots=True)
@@ -102,6 +103,9 @@ class Secrets:
             case InternalErrorDetail(detail=text):
                 clean = self._redact(text)
                 return detail if clean is text else InternalErrorDetail(clean)
+            case FilteredErrorDetail(reason=SafetyCategoryOther(reason=text)):
+                clean = self._redact(text)
+                return detail if clean is text else FilteredErrorDetail(SafetyCategoryOther(clean))
             # No text of the vendor's: a model the caller named, or a closed value.
             case (
                 CancelledErrorDetail()

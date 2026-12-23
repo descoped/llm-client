@@ -941,6 +941,73 @@ func (r *recordingObserver) OnCallEnd(_ context.Context, e CallEndEvent) {
 	r.calls = append(r.calls, e)
 }
 
+// endObserver is told when a call ends.
+type endObserver func(CallEndEvent)
+
+func (endObserver) OnAttemptEnd(context.Context, AttemptEndEvent)     {}
+func (o endObserver) OnCallEnd(_ context.Context, event CallEndEvent) { o(event) }
+
+// Whatever ends a stream, it is torn down before its call is reported (spec §6.5).
+func TestAStreamIsTornDownBeforeItsCallIsReported(t *testing.T) {
+	reads := map[string]func(*ChunkStream){
+		"Next": func(stream *ChunkStream) {
+			for {
+				if _, ok, err := stream.Next(); !ok || err != nil {
+					return
+				}
+			}
+		},
+		"All": func(stream *ChunkStream) {
+			for range stream.All() {
+			}
+		},
+	}
+	for name, read := range reads {
+		for _, end := range []struct {
+			body    string
+			cancel  bool
+			outcome CallOutcome
+		}{
+			{openChunk + "data: [DONE]\n\n", false, CallOutcomeOK},
+			{openChunk + "data: {\n\n", false, CallOutcomeError},
+			{openChunk, true, CallOutcomeError},
+		} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, end.body)
+			}))
+			var egress *httpEgress
+			ended := 0
+			options := DefaultClientOptions()
+			options.Observer = endObserver(func(event CallEndEvent) {
+				ended++
+				egress.mu.Lock()
+				defer egress.mu.Unlock()
+				if event.Outcome != end.outcome || egress.running != 0 {
+					t.Errorf("%s: %s with %d streams open, want %s", name, event.Outcome, egress.running, end.outcome)
+				}
+			})
+			provider := keyedLoopback(t, server.URL, options)
+			egress = provider.(*observedProvider).inner.(*OpenAIChatProvider).egress
+			ctx, cancel := context.WithCancel(context.Background())
+			stream, err := chatOf(t, provider).DispatchStream(ctx, pingRequest())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if end.cancel {
+				cancel()
+			}
+			read(stream)
+			_ = stream.Close()
+			if ended != 1 {
+				t.Errorf("%s: %d reports", name, ended)
+			}
+			cancel()
+			server.Close()
+		}
+	}
+}
+
 type panickingObserver struct{}
 
 func (panickingObserver) OnAttemptEnd(context.Context, AttemptEndEvent) { panic("faulty observer") }
@@ -2085,5 +2152,19 @@ func TestFilteredErrorTextNamesTheReason(t *testing.T) {
 		if got := NewFilteredError(tc.reason).Error(); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
 		}
+	}
+}
+
+func TestAnthropicEventTypeIsReadFromItsData(t *testing.T) {
+	event := "content_block_start"
+	tr := &anthropicStreamTranslator{usageCounts: map[string]any{}, open: map[uint64]*anthropicOpenBlock{}}
+	// The name of the event stands in for a type that is not there, not for one that is empty.
+	chunks, err := tr.translate(SSEEvent{Event: &event, Data: `{"type":"","index":0,"content_block":{"type":"tool_use","id":"t","name":"f"}}`})
+	if err != nil || len(chunks) != 0 {
+		t.Errorf("an empty type: %v, %v", chunks, err)
+	}
+	chunks, err = tr.translate(SSEEvent{Event: &event, Data: `{"index":0,"content_block":{"type":"tool_use","id":"t","name":"f"}}`})
+	if err != nil || len(chunks) != 1 {
+		t.Errorf("no type: %v, %v", chunks, err)
 	}
 }

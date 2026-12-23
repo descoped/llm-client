@@ -12,10 +12,10 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import (
+    answer_in_string,
     as_token_count_or_none,
     classify_generic_status,
     json_body,
-    json_in_string,
 )
 from descoped_llm_client.adapters._errors import refuse_upstream_error
 from descoped_llm_client.adapters._provider_options import with_options
@@ -609,8 +609,12 @@ def _error_text(body: bytes) -> str:
     if isinstance(detail, list) and (text := _validation_text(detail)) is not None:
         return text
     if isinstance(detail, dict):
-        text = _coded_message(detail)
-        return json_in_string(detail) if text is None else text
+        if (text := _coded_message(detail)) is not None:
+            return text
+        try:
+            return answer_in_string(detail)
+        except LlmProviderError:
+            return raw
     if isinstance(error, dict) and (text := _coded_message(error)) is not None:
         return text
     if (text := _coded_message(fields)) is not None:

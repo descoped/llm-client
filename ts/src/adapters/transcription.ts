@@ -58,11 +58,11 @@ export class HttpTranscriber implements Transcriber {
   }
 
   async transcribe(
-    request: TranscriptionRequest,
+    unchecked: TranscriptionRequest,
     signal?: AbortSignal,
   ): Promise<TranscriptionResponse> {
     const connection = this.#connection;
-    const audio = preflight(connection, request, signal);
+    const { request, audio } = preflight(connection, unchecked, signal);
     const body = connection.body(request, audio);
     return connection.egress.unary(
       signal,
@@ -114,12 +114,13 @@ const AUDIO_TYPE = /^audio\/[A-Z0-9!#$&\-^_.+]+$/i;
 /** The checks before any HTTP call, in the spec's order. */
 function preflight(
   connection: TranscriptionConnection,
-  request: TranscriptionRequest,
+  unchecked: TranscriptionRequest,
   signal: AbortSignal | undefined,
-): Audio {
+): { readonly request: TranscriptionRequest; readonly audio: Audio } {
   refuseCancelledOrClosed(signal, connection.isClosed());
   // A caller without types may pass anything.
-  const { model, audio, languages = [], vocabulary = [], prompt, speakers } = parseTranscriptionRequest(request);
+  const request = parseTranscriptionRequest(unchecked);
+  const { model, audio, languages = [], vocabulary = [], prompt, speakers } = request;
   if (isBlank(model)) {
     throw LlmClientError.configuration("request.model must not be empty");
   }
@@ -145,7 +146,7 @@ function preflight(
   if (!fields.speakers && speakers) {
     throw LlmClientError.configuration("this provider has no field for request.speakers");
   }
-  return recording(connection.kind, fields, audio);
+  return { request, audio: recording(connection.kind, fields, audio) };
 }
 
 /**

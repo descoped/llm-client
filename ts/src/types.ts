@@ -1,5 +1,5 @@
 import type { ProviderCredential } from "./credential.js";
-import { LlmClientError } from "./error.js";
+import { LlmClientError, walkJson } from "./error.js";
 import { allOf, assertNever } from "./exhaustive.js";
 import { isProviderKind, type ProviderKind } from "./profile.js";
 
@@ -1019,6 +1019,10 @@ function optionalField<T>(
 }
 
 function isJsonValue(value: unknown): value is JsonValue {
+  return walkJson("configuration", () => isJson(value));
+}
+
+function isJson(value: unknown): boolean {
   if (
     value === null ||
     typeof value === "string" ||
@@ -1028,10 +1032,10 @@ function isJsonValue(value: unknown): value is JsonValue {
     return true;
   }
   if (Array.isArray(value)) {
-    return value.every(isJsonValue);
+    return value.every(isJson);
   }
   if (isPlainObject(value)) {
-    return Object.values(value).every(isJsonValue);
+    return Object.values(value).every(isJson);
   }
   return false;
 }
@@ -1704,7 +1708,7 @@ export function parseTranscriptionRequest(value: unknown): TranscriptionRequest 
   const obj = assertObject(value, label);
   rejectUnknownKeys(obj, TRANSCRIPTION_REQUEST_KEYS, label);
   const texts = (field: "languages" | "vocabulary"): Partial<TranscriptionRequest> => {
-    const list = obj[field];
+    const list = obj[field] ?? undefined;
     if (list === undefined) {
       return {};
     }
@@ -1714,7 +1718,7 @@ export function parseTranscriptionRequest(value: unknown): TranscriptionRequest 
     return { [field]: list };
   };
   const flag = (field: "word_timestamps" | "speakers"): Partial<TranscriptionRequest> => {
-    const on = obj[field];
+    const on = obj[field] ?? undefined;
     if (on === undefined) {
       return {};
     }
@@ -1839,11 +1843,11 @@ export function parseImageRequest(value: unknown): ImageRequest {
     }
     return match;
   };
-  const images = obj["images"];
+  const images = obj["images"] ?? undefined;
   if (images !== undefined && !Array.isArray(images)) {
     throw LlmClientError.configuration("ImageRequest.images must be an array");
   }
-  const size = obj["size"];
+  const size = obj["size"] ?? undefined;
   const background = oneOf("background", ALL_IMAGE_BACKGROUNDS);
   const output_format = oneOf("output_format", ALL_IMAGE_FORMATS);
   const count = optionalNonNegInt(obj, "count", label);
