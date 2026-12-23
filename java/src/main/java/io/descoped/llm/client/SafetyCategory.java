@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Closed 11-variant safety/policy filter category sum type ({@code spec/v0.3.md} §2.4).
+ * Closed 10-variant safety/policy filter category sum type ({@code spec/v0.3.md} §2.4).
  */
 public sealed interface SafetyCategory
         permits SafetyCategory.Safety,
@@ -14,7 +14,6 @@ public sealed interface SafetyCategory
                 SafetyCategory.Blocklist,
                 SafetyCategory.ProhibitedContent,
                 SafetyCategory.SensitivePii,
-                SafetyCategory.MalformedToolCall,
                 SafetyCategory.Cyber,
                 SafetyCategory.Bio,
                 SafetyCategory.FrontierLlm,
@@ -31,8 +30,6 @@ public sealed interface SafetyCategory
     ProhibitedContent PROHIBITED_CONTENT = new ProhibitedContent();
     /** Sensitive PII refusal. */
     SensitivePii SENSITIVE_PII = new SensitivePii();
-    /** Malformed tool call refusal. */
-    MalformedToolCall MALFORMED_TOOL_CALL = new MalformedToolCall();
     /** Cyber harm refusal. */
     Cyber CYBER = new Cyber();
     /** Bio harm refusal. */
@@ -65,8 +62,6 @@ public sealed interface SafetyCategory
             case ProhibitedContent _ ->
                     JsonValue.objectBuilder().put("kind", "prohibited_content").build();
             case SensitivePii _ -> JsonValue.objectBuilder().put("kind", "sensitive_pii").build();
-            case MalformedToolCall _ ->
-                    JsonValue.objectBuilder().put("kind", "malformed_tool_call").build();
             case Cyber _ -> JsonValue.objectBuilder().put("kind", "cyber").build();
             case Bio _ -> JsonValue.objectBuilder().put("kind", "bio").build();
             case FrontierLlm _ -> JsonValue.objectBuilder().put("kind", "frontier_llm").build();
@@ -120,10 +115,6 @@ public sealed interface SafetyCategory
             case "sensitive_pii" -> {
                 rejectUnknown(obj, Set.of("kind"));
                 yield SENSITIVE_PII;
-            }
-            case "malformed_tool_call" -> {
-                rejectUnknown(obj, Set.of("kind"));
-                yield MALFORMED_TOOL_CALL;
             }
             case "cyber" -> {
                 rejectUnknown(obj, Set.of("kind"));
@@ -183,9 +174,6 @@ public sealed interface SafetyCategory
 
     /** Sensitive PII refusal. */
     record SensitivePii() implements SafetyCategory {}
-
-    /** Malformed tool call refusal. */
-    record MalformedToolCall() implements SafetyCategory {}
 
     /** Cyber refusal. */
     record Cyber() implements SafetyCategory {}

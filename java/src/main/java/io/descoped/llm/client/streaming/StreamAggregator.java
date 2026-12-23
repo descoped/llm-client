@@ -210,6 +210,7 @@ public final class StreamAggregator {
             switch (fr) {
                 case FinishReason.MaxTokens _,
                         FinishReason.StopSequence _,
+                        FinishReason.MalformedOutput _,
                         FinishReason.Filtered _ ->
                         toolUseBuf = null;
                 case FinishReason.EndTurn _, FinishReason.ToolUse _, FinishReason.Paused _ ->

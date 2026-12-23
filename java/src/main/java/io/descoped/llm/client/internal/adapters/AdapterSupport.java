@@ -892,6 +892,19 @@ public final class AdapterSupport {
         return malformed("the " + what + " answer has no " + field);
     }
 
+    /** One entry of an answer's content, as {@code what} calls it: the object it must be (spec §7). */
+    static JsonValue.JsonObject jsonEntry(@Nullable JsonValue entry, String what) {
+        if (entry instanceof JsonValue.JsonObject object) {
+            return object;
+        }
+        throw malformed(what + " is not a JSON object");
+    }
+
+    /** The type that an entry of an answer's content must state (spec §7). */
+    static String entryType(JsonValue.JsonObject entry, String what) {
+        return nonEmpty(entry, "type").orElseThrow(() -> malformed(what + " has no type"));
+    }
+
     /** The error text of an error object after a {@code 2xx} head that has no message (spec §7). */
     static final String NO_ERROR_MESSAGE = "upstream stream error";
 
@@ -956,6 +969,8 @@ public final class AdapterSupport {
             case FinishReason.MaxTokens _ ->
                     throw malformed(
                             "the " + what + " answer is cut off at the model's output limit");
+            case FinishReason.MalformedOutput _ ->
+                    throw malformed("Gemini says that the " + what + " answer is malformed");
             case FinishReason.EndTurn _,
                     FinishReason.StopSequence _,
                     FinishReason.ToolUse _,
