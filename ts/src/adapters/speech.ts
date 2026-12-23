@@ -212,6 +212,7 @@ export function geminiSpeechBody(request: SpeechRequest): CallBody {
   return jsonCallBody(body, request);
 }
 
+/** Gemini's name of an audio format; it has none for every format. */
 function geminiFormat(format: SpeechFormat): string {
   switch (format) {
     case "wav":
@@ -220,6 +221,13 @@ function geminiFormat(format: SpeechFormat): string {
       return "AUDIO_L16";
     case "mp3":
       return "AUDIO_MP3";
+    case "opus":
+      return "AUDIO_OGG_OPUS";
+    case "aac":
+    case "flac":
+      throw LlmClientError.configuration(
+        `this provider cannot make ${format}; ask for wav, pcm, mp3 or opus`,
+      );
     default:
       return assertNever(format, "unhandled SpeechFormat");
   }
@@ -234,6 +242,12 @@ function formatType(format: SpeechFormat): string {
       return "audio/pcm";
     case "mp3":
       return "audio/mpeg";
+    case "opus":
+      return "audio/ogg";
+    case "aac":
+      return "audio/aac";
+    case "flac":
+      return "audio/flac";
     default:
       return assertNever(format, "unhandled SpeechFormat");
   }

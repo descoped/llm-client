@@ -243,11 +243,18 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         return CallBody.json(body, request.providerOptions());
     }
 
+    /** Gemini's name of an audio format; it has none for every format. */
     private static String geminiFormat(SpeechFormat format) {
         return switch (format) {
             case WAV -> "AUDIO_WAV";
             case PCM -> "AUDIO_L16";
             case MP3 -> "AUDIO_MP3";
+            case OPUS -> "AUDIO_OGG_OPUS";
+            case AAC, FLAC ->
+                    throw refused(
+                            "this provider cannot make "
+                                    + format.wireValue()
+                                    + "; ask for wav, pcm, mp3 or opus");
         };
     }
 
@@ -257,6 +264,9 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             case WAV -> "audio/wav";
             case PCM -> "audio/pcm";
             case MP3 -> "audio/mpeg";
+            case OPUS -> "audio/ogg";
+            case AAC -> "audio/aac";
+            case FLAC -> "audio/flac";
         };
     }
 

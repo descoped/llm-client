@@ -1977,6 +1977,10 @@ class SpeechFormat(StrEnum):
     #: 16-bit samples without a header.
     PCM = "pcm"
     MP3 = "mp3"
+    #: Opus in an Ogg container.
+    OPUS = "opus"
+    AAC = "aac"
+    FLAC = "flac"
 
 
 @dataclass(frozen=True, slots=True)

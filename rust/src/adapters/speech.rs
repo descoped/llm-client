@@ -47,9 +47,6 @@ pub(crate) fn preflight(
             "this provider has no field for request.speed; ask for a pace in request.instructions",
         );
     }
-    if kind == ProviderKind::Gemini {
-        gemini_mime_type(request.format)?;
-    }
     Ok(())
 }
 

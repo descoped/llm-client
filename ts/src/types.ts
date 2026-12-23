@@ -1857,10 +1857,17 @@ export function parseImageRequest(value: unknown): ImageRequest {
   };
 }
 
-/** The audio format of a speech request; `pcm` is 16-bit samples without a header. */
-export type SpeechFormat = "wav" | "pcm" | "mp3";
+/** The audio format of a speech request; `pcm` is 16-bit samples without a header, `opus` is Opus in Ogg. */
+export type SpeechFormat = "wav" | "pcm" | "mp3" | "opus" | "aac" | "flac";
 
-export const ALL_SPEECH_FORMATS = allOf<SpeechFormat>({ wav: true, pcm: true, mp3: true });
+export const ALL_SPEECH_FORMATS = allOf<SpeechFormat>({
+  wav: true,
+  pcm: true,
+  mp3: true,
+  opus: true,
+  aac: true,
+  flac: true,
+});
 
 /** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.3.md` §7.5). */
 export interface SpeechRequest {

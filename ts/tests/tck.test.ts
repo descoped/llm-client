@@ -3039,6 +3039,9 @@ describe("@descoped/llm-client TCK conformance and hardening", () => {
         case "wav":
         case "pcm":
         case "mp3":
+        case "opus":
+        case "aac":
+        case "flac":
           break;
         default:
           assertNever(format);
