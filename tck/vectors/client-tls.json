@@ -336,7 +336,7 @@
       "id": "vectors/client-tls/ok-anchors-byte-order-mark",
       "description": "A byte order mark, as some editors write it, does not hide the first certificate",
       "base_url": "https://gateway.example",
-      "trust_anchors_pem": "# Autorité privée\n-----BEGIN CERTIFICATE-----\nMIIBjTCCATKgAwIBAgIUL9aY0t8+qhGLF+BksRtYVUmI7h0wCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjcwM1oYDzIxMjYxMTI5MDIyNzAzWjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARfKEKsPOyP1g5u\nC7Wj/pJsZPniiY+/WTHCT3t6IfPeKD37fQZKLqhTWA2d6LrvmO5UDn/AbyqTlIUD\n4YkAVqloo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/uFOM0mlMXv94fpIc13iBaujt2gwCgYIKoZIzj0EAwIDSQAwRgIhAPzH\nfuXSnmhH3xGlheZ97qFgYpYMyq5b8gNOQIYIhRvlAiEAtz7caj1B1Xr1oTTcK78Q\nSW5tDCHFatV9Q0U7LqGm7hI=\n-----END CERTIFICATE-----\n",
+      "trust_anchors_pem": "\ufeff-----BEGIN CERTIFICATE-----\nMIIBjTCCATKgAwIBAgIUL9aY0t8+qhGLF+BksRtYVUmI7h0wCgYIKoZIzj0EAwIw\nIzEhMB8GA1UEAwwYbGxtLWNsaWVudCBUQ0sgYXV0aG9yaXR5MCAXDTI2MTIyMzAy\nMjcwM1oYDzIxMjYxMTI5MDIyNzAzWjAjMSEwHwYDVQQDDBhsbG0tY2xpZW50IFRD\nSyBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARfKEKsPOyP1g5u\nC7Wj/pJsZPniiY+/WTHCT3t6IfPeKD37fQZKLqhTWA2d6LrvmO5UDn/AbyqTlIUD\n4YkAVqloo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNV\nHQ4EFgQU/uFOM0mlMXv94fpIc13iBaujt2gwCgYIKoZIzj0EAwIDSQAwRgIhAPzH\nfuXSnmhH3xGlheZ97qFgYpYMyq5b8gNOQIYIhRvlAiEAtz7caj1B1Xr1oTTcK78Q\nSW5tDCHFatV9Q0U7LqGm7hI=\n-----END CERTIFICATE-----\n",
       "expected": {
         "ok": true
       }

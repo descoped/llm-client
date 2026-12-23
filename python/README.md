@@ -206,6 +206,10 @@ Every attempt goes through one loop: an optional `limiter` admits it, then a fai
 
 Pass an object with `on_attempt_end(event)` and `on_call_end(event)` as `ClientOptions(observer=...)` (both synchronous). `on_attempt_end` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` fires once per `dispatch`, `dispatch_stream` and `list_models` call (outcome, attempts, time to first output chunk, error kind). An `Exception` inside a callback is contained and never changes the call; `asyncio.CancelledError` still propagates.
 
+### Private authorities, client certificates and trace context
+
+`ClientOptions(trust_anchors_pem=...)` trusts only the authorities in that PEM text instead of the default roots and `SSL_CERT_FILE` / `SSL_CERT_DIR`, and `ClientOptions(client_identity=ClientIdentity(chain_pem, key_pem))` presents a client certificate to a server that asks for one; the key must be unencrypted, and the identity may be closed as soon as the provider is built. `ClientOptions(trace_context=...)` takes a plain function that returns a `TraceContext(traceparent, tracestate)` or `None`; it is called before each HTTP attempt, in the caller's context, and its values are sent as the `traceparent` and `tracestate` headers.
+
 ### Cassette recording and deterministic replay
 
 `RecordingProvider` and `ReplayProvider` key entries by RFC 8785 (JCS) SHA-256 request digests for deterministic offline tests across languages:
