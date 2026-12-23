@@ -84,7 +84,8 @@ public final class CallObservation {
                         retry,
                         queued == null ? null : queued.toMillis());
         try {
-            observer.onAttemptEnd(event);
+            // A call the observer makes itself is no part of this one.
+            ScopedValue.where(CURRENT, null).run(() -> observer.onAttemptEnd(event));
         } catch (Throwable t) {
             contain(t);
         }

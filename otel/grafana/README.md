@@ -33,7 +33,8 @@ and the label `job`, which Prometheus fills from the service name. With a servic
 - Counts are what Prometheus works out from its samples, so they are close to the exact number and not equal to it. The
   first calls of a new application, provider or model are not counted, because there is no earlier sample to compare
   with.
-- Failed and abandoned calls report no tokens, so the token panels are below what the provider bills.
+- Failed and abandoned calls count the tokens the provider had stated by then, so the token panels can be below what
+  the provider bills.
 - Embeddings have a row of their own. The call, duration and token panels above it count chat, transcription and
   image calls; those about attempts, rate limits and waiting count embeddings too.
 - The last panel is the length of the recordings transcribed, for the providers that count in seconds.

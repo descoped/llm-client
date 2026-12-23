@@ -2240,12 +2240,13 @@ async fn within<T>(
 }
 
 /// Reads a chat stream as the case says, into `received`: `abandon_after_chunks` drops it after
-/// that many chunks, `pause_before_first_chunk_ms` holds it that long before its first read, and
+/// that many chunks, `cancel_after_chunks` cancels the call then, `pause_before_first_chunk_ms` holds it that long before its first read, and
 /// `pause_after_first_chunk_ms` stops pulling for that long after the first. Returns the call's
 /// outcome and whether the stream was abandoned.
 async fn read_chat_stream(
     sc: &Value,
     mut stream: ChunkStream,
+    cancel: &CancellationToken,
     received: &mut Vec<StreamingChunk>,
 ) -> Result<(Result<LlmResponse, LlmProviderError>, bool), String> {
     if let Some(ms) = sc
@@ -2279,7 +2280,14 @@ async fn read_chat_stream(
         }
         None => stream,
     };
-    let outcome = collect_stream(stream, |chunk| received.push(chunk.clone())).await;
+    let cancel_after = sc.get("cancel_after_chunks").and_then(Value::as_u64);
+    let outcome = collect_stream(stream, |chunk| {
+        received.push(chunk.clone());
+        if cancel_after == Some(received.len() as u64) {
+            cancel.cancel();
+        }
+    })
+    .await;
     Ok((outcome, false))
 }
 
@@ -2327,7 +2335,7 @@ async fn run_call(
             Ok(stream) => {
                 // A stream needs neither the chat nor the provider it came from.
                 drop(chat);
-                read_chat_stream(sc, stream, &mut received).await?
+                read_chat_stream(sc, stream, cancel, &mut received).await?
             }
         },
         other => return Err(format!("unknown mode {other}")),

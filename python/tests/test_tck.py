@@ -1041,7 +1041,7 @@ def _run_decision_case(case: dict[str, Any]) -> None:
     if "response" in exp:
         assert result is not None
         got = result.to_dict()
-        assert got == exp["response"], f"response\ngot: {got}\nexp: {exp['response']}"
+        assert _same(got, exp["response"]), f"response\ngot: {got}\nexp: {exp['response']}"
 
 
 def _run_request_decoding_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
@@ -1479,10 +1479,19 @@ def _answer_projection(answer: Any) -> dict[str, Any]:
     return got
 
 
+def _same(got: Any, expected: Any) -> bool:
+    """Equal as JSON, where 4 is 4.0; ``==`` alone also takes ``True`` for 1."""
+    if isinstance(got, dict) and isinstance(expected, dict):
+        return got.keys() == expected.keys() and all(_same(got[k], expected[k]) for k in got)
+    if isinstance(got, list | tuple) and isinstance(expected, list | tuple):
+        return len(got) == len(expected) and all(map(_same, got, expected))
+    return isinstance(got, bool) == isinstance(expected, bool) and bool(got == expected)
+
+
 def _is_subset(expected: Any, actual: Any) -> bool:
     if isinstance(expected, dict) and isinstance(actual, dict):
         return all(k in actual and _is_subset(v, actual[k]) for k, v in expected.items())
-    return bool(expected == actual)
+    return _same(actual, expected)
 
 
 def _unstated(expected: dict[str, Any], actual: dict[str, Any], *fields: str) -> list[str]:
@@ -1519,7 +1528,7 @@ def _check_observer(recorder: _Recorder, expected: dict[str, Any], secret: str |
         assert not _unstated(exp_call, call, "error_kind", "timeout_phase"), mismatch
         # A stated usage is compared exactly, and one that the case states in no way fails it.
         if "usage" in exp_call:
-            assert call.get("usage") == exp_call["usage"], mismatch
+            assert _same(call.get("usage"), exp_call["usage"]), mismatch
         assert "has_usage" in exp_call or "usage" in exp_call or not call["has_usage"], mismatch
         assert _is_subset(exp_call, call), mismatch
     if secret is not None:
@@ -1925,7 +1934,7 @@ async def _execute_wire_scenario(
             assert answer_err is None, f"expected ok, got error: {answer_err!r}"
             got_answer = _answer_projection(answer)
             want = exp[field_name]
-            assert got_answer == want, f"{field_name}\ngot: {got_answer}\nexp: {want}"
+            assert _same(got_answer, want), f"{field_name}\ngot: {got_answer}\nexp: {want}"
         elif exp["outcome"] == "error":
             assert answer_err is not None, f"expected error, got {answer!r}"
             _verify_expected_error(answer_err, exp["error"])
@@ -1990,7 +1999,13 @@ async def _execute_wire_scenario(
                     if pause_ms is not None:
                         # The consumer stops pulling for pause_ms after the first chunk.
                         stream = _pause_after_first(stream, pause_ms)
-                    call_resp = await collect_stream(stream, received.append)
+
+                    def on_chunk(chunk: StreamingChunk) -> None:
+                        received.append(chunk)
+                        if len(received) == sc.get("cancel_after_chunks"):
+                            cancel.cancel()
+
+                    call_resp = await collect_stream(stream, on_chunk)
                 except LlmProviderError as err:
                     call_err = err
             else:

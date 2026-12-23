@@ -2035,9 +2035,12 @@ func (r *wireScenarioRun) dispatch(ctx context.Context, provider Provider, mode 
 
 // streamWireLlm makes a dispatch_stream call. With abandon_after_chunks it reads that many chunks and
 // closes the stream (a stream that ends sooner fails the scenario); otherwise it collects the stream, the
-// consumer pausing pause_after_first_chunk_ms after the first chunk. pause_before_first_chunk_ms is a pause before
+// consumer pausing pause_after_first_chunk_ms after the first chunk and cancelling the call after
+// cancel_after_chunks chunks. pause_before_first_chunk_ms is a pause before
 // the first read of either.
 func streamWireLlm(ctx context.Context, chat Chat, req LlmRequest, sc map[string]any, result *wireLlmCallResult) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	stream, err := chat.DispatchStream(ctx, req)
 	if err != nil {
 		result.err = err
@@ -2059,10 +2062,14 @@ func streamWireLlm(ctx context.Context, chat Chat, req LlmRequest, sc map[string
 		return nil
 	}
 	pauseMs, pause := jsonUint64(sc, "pause_after_first_chunk_ms")
+	cancelAfter, cancels := jsonUint64(sc, "cancel_after_chunks")
 	result.resp, result.err = CollectStream(stream, func(chunk StreamingChunk) {
 		result.received = append(result.received, chunk)
 		if pause && len(result.received) == 1 {
 			time.Sleep(time.Duration(pauseMs) * time.Millisecond)
+		}
+		if cancels && uint64(len(result.received)) == cancelAfter {
+			cancel()
 		}
 	})
 	return nil

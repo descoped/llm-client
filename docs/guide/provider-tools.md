@@ -353,8 +353,8 @@ index by UTF-8 bytes or UTF-16 code units and require conversion before slicing.
 A `provider_tool` block holds a piece of the answer in the vendor's own form, usually tool activity, with `provider`
 (source `ProviderKind`) and `data` (verbatim vendor JSON object). Payload shapes are vendor-specific: paired call and
 result objects on `anthropic`, items such as `web_search_call`, `code_interpreter_call`, or `mcp_call` on `openai`, and
-tool parts plus grounding metadata on `gemini`. `openrouter` emits no `provider_tool` blocks. Anthropic appends
-container metadata as a trailing `{"container": {…}}` block.
+tool parts plus grounding metadata on `gemini`. `openrouter` emits no `provider_tool` blocks for these
+tools. Anthropic appends container metadata as a trailing `{"container": {…}}` block.
 
 Continue multi-turn conversations by appending `response.to_assistant_message()`. Provider tool blocks and Anthropic
 citations replay to the same provider, excluding Gemini grounding metadata, Anthropic container blocks (non-message

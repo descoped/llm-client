@@ -349,13 +349,22 @@
       ],
       "why": "Python only: the other languages have no task cancellation of their own to pass on."
     },
+    "a-call-of-a-limiter-is-its-own": {
+      "in": [
+        "rust/tests/retry_limiter.rs::a_call_of_a_limiter_is_no_attempt_of_the_call_it_admits",
+        "ts/tests/retry-limiter.test.ts::a call the limiter makes itself is no attempt of the call it admits",
+        "python/tests/test_retry_limiter.py::test_a_call_of_a_limiter_is_no_attempt_of_the_call_it_admits",
+        "java/src/test/java/io/descoped/llm/client/RetryLimiterTest.java::aCallOfALimiterIsNoAttemptOfTheCallItAdmits",
+        "go/transport_options_test.go::TestACallOfALimiterIsNoAttemptOfTheCallItAdmits"
+      ]
+    },
     "redacted-for-the-limiter": {
       "in": [
         "rust/tests/redaction.rs::neither_the_key_nor_an_mcp_token_reaches_the_error_or_the_limiter",
         "ts/tests/redact.test.ts::before the limiter's permit is released and the retry policy decides",
         "python/tests/test_redact.py::test_the_limiter_and_the_retry_policy_see_the_cleaned_error",
         "java/src/test/java/io/descoped/llm/client/RepeatedSecretTest.java::theLimiterAndThePolicyGetTheCleanedError",
-        "go/redact_test.go::TestAStreamOutlivesItsProviderAndStillRedacts"
+        "go/redact_test.go::TestTheLimiterAndThePolicyGetTheCleanedError"
       ]
     },
     "refused-option-key": {
@@ -424,7 +433,7 @@
     },
     "the-resilient-budget-is-never-overdrawn-across-threads": {
       "in": [
-        "rust/tests/retry_limiter.rs::a_delay_that_is_not_whole_milliseconds_ends_as_internal",
+        "rust/tests/retry_limiter.rs::the_retry_budget_is_shared_and_never_overdrawn_across_threads",
         "ts/tests/retry-limiter.test.ts::ResilientRetry's budget is shared by every call on one instance and refilled by successes",
         "python/tests/test_retry_limiter.py::test_the_resilient_budget_is_never_overdrawn_across_threads",
         "java/src/test/java/io/descoped/llm/client/RetryLimiterTest.java::theRetryBudgetIsSharedByEveryCallAndNeverOverspent",
@@ -459,7 +468,7 @@
     "unusable-options-are-refused": {
       "in": [
         "rust/tests/client_options.rs::zero_timeouts_are_refused",
-        "ts/tests/client-options.test.ts::accepts defaults, a retry policy and a limiter",
+        "ts/tests/adapters-edge-cases.test.ts::refuses unknown keys, invalid timeouts, and hostile headers in resolveClientOptions, plus whitespace/control base_url and non-ASCII Retry-After",
         "python/tests/test_client_options.py::test_unusable_options_are_refused",
         "java/src/test/java/io/descoped/llm/client/ClientOptionsTest.java::zeroOrNegativeTimeoutsAreRefused",
         "go/unit_test.go::TestClientOptionsValidation"
@@ -601,11 +610,12 @@
       {"rule": "Callers MUST always supply both `model` and `max_tokens` on every", "cases": ["vectors/request/err-without-model", "vectors/request/err-without-max-tokens", "wire/preflight/err-empty-model", "wire/preflight/err-empty-model-string"]},
       {"rule": "adapters MUST NEVER invent default models or token budgets.", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage", "wire/openai-chat/loopback-authless-unary", "wire/gemini/unary-thinking-and-usage-rollout", "wire/openai-responses/unary-chat-no-reasoning-double-count", "wire/openrouter/unary-preferences-and-settled-cost"]}
     ] },
-    { "section": "1.7", "digest": "36b3b01c85fa", "text": "Every network operation accepts the host language's native cancellation mechanis", "rules": [
-      {"rule": "Cooperative cancellation MUST surface exclusively as `LlmProviderError.cancelled`, and cancellation MUST", "cases": ["wire/openai-responses/err-cancel-in-flight", "wire/openai-responses/err-cancel-mid-stream-no-stale-chunks", "wire/openai-responses/err-cancel-during-retry-sleep", "wire/openai-responses/err-dropped-dispatch-reports-cancelled", "wire/openai-responses/err-dropped-dispatch-stream-reports-cancelled"]},
+    { "section": "1.7", "digest": "0ed83f95ab8f", "text": "Every network operation accepts the host language's native cancellation mechanis", "rules": [
+      {"rule": "Cooperative cancellation MUST surface exclusively as `LlmProviderError.cancelled`, and cancellation MUST", "cases": ["wire/openai-responses/err-cancel-in-flight", "wire/openai-responses/err-cancel-mid-stream-no-stale-chunks", "wire/openai-responses/err-cancel-before-buffered-error-read", "wire/openai-responses/err-cancel-after-last-chunk", "wire/openai-responses/err-cancel-during-retry-sleep", "wire/openai-responses/err-dropped-dispatch-reports-cancelled", "wire/openai-responses/err-dropped-dispatch-stream-reports-cancelled"]},
       {"rule": "Every network operation accepts the host language's native cancellation mechanism", "cases": ["wire/decisions/err-cancel-in-flight", "wire/embeddings/err-cancel-in-flight", "wire/images/err-cancel-in-flight", "wire/list-models/err-cancel-in-flight", "wire/openai-responses/err-cancel-in-flight", "wire/speech/err-cancel-in-flight", "wire/transcription/err-cancel-in-flight", "wire/decisions/err-already-cancelled", "wire/embeddings/err-already-cancelled", "wire/images/err-already-cancelled", "wire/list-models/err-already-cancelled", "wire/preflight/err-already-cancelled", "wire/speech/err-already-cancelled", "wire/transcription/err-already-cancelled", "wire/openai-responses/err-cancel-mid-stream-no-stale-chunks"]},
       {"rule": "cancellation MUST win ties against transport errors or timeouts on", "reason": "Which of two events in one poll comes first cannot be forced."},
       {"rule": "once the caller has cancelled, it yields no further chunk,", "cases": ["wire/openai-responses/err-cancel-mid-stream-no-stale-chunks"]},
+      {"rule": "an error or the end of the answer that has arrived but was not read gives way", "cases": ["wire/openai-responses/err-cancel-before-buffered-error-read", "wire/openai-responses/err-cancel-after-last-chunk"]},
       {"rule": "cancellation MUST win ties against transport errors or timeouts", "cases": ["wire/openai-responses/err-cancelled-before-provider-closed"]}
     ] },
     { "section": "1.7", "digest": "76e774e409b2", "text": "In Python 3.11+, cooperative `CancellationToken` cancellation surfaces exclusive", "rules": [
@@ -1303,7 +1313,7 @@
       {"rule": "the key or token of the provider's credential, and the token of each MCP", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key", "wire/anthropic/err-401-repeats-the-oauth-token", "wire/anthropic/err-400-repeats-the-mcp-token", "wire/gemini/err-stream-401-repeats-the-gcp-token"]},
       {"rule": "The secret is matched exactly, byte for byte, and never by a pattern", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]},
       {"rule": "where one secret contains another, the longer is replaced first.", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]},
-      {"rule": "This holds for every operation, for the error of a non-`2xx` answer", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key", "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key"]},
+      {"rule": "This holds for every operation, for the error of a non-`2xx` answer", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/openai-chat/err-200-error-body-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key", "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key"]},
       {"rule": "is done before the limiter, the retry policy or the caller sees the error", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key"], "tests": ["redacted-for-the-limiter"]},
       {"rule": "The classification of the error reads the text as the vendor sent it.", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]},
       {"rule": "A key the vendor has already masked is left as it is.", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]}
@@ -1831,7 +1841,7 @@
       {"rule": "A `POST` is sent once per attempt; only the retry", "cases": ["wire/openai-responses/err-connection-closed-before-head", "wire/openai-responses/err-body-cut-off"]}
     ] },
     { "section": "6.1", "digest": "7c47f05ce653", "text": "- **No automatic HTTP redirects:** Clients MUST NOT follow `3xx` redirects. Any ", "rules": [
-      {"rule": "Any `3xx` response MUST fail immediately as `LlmProviderError.status` so authentication", "cases": ["wire/anthropic/err-redirect-308-not-followed", "wire/decisions/err-redirect-308-not-followed", "wire/embeddings/err-redirect-307-not-followed", "wire/images/err-redirect-307-not-followed", "wire/speech/err-redirect-307-not-followed", "wire/speech/err-stream-redirect-307-not-followed", "wire/transcription/err-redirect-307-not-followed", "wire/list-models/err-redirect-302-not-followed", "wire/openai-responses/err-redirect-302-not-followed", "wire/openai-responses/err-redirect-307-stream-not-followed", "wire/openai-responses/err-redirect-body-cut-off", "wire/openai-responses/err-redirect-body-stalls"]}
+      {"rule": "Any `3xx` response MUST fail immediately as `LlmProviderError.status` so authentication", "cases": ["wire/anthropic/err-redirect-308-not-followed", "wire/decisions/err-redirect-308-not-followed", "wire/embeddings/err-redirect-307-not-followed", "wire/images/err-redirect-307-not-followed", "wire/speech/err-redirect-307-not-followed", "wire/speech/err-stream-redirect-307-not-followed", "wire/transcription/err-redirect-307-not-followed", "wire/list-models/err-redirect-302-not-followed", "wire/openai-responses/err-redirect-302-not-followed", "wire/openai-responses/err-redirect-unreadable-location", "wire/openai-responses/err-redirect-307-stream-not-followed", "wire/openai-responses/err-redirect-body-cut-off", "wire/openai-responses/err-redirect-body-stalls"]}
     ] },
     { "section": "6.1", "digest": "a2f803728fe5", "text": "- **No proxy for plain `http://`:** A plain `http://` request, which §2.3 permit", "rules": [
       {"rule": "MUST be sent directly to that host and never through a proxy", "tests": ["loopback-http-request-bypasses-environment-proxy"]}
@@ -2034,6 +2044,9 @@
     { "section": "6.2.5", "digest": "1982b13a7b22", "text": "- The time an attempt spent in `acquire` is reported as `AttemptEndEvent.queued_", "rules": [
       {"rule": "is reported as `AttemptEndEvent.queued_ms` (§6.5).", "cases": ["wire/openai-responses/recording-limiter-acquire-and-release"]}
     ] },
+    { "section": "6.2.5", "digest": "e934095b046f", "text": "- A call that `acquire` makes itself, with another provider, is no part of the call", "rules": [
+      {"rule": "A call that `acquire` makes itself, with another provider, is no part", "tests": ["a-call-of-a-limiter-is-its-own"]}
+    ] },
     { "section": "6.2.5", "digest": "d55ec8535e30", "text": "- `usage` is read as `CallEndEvent.usage` is (§6.5), also with an `error`. An at", "rules": [
       {"rule": "is read as `CallEndEvent.usage` is (§6.5), also with an `error`", "cases": ["wire/anthropic/stream-abandoned-after-usage", "wire/anthropic/err-stream-cancelled-after-usage", "wire/anthropic/err-stream-idle-after-usage", "wire/anthropic/resilient-no-retry-after-2xx-head"]},
       {"rule": "An attempt that got no `2xx` head has none.", "cases": ["wire/openai-chat/recording-limiter-429-then-unusable-answer"]}
@@ -2159,12 +2172,12 @@
     { "section": "6.5", "digest": "e84b30b5be31", "text": "- **Containment:** Both callbacks are synchronous, return nothing, and MUST NOT ", "rules": [
       {"rule": "the client MUST contain the failure so it never alters the call result", "cases": ["wire/openai-responses/faulty-observer-does-not-break-the-call"]}
     ] },
-    { "section": "6.5", "digest": "908a2a44403f", "text": "- **Ordering and concurrency:** For any single call, `on_attempt_end` fires in a", "rules": [
+    { "section": "6.5", "digest": "0f966398b59a", "text": "- **Ordering and concurrency:** For any single call, `on_attempt_end` fires in a", "rules": [
       {"rule": "`on_attempt_end` fires in attempt order, followed by exactly one `on_call_end`", "cases": ["wire/anthropic/retry-429-resends-the-request", "wire/openai-responses/err-retry-429-exhausted-7-attempts", "wire/list-models/gemini-each-page-has-its-own-retries"]},
       {"rule": "and the caller's ambient context (an active trace span, a", "tests": ["the-observer-sees-the-callers-context"]},
       {"rule": "closing it early reports `outcome: \"abandoned\"`. A `dispatch`, `dispatch_stream`, `list_models`,", "cases": ["wire/openai-responses/stream-abandoned-after-first-output", "wire/speech/stream-compat-abandoned", "wire/openai-responses/recording-limiter-stream-abandoned"]},
       {"rule": "that the language's native task cancellation ends before it returns", "cases": ["wire/openai-responses/err-dropped-dispatch-reports-cancelled", "wire/openai-responses/err-dropped-dispatch-stream-reports-cancelled"]},
-      {"rule": "`list_models`, `embed`, `transcribe`, `generate_image`, `generate_speech` or `decide` call that the", "cases": ["wire/decisions/err-cancel-in-flight", "wire/embeddings/err-cancel-in-flight", "wire/images/err-cancel-in-flight", "wire/list-models/err-cancel-in-flight", "wire/openai-responses/err-cancel-in-flight", "wire/speech/err-cancel-in-flight", "wire/transcription/err-cancel-in-flight"]}
+      {"rule": "`list_models`, `embed`, `transcribe`, `generate_image`, `generate_speech`, `generate_speech_stream` or `decide` call that the", "cases": ["wire/decisions/err-cancel-in-flight", "wire/embeddings/err-cancel-in-flight", "wire/images/err-cancel-in-flight", "wire/list-models/err-cancel-in-flight", "wire/openai-responses/err-cancel-in-flight", "wire/speech/err-cancel-in-flight", "wire/transcription/err-cancel-in-flight"]}
     ] },
     { "section": "6.5", "digest": "103d971ca015", "text": "`Operation` names the provider method a call invoked. It is a closed set, also r", "rules": [
       {"rule": "`Operation` names the provider method a call invoked. It is", "cases": ["wire/embeddings/openai-base64-out-of-order", "wire/transcription/openai-plain", "wire/images/openai-plain", "wire/speech/compat-wav", "wire/speech/stream-compat-pcm", "wire/decisions/every-type", "wire/list-models/gemini-developer-paginated", "wire/openai-responses/streaming-tool-call-parity"]}
@@ -3824,6 +3837,7 @@
     { "section": "8.2", "digest": "6c0e9fb82c54", "text": "- `faulty_observer: true` installs an observer that throws from every callback a" },
     { "section": "8.2", "digest": "677d56d735c8", "text": "- `mcp_authorization: { name: credential }` gives the MCP server of that name in" },
     { "section": "8.2", "digest": "7f24fa10f7ae", "text": "- `abandon_after_chunks: N` closes a stream after `N` chunks; the scenario's `ex" },
+    { "section": "8.2", "digest": "1d968183a73a", "text": "- `cancel_after_chunks: N` cancels a `stream` call through the caller's cancellatio" },
     { "section": "8.2", "digest": "3a29d7e0c80e", "text": "- `drop_after_ms: N` makes the runner abandon the call `N` ms after it starts th" },
     { "section": "8.2", "digest": "a43a49fbadd3", "text": "- `client_options.close_after_ms: N` closes the provider `N` ms after the call s" },
     { "section": "8.2", "digest": "49a4c8f52ff6", "text": "- `pause_before_first_chunk_ms: N` makes the runner hold a stream `N` ms before " },

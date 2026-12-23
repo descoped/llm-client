@@ -13291,6 +13291,44 @@
       "expected": { "outcome": "error", "error": { "kind": "parse" } }
     },
     {
+      "id": "wire/openai-chat/err-200-error-body-repeats-the-key",
+      "description": "An error inside a 200 answer has the key in its redacted form too",
+      "mode": "unary",
+      "profile": { "id": "compat-stream", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Authentication Error, received key sk-compat, sent as Bearer sk-compat",
+                "code": 401
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "status",
+          "status": 401,
+          "message": "Authentication Error, received key <redacted:api_key>, sent as Bearer <redacted:api_key>"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/err-402-repeats-the-key",
       "description": "The text of a rate_limited error has the key in its redacted form too",
       "mode": "unary",

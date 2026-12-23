@@ -1649,7 +1649,7 @@ func UnmarshalSafetyCategory(data []byte) (SafetyCategory, error) {
 	}
 }
 
-// FinishReason is a closed sum type (6 variants) sealed by an unexported marker method.
+// FinishReason is a closed sum type (7 variants) sealed by an unexported marker method.
 type FinishReason interface {
 	isFinishReason()
 	FinishReasonKind() string

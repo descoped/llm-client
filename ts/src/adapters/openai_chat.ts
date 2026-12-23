@@ -96,6 +96,7 @@ import {
   StreamBlocks,
   mergeCounts,
   requireWellFormed,
+  systemMessageText,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { openAiDialectError, openRouterErrorMessage, refuseUpstreamError } from "./errors.js";
@@ -712,7 +713,7 @@ function chatMessages(
 ): Record<string, unknown>[] {
   switch (msg.role) {
     case "system":
-      return [systemMessage(msg.content)];
+      return [{ role: "system", content: systemMessageText(msg) }];
     case "user":
       return userMessages(msg.content, dialect);
     case "assistant":
@@ -720,29 +721,6 @@ function chatMessages(
     default:
       return assertNever(msg.role, "unhandled Role");
   }
-}
-
-/** A system message: its text blocks joined into one string. */
-function systemMessage(content: readonly ContentBlock[]): Record<string, unknown> {
-  let text = "";
-  for (const block of content) {
-    switch (block.kind) {
-      case "text":
-        text += block.text;
-        break;
-      case "image":
-      case "document":
-      case "tool_use":
-      case "tool_result":
-      case "thinking":
-      case "redacted_thinking":
-      case "provider_tool":
-        throw LlmClientError.configuration("system message may contain only text content blocks");
-      default:
-        assertNever(block, "unhandled ContentBlock");
-    }
-  }
-  return { role: "system", content: text };
 }
 
 /**

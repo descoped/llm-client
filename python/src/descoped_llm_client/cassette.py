@@ -108,10 +108,16 @@ def jcs_canonicalize(value: Any) -> str:
 def request_digest(request: LlmRequest | Mapping[str, Any]) -> str:
     """Compute the deterministic cross-language RFC 8785 (JCS) SHA-256 request digest."""
     req = coerce_request(request)
+    encoded: bytes | None = None
+    too_deep = False
     try:
         encoded = jcs_canonicalize(req.to_dict()).encode("utf-8")
     except UnicodeEncodeError:
-        encoded = None
+        pass
+    except RecursionError:
+        too_deep = True
+    if too_deep:
+        raise LlmProviderError.configuration("request is not encodable: RecursionError")
     if encoded is None:
         # RFC 8785 takes I-JSON, which has no lone surrogates.
         raise LlmProviderError.internal("request text is not valid Unicode (lone surrogate)")

@@ -166,7 +166,42 @@ describe("shipped policy parameters", () => {
   });
 });
 
+it("a call an observer makes itself is no attempt of the call it reports", async () => {
+  const profile = ProviderProfile.create({ id: "p", kind: "openai_compatible", base_url: "http://127.0.0.1:1" });
+  using inner = createProvider(profile, null);
+  const attempts: AttemptEndEvent[] = [];
+  let own: Promise<unknown> | undefined;
+  const observer = {
+    onAttemptEnd: (event: AttemptEndEvent) => {
+      attempts.push(event);
+      own ??= inner.chat!.dispatch(REQUEST).catch(() => {});
+    },
+    onCallEnd: () => {},
+  };
+  using provider = createProvider(profile, null, { observer });
+  await expect(provider.chat!.dispatch(REQUEST)).rejects.toThrow(LlmClientError);
+  await own;
+  expect(attempts).toHaveLength(1);
+});
+
 describe("limiter containment", () => {
+  it("a call the limiter makes itself is no attempt of the call it admits", async () => {
+    const profile = ProviderProfile.create({
+      id: "inner",
+      kind: "openai_compatible",
+      base_url: "http://127.0.0.1:1",
+    });
+    using inner = createProvider(profile, null);
+    const calling: Limiter = {
+      acquire: async () => {
+        await expect(inner.chat!.dispatch(REQUEST)).rejects.toThrow(LlmClientError);
+        return { release: () => {} };
+      },
+    };
+    const { attempts } = await dispatchObserved({ limiter: calling });
+    expect(attempts).toHaveLength(1);
+  });
+
   it("a refusal ends the call without an attempt", async () => {
     const refusing: Limiter = {
       acquire: () => Promise.reject(LlmClientError.rateLimited("limiter", 2)),

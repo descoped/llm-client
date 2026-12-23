@@ -280,7 +280,7 @@ def _require_bool(data: Mapping[str, Any], key: str, context: str) -> bool:
     return val
 
 
-# --- SafetyCategory (closed 11-variant union) ---
+# --- SafetyCategory (closed 10-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,7 +398,7 @@ def safety_category_from_dict(value: Any) -> SafetyCategory:
             raise _config_error(f"unknown SafetyCategory kind '{kind}'")
 
 
-# --- FinishReason (closed 6-variant union) ---
+# --- FinishReason (closed 7-variant union) ---
 
 
 @dataclass(frozen=True, slots=True)

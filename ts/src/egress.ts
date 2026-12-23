@@ -15,6 +15,7 @@ import type { AttemptOutcome, CallInfo, Limiter, Permit } from "./limiter.js";
 import {
   contain,
   currentCall,
+  outsideCall,
   isThenable,
   reportAttemptEnd,
   type CallState,
@@ -934,7 +935,7 @@ function acquirePermit(
       );
     }
     // A synchronous throw is a rejection too, so both reach the caller alike (spec §6.2.5).
-    Promise.try(() => limiter.acquire(info, controller.signal)).then(
+    Promise.try(() => outsideCall(() => limiter.acquire(info, controller.signal))).then(
       (permit: unknown) => {
         if (!isPermit(permit)) {
           if (finish()) {
@@ -955,13 +956,17 @@ function acquirePermit(
   });
 }
 
-/** Releases a stream's permit as cancelled, and wipes its secrets, when it is garbage-collected before it ended. */
-const ABANDONED_STREAMS = new FinalizationRegistry<Pick<StreamHead, "permit" | "secrets">>(
-  ({ permit, secrets }) => {
-    secrets.wipe();
-    permit.release({ kind: "cancelled" });
-  },
-);
+/**
+ * Ends a stream that is garbage-collected before it ended: its permit is released as cancelled, its secrets are
+ * wiped and its connection is closed.
+ */
+const ABANDONED_STREAMS = new FinalizationRegistry<
+  Pick<StreamHead, "permit" | "secrets" | "controller">
+>(({ permit, secrets, controller }) => {
+  secrets.wipe();
+  permit.release({ kind: "cancelled" });
+  controller.abort(CANCEL_SENTINEL);
+});
 
 /** The options a provider keeps: the TLS options are read once, when it is built (spec §6.6). */
 export type EgressOptions = Omit<ResolvedClientOptions, "trustAnchorsPem" | "clientIdentity">;
@@ -1498,7 +1503,10 @@ export class HttpEgress {
       signal?.addEventListener("abort", onAbort, { once: true });
     }
 
-    /** Yields the chunks in order, noting the usage stated by then, then throws the failure of decoding them. */
+    /**
+     * Yields the chunks in order, noting the usage stated by then, then throws the failure of decoding them. A
+     * caller that cancelled at the last of them gets `cancelled`, not that failure (spec §1.7).
+     */
     function* deliver(
       chunks: readonly Stated<C>[],
       failure: { readonly error: unknown } | undefined,
@@ -1509,6 +1517,9 @@ export class HttpEgress {
         }
         permit.stated(usage);
         yield chunk;
+      }
+      if (signal?.aborted) {
+        throw LlmClientError.cancelled();
       }
       if (failure !== undefined) {
         throw failure.error;
@@ -1603,7 +1614,7 @@ export class HttpEgress {
         return iterator;
       },
     };
-    ABANDONED_STREAMS.register(stream, { permit, secrets });
+    ABANDONED_STREAMS.register(stream, { permit, secrets, controller });
     return stream;
   }
 }

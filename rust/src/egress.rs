@@ -1152,7 +1152,7 @@ impl HttpEgress {
         let acquire = catch_unwind(AssertUnwindSafe(|| limiter.acquire(&info, cancel)))
             .map_err(|_| panicked())?;
         let acquire = async {
-            match CatchUnwind(acquire).await {
+            match observer::outside_call(CatchUnwind(acquire)).await {
                 Some(result) => result,
                 None => Err(panicked()),
             }

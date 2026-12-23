@@ -132,6 +132,11 @@
           "minimum": 0,
           "description": "Streaming only: close the stream after this many chunks instead of draining it (spec §6.5)."
         },
+        "cancel_after_chunks": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Mode stream only: cancel the call as soon as the caller has received this many chunks, before its next read (spec §1.7)."
+        },
         "drop_after_ms": {
           "type": "integer",
           "minimum": 0,

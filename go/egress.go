@@ -308,16 +308,6 @@ func isASCIIDigits(s string) bool {
 	return true
 }
 
-// transportErrorText is the text of a transport failure without the request URL that net/http wraps
-// around it: the URL holds the caller's base_url path and, on list_models, a page token.
-func transportErrorText(err error) string {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return urlErr.Err.Error()
-	}
-	return err.Error()
-}
-
 // CaptureSafeHeaders extracts only the safe diagnostic header allowlist (spec §6.3).
 // A header sent more than once is reported once, its values joined with ", " in the order
 // received. A value with any character outside 0x20..0x7E and HTAB renders as "<non-ascii>".
@@ -430,9 +420,6 @@ func newHTTPClient(options ClientOptions, profile *ProviderProfile) (*http.Clien
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   connectTimeout,
 			ExpectContinueTimeout: 1 * time.Second,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
 		},
 	}, nil
 }
@@ -911,7 +898,7 @@ func (e *httpEgress) readBody(
 		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(err) {
 			return body, NewUpstreamTimeoutError(phase)
 		}
-		return body, NewHTTPError(transportErrorText(err))
+		return body, NewHTTPError(err.Error())
 	}
 	return body, nil
 }
@@ -946,7 +933,7 @@ func readStreamBody(
 		if timedOut.Load() || isTimeoutError(err) {
 			return nil, NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 		}
-		return nil, NewHTTPError(transportErrorText(err))
+		return nil, NewHTTPError(err.Error())
 	}
 	if int64(len(body)) > limit {
 		return nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", limit))
@@ -1099,7 +1086,9 @@ func (e *httpEgress) sendAttempt(req *http.Request, stepTimeout time.Duration, c
 		cancelReq()
 	})
 	sentAt := time.Now()
-	resp, err := e.client.Do(req)
+	// The transport sends one request. Do would read the address of a redirect, which is never followed (spec §6.1),
+	// and fail the call when it cannot.
+	resp, err := e.client.Transport.RoundTrip(req)
 	stoppedBeforeFire := timer.Stop()
 	return sentAttempt{
 		resp:              resp,
@@ -1131,7 +1120,7 @@ func (e *httpEgress) classifyAttempt(
 		return failure{err: NewCancelledError(), duration: sent.duration}, true
 	case sent.err != nil:
 		cancelReq()
-		f = failure{err: NewHTTPError(transportErrorText(sent.err)), duration: sent.duration}
+		f = failure{err: NewHTTPError(sent.err.Error()), duration: sent.duration}
 		if !sent.stoppedBeforeFire || sent.timedOut.Load() || isTimeoutError(sent.err) {
 			f.err = b.timeout()
 		}
@@ -1724,7 +1713,7 @@ func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 	if isTimeoutError(readErr) {
 		errOut = NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 	} else {
-		errOut = p.secrets.clean(NewHTTPError(transportErrorText(readErr)))
+		errOut = p.secrets.clean(NewHTTPError(readErr.Error()))
 	}
 	p.deliverLast(ctx, p.failed(errOut))
 }

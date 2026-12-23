@@ -5583,6 +5583,174 @@
       }
     },
     {
+      "id": "wire/openai-responses/err-cancel-before-buffered-error-read",
+      "description": "The caller cancels after the last chunk that arrived together with the failure of the response: the call is cancelled, and neither the failure nor its usage, which the caller did not read, is reported",
+      "mode": "stream",
+      "cancel_after_chunks": 2,
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "limiter": { "kind": "recording" } },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\"Hel\"}\n\nevent: response.failed\ndata: {\"response\":{\"status\":\"failed\",\"model\":\"gpt-6.2-sol\",\"error\":{\"code\":\"server_error\",\"message\":\"The model failed to generate a response.\"},\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6.2-sol" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "cancelled" },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          { "release": { "http_status": 200, "error": { "kind": "cancelled" } } }
+        ],
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 200 }],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "has_ttft": true,
+            "error_kind": "cancelled"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-cancel-after-last-chunk",
+      "description": "The caller cancels after the last chunk of an answer whose last event ends with the body: the call is cancelled, and its usage is the one the caller read",
+      "mode": "stream",
+      "cancel_after_chunks": 4,
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "limiter": { "kind": "recording" } },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"delta\":\"Hello\"}\n\nevent: response.completed\ndata: {\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.2-sol\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}}\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "gpt-6.2-sol" },
+          { "kind": "text_delta", "text": "Hello" },
+          { "kind": "model_id", "model": "gpt-6.2-sol" },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" }, "usage": { "input_tokens": 7, "output_tokens": 3 } }
+        ],
+        "error": { "kind": "cancelled" },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "openai-tck",
+              "provider_kind": "openai",
+              "model": "gpt-6.2-sol"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": { "kind": "cancelled" },
+              "usage": { "input_tokens": 7, "output_tokens": 3 }
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 200 }],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "has_ttft": true,
+            "error_kind": "cancelled",
+            "usage": { "input_tokens": 7, "output_tokens": 3 }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/err-redirect-unreadable-location",
+      "description": "A gateway answers with a redirect to an address whose port was never filled in: the redirect is refused as status, and a policy that retries transport errors does not send the request again",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Redirect" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 302,
+            "headers": { "location": "https://gateway.example.com:port/login", "content-type": "text/plain" },
+            "body_text": "Found"
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "status", "status": 302, "message": "Found" },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 302 }],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "status"
+          }
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/err-redirect-302-not-followed",
       "description": "HTTP 302 redirect is never followed so credentials cannot leak across origins or schemes",
       "mode": "unary",

@@ -1241,7 +1241,10 @@ public final class HttpEgress implements AutoCloseable {
     private static Permit acquire(Limiter limiter, CallInfo info, CancellationToken cancel) {
         Permit permit;
         try {
-            permit = limiter.acquire(info, cancel);
+            // A call the limiter makes itself is no part of the call it admits.
+            permit =
+                    ScopedValue.where(CallObservation.CURRENT, null)
+                            .call(() -> limiter.acquire(info, cancel));
         } catch (LlmProviderException ex) {
             throw ex;
         } catch (Throwable t) {

@@ -157,7 +157,7 @@ impl CallState {
 }
 
 tokio::task_local! {
-    static CALL: Arc<CallState>;
+    static CALL: Option<Arc<CallState>>;
 }
 
 fn contain(f: impl FnOnce()) {
@@ -171,7 +171,12 @@ fn millis(d: Duration) -> u64 {
 
 /// The observed call in scope, for a stream that outlives the scope.
 pub(crate) fn current() -> Option<Arc<CallState>> {
-    CALL.try_with(Arc::clone).ok()
+    CALL.try_with(Option::clone).ok().flatten()
+}
+
+/// Runs a limiter's `acquire`: a call it makes itself is no part of the call in scope.
+pub(crate) async fn outside_call<F: Future>(f: F) -> F::Output {
+    CALL.scope(None, f).await
 }
 
 /// Reports one finished HTTP attempt of the call in scope; a no-op outside an observed call.
@@ -182,7 +187,7 @@ pub(crate) fn attempt_end(
     retry: Option<RetryWait>,
     queued: Option<Duration>,
 ) {
-    let _ = CALL.try_with(|call| {
+    if let Some(call) = current() {
         let attempt = call.attempts.fetch_add(1, Ordering::Relaxed) + 1;
         let event = AttemptEndEvent {
             call_id: call.call_id,
@@ -197,8 +202,8 @@ pub(crate) fn attempt_end(
             retry,
             queued_ms: queued.map(millis),
         };
-        contain(|| call.observer.on_attempt_end(&event));
-    });
+        contain(|| CALL.sync_scope(None, || call.observer.on_attempt_end(&event)));
+    }
 }
 
 /// Wraps a provider so that its calls, and those of the call interfaces it gives out, report to
@@ -375,7 +380,10 @@ impl Provider for ObservedProvider {
     ) -> Result<Vec<ModelInfo>, LlmProviderError> {
         let mut call = self.calls.begin(Operation::ListModels, None);
         let result = CALL
-            .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
+            .scope(
+                Some(Arc::clone(&call.state)),
+                self.inner.list_models(cancel),
+            )
             .await;
         call.finish_result(&result);
         result
@@ -450,7 +458,7 @@ impl Chat for ObservedChat {
             .begin(Operation::Dispatch, Some(request.model.clone()));
         let result = CALL
             .scope(
-                Arc::clone(&call.state),
+                Some(Arc::clone(&call.state)),
                 self.inner.dispatch(request, cancel),
             )
             .await;
@@ -468,7 +476,7 @@ impl Chat for ObservedChat {
             .begin(Operation::DispatchStream, Some(request.model.clone()));
         let result = CALL
             .scope(
-                Arc::clone(&call.state),
+                Some(Arc::clone(&call.state)),
                 self.inner.dispatch_stream(request, cancel),
             )
             .await;
@@ -494,7 +502,7 @@ impl SpeechGenerator for ObservedSpeechGenerator {
             .begin(Operation::GenerateSpeech, Some(request.model.clone()));
         let result = CALL
             .scope(
-                Arc::clone(&call.state),
+                Some(Arc::clone(&call.state)),
                 self.inner.generate_speech(request, cancel),
             )
             .await;
@@ -512,7 +520,7 @@ impl SpeechGenerator for ObservedSpeechGenerator {
             .begin(Operation::GenerateSpeechStream, Some(request.model.clone()));
         let result = CALL
             .scope(
-                Arc::clone(&call.state),
+                Some(Arc::clone(&call.state)),
                 self.inner.generate_speech_stream(request, cancel),
             )
             .await;
@@ -538,7 +546,7 @@ impl ImageGenerator for ObservedImageGenerator {
             .begin(Operation::GenerateImage, Some(request.model.clone()));
         let result = CALL
             .scope(
-                Arc::clone(&call.state),
+                Some(Arc::clone(&call.state)),
                 self.inner.generate_image(request, cancel),
             )
             .await;
@@ -559,7 +567,7 @@ impl Transcriber for ObservedTranscriber {
             .begin(Operation::Transcribe, Some(request.model.clone()));
         let result = CALL
             .scope(
-                Arc::clone(&call.state),
+                Some(Arc::clone(&call.state)),
                 self.inner.transcribe(request, cancel),
             )
             .await;
@@ -581,7 +589,10 @@ impl Embedder for ObservedEmbedder {
             .calls
             .begin(Operation::Embed, Some(request.model.clone()));
         let result = CALL
-            .scope(Arc::clone(&call.state), self.inner.embed(request, cancel))
+            .scope(
+                Some(Arc::clone(&call.state)),
+                self.inner.embed(request, cancel),
+            )
             .await;
         call.finish_result(&result);
         result
@@ -603,7 +614,10 @@ impl Decider for ObservedDecider {
             .calls
             .begin(Operation::Decide, Some(request.model.clone()));
         let result = CALL
-            .scope(Arc::clone(&call.state), self.inner.decide(request, cancel))
+            .scope(
+                Some(Arc::clone(&call.state)),
+                self.inner.decide(request, cancel),
+            )
             .await;
         call.finish_result(&result);
         result
@@ -612,7 +626,7 @@ impl Decider for ObservedDecider {
 
 /// Passes chunks through, notes the first output chunk, and reports the call exactly once: when the
 /// stream ends, fails, or is dropped early.
-struct ObservedStream<C> {
+struct ObservedStream<C: 'static> {
     inner: Pin<Box<dyn Stream<Item = Result<C, LlmProviderError>> + Send>>,
     call: Call,
     first_output: Option<Duration>,
@@ -656,8 +670,10 @@ impl<C: StreamItem> Stream for ObservedStream<C> {
     }
 }
 
-impl<C> Drop for ObservedStream<C> {
+impl<C: 'static> Drop for ObservedStream<C> {
     fn drop(&mut self) {
+        // The stream is torn down before its call is reported (spec §6.5).
+        self.inner = Box::pin(tokio_stream::empty());
         let ttft = self.first_output;
         self.call.finish(CallOutcome::Abandoned, None, ttft);
     }

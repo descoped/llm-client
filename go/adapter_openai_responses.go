@@ -1488,6 +1488,6 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 	}
 	return append(chunks, MessageDeltaChunk{
 		FinishReason: finishReason,
-		Usage:        t.stated,
+		Usage:        cloneUsage(t.stated),
 	}), nil
 }
