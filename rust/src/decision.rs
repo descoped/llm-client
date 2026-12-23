@@ -600,7 +600,7 @@ pub fn parse_decision(
         ProviderKind::OpenaiCompatible | ProviderKind::Gemini | ProviderKind::Anthropic => {
             Err(LlmProviderError::configuration(format!(
                 "provider kind {} has no decider",
-                kind.catalog_provider()
+                kind.as_str()
             )))
         }
     }

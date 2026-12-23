@@ -116,8 +116,9 @@ All notable changes to `descoped/llm-client` are documented here.
   so a gateway or the Claude API can join the caller's trace.
 - **Text-to-speech as Opus, AAC and FLAC.** `SpeechFormat` has `opus`, `aac` and `flac` next to `wav`, `pcm` and `mp3`.
   No speech model of Gemini makes them, so a request for one is refused there before the call.
-- **Go: a `Limiter` gets the context of the caller.** `Acquire` got the context of the running call, so a call the
-  limiter made with it was reported as an attempt of that call.
+- **A call that a `Limiter` or an observer makes is its own.** When `acquire` or an observer's callback called another
+  provider that has no observer, that call was reported as an attempt of the call it ran in, with its usage. In Go,
+  `Acquire` therefore gets the context of the caller.
 - **Java: a JVM property no longer turns off the check of the host name.** The JDK property
   `jdk.internal.httpclient.disableHostnameVerification` has no effect on a provider. In TypeScript the same holds for
   `rejectUnauthorized: false` on Node's global agent.
@@ -135,6 +136,19 @@ All notable changes to `descoped/llm-client` are documented here.
   The counts of a stream that did not end can be lower than those billed, because a provider may state the output tokens
   only at the end. Nothing is estimated, and the errors are unchanged. The OpenTelemetry packages count these tokens
   too.
+- **TypeScript and Python: a cancelled stream ends as `cancelled`.** When the caller cancelled between two reads and the
+  answer's error or end had already arrived, the stream gave that error or ended normally.
+- **Go and Python: a redirect with an address that cannot be read is `status`.** It was `http`, which `ResilientRetry`
+  sends again. In Python an address without a host, such as `mailto:`, did the same.
+- **Python: JSON nested too deeply to encode is `configuration`.** A schema or an argument like that raised
+  `RecursionError`. Reading a stream while another task closes it is `cancelled` and no longer an error of `httpx`.
+- **Rust: `on_call_end` comes after the stream is torn down.** For a stream dropped early it came before the connection
+  was closed and the limiter's permit was released.
+- **TypeScript: a stream that is garbage-collected closes its connection.** A caller that dropped a stream without
+  closing it left the connection open. Its place at the limiter was already given back.
+- **Go: the `Usage` of a stream's last chunk is a copy.** On the `openai` provider, a caller that changed it also
+  changed the counts that the observer and the limiter get.
+- **Java: numbers of JSON are equal by their exact value.** Two large numbers with the same nearest `double` were equal.
 
 ## 0.3.2 - 2026-12-23
 

@@ -2338,6 +2338,9 @@ async function executeWireScenario(
             : stream;
         response = await collectStream(consumed, (chunk) => {
           received.push(chunk);
+          if (received.length === sc["cancel_after_chunks"]) {
+            ac.abort();
+          }
         });
       }
     } else {

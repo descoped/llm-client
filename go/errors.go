@@ -297,7 +297,7 @@ func AllProfileErrorKinds() []ProfileErrorKind {
 	}
 }
 
-// ProfileError is the closed 9-variant error type returned during ProviderProfile validation.
+// ProfileError is the closed error type returned during ProviderProfile validation.
 type ProfileError struct {
 	Kind         ProfileErrorKind
 	Field        string

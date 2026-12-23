@@ -226,6 +226,54 @@ class _RaisingLimiter:
         raise RuntimeError("limiter fails")
 
 
+class _FreePermit:
+    def release(self, outcome: AttemptOutcome) -> None:
+        pass
+
+
+class _CallingLimiter:
+    """Makes a call of its own before it admits, as one that asks another service does."""
+
+    async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
+        async with _unreachable_provider(ClientOptions()) as inner:
+            with pytest.raises(LlmProviderError):
+                await _chat(inner).dispatch(_request())
+        return _FreePermit()
+
+
+async def test_a_call_of_a_limiter_is_no_attempt_of_the_call_it_admits() -> None:
+    _, attempts = await _dispatch_observed(limiter=_CallingLimiter())
+    assert len(attempts) == 1
+
+
+class _CallingObserver(_Attempts):
+    """Starts a call of its own, once, when an attempt ends."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.own: asyncio.Task[None] | None = None
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        super().on_attempt_end(event)
+        if self.own is None:
+            self.own = asyncio.create_task(self._call())
+
+    async def _call(self) -> None:
+        async with _unreachable_provider(ClientOptions()) as inner:
+            with pytest.raises(LlmProviderError):
+                await _chat(inner).dispatch(_request())
+
+
+async def test_a_call_of_an_observer_is_no_attempt_of_the_call_it_reports() -> None:
+    observer = _CallingObserver()
+    async with _unreachable_provider(ClientOptions(observer=observer)) as provider:
+        with pytest.raises(LlmProviderError):
+            await _chat(provider).dispatch(_request())
+    assert observer.own is not None
+    await observer.own
+    assert len(observer.events) == 1
+
+
 async def test_a_limiter_refusal_ends_the_call_without_an_attempt() -> None:
     err, attempts = await _dispatch_observed(limiter=_Refusing())
     assert err is not None

@@ -553,3 +553,17 @@ async def test_a_forgotten_stream_of_a_closed_provider_closes_the_client() -> No
         gc.collect()
         assert await _is_gone(gone)
         assert client.is_closed
+
+
+@pytest.mark.parametrize("location", ["mailto:x", "https://gateway.example.com:port/login"])
+async def test_a_redirect_is_a_status_whatever_its_address(location: str) -> None:
+    def redirect(conn: socket.socket) -> None:
+        if _read_request(conn):
+            head = f"HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\n\r\n"
+            conn.sendall(head.encode())
+
+    with _server(redirect) as base_url:
+        async with openai_compatible(base_url) as provider:
+            with pytest.raises(LlmProviderError) as caught:
+                await _chat(provider).dispatch(REQUEST)
+    assert caught.value.kind == "status"

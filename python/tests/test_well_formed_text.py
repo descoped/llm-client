@@ -45,6 +45,7 @@ from descoped_llm_client import (
     openrouter,
     system_one,
 )
+from descoped_llm_client.adapters._common import json_body, json_in_string
 
 
 def _chat(provider: Provider) -> Chat:
@@ -378,3 +379,13 @@ async def test_an_admitted_attempt_fails_as_configuration_and_sends_nothing(
     released = limiter.released[0].error
     assert released is not None
     assert released.kind == "configuration"
+
+
+def test_json_nested_too_deep_to_encode_is_configuration() -> None:
+    nested: Any = {}
+    for _ in range(200_000):
+        nested = {"a": nested}
+    for encode in (json_body, json_in_string):
+        with pytest.raises(LlmProviderError) as caught:
+            encode({"a": nested})
+        assert caught.value.kind == "configuration"

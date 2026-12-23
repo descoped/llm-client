@@ -30,7 +30,7 @@ func TestAClosedProvidersConnectionGoesWithItsLastStream(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	provider := keyedLoopback(t, server.URL, DefaultClientOptions())
-	transport := provider.(*OpenAIChatProvider).egress.client.Transport.(*http.Transport)
+	transport := provider.(*OpenAIChatProvider).egress.transport
 	trusted := server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	transport.TLSClientConfig = &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS13}
 	open := func() *ChunkStream {

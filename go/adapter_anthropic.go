@@ -46,7 +46,7 @@ func NewAnthropicProvider(
 	if profile == nil || profile.Kind() != ProviderKindAnthropic {
 		return nil, NewConfigurationError("AnthropicProvider requires ProviderKindAnthropic")
 	}
-	client, err := newHTTPClient(options, profile)
+	transport, err := newTransport(options, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func NewAnthropicProvider(
 		authHeaderName:   authHeaderName,
 		authHeaderVal:    newSecretBytes(authHeaderVal),
 		sendOAuthBeta:    sendOAuthBeta,
-		egress:           newHTTPEgress(options, profile, cred, client),
+		egress:           newHTTPEgress(options, profile, cred, transport),
 		chatCapabilities: caps,
 	}, nil
 }

@@ -370,18 +370,20 @@ public sealed interface JsonValue
             if (this.longVal != null && other.longVal != null) {
                 return this.longVal.equals(other.longVal);
             }
-            return Double.compare(this.doubleValue(), other.doubleValue()) == 0
-                    || (this.bigDecimalVal != null
-                            && other.bigDecimalVal != null
-                            && this.bigDecimalVal.compareTo(other.bigDecimalVal) == 0);
+            return this.exact().compareTo(other.exact()) == 0;
         }
 
         @Override
         public int hashCode() {
+            // Adding 0.0 makes -0.0, which equals 0, hash as 0 does.
+            return Double.hashCode(doubleValue() + 0.0);
+        }
+
+        private BigDecimal exact() {
             if (longVal != null) {
-                return Double.hashCode(longVal.doubleValue());
+                return BigDecimal.valueOf(longVal);
             }
-            return Double.hashCode(doubleValue());
+            return bigDecimalVal != null ? bigDecimalVal : BigDecimal.valueOf(doubleVal);
         }
 
         @Override

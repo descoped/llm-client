@@ -121,7 +121,7 @@ export interface CallState {
   usage: TokenUsage | undefined;
 }
 
-const CALL = new AsyncLocalStorage<CallState>();
+const CALL = new AsyncLocalStorage<CallState | undefined>();
 
 /** Runs a caller's callback so that a throw or a rejected promise never reaches the call. */
 export function contain(f: () => unknown): void {
@@ -147,6 +147,11 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
 /** The observed call in scope, for a stream that outlives the scope. */
 export function currentCall(): CallState | undefined {
   return CALL.getStore();
+}
+
+/** Runs a limiter's `acquire` or an observer's callback: a call it makes itself is no part of the call in scope. */
+export function outsideCall<T>(f: () => T): T {
+  return CALL.run(undefined, f);
 }
 
 /**
@@ -179,7 +184,7 @@ export function reportAttemptEnd(
       ...(retry !== undefined ? { retry } : {}),
       ...(queuedMs !== undefined ? { queued_ms: Math.round(queuedMs) } : {}),
     };
-    return call.observer.onAttemptEnd(event);
+    return outsideCall(() => call.observer.onAttemptEnd(event));
   });
 }
 

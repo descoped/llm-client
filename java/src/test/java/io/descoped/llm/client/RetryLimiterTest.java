@@ -72,6 +72,58 @@ final class RetryLimiterTest {
 
     private record Observed(LlmProviderError error, List<AttemptEndEvent> attempts) {}
 
+    @Test
+    void aCallOfAnObserverIsNoAttemptOfTheCallItReports() {
+        ProviderProfile profile =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("p", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl("http://127.0.0.1:1")
+                                .build());
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+        AtomicInteger attempts = new AtomicInteger();
+        try (Provider inner = LlmProviders.create(profile, null, ClientOptions.DEFAULTS)) {
+            Chat own = inner.chat().orElseThrow();
+            LlmObserver calling =
+                    new LlmObserver() {
+                        @Override
+                        public void onAttemptEnd(AttemptEndEvent event) {
+                            if (attempts.incrementAndGet() == 1) {
+                                own.dispatch(request, CancellationToken.none());
+                            }
+                        }
+                    };
+            ClientOptions options = ClientOptions.builder().observer(calling).build();
+            try (Provider provider = LlmProviders.create(profile, null, options)) {
+                Chat chat = provider.chat().orElseThrow();
+                assertThrows(
+                        LlmProviderException.class,
+                        () -> chat.dispatch(request, CancellationToken.none()));
+            }
+        }
+        assertEquals(1, attempts.get());
+    }
+
+    @Test
+    void aCallOfALimiterIsNoAttemptOfTheCallItAdmits() {
+        ProviderProfile profile =
+                ProviderProfile.of(
+                        ProviderProfileParams.builder("inner", ProviderKind.OPENAI_COMPATIBLE)
+                                .baseUrl("http://127.0.0.1:1")
+                                .build());
+        try (Provider inner = LlmProviders.create(profile, null, ClientOptions.DEFAULTS)) {
+            Chat chat = inner.chat().orElseThrow();
+            LlmRequest request = LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+            Limiter calling =
+                    (info, cancel) -> {
+                        assertThrows(
+                                LlmProviderException.class, () -> chat.dispatch(request, cancel));
+                        return outcome -> {};
+                    };
+            assertEquals(
+                    1, dispatchObserved(ClientOptions.builder().limiter(calling)).attempts().size());
+        }
+    }
+
     /** Dispatches to a provider whose every attempt fails as a transport error: nothing listens on port 1. */
     private static Observed dispatchObserved(ClientOptions.Builder options) {
         Attempts observer = new Attempts();

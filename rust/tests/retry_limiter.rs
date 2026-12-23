@@ -12,6 +12,7 @@ use descoped_llm_client::{
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -293,6 +294,87 @@ impl Limiter for PanickingLimiter {
     ) -> Result<Box<dyn Permit>, LlmProviderError> {
         panic!("limiter panics");
     }
+}
+
+/// Makes a call of its own before it admits, as one that asks another service does.
+struct CallingLimiter(Arc<dyn Provider>);
+
+impl std::fmt::Debug for CallingLimiter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallingLimiter")
+    }
+}
+
+#[derive(Debug)]
+struct FreePermit;
+
+impl Permit for FreePermit {
+    fn release(self: Box<Self>, _outcome: AttemptOutcome) {}
+}
+
+#[async_trait::async_trait]
+impl Limiter for CallingLimiter {
+    async fn acquire(
+        &self,
+        _info: &CallInfo,
+        cancel: &CancellationToken,
+    ) -> Result<Box<dyn Permit>, LlmProviderError> {
+        let chat = self.0.chat().expect("a chat provider");
+        let _ = chat.dispatch(request(), cancel).await;
+        Ok(Box::new(FreePermit))
+    }
+}
+
+#[tokio::test]
+async fn a_call_of_a_limiter_is_no_attempt_of_the_call_it_admits() {
+    let inner = unreachable_provider(ClientOptions::default());
+    let (_, attempts) = dispatch_observed(ClientOptions {
+        limiter: Some(Arc::new(CallingLimiter(inner))),
+        ..ClientOptions::default()
+    })
+    .await;
+    assert_eq!(attempts.len(), 1);
+}
+
+/// Makes a call of its own, once, when an attempt ends.
+struct CallingObserver {
+    inner: Arc<dyn Provider>,
+    attempts: AtomicUsize,
+}
+
+impl std::fmt::Debug for CallingObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallingObserver")
+    }
+}
+
+impl LlmObserver for CallingObserver {
+    fn on_attempt_end(&self, _event: &AttemptEndEvent) {
+        if self.attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+            let chat = self.inner.chat().expect("a chat provider");
+            tokio::task::block_in_place(|| {
+                let _ = tokio::runtime::Handle::current()
+                    .block_on(chat.dispatch(request(), &CancellationToken::new()));
+            });
+        }
+    }
+    fn on_call_end(&self, _event: &CallEndEvent) {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_of_an_observer_is_no_attempt_of_the_call_it_reports() {
+    let observer = Arc::new(CallingObserver {
+        inner: unreachable_provider(ClientOptions::default()),
+        attempts: AtomicUsize::new(0),
+    });
+    let provider = unreachable_provider(ClientOptions {
+        observer: Some(observer.clone()),
+        ..ClientOptions::default()
+    });
+    let chat = provider.chat().expect("a chat provider");
+    let result = chat.dispatch(request(), &CancellationToken::new()).await;
+    assert!(result.is_err());
+    assert_eq!(observer.attempts.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
@@ -772,4 +854,61 @@ async fn a_cancelled_retry_keeps_the_tokens_it_took() {
         "{result:?}"
     );
     assert_eq!(policy.budget_tokens(), 6);
+}
+
+/// Notes, in order, when a call's permit is released and when the call is reported.
+#[derive(Debug, Clone, Default)]
+struct Order(Arc<Mutex<Vec<&'static str>>>);
+
+impl Permit for Order {
+    fn release(self: Box<Self>, _outcome: AttemptOutcome) {
+        self.0.lock().unwrap().push("released");
+    }
+}
+
+#[async_trait::async_trait]
+impl Limiter for Order {
+    async fn acquire(
+        &self,
+        _info: &CallInfo,
+        _cancel: &CancellationToken,
+    ) -> Result<Box<dyn Permit>, LlmProviderError> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+impl LlmObserver for Order {
+    fn on_attempt_end(&self, _event: &AttemptEndEvent) {}
+    fn on_call_end(&self, _event: &CallEndEvent) {
+        self.0.lock().unwrap().push("reported");
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_stream_is_torn_down_before_its_call_is_reported() {
+    let (base_url, server) = answer_once(
+        "text/event-stream",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n",
+    );
+    let profile = ProviderProfile::new(
+        ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+            .with_base_url(base_url),
+    )
+    .unwrap();
+    let order = Order::default();
+    let options = ClientOptions {
+        observer: Some(Arc::new(order.clone())),
+        limiter: Some(Arc::new(order.clone())),
+        ..ClientOptions::default()
+    };
+    let provider = create_provider(profile, None, options).unwrap();
+    let stream = provider
+        .chat()
+        .expect("a chat provider")
+        .dispatch_stream(request(), &CancellationToken::new())
+        .await
+        .unwrap();
+    drop(stream);
+    server.join().unwrap();
+    assert_eq!(*order.0.lock().unwrap(), ["released", "reported"]);
 }

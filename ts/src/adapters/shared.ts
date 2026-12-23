@@ -523,7 +523,7 @@ export function splitOpeningSystem(messages: readonly Message[]): {
 }
 
 /** The text blocks of a `system` message, joined; any other block is refused. */
-function systemMessageText(msg: Message): string {
+export function systemMessageText(msg: Message): string {
   let text = "";
   for (const block of msg.content) {
     switch (block.kind) {

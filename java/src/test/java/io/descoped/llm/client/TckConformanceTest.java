@@ -2646,6 +2646,7 @@ final class TckConformanceTest {
             } else if ("stream".equals(mode)) {
                 // pause_after_first_chunk_ms: the consumer stops pulling for that long after the first chunk.
                 Long pauseMs = sc.getLong("pause_after_first_chunk_ms").orElse(null);
+                Long cancelAfter = sc.getLong("cancel_after_chunks").orElse(null);
                 ChunkStream stream = chat.dispatchStream(request, cancel);
                 sc.getLong("pause_before_first_chunk_ms").ifPresent(TckConformanceTest::pause);
                 actualResp =
@@ -2654,6 +2655,9 @@ final class TckConformanceTest {
                                     received.add(chunk);
                                     if (received.size() == 1 && pauseMs != null) {
                                         pause(pauseMs);
+                                    }
+                                    if (cancelAfter != null && received.size() == cancelAfter) {
+                                        cancel.cancel();
                                     }
                                 });
             } else {

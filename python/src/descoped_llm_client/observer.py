@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from collections.abc import Generator
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -190,6 +191,17 @@ def current() -> CallState | None:
     return _CURRENT.get()
 
 
+@contextlib.contextmanager
+def outside_call() -> Generator[None]:
+    """Around a limiter's ``acquire`` or an observer's callback: a call it makes itself is no part
+    of the call in scope."""
+    token = _CURRENT.set(None)
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
+
+
 def attempt_end(
     status: int | None,
     safe_headers: dict[str, str],
@@ -216,7 +228,7 @@ def attempt_end(
         queued_ms=None if queued is None else _ms(queued),
     )
     # `Exception` only: a native `asyncio.CancelledError` must still propagate (spec §1.7).
-    with contextlib.suppress(Exception):
+    with contextlib.suppress(Exception), outside_call():
         call.observer.on_attempt_end(event)
 
 

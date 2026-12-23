@@ -112,8 +112,7 @@ count may hold image or audio tokens, and the events do not split them.
 
 A count that the provider does not report is not in the event, so the span has no attribute for it. A reported 0 is on
 the span. The conventions leave a cache count of 0 off the span, and take only a count above 0 for a counter, so a 0 is
-not there. A failed or abandoned call has no token count in its event, so it adds nothing to the counters. The
-conventions ask for a measurement of every `embed` call, so one without a count gives a 0.
+not there. The conventions ask for a measurement of every `embed` call, so one without a count gives a 0.
 
 The two `gen_ai.client.inference` histograms use the buckets the conventions give: `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30,
 60`. Ours use the same and then `120, 300, 600`, because a call may run for ten minutes. The two for embeddings use

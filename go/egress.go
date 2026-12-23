@@ -308,16 +308,6 @@ func isASCIIDigits(s string) bool {
 	return true
 }
 
-// transportErrorText is the text of a transport failure without the request URL that net/http wraps
-// around it: the URL holds the caller's base_url path and, on list_models, a page token.
-func transportErrorText(err error) string {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return urlErr.Err.Error()
-	}
-	return err.Error()
-}
-
 // CaptureSafeHeaders extracts only the safe diagnostic header allowlist (spec §6.3).
 // A header sent more than once is reported once, its values joined with ", " in the order
 // received. A value with any character outside 0x20..0x7E and HTAB renders as "<non-ascii>".
@@ -383,10 +373,12 @@ func asProviderError(err error) *LlmProviderError {
 }
 
 type httpEgress struct {
-	client   *http.Client
-	options  ClientOptions
-	provider string // the profile id
-	kind     ProviderKind
+	// transport sends one request. An http.Client over it would read the address of a redirect, which is never
+	// followed (spec §6.1), and fail the call when it cannot.
+	transport *http.Transport
+	options   ClientOptions
+	provider  string // the profile id
+	kind      ProviderKind
 	// redacted is the text that replaces the provider's secret in an error, empty for a provider without one.
 	redacted string
 	// closing is done once the provider is closed: nothing is sent from then on (spec §1.7).
@@ -409,8 +401,8 @@ func proxyUnlessPlainHTTP(r *http.Request) (*url.URL, error) {
 	return http.ProxyFromEnvironment(r)
 }
 
-// newHTTPClient is the HTTP client of one provider: no provider shares a connection with another.
-func newHTTPClient(options ClientOptions, profile *ProviderProfile) (*http.Client, error) {
+// newTransport is the HTTP transport of one provider: no provider shares a connection with another.
+func newTransport(options ClientOptions, profile *ProviderProfile) (*http.Transport, error) {
 	tlsConfig, err := options.tlsConfig(profile)
 	if err != nil {
 		return nil, err
@@ -420,28 +412,23 @@ func newHTTPClient(options ClientOptions, profile *ProviderProfile) (*http.Clien
 		Timeout:   connectTimeout,
 		KeepAlive: 30 * time.Second,
 	}
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 proxyUnlessPlainHTTP,
-			DialContext:           dialer.DialContext,
-			TLSClientConfig:       tlsConfig,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   connectTimeout,
-			ExpectContinueTimeout: 1 * time.Second,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	return &http.Transport{
+		Proxy:                 proxyUnlessPlainHTTP,
+		DialContext:           dialer.DialContext,
+		TLSClientConfig:       tlsConfig,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   connectTimeout,
+		ExpectContinueTimeout: 1 * time.Second,
 	}, nil
 }
 
-// newHTTPEgress is the egress of one provider's profile over client: the retry policy and limiter are told its id
+// newHTTPEgress is the egress of one provider's profile over transport: the retry policy and limiter are told its id
 // and kind. The secret of cred, nil for a provider without one, is kept out of every error.
-func newHTTPEgress(options ClientOptions, profile *ProviderProfile, cred *ProviderCredential, client *http.Client) *httpEgress {
+func newHTTPEgress(options ClientOptions, profile *ProviderProfile, cred *ProviderCredential, transport *http.Transport) *httpEgress {
 	opts := options.withDefaults()
-	// client has read both; no copy of the key stays here (spec §6.6).
+	// transport has read both; no copy of the key stays here (spec §6.6).
 	opts.TrustAnchorsPEM, opts.ClientIdentity = nil, nil
 	redacted := ""
 	if cred != nil {
@@ -451,7 +438,7 @@ func newHTTPEgress(options ClientOptions, profile *ProviderProfile, cred *Provid
 	return &httpEgress{
 		closing:    closing,
 		beginClose: beginClose,
-		client:     client,
+		transport:  transport,
 		options:    opts,
 		provider:   profile.ID(),
 		kind:       profile.Kind(),
@@ -477,8 +464,8 @@ func (e *httpEgress) Close() {
 		e.secret = nil
 	}
 	e.mu.Unlock()
-	if e.client != nil {
-		e.client.CloseIdleConnections()
+	if e.transport != nil {
+		e.transport.CloseIdleConnections()
 	}
 }
 
@@ -515,8 +502,8 @@ func (e *httpEgress) begin(ctx context.Context, call *callSpec) (*sentSecrets, f
 		if last {
 			// The connections this call and others used when the provider was closed. net/http takes a cancelled
 			// HTTP/2 stream off its connection in the background, so that one may be idle only a moment later.
-			e.client.CloseIdleConnections()
-			time.AfterFunc(time.Second, e.client.CloseIdleConnections)
+			e.transport.CloseIdleConnections()
+			time.AfterFunc(time.Second, e.transport.CloseIdleConnections)
 		}
 	}, nil
 }
@@ -911,7 +898,7 @@ func (e *httpEgress) readBody(
 		if !stoppedBeforeFire || timedOut.Load() || isTimeoutError(err) {
 			return body, NewUpstreamTimeoutError(phase)
 		}
-		return body, NewHTTPError(transportErrorText(err))
+		return body, NewHTTPError(err.Error())
 	}
 	return body, nil
 }
@@ -946,7 +933,7 @@ func readStreamBody(
 		if timedOut.Load() || isTimeoutError(err) {
 			return nil, NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 		}
-		return nil, NewHTTPError(transportErrorText(err))
+		return nil, NewHTTPError(err.Error())
 	}
 	if int64(len(body)) > limit {
 		return nil, NewParseError(fmt.Sprintf("response body exceeds %d bytes", limit))
@@ -1099,7 +1086,7 @@ func (e *httpEgress) sendAttempt(req *http.Request, stepTimeout time.Duration, c
 		cancelReq()
 	})
 	sentAt := time.Now()
-	resp, err := e.client.Do(req)
+	resp, err := e.transport.RoundTrip(req)
 	stoppedBeforeFire := timer.Stop()
 	return sentAttempt{
 		resp:              resp,
@@ -1131,7 +1118,7 @@ func (e *httpEgress) classifyAttempt(
 		return failure{err: NewCancelledError(), duration: sent.duration}, true
 	case sent.err != nil:
 		cancelReq()
-		f = failure{err: NewHTTPError(transportErrorText(sent.err)), duration: sent.duration}
+		f = failure{err: NewHTTPError(sent.err.Error()), duration: sent.duration}
 		if !sent.stoppedBeforeFire || sent.timedOut.Load() || isTimeoutError(sent.err) {
 			f.err = b.timeout()
 		}
@@ -1724,7 +1711,7 @@ func (p *streamProducer[C]) endRead(ctx context.Context, readErr error) {
 	if isTimeoutError(readErr) {
 		errOut = NewUpstreamTimeoutError(TimeoutPhaseStreamIdle)
 	} else {
-		errOut = p.secrets.clean(NewHTTPError(transportErrorText(readErr)))
+		errOut = p.secrets.clean(NewHTTPError(readErr.Error()))
 	}
 	p.deliverLast(ctx, p.failed(errOut))
 }

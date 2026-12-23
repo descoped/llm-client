@@ -36,7 +36,7 @@ alike.
 - **Embeddings.** The same provider generates vector embeddings without implicit chunking or truncation.
 - **Transcription.** Speech-to-text with word timestamps and speaker diarization where supported.
 - **Image generation and editing.** Generates and edits images via hosted APIs or local diffusion servers.
-- **Text-to-speech.** Unary and streaming speech synthesis as WAV, raw PCM or MP3.
+- **Text-to-speech.** Unary and streaming speech synthesis as WAV, raw PCM, MP3, Opus, AAC or FLAC.
 - **Decisions.** Calibrated probabilities for yes/no, choice and score questions about a state, from decision models.
 - **Typed responses and verbatim replay.** Structured text, reasoning, tool calls, normalized token usage and finish
   reasons, preserving opaque reasoning signatures and hosted tool state across turns.

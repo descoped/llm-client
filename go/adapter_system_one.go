@@ -65,7 +65,7 @@ func NewSystemOneProvider(
 	if profile == nil || profile.Kind() != ProviderKindSystemOne {
 		return nil, NewConfigurationError("NewSystemOneProvider requires ProviderKindSystemOne")
 	}
-	client, err := newHTTPClient(options, profile)
+	transport, err := newTransport(options, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func NewSystemOneProvider(
 		}
 		p.authMode, p.authHeader, p.hasAuth = cred.AuthMode(), newSecretBytes(header), true
 	}
-	p.egress = newHTTPEgress(options, profile, cred, client)
+	p.egress = newHTTPEgress(options, profile, cred, transport)
 	return p, nil
 }
 

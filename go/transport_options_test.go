@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -140,7 +141,7 @@ func TestOptionsOfAProviderHoldNoTLSMaterial(t *testing.T) {
 		if options := egress.Options(); options.TrustAnchorsPEM != nil || options.ClientIdentity != nil {
 			t.Errorf("%s: the options hold TLS material", name)
 		}
-		config := egress.client.Transport.(*http.Transport).TLSClientConfig
+		config := egress.transport.TLSClientConfig
 		if config == nil || config.GetClientCertificate == nil || config.InsecureSkipVerify {
 			t.Errorf("%s: the transport has not got both options", name)
 		} else if !onlyAuthority.Equal(config.RootCAs) {
@@ -302,6 +303,47 @@ func TestACallOfALimiterIsNoAttemptOfTheCallItAdmits(t *testing.T) {
 	}
 	observer.mu.Lock()
 	defer observer.mu.Unlock()
+	if len(observer.attempts) != 1 {
+		t.Fatalf("%d attempts reported, want the one of the observed call", len(observer.attempts))
+	}
+}
+
+// callingObserver makes a call of its own, once, with the context it got when an attempt ends.
+type callingObserver struct {
+	recordingObserver
+	once sync.Once
+	call func(context.Context)
+}
+
+func (o *callingObserver) OnAttemptEnd(ctx context.Context, e AttemptEndEvent) {
+	o.recordingObserver.OnAttemptEnd(ctx, e)
+	o.once.Do(func() { o.call(ctx) })
+}
+
+// A call an observer makes to another provider, with the context it got, is no part of the call it reports.
+func TestACallOfAnObserverIsNoAttemptOfTheCallItReports(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(transportUnaryAnswer))
+	}))
+	defer server.Close()
+	inner, err := OpenAICompatible(server.URL, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inner.Close()
+	observer := &callingObserver{call: func(ctx context.Context) {
+		if _, err := chatOf(t, inner).Dispatch(ctx, pingRequest()); err != nil {
+			t.Error(err)
+		}
+	}}
+	outer, err := OpenAICompatible(server.URL, "k", WithClientOptions(ClientOptions{Observer: observer}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outer.Close()
+	if _, err := chatOf(t, outer).Dispatch(context.Background(), pingRequest()); err != nil {
+		t.Fatal(err)
+	}
 	if len(observer.attempts) != 1 {
 		t.Fatalf("%d attempts reported, want the one of the observed call", len(observer.attempts))
 	}

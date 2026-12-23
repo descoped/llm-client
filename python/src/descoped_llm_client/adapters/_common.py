@@ -72,7 +72,7 @@ def json_in_string(value: Any) -> str:
         return json.dumps(
             value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
         )
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, RecursionError) as exc:
         error = type(exc).__name__
     raise LlmProviderError.configuration(f"request is not encodable: {error}")
 
@@ -114,8 +114,8 @@ def json_body(body: Mapping[str, Any]) -> bytes:
     """Encode a request body as UTF-8 JSON (as httpx's ``json=`` does), with the token of each
     ``McpToken`` in its place.
 
-    A lone surrogate, NaN, a circular or a non-JSON value is ``configuration``, and so is an MCP
-    token whose credential is closed; nothing is sent.
+    A lone surrogate, NaN, a circular, too deep or non-JSON value is ``configuration``, and so is
+    an MCP token whose credential is closed; nothing is sent.
     """
     try:
         return json.dumps(
@@ -125,7 +125,7 @@ def json_body(body: Mapping[str, Any]) -> bytes:
             allow_nan=False,
             default=_encode_secret,
         ).encode("utf-8")
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, RecursionError) as exc:
         error = LlmProviderError.configuration(f"request is not encodable: {type(exc).__name__}")
     except LlmProviderError as exc:
         # A closed credential, made afresh without the notes ``json`` adds on the way out.

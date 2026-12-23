@@ -35,6 +35,7 @@ from descoped_llm_client.observer import (
     active,
     attempt_end,
     current,
+    outside_call,
 )
 from descoped_llm_client.provider import CancellationToken, ClientOptions, SpeechStream
 from descoped_llm_client.retry import (
@@ -744,7 +745,7 @@ class ResponseStream(AsyncIterator[C], Generic[C]):
             chunk = await self._gen.__anext__()
             if not self._closed:
                 return chunk
-        except (StopAsyncIteration, LlmProviderError):
+        except Exception:
             if not self._closed:
                 await self.aclose()
                 raise
@@ -857,6 +858,12 @@ class SseDecoder(Generic[C]):
 _TRANSPORT_ERRORS = (httpx.HTTPError, ssl.SSLError)
 
 
+async def _drop_location(response: httpx.Response) -> None:
+    """Takes the address off a redirect. It is never followed (spec §6.1), but httpx reads it all
+    the same, and fails the call when it cannot."""
+    response.headers.pop("location", None)
+
+
 def _transport_error_text(exc: httpx.HTTPError | ssl.SSLError) -> str:
     """Message for a transport failure.
 
@@ -925,6 +932,7 @@ class HttpEgress:
             headers={"accept-encoding": "identity"},
             cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
             follow_redirects=False,
+            event_hooks={"response": [_drop_location]},
             mounts={"http://": None},
             limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
         )
@@ -1355,11 +1363,13 @@ class HttpEgress:
         cancellation) ends the call as `internal` (spec §6.2.5)."""
         try:
             if deadline is None:
-                return await limiter.acquire(info, cancel)
+                with outside_call():
+                    return await limiter.acquire(info, cancel)
             bound = asyncio.timeout_at(deadline)
             try:
                 async with bound:
-                    return await limiter.acquire(info, cancel)
+                    with outside_call():
+                        return await limiter.acquire(info, cancel)
             except TimeoutError:
                 if bound.expired():
                     raise LlmProviderError.upstream_timeout(phase) from None
@@ -1510,6 +1520,8 @@ class HttpEgress:
                     permit.stated(decoder.usage())
                     yield c
                 if ended:
+                    if cancel is not None and cancel.is_cancelled:
+                        raise LlmProviderError.cancelled()
                     permit.stated(decoder.usage())
                     permit.release(None)
                     return
@@ -1518,11 +1530,15 @@ class HttpEgress:
                 pending = decoder.finish() if raw_bytes is None else decoder.push(raw_bytes)
                 del raw_bytes  # an error's traceback shows this frame
         except LlmProviderError as exc:
+            if cancel is not None and cancel.is_cancelled:
+                # The caller cancelled before it read this error (spec §1.7).
+                error = LlmProviderError.cancelled()
+            else:
+                error = secrets.clean(exc)
             # What arrived but was not read when the call was cancelled does not count (spec §6.5).
-            if not _is_cancelled(exc):
+            if not _is_cancelled(error):
                 permit.stated(decoder.usage())
             # Released before the error reaches the consumer.
-            error = secrets.clean(exc)
             permit.release(error)
         except BaseException as exc:
             # GeneratorExit (closed early) and native cancellation release as cancelled.
