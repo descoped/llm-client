@@ -25,7 +25,7 @@ TLS = REPO / "tck" / "tls"
 WORK = Path(tempfile.gettempdir()) / "llm-client-load"
 LANGUAGES = ("rust", "ts", "python", "java", "go")
 
-# scenario: (calls, what every call must end as, all of them are open at the server at once)
+# scenario: (calls, what every call must end as, all but the first are open at the server at once)
 PLAN = {
     "unary": (300, "ok", True),
     "stream": (200, "ok", True),
@@ -144,8 +144,8 @@ def judge(scenario: str, outcomes: dict[str, int], count: dict) -> list[str]:
         problems.append(f"{count.get('requests', 0)} requests arrived for {calls} calls")
     if count.get("open"):
         problems.append(f"{count['open']} requests are still open")
-    if at_once and count.get("peak") != calls:
-        problems.append(f"only {count.get('peak', 0)} of {calls} calls were open at once")
+    if at_once and count.get("peak") != calls - 1:
+        problems.append(f"{count.get('peak', 0)} calls were open at once, not {calls - 1}")
     return problems
 
 

@@ -93,7 +93,8 @@ func main() {
 			defer mu.Unlock()
 			outcomes[result]++
 		}
-		for range calls {
+		one()
+		for range calls - 1 {
 			if scenario == "sequential" {
 				one()
 			} else {

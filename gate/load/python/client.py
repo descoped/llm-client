@@ -65,10 +65,12 @@ async def main() -> None:
         providers.append(provider)
         chat = provider.chat()
         assert chat is not None
+        results = [await outcome(chat, scenario)]
+        rest = range(int(calls) - 1)
         if scenario == "sequential":
-            results = [await outcome(chat, scenario) for _ in range(int(calls))]
+            results += [await outcome(chat, scenario) for _ in rest]
         else:
-            results = await asyncio.gather(*(outcome(chat, scenario) for _ in range(int(calls))))
+            results += await asyncio.gather(*(outcome(chat, scenario) for _ in rest))
         print(json.dumps({"scenario": scenario, "outcomes": Counter(results)}), flush=True)
     print("done", flush=True)
     await asyncio.to_thread(sys.stdin.read)

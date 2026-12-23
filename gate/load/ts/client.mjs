@@ -39,11 +39,12 @@ for (const item of plan) {
     retryPolicy: new NoRetry(),
   })
   providers.push(provider)
-  const results = []
+  const results = [await outcome(provider.chat, scenario)]
   if (scenario === 'sequential') {
-    for (let i = 0; i < Number(calls); i++) results.push(await outcome(provider.chat, scenario))
+    for (let i = 1; i < Number(calls); i++) results.push(await outcome(provider.chat, scenario))
   } else {
-    results.push(...(await Promise.all(Array.from({ length: Number(calls) }, () => outcome(provider.chat, scenario)))))
+    const rest = Array.from({ length: Number(calls) - 1 }, () => outcome(provider.chat, scenario))
+    results.push(...(await Promise.all(rest)))
   }
   const outcomes = {}
   for (const result of results) outcomes[result] = (outcomes[result] ?? 0) + 1

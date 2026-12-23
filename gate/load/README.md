@@ -5,14 +5,15 @@ One client program per language makes the same calls to a Chat Completions serve
 machine and no key is needed.
 
 Every client does the same for each scenario: it builds one provider with `NoRetry` and the test authority of `tck/tls`,
-makes the calls (all at once, except `sequential`), and prints how many ended in each way. A failed call ends as its
-error kind. The client keeps its providers until `run.py` has read the server's counts, so a request that is still open
+makes the first call alone and then all others at once (except in `sequential`), and prints how many ended in each way.
+The first call leaves a connection behind: without one, some HTTP clients open a connection per call and never meet a
+server's limit of streams. A failed call ends as its error kind. The client keeps its providers until `run.py` has read the server's counts, so a request that is still open
 then is one the client did not let go of.
 
 | Scenario | What the server does | How every call must end |
 |---|---|---|
-| `unary` | answers after 0.8 seconds | `ok`, all calls open at once |
-| `stream` | sends a chunk every 40 ms, then ends the stream | `ok`, all calls open at once |
+| `unary` | answers after 0.8 seconds | `ok`, all but the first open at once |
+| `stream` | sends a chunk every 40 ms, then ends the stream | `ok`, all but the first open at once |
 | `close` | keeps the stream open; the client closes it after the first chunk | `closed` |
 | `cancel` | keeps the stream open; the client cancels the call after the first chunk | `cancelled` |
 | `cut` | drops the connection after the first chunk | `http` |

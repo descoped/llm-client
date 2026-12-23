@@ -59,9 +59,9 @@ async fn main() {
 
         let mut outcomes = BTreeMap::<String, usize>::new();
         let mut running = Vec::new();
-        for _ in 0..calls {
+        for i in 0..calls {
             let one = tokio::spawn(outcome(provider.clone(), scenario.to_owned()));
-            if scenario == "sequential" {
+            if i == 0 || scenario == "sequential" {
                 *outcomes.entry(one.await.expect("no panic")).or_default() += 1;
             } else {
                 running.push(one);

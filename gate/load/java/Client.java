@@ -62,14 +62,15 @@ final class Client {
     private static Map<String, Integer> run(Provider provider, String scenario, int calls) {
         var outcomes = new ConcurrentSkipListMap<String, Integer>();
         Runnable one = () -> outcomes.merge(outcome(provider, scenario), 1, Integer::sum);
+        one.run();
         if (scenario.equals("sequential")) {
-            for (int i = 0; i < calls; i++) {
+            for (int i = 1; i < calls; i++) {
                 one.run();
             }
             return outcomes;
         }
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (int i = 0; i < calls; i++) {
+            for (int i = 1; i < calls; i++) {
                 threads.submit(one);
             }
         }
