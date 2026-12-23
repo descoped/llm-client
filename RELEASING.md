@@ -61,8 +61,8 @@ Published: Go, Go OpenTelemetry
 The names are `Rust`, `TypeScript`, `Python`, `Java` and `Go` for the clients, and the language followed by
 `OpenTelemetry` for the package in `otel/`: `Rust OpenTelemetry`, `TypeScript OpenTelemetry`, `Python OpenTelemetry`,
 `Java OpenTelemetry` and `Go OpenTelemetry`. They are separated by commas. `.github/scripts/check-release.sh`
-(`just release-check <version>`) checks that line, every package's version, and that every OpenTelemetry package
-requires the same lowest client (the script's `client_floor`, never above the version released). Each publish workflow
+(`just release-check <version>`) checks that line, every package's version, and that every OpenTelemetry package takes
+the clients of the released minor version only, from the script's `client_floor` on. Each publish workflow
 runs it on the tag's code before it builds anything, and refuses a package the line does not name. It reads the line
 from `main`, so a package can join a release after its tag, for example when its registry was not set up in time: add it
 to the line on `main`, run its workflow for the version, and run the GitHub release step again for the notes. This holds
@@ -91,11 +91,15 @@ for tags from `v0.1.1` on: the tag `v0.1.0` predates the script, so its publish 
    - **Go OpenTelemetry** (`github.com/descoped/llm-client/otel/go` via tag `otel/go/v<version>`):
      `.github/workflows/publish-otel-go.yml` (environment `go`)
 
-Each OpenTelemetry package requires the client from the first version its observer works with, not the version it is
-released with: in `otel/rust/Cargo.toml` the version beside the path, in `otel/ts/package.json` the peer dependency, in
-`otel/python/pyproject.toml` the dependency, in `otel/java/pom.xml` the property `llm-client.version`, and in
-`otel/go/go.mod` the `require` (its `replace` builds against the client beside it, and a module that depends on it
-ignores the `replace`). Each is built and tested against the client in this repository. The Rust and Go packages are
+Each OpenTelemetry package takes the clients of its own minor version (from 1.0 on, major version), from the first one
+its observer works with: in `otel/rust/Cargo.toml` the version beside the path, in `otel/ts/package.json` the peer
+dependency, in `otel/python/pyproject.toml` the dependency, in `otel/java/pom.xml` the property `llm-client.version`,
+and in `otel/go/go.mod` the `require` (its `replace` builds against the client beside it, and a module that depends on
+it ignores the `replace`). The client contains what an observer throws, so a package beside a client it does not fit
+would lose the telemetry without a sign. Maven has no upper limit that holds: a version range replaces the client the
+application asked for. The Java observer therefore checks its client when it is made. So a release that is the first of
+its minor version to publish a client also publishes the OpenTelemetry package of that language, and the release check
+fails without it. Each package is built and tested against the client in this repository. The Rust and Go packages are
 verified against the client on its registry, so a release that publishes the Rust or Go client publishes it before the
 OpenTelemetry package.
 
@@ -152,11 +156,10 @@ publishing.
   `<version>-SNAPSHOT` until `release:prepare`; for a minor or major version, move it from the next patch SNAPSHOT that
   the last release left to `<version>-SNAPSHOT` in this PR. `release:prepare` releases `java/` only, so
   `otel/java/pom.xml` carries `<version>` itself, as a `Cargo.toml` does.) For a minor or major version the same PR also
-  moves the Rust OpenTelemetry package's requirement on the client to `<version>`: Cargo reads a `0.x` requirement as
-  that minor version only, and checks it against the client beside it. So a minor or major version that publishes Rust
-  also publishes Rust OpenTelemetry. The other four OpenTelemetry packages keep their lowest client (`client_floor` in
-  `check-release.sh`), unless an observer no longer works with that client: then the same PR moves `client_floor` and
-  the four manifests to `<version>`, and `just release-check` fails until it does. The same PR moves the install lines
+  moves the client that the five OpenTelemetry packages take to `<version>`: `client_floor` in `check-release.sh` and
+  the five manifests, with the upper limit in `otel/python/pyproject.toml`. For a patch version they stay, unless an
+  observer needs something the earlier clients of that minor version do not have. `just release-check` fails until
+  both hold. The same PR moves the install lines
   of the published packages to the new version (the table in `README.md`, `rust/README.md`, `java/README.md`,
   `go/README.md`).
 - `just release-check <version>` passes on `main` and prints the packages the release publishes.

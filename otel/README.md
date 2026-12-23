@@ -12,7 +12,16 @@ application they do nothing.
 | Java | `io.descoped.llm:llm-client-otel` | [`java/`](java/README.md) |
 | Go | `github.com/descoped/llm-client/otel/go` | [`go/`](go/README.md) |
 
-Upgrade the package together with the client: it reads the events of the client's own release.
+A package works with the clients of its own minor version, and from 1.0 on of its own major version: upgrade both
+together. This is what another client gives:
+
+| Language | With another client |
+|---|---|
+| Rust | Cargo gives the package a second copy of the client, whose types do not fit yours: the build fails |
+| TypeScript | The peer dependency does not match: npm refuses the installation, pnpm warns |
+| Python | The installer finds no versions that fit |
+| Java | The constructor of the observer throws an `IllegalStateException` that names both versions |
+| Go | The build fails when a field or a type that the package reads has changed. Go has no upper limit for a version |
 
 A [Grafana dashboard](grafana/README.md) shows what they report.
 

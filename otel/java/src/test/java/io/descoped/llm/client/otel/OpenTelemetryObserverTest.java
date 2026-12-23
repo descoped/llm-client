@@ -1,17 +1,20 @@
 package io.descoped.llm.client.otel;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.CancellationToken;
 import io.descoped.llm.client.ClientOptions;
 import io.descoped.llm.client.DecisionRequest;
 import io.descoped.llm.client.DecisionState;
-import io.descoped.llm.client.Provider;
 import io.descoped.llm.client.LlmProviders;
 import io.descoped.llm.client.LlmRequest;
 import io.descoped.llm.client.Message;
+import io.descoped.llm.client.Provider;
 import io.descoped.llm.client.Question;
 import io.descoped.llm.client.observer.LlmObserver;
 import io.opentelemetry.api.OpenTelemetry;
@@ -26,11 +29,18 @@ import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import java.io.File;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -38,6 +48,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** The observer on a real provider with the OpenTelemetry SDK: what the events alone do not show. */
 class OpenTelemetryObserverTest {
@@ -222,5 +235,50 @@ class OpenTelemetryObserverTest {
     @Test
     void withoutAnSdkTheCallIsUntouched() throws Exception {
         assertEquals("hi", streamAfterA429(new OpenTelemetryObserver(OpenTelemetry.noop())));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "0.4.0, 0.4.0", "0.4.0, 0.4.7", "0.4.2, 0.4.0", "0.4.0, 0.4.1-SNAPSHOT", "1.2.0, 1.9.3", "0.4.0,"
+    })
+    void takesAClientOfItsMinorVersion(String version, String client) {
+        assertDoesNotThrow(() -> OpenTelemetryObserver.requireSameMinor(version, client));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0.4.0, 0.3.2", "0.4.0, 0.5.0", "0.4.0, 0.40.0", "0.4.0, 0.5.0-SNAPSHOT", "1.2.0, 2.0.0"})
+    void refusesAClientOfAnotherMinorVersion(String version, String client) {
+        IllegalStateException error =
+                assertThrows(
+                        IllegalStateException.class,
+                        () -> OpenTelemetryObserver.requireSameMinor(version, client));
+        assertTrue(error.getMessage().contains("found " + client), error.getMessage());
+    }
+
+    /** The version is read where Maven writes it into the client's jar. */
+    @Test
+    void refusesToBeMadeWithAClientOfAnotherMinorVersion(@TempDir Path jar) throws Exception {
+        Path maven =
+                Files.createDirectories(jar.resolve("META-INF/maven/io.descoped.llm/llm-client"));
+        Files.writeString(maven.resolve("pom.properties"), "version=99.0.0\n");
+        List<URL> urls = new ArrayList<>(List.of(jar.toUri().toURL()));
+        for (String property : List.of("java.class.path", "jdk.module.path")) {
+            for (String entry : System.getProperty(property, "").split(File.pathSeparator)) {
+                urls.add(Path.of(entry).toUri().toURL());
+            }
+        }
+        // Without a parent: the platform's loader would give the classes of the modules this test runs in.
+        try (URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), null)) {
+            Class<?> openTelemetry = loader.loadClass(OpenTelemetry.class.getName());
+            Object noop = openTelemetry.getMethod("noop").invoke(null);
+            var constructor =
+                    loader.loadClass(OpenTelemetryObserver.class.getName())
+                            .getConstructor(openTelemetry);
+            var error =
+                    assertThrows(
+                            InvocationTargetException.class, () -> constructor.newInstance(noop));
+            assertInstanceOf(IllegalStateException.class, error.getCause());
+            assertTrue(error.getCause().getMessage().contains("found 99.0.0"));
+        }
     }
 }
