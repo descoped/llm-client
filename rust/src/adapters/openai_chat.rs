@@ -5,8 +5,8 @@ use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, StreamBlocks, canonical_json, embeddings, encode_path_segment,
     encode_query_value, event_object, images, json_entry, json_object, media_url, merge_counts,
     no_answer, no_open_call, non_empty, openai_dialect_error, parse_openai_models_list, put,
-    speech, system_one, tool_arguments, tool_result_output, transcription, upstream_error,
-    url_citation, wire_location,
+    speech, system_one, tool_arguments, tool_result_output, transcription, typed_entry,
+    upstream_error, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -392,7 +392,7 @@ impl Chat for Connection {
                     if is_openrouter {
                         upstream_error(kind, val.pointer("/choices/0/error"), classify)?;
                     }
-                    parse_chat_body(&val, model, is_openrouter)
+                    parse_chat_body(&val, model, kind)
                 },
                 |response| Some(response.usage),
             )
@@ -891,13 +891,30 @@ fn user_messages(
     Ok(())
 }
 
-/// The Chat form of an assistant message: its text, its tool calls and its reasoning.
+/// A `thinking` part of an assistant message's `content`.
+fn thinking_part(text: &str, signature: Option<&str>) -> Value {
+    let entries = if text.is_empty() {
+        json!([])
+    } else {
+        json!([{ "type": "text", "text": text }])
+    };
+    let mut part = json!({ "type": "thinking", "thinking": entries });
+    if let Some(signature) = signature {
+        part["signature"] = json!(signature);
+    }
+    part
+}
+
+/// The Chat form of an assistant message: its text, its tool calls and its reasoning. The `content` is a
+/// list of parts when a block of this provider kind goes back only as a part (spec §7).
 fn assistant_message(
     msg: &Message,
     dialect: ChatDialect,
     profile: &ProviderProfile,
 ) -> Result<Value, LlmProviderError> {
     let mut text_parts = String::new();
+    let mut parts: Vec<Value> = Vec::new();
+    let mut needs_parts = false;
     let mut tool_calls: Vec<Value> = Vec::new();
     let mut reasoning = String::new();
     let mut reasoning_details: Vec<Value> = Vec::new();
@@ -905,6 +922,9 @@ fn assistant_message(
         match block {
             ContentBlock::Text { text, .. } => {
                 text_parts.push_str(text);
+                if !text.is_empty() {
+                    parts.push(json!({ "type": "text", "text": text }));
+                }
             }
             ContentBlock::ToolUse {
                 id, name, input, ..
@@ -916,27 +936,35 @@ fn assistant_message(
                     "function": { "name": name, "arguments": args },
                 }));
             }
-            // Never into the visible `content`. What another provider signed or encrypted is left
-            // out.
+            // What another provider signed or encrypted is left out.
             ContentBlock::Thinking {
                 text,
-                signature: None,
-                encrypted: None,
-                ..
-            } => reasoning.push_str(text),
-            ContentBlock::Thinking {
-                encrypted: Some(encrypted),
-                provider: Some(ProviderKind::Openrouter),
-                ..
+                signature,
+                encrypted,
+                provider,
             } => {
-                if let Some(details) = parse_reasoning_details(encrypted) {
+                let is_signed_here = signature.is_some() && *provider == Some(profile.kind());
+                if is_signed_here {
+                    needs_parts = true;
+                    parts.push(thinking_part(text, signature.as_deref()));
+                } else if signature.is_none() && encrypted.is_none() && !text.is_empty() {
+                    reasoning.push_str(text);
+                    parts.push(thinking_part(text, None));
+                }
+                if let Some(encrypted) = encrypted
+                    && *provider == Some(ProviderKind::Openrouter)
+                    && let Some(details) = parse_reasoning_details(encrypted)
+                {
                     reasoning_details.extend(details);
                 }
             }
-            // Chat Completions has no block of its own for a provider's tools.
-            ContentBlock::Thinking { .. }
-            | ContentBlock::RedactedThinking { .. }
-            | ContentBlock::ProviderTool { .. } => {}
+            ContentBlock::ProviderTool { provider, data } => {
+                if *provider == profile.kind() {
+                    needs_parts = true;
+                    parts.push(Value::Object(data.clone()));
+                }
+            }
+            ContentBlock::RedactedThinking { .. } => {}
             ContentBlock::Image { .. }
             | ContentBlock::Document { .. }
             | ContentBlock::ToolResult { .. } => {
@@ -948,7 +976,11 @@ fn assistant_message(
     }
     let mut obj = Map::new();
     obj.insert("role".into(), json!("assistant"));
-    if !text_parts.is_empty() || tool_calls.is_empty() {
+    if needs_parts {
+        obj.insert("content".into(), Value::Array(parts));
+        // The parts hold it.
+        reasoning.clear();
+    } else if !text_parts.is_empty() || tool_calls.is_empty() {
         obj.insert("content".into(), json!(text_parts));
     }
     if !tool_calls.is_empty() {
@@ -1237,15 +1269,130 @@ fn minted_call_id() -> String {
     format!("chat-call:{}", uuid::Uuid::now_v7())
 }
 
-/// The text of a message or a delta. Its `content` is a string, or `null` or absent when there is none; the
-/// library has no block for anything else (spec §7).
-fn message_content(message: &Value) -> Result<Option<&str>, LlmProviderError> {
-    match message.get("content") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text.as_str()).filter(|text| !text.is_empty())),
-        Some(Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => Err(
-            LlmProviderError::parse("the content of a Chat Completions message is not a string"),
-        ),
+/// A piece of the `content` of a message or a delta.
+enum ContentPiece {
+    Text(String),
+    Thinking {
+        text: String,
+        signature: Option<String>,
+    },
+    /// A part without a kind of its own.
+    Other(Map<String, Value>),
+}
+
+/// The `content` of a message or a delta: a string, a list of typed parts, or `null` or absent when there
+/// is none (spec §7).
+fn message_content(message: &Value) -> Result<Vec<ContentPiece>, LlmProviderError> {
+    let pieces = match message.get("content") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::String(text)) => vec![ContentPiece::Text(text.clone())],
+        Some(Value::Array(parts)) => parts.iter().map(content_part).collect::<Result<_, _>>()?,
+        Some(Value::Bool(_) | Value::Number(_) | Value::Object(_)) => {
+            return Err(LlmProviderError::parse(
+                "the content of a Chat Completions message is neither a string nor a list",
+            ));
+        }
+    };
+    Ok(pieces
+        .into_iter()
+        .filter(|piece| match piece {
+            ContentPiece::Text(text) => !text.is_empty(),
+            ContentPiece::Thinking { text, signature } => !text.is_empty() || signature.is_some(),
+            ContentPiece::Other(_) => true,
+        })
+        .collect())
+}
+
+/// One part of a `content` list.
+fn content_part(part: &Value) -> Result<ContentPiece, LlmProviderError> {
+    let (object, kind) = typed_entry(Some(part), "a Chat Completions content part")?;
+    match kind {
+        "text" => object
+            .get("text")
+            .and_then(Value::as_str)
+            .map(|text| ContentPiece::Text(text.to_owned()))
+            .ok_or_else(|| {
+                LlmProviderError::parse("a Chat Completions text part has no string text")
+            }),
+        "thinking" => Ok(match thinking_text(object) {
+            Some(text) => ContentPiece::Thinking {
+                text,
+                signature: non_empty(part, "signature"),
+            },
+            None => ContentPiece::Other(object.clone()),
+        }),
+        _ => Ok(ContentPiece::Other(object.clone())),
+    }
+}
+
+/// The joined text of a `thinking` part, or `None` when it holds anything but text entries.
+fn thinking_text(part: &Map<String, Value>) -> Option<String> {
+    part.get("thinking")?
+        .as_array()?
+        .iter()
+        .map(|entry| {
+            entry
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|_| non_empty(entry, "type").as_deref() == Some("text"))
+                .map(ToOwned::to_owned)
+        })
+        .collect()
+}
+
+/// Adds the pieces of a message's `content` to its blocks as the aggregator does (spec §4.2), the
+/// `citations` to the last text among them.
+fn push_content(
+    content: &mut Vec<ContentBlock>,
+    pieces: Vec<ContentPiece>,
+    kind: ProviderKind,
+    citations: Vec<Citation>,
+) {
+    // A refusal before the content is a text block of its own.
+    let start = content.len();
+    for piece in pieces {
+        let is_first = content.len() == start;
+        match (piece, content.last_mut()) {
+            (ContentPiece::Text(more), Some(ContentBlock::Text { text, .. })) if !is_first => {
+                text.push_str(&more);
+            }
+            (ContentPiece::Text(text), _) => content.push(ContentBlock::text(text)),
+            (
+                ContentPiece::Thinking {
+                    text: more,
+                    signature: more_signature,
+                },
+                Some(ContentBlock::Thinking {
+                    text,
+                    signature: signature @ None,
+                    provider,
+                    ..
+                }),
+            ) => {
+                text.push_str(&more);
+                *provider = more_signature.as_ref().map(|_| kind);
+                *signature = more_signature;
+            }
+            (ContentPiece::Thinking { text, signature }, _) => {
+                content.push(ContentBlock::Thinking {
+                    text,
+                    provider: signature.as_ref().map(|_| kind),
+                    signature,
+                    encrypted: None,
+                });
+            }
+            (ContentPiece::Other(data), _) => content.push(ContentBlock::ProviderTool {
+                provider: kind,
+                data,
+            }),
+        }
+    }
+    if let Some(ContentBlock::Text { citations: own, .. }) = content[start..]
+        .iter_mut()
+        .rev()
+        .find(|block| matches!(block, ContentBlock::Text { .. }))
+    {
+        *own = citations;
     }
 }
 
@@ -1339,8 +1486,9 @@ fn message_tool_calls(
 fn parse_chat_body(
     val: &Value,
     fallback_model: &str,
-    is_openrouter: bool,
+    kind: ProviderKind,
 ) -> Result<LlmResponse, LlmProviderError> {
+    let is_openrouter = kind == ProviderKind::Openrouter;
     let mut content = Vec::new();
     let mut saw_refusal = false;
     let mut saw_tool_call = false;
@@ -1371,14 +1519,12 @@ fn parse_chat_body(
             saw_refusal = true;
             content.push(ContentBlock::text(refusal));
         }
-        if let Some(text) = message_content(msg)? {
-            content.push(ContentBlock::Text {
-                text: text.to_string(),
-                citations: annotations(msg).collect(),
-                phase: None,
-                signature: None,
-            });
-        }
+        push_content(
+            &mut content,
+            message_content(msg)?,
+            kind,
+            annotations(msg).collect(),
+        );
         let calls = message_tool_calls(msg, is_cut_off)?;
         saw_tool_call = !calls.is_empty();
         content.extend(calls);
@@ -1520,6 +1666,25 @@ impl ChatStreamTranslator {
         Ok(())
     }
 
+    fn content_piece(&mut self, piece: ContentPiece, chunks: &mut Vec<StreamingChunk>) {
+        match piece {
+            ContentPiece::Text(text) => self.blocks.push(chunks, ChatText::Content, &text),
+            ContentPiece::Thinking { text, signature } => {
+                chunks.push(StreamingChunk::ThinkingDelta { text });
+                if let Some(signature) = signature {
+                    chunks.push(StreamingChunk::ThinkingSignature {
+                        provider: self.kind,
+                        signature,
+                    });
+                }
+            }
+            ContentPiece::Other(data) => chunks.push(StreamingChunk::ProviderTool {
+                provider: self.kind,
+                data,
+            }),
+        }
+    }
+
     /// One entry of a delta's `tool_calls`: a name starts a call unless it continues the open one, with the
     /// last id its index had, and argument pieces go to the open call, which must be the one they name.
     fn tool_call_delta(
@@ -1654,8 +1819,8 @@ impl ChatStreamTranslator {
                 self.saw_refusal = true;
                 self.blocks.push(&mut chunks, ChatText::Refusal, refusal);
             }
-            if let Some(text) = message_content(delta)? {
-                self.blocks.push(&mut chunks, ChatText::Content, text);
+            for piece in message_content(delta)? {
+                self.content_piece(piece, &mut chunks);
             }
             chunks.extend(annotations(delta).map(|citation| StreamingChunk::Citation { citation }));
             for tc in delta

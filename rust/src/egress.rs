@@ -325,6 +325,20 @@ pub(crate) struct ErrorResponse<'a> {
     pub after_head: bool,
 }
 
+/// `rate_limited` with the delay hint of the answer and the provider's error text, which is the text a
+/// `status` error of it has.
+pub(crate) fn rate_limited(
+    resp: &ErrorResponse<'_>,
+    reason: RateLimitReason,
+    message: String,
+) -> LlmProviderError {
+    LlmProviderError::RateLimited {
+        reason,
+        retry_after_seconds: resp.retry_after.map(ceil_seconds),
+        message: Some(message).filter(|message| !message.is_empty()),
+    }
+}
+
 /// Generic non-2xx HTTP status classification after provider-specific checks.
 pub(crate) fn classify_generic_status(
     resp: &ErrorResponse<'_>,
@@ -332,14 +346,8 @@ pub(crate) fn classify_generic_status(
 ) -> LlmProviderError {
     let status = resp.status;
     match status {
-        402 | 429 => LlmProviderError::RateLimited {
-            reason: if status == 402 {
-                RateLimitReason::Quota
-            } else {
-                rate_limit_reason(resp.kind, resp.body)
-            },
-            retry_after_seconds: resp.retry_after.map(ceil_seconds),
-        },
+        402 => rate_limited(resp, RateLimitReason::Quota, message),
+        429 => rate_limited(resp, rate_limit_reason(resp.kind, resp.body), message),
         408 | 500..=599 => LlmProviderError::Transient {
             status,
             detail: message,

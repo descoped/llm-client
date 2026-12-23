@@ -276,6 +276,7 @@ impl Limiter for Refusing {
         Err(LlmProviderError::RateLimited {
             reason: RateLimitReason::Limiter,
             retry_after_seconds: Some(2),
+            message: None,
         })
     }
 }
@@ -306,6 +307,7 @@ async fn a_limiter_refusal_ends_the_call_without_an_attempt() {
         Err(LlmProviderError::RateLimited {
             reason: RateLimitReason::Limiter,
             retry_after_seconds: Some(2),
+            message: None,
         })
     );
     assert!(attempts.is_empty());
@@ -392,6 +394,7 @@ async fn a_waiting_attempt_is_refused_after_max_queue_wait() {
         Err(LlmProviderError::RateLimited {
             reason: RateLimitReason::Limiter,
             retry_after_seconds: None,
+            message: None,
         })
     );
     assert_eq!(limiter.snapshot(&call("m")).waiting, 0);
@@ -482,6 +485,7 @@ async fn a_waiting_attempt_is_admitted_when_a_later_pause_ends() {
         error: Some(LlmProviderError::RateLimited {
             reason: RateLimitReason::Rate,
             retry_after_seconds: Some(1),
+            message: None,
         }),
         retry_after: Some(Duration::from_millis(200)),
         ..AttemptOutcome::default()

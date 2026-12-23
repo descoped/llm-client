@@ -50,11 +50,15 @@ pub enum LlmProviderError {
     ContextExceeded { model: String },
     #[error("request filtered: {reason:?}")]
     Filtered { reason: SafetyCategory },
-    #[error("rate limited ({})", reason.as_str())]
+    #[error("rate limited ({}){}", reason.as_str(), after_colon(message.as_deref()))]
     RateLimited {
         reason: RateLimitReason,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_seconds: Option<u64>,
+        /// The provider's own error text, as a `status` error has it. `None` for `limiter` and when the
+        /// provider sent none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     #[error("transient upstream error ({status}): {detail}")]
     Transient { status: u16, detail: String },
@@ -68,6 +72,10 @@ pub enum LlmProviderError {
     Http { detail: String },
     #[error("internal invariant error: {detail}")]
     Internal { detail: String },
+}
+
+fn after_colon(message: Option<&str>) -> String {
+    message.map_or_else(String::new, |message| format!(": {message}"))
 }
 
 impl LlmProviderError {

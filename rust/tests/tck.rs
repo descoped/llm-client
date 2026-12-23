@@ -863,6 +863,7 @@ fn error_from(v: &Value) -> LlmProviderError {
         "rate_limited" => LlmProviderError::RateLimited {
             reason: serde_json::from_value(v["reason"].clone()).unwrap(),
             retry_after_seconds: v.get("retry_after_seconds").and_then(Value::as_u64),
+            message: None,
         },
         "transient" => LlmProviderError::Transient {
             status: status(),
@@ -888,6 +889,7 @@ fn error_projection(e: &LlmProviderError) -> Value {
         LlmProviderError::RateLimited {
             reason,
             retry_after_seconds,
+            message: _,
         } => {
             out["reason"] = json!(reason);
             if let Some(s) = retry_after_seconds {
@@ -2550,6 +2552,7 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
         LlmProviderError::RateLimited {
             reason,
             retry_after_seconds,
+            message,
         } => {
             if let Some(r) = exp_err.get("reason")
                 && json!(reason) != *r
@@ -2560,6 +2563,13 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
             if *retry_after_seconds != expected {
                 return Err(format!(
                     "retry_after_seconds mismatch: got {retry_after_seconds:?}, exp {expected:?}"
+                ));
+            }
+            // A case with a provider text states it.
+            let expected = exp_err.get("message").and_then(Value::as_str);
+            if message.as_deref() != expected {
+                return Err(format!(
+                    "message mismatch: got {message:?}, exp {expected:?}"
                 ));
             }
         }

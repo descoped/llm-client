@@ -1,7 +1,7 @@
 //! Errors as the vendors state them (`spec/v0.3.md` §7): the errors of OpenAI's dialect, and the error object of
 //! any kind after a `2xx` head.
 
-use crate::egress::{ErrorResponse, ceil_seconds, classify_generic_status};
+use crate::egress::{ErrorResponse, classify_generic_status, rate_limited};
 use crate::error::{LlmProviderError, RateLimitReason};
 use crate::profile::ProviderKind;
 use crate::types::SafetyCategory;
@@ -31,7 +31,8 @@ pub(crate) fn error_after_head(
     classify: impl Fn(&ErrorResponse<'_>) -> LlmProviderError,
 ) -> LlmProviderError {
     let mut error = error.clone();
-    if !error.get("message").is_some_and(Value::is_string) {
+    let has_message = error.get("message").is_some_and(Value::is_string);
+    if !has_message {
         error.insert("message".into(), json!(NO_ERROR_MESSAGE));
     }
     // Any other number counts as absent.
@@ -41,13 +42,26 @@ pub(crate) fn error_after_head(
         .and_then(|code| u16::try_from(code).ok())
         .filter(|code| (400..=599).contains(code));
     let status = stated.or_else(|| named_status(kind, &error)).unwrap_or(400);
-    classify(&ErrorResponse {
+    let classified = classify(&ErrorResponse {
         status,
         body: json!({ "error": error }).to_string().as_bytes(),
         retry_after: None,
         kind,
         after_head: true,
-    })
+    });
+    match classified {
+        // The provider sent no text.
+        LlmProviderError::RateLimited {
+            reason,
+            retry_after_seconds,
+            ..
+        } if !has_message => LlmProviderError::RateLimited {
+            reason,
+            retry_after_seconds,
+            message: None,
+        },
+        err => err,
+    }
 }
 
 /// The status that the `code` or the `type` of an error object names.
@@ -161,8 +175,12 @@ pub(crate) fn openai_dialect_error(resp: &ErrorResponse<'_>, model: &str) -> Llm
         .unwrap_or(&nothing);
     let (code, ty) = (named(error, "code"), named(error, "type"));
     let message = error.get("message").and_then(Value::as_str).unwrap_or(&raw);
+    let text = match code {
+        Some(code) => format!("{code}: {message}"),
+        None => message.to_owned(),
+    };
     if resp.kind == ProviderKind::Openrouter
-        && let Some(err) = openrouter_error(resp, error, model)
+        && let Some(err) = openrouter_error(resp, error, model, &text)
     {
         return err;
     }
@@ -181,16 +199,9 @@ pub(crate) fn openai_dialect_error(resp: &ErrorResponse<'_>, model: &str) -> Llm
             };
         }
         if resp.kind != ProviderKind::Openrouter && is_openai_quota_code(code) {
-            return LlmProviderError::RateLimited {
-                reason: RateLimitReason::Quota,
-                retry_after_seconds: resp.retry_after.map(ceil_seconds),
-            };
+            return rate_limited(resp, RateLimitReason::Quota, text);
         }
     }
-    let text = match code {
-        Some(code) => format!("{code}: {message}"),
-        None => message.to_owned(),
-    };
     match classify_generic_status(resp, text) {
         // Without a code the text of an error after a `2xx` head names the type (spec §2.6).
         LlmProviderError::Transient { status, detail } if resp.after_head && code.is_none() => {
@@ -203,11 +214,12 @@ pub(crate) fn openai_dialect_error(resp: &ErrorResponse<'_>, model: &str) -> Llm
     }
 }
 
-/// What only `OpenRouter` says, in the `metadata` of its error object.
+/// What only `OpenRouter` says, in the `metadata` of its error object; `text` is the error's text.
 fn openrouter_error(
     resp: &ErrorResponse<'_>,
     error: &Map<String, Value>,
     model: &str,
+    text: &str,
 ) -> Option<LlmProviderError> {
     let metadata = |key: &str| error.get("metadata").and_then(|m| m.get(key));
     let error_type = metadata("error_type").and_then(Value::as_str);
@@ -221,10 +233,7 @@ fn openrouter_error(
         402 if metadata("limit_source").and_then(Value::as_str)
             == Some("openrouter_in_flight_budget") =>
         {
-            Some(LlmProviderError::RateLimited {
-                reason: RateLimitReason::Rate,
-                retry_after_seconds: resp.retry_after.map(ceil_seconds),
-            })
+            Some(rate_limited(resp, RateLimitReason::Rate, text.to_owned()))
         }
         403 if metadata("reasons").is_some_and(|v| !v.is_null())
             || matches!(error_type, Some("content_policy_violation" | "refusal")) =>
