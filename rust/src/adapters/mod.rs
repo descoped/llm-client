@@ -872,15 +872,22 @@ pub(crate) fn no_answer(what: &str, field: &str) -> LlmProviderError {
     LlmProviderError::parse(format!("the {what} answer has no {field}"))
 }
 
-/// One entry of an answer's content, as `what` calls it: the object it must be and the type it must
-/// state (spec §7).
+/// One entry of an answer's content, as `what` calls it: the object it must be (spec §7).
+pub(crate) fn json_entry<'a>(
+    entry: Option<&'a Value>,
+    what: &str,
+) -> Result<&'a Map<String, Value>, LlmProviderError> {
+    entry
+        .and_then(Value::as_object)
+        .ok_or_else(|| LlmProviderError::parse(format!("{what} is not a JSON object")))
+}
+
+/// An entry that must state its type, and that type.
 pub(crate) fn typed_entry<'a>(
     entry: Option<&'a Value>,
     what: &str,
 ) -> Result<(&'a Map<String, Value>, &'a str), LlmProviderError> {
-    let object = entry
-        .and_then(Value::as_object)
-        .ok_or_else(|| LlmProviderError::parse(format!("{what} is not a JSON object")))?;
+    let object = json_entry(entry, what)?;
     let kind = object
         .get("type")
         .and_then(Value::as_str)

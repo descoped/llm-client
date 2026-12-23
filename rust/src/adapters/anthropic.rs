@@ -1204,10 +1204,10 @@ impl AnthropicStreamTranslator {
         chunks: &mut Vec<StreamingChunk>,
     ) -> Result<(), LlmProviderError> {
         let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
+        if let Some(open) = self.open.get_mut(&idx).filter(|open| !open.is_tool_use()) {
+            return open.add(val.get("delta").unwrap_or(&Value::Null));
+        }
         if let Some(delta) = val.get("delta") {
-            if let Some(open) = self.open.get_mut(&idx).filter(|open| !open.is_tool_use()) {
-                return open.add(delta);
-            }
             match delta.get("type").and_then(Value::as_str) {
                 Some("text_delta") => {
                     if let Some(t) = delta.get("text").and_then(Value::as_str)

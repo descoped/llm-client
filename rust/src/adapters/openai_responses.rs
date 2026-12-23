@@ -2,7 +2,7 @@ use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, citation_span,
     embeddings, event_object, extract_single_system_text, images, is_openai_context_overflow,
-    is_openai_quota_code, json_object, media_url, no_answer, no_open_call, non_empty,
+    is_openai_quota_code, json_entry, json_object, media_url, no_answer, no_open_call, non_empty,
     openai_decisions, openai_transient_status, parse_openai_error, parse_openai_models_list, put,
     tool_arguments, tool_result_output, transcription, typed_entry, url_citation, wire_location,
 };
@@ -1304,13 +1304,14 @@ impl ResponsesStreamTranslator {
             push_breaks(chunks, breaks);
         }
         let item = val.get("item").unwrap_or(&Value::Null);
+        json_entry(Some(item), "an OpenAI output item")?;
         let ty = opened
             .as_deref()
             .or_else(|| item.get("type").and_then(Value::as_str))
             .unwrap_or("");
         match ty {
             "function_call" => self.function_call_done(idx, item, chunks)?,
-            OPENAI_COMPUTER_CALL if item.is_object() => {
+            OPENAI_COMPUTER_CALL => {
                 let (id, input) = computer_call(item);
                 chunks.push(StreamingChunk::ToolUseStart {
                     id,

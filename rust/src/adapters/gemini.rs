@@ -1,7 +1,7 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     NO_ERROR_MESSAGE, StreamBlocks, canonical_json, embeddings, encode_path_segment,
-    encode_query_value, event_object, extract_single_system_text, images, json_object,
+    encode_query_value, event_object, extract_single_system_text, images, json_entry, json_object,
     merge_counts, no_answer, non_empty, put, speech, token_count, token_sum, transcription,
 };
 use crate::aggregator::push_to_last_text;
@@ -1080,9 +1080,7 @@ enum PartForm<'a> {
 /// Reads what `part` is. A field that is `null` counts as absent, and a part with no field but the marks of
 /// a thought holds nothing.
 fn part_form(part: &Value) -> Result<PartForm<'_>, LlmProviderError> {
-    let object = part
-        .as_object()
-        .ok_or_else(|| LlmProviderError::parse("a Gemini part is not a JSON object"))?;
+    let object = json_entry(Some(part), "a Gemini part")?;
     let is_thought = part.get("thought").and_then(Value::as_bool) == Some(true);
     let text = part.get("text").and_then(Value::as_str);
     let call = part.get("functionCall").and_then(Value::as_object);
