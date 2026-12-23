@@ -11041,6 +11041,620 @@
           "message": "Invalid value for 'tool_choice': tool 'find_route' not found."
         }
       }
+    },
+    {
+      "id": "wire/openai-chat/err-402-insufficient-balance",
+      "description": "DeepSeek's 402 for a spent balance names no quota code: rate_limited with reason quota, not retried",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Insufficient Balance",
+                "type": "unknown_error",
+                "param": null,
+                "code": "invalid_request_error"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota" },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 402 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-code-402",
+      "description": "An error chunk with the integer code 402 is spent credit, after the text before it",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              { "data": "data: {\"error\":{\"message\":\"Insufficient Balance\",\"code\":402}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "rate_limited", "reason": "quota" }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-200-error-body-402",
+      "description": "A 200 whose body is an error with the integer code 402 is spent credit",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "message": "Insufficient Balance", "code": 402 } }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+    },
+    {
+      "id": "wire/openai-chat/err-400-billing-not-active",
+      "description": "A quota code on a 400 is rate_limited with reason quota, not retried",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Your account is not active, please check your billing details on our website.",
+                "type": "billing_not_active",
+                "param": null,
+                "code": "billing_not_active"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota" },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 400 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-503-insufficient-quota",
+      "description": "A quota code on a 503 is spent credit: a policy that retries a 503 does not retry it",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 503,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "You exceeded your current quota.",
+                "type": "insufficient_quota",
+                "param": null,
+                "code": "insufficient_quota"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota" },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 503 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-azure-content-filter",
+      "description": "Azure refuses a prompt with a 400 whose code is content_filter: filtered with reason safety",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+                "type": null,
+                "param": "prompt",
+                "code": "content_filter",
+                "status": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
+    },
+    {
+      "id": "wire/openai-chat/err-200-error-body-content-filter",
+      "description": "The same refusal inside a 200 body is filtered",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+                "type": null,
+                "param": "prompt",
+                "code": "content_filter"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-content-filter",
+      "description": "The same refusal inside the stream is filtered, after the text before it",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"error\":{\"message\":\"The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.\",\"type\":null,\"param\":\"prompt\",\"code\":\"content_filter\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "filtered", "reason": { "kind": "safety" } }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-408",
+      "description": "A 408 is transient: the default policy does not retry it",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 408,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "message": "Request timed out.", "type": null, "param": null, "code": null }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 408, "detail": "Request timed out." },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 408 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "transient" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-code-408",
+      "description": "An error chunk with the integer code 408 is transient",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              { "data": "data: {\"error\":{\"message\":\"Request timed out.\",\"code\":408}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "transient", "status": 408, "detail": "Request timed out." }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-content-list",
+      "description": "A content that is a list of parts is parse: nothing of an answer is dropped without a sign",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      { "type": "text", "text": "Hi" },
+                      { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-content-list",
+      "description": "The same on a stream, after the text before it",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"local-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"Hi\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgo=\"}}]},\"finish_reason\":null}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "parse" }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-custom-tool-call",
+      "description": "A tool call that is not a function call is parse",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      { "id": "call_1", "type": "custom", "custom": { "name": "run_sql", "input": "SELECT 1" } }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-custom-tool-call",
+      "description": "The same on a stream, after the text before it",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"local-model\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"custom\",\"custom\":{\"name\":\"run_sql\",\"input\":\"SELECT 1\"}}]},\"finish_reason\":null}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "parse" }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-tool-call-without-function",
+      "description": "A tool call without a function in a whole answer is parse",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{ "id": "call_1", "type": "function" }]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-empty-choices",
+      "description": "An empty choices in a whole answer is parse: there is no answer in it",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
     }
   ]
 }

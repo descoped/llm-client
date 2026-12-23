@@ -89,7 +89,7 @@
     },
     {
       "id": "wire/openrouter/err-402-insufficient-credits",
-      "description": "OpenRouter 402 classifies as configuration error",
+      "description": "An OpenRouter 402 is spent credit: rate_limited with reason quota",
       "mode": "unary",
       "profile": {
         "id": "openrouter-tck",
@@ -117,7 +117,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "configuration" }
+        "error": { "kind": "rate_limited", "reason": "quota" }
       }
     },
     {
@@ -329,7 +329,7 @@
     },
     {
       "id": "wire/openrouter/err-402-weight-exceeds-budget",
-      "description": "A 402 for one request that costs more than the whole budget is configuration: no wait helps",
+      "description": "A 402 for one request that costs more than the whole budget is reason quota: no wait helps",
       "mode": "unary",
       "profile": {
         "id": "openrouter-tck",
@@ -386,9 +386,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "configuration"
-        }
+        "error": { "kind": "rate_limited", "reason": "quota" }
       }
     },
     {
@@ -605,8 +603,8 @@
       }
     },
     {
-      "id": "wire/openrouter/err-200-error-body-402-configuration",
-      "description": "A 200 OK whose body holds only an error object goes through OpenRouter's error mapping with error.code as the status: 402 is configuration",
+      "id": "wire/openrouter/err-200-error-body-402-quota",
+      "description": "A 200 OK whose body holds only an error object goes through OpenRouter's error mapping with error.code as the status: 402 is reason quota",
       "mode": "unary",
       "profile": {
         "id": "openrouter-tck",
@@ -637,7 +635,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "configuration" }
+        "error": { "kind": "rate_limited", "reason": "quota" }
       }
     },
     {
@@ -2929,8 +2927,8 @@
       }
     },
     {
-      "id": "wire/openrouter/err-stream-402-configuration",
-      "description": "Credits that run out on a stream are configuration, as the 402 response is",
+      "id": "wire/openrouter/err-stream-402-quota",
+      "description": "Credits that run out on a stream are reason quota, as the 402 response is",
       "mode": "stream",
       "profile": {
         "id": "openrouter-tck",
@@ -2982,9 +2980,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "configuration"
-        },
+        "error": { "kind": "rate_limited", "reason": "quota" },
         "chunks": [
           {
             "kind": "model_id",
@@ -5856,6 +5852,83 @@
           }
         }
       }
+    },
+    {
+      "id": "wire/openrouter/err-400-content-policy-violation",
+      "description": "A refusal code of OpenAI's dialect is filtered on OpenRouter too",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "No funds" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Your request was rejected by the safety system.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": "content_policy_violation"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
+    },
+    {
+      "id": "wire/openrouter/err-content-list",
+      "description": "A content that is a list of parts is parse on OpenRouter too",
+      "mode": "unary",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "No funds" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      { "type": "text", "text": "Hi" },
+                      { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
     }
   ]
 }

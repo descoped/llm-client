@@ -6811,6 +6811,59 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/transcription/err-402",
+      "description": "A 402 on a transcription is rate_limited with reason quota",
+      "mode": "transcribe",
+      "profile": { "id": "openai-stt", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": { "kind": "base64", "media_type": "audio/mpeg", "data": "UklGRv8NCi0tAA0K" }
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/audio/transcriptions" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "message": "Payment required", "type": null, "param": null, "code": null }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+    },
+    {
+      "id": "wire/transcription/err-content-filter",
+      "description": "A refused prompt is filtered on a transcription",
+      "mode": "transcribe",
+      "profile": { "id": "openai-stt", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "gpt-transcribe",
+        "audio": { "kind": "base64", "media_type": "audio/mpeg", "data": "UklGRv8NCi0tAA0K" }
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/audio/transcriptions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+                "type": null,
+                "param": "prompt",
+                "code": "content_filter"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
     }
   ]
 }

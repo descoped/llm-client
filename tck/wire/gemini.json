@@ -1097,7 +1097,7 @@
     },
     {
       "id": "wire/gemini/err-tool-result-unknown-id",
-      "description": "functionResponse.name comes from the tool_use with the same id; without one there is no name to send: internal, and nothing is sent",
+      "description": "functionResponse.name comes from the tool_use with the same id; without one there is no name to send: configuration, and nothing is sent",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
@@ -1171,9 +1171,7 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "internal"
-        }
+        "error": { "kind": "configuration" }
       }
     },
     {
@@ -6351,7 +6349,7 @@
     },
     {
       "id": "wire/gemini/err-two-system-messages",
-      "description": "A second system message has no place in this request: internal, and nothing is sent",
+      "description": "A second system message has no place in this request: configuration, and nothing is sent",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
@@ -6402,9 +6400,7 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "internal"
-        }
+        "error": { "kind": "configuration" }
       }
     },
     {
@@ -13168,6 +13164,269 @@
           "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
+      }
+    },
+    {
+      "id": "wire/gemini/err-402-prepaid-credits",
+      "description": "Gemini's 402 for spent prepaid credits is rate_limited with reason quota and is not retried",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-3.8-flash:generateContent" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 402,
+                "message": "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.",
+                "status": "PAYMENT_REQUIRED"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota" },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 402 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/streaming-error-event-402",
+      "description": "Spent prepaid credits inside the stream are rate_limited with reason quota",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Po\"}]}}],\"modelVersion\":\"gemini-3.8-flash\"}\n\n"
+              },
+              {
+                "data": "data: {\"error\":{\"code\":402,\"message\":\"Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.\",\"status\":\"PAYMENT_REQUIRED\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "text_delta", "text": "Po" }
+        ],
+        "error": { "kind": "rate_limited", "reason": "quota" }
+      }
+    },
+    {
+      "id": "wire/gemini/err-200-error-body-402",
+      "description": "A 200 whose body is an error with code 402 is spent credit",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-3.8-flash:generateContent" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 402,
+                "message": "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.",
+                "status": "PAYMENT_REQUIRED"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+    },
+    {
+      "id": "wire/gemini/err-408",
+      "description": "A 408 is transient",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-3.8-flash:generateContent" },
+          "response": {
+            "status": 408,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "code": 408, "message": "Request timed out.", "status": "CANCELLED" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 408, "detail": "CANCELLED: Request timed out." }
+      }
+    },
+    {
+      "id": "wire/gemini/streaming-error-event-408",
+      "description": "A 408 inside the stream is transient",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Po\"}]}}],\"modelVersion\":\"gemini-3.8-flash\"}\n\n"
+              },
+              {
+                "data": "data: {\"error\":{\"code\":408,\"message\":\"Request timed out.\",\"status\":\"CANCELLED\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "text_delta", "text": "Po" }
+        ],
+        "error": { "kind": "transient", "status": 408, "detail": "CANCELLED: Request timed out." }
+      }
+    },
+    {
+      "id": "wire/gemini/streaming-error-event-without-code",
+      "description": "An error without a code states no status: status 400",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Po\"}]}}],\"modelVersion\":\"gemini-3.8-flash\"}\n\n"
+              },
+              { "data": "data: {\"error\":{\"message\":\"Something went wrong.\"}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "text_delta", "text": "Po" }
+        ],
+        "error": { "kind": "status", "status": 400, "message": "Something went wrong." }
+      }
+    },
+    {
+      "id": "wire/gemini/err-200-error-body-without-code",
+      "description": "An error without a code in a 200 body is status 400",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-3.8-flash:generateContent" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "message": "Something went wrong." } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "status", "status": 400, "message": "Something went wrong." }
       }
     }
   ]

@@ -1181,7 +1181,13 @@
         "wire/anthropic/unknown-call-cut-off-unary",
         "wire/anthropic/stop-reason-unknown",
         "wire/anthropic/schema-enforcement-failed-earlier-call-unary",
-        "wire/anthropic/schema-enforcement-failed-earlier-call-stream"
+        "wire/anthropic/schema-enforcement-failed-earlier-call-stream",
+        "wire/anthropic/err-402-billing-error",
+        "wire/anthropic/streaming-error-event-billing-error",
+        "wire/anthropic/err-200-error-body-billing-error",
+        "wire/anthropic/err-408",
+        "wire/anthropic/streaming-error-event-code-408",
+        "wire/anthropic/streaming-error-event-integer-code"
       ]
     },
     {
@@ -1275,7 +1281,19 @@
         "wire/decisions/err-200-html",
         "wire/decisions/err-200-empty-body",
         "wire/decisions/err-body-over-32mib",
-        "wire/decisions/err-provider-options-stream"
+        "wire/decisions/err-provider-options-stream",
+        "wire/decisions/err-402",
+        "wire/decisions/err-openrouter-402",
+        "wire/decisions/err-200-error-body-402",
+        "wire/decisions/err-openai-content-filter",
+        "wire/decisions/err-408",
+        "wire/decisions/err-200-error-body-408",
+        "wire/decisions/err-200-error-body",
+        "wire/decisions/err-200-error-body-before-truncated",
+        "wire/decisions/err-200-error-body-over-context",
+        "wire/decisions/err-openrouter-error-in-200",
+        "wire/decisions/err-openai-error-in-200",
+        "wire/decisions/err-openai-server-error-in-200"
       ]
     },
     {
@@ -1346,7 +1364,13 @@
         "wire/embeddings/err-401-repeats-the-key",
         "wire/embeddings/err-500-not-retried",
         "wire/embeddings/err-200-html",
-        "wire/embeddings/err-200-empty-body"
+        "wire/embeddings/err-200-empty-body",
+        "wire/embeddings/err-402",
+        "wire/embeddings/err-gemini-402",
+        "wire/embeddings/err-content-filter",
+        "wire/embeddings/err-408",
+        "wire/embeddings/err-openai-text-too-long-in-200",
+        "wire/embeddings/err-gemini-text-too-long-in-200"
       ]
     },
     {
@@ -1474,7 +1498,14 @@
         "wire/gemini/unknown-parts-stream",
         "wire/gemini/unknown-parts-replayed",
         "wire/gemini/unexpected-tool-call-unary",
-        "wire/gemini/malformed-response-stream"
+        "wire/gemini/malformed-response-stream",
+        "wire/gemini/err-402-prepaid-credits",
+        "wire/gemini/streaming-error-event-402",
+        "wire/gemini/err-200-error-body-402",
+        "wire/gemini/err-408",
+        "wire/gemini/streaming-error-event-408",
+        "wire/gemini/streaming-error-event-without-code",
+        "wire/gemini/err-200-error-body-without-code"
       ]
     },
     {
@@ -1525,7 +1556,13 @@
         "wire/list-models/scripted-policy-context",
         "wire/list-models/anthropic-twenty-pages",
         "wire/list-models/gemini-oauth-bearer",
-        "wire/list-models/err-elapsed-runs-over-all-pages"
+        "wire/list-models/err-elapsed-runs-over-all-pages",
+        "wire/list-models/err-402",
+        "wire/list-models/err-408",
+        "wire/list-models/err-openai-error-in-200",
+        "wire/list-models/err-openrouter-error-in-200",
+        "wire/list-models/err-gemini-error-in-200",
+        "wire/list-models/err-anthropic-error-on-second-page"
       ]
     },
     {
@@ -1650,7 +1687,23 @@
         "wire/openai-chat/unary-body-at-cap",
         "wire/openai-chat/unary-tool-args-repeated-key",
         "wire/openai-chat/unary-tool-args-number-underflows",
-        "wire/openai-chat/err-named-tool-not-among-the-tools"
+        "wire/openai-chat/err-named-tool-not-among-the-tools",
+        "wire/openai-chat/err-402-insufficient-balance",
+        "wire/openai-chat/err-stream-error-code-402",
+        "wire/openai-chat/err-200-error-body-402",
+        "wire/openai-chat/err-400-billing-not-active",
+        "wire/openai-chat/err-503-insufficient-quota",
+        "wire/openai-chat/err-400-azure-content-filter",
+        "wire/openai-chat/err-200-error-body-content-filter",
+        "wire/openai-chat/err-stream-error-content-filter",
+        "wire/openai-chat/err-408",
+        "wire/openai-chat/err-stream-error-code-408",
+        "wire/openai-chat/err-content-list",
+        "wire/openai-chat/err-stream-content-list",
+        "wire/openai-chat/err-custom-tool-call",
+        "wire/openai-chat/err-stream-custom-tool-call",
+        "wire/openai-chat/err-tool-call-without-function",
+        "wire/openai-chat/err-empty-choices"
       ]
     },
     {
@@ -1848,7 +1901,18 @@
         "wire/openai-responses/unknown-items-stream",
         "wire/openai-responses/unknown-items-replayed",
         "wire/openai-responses/err-unary-unknown-message-part",
-        "wire/openai-responses/err-stream-unknown-message-part"
+        "wire/openai-responses/err-stream-unknown-message-part",
+        "wire/openai-responses/err-402-spent-credit",
+        "wire/openai-responses/err-stream-error-event-code-402",
+        "wire/openai-responses/err-403-insufficient-quota",
+        "wire/openai-responses/err-400-moderation-blocked",
+        "wire/openai-responses/err-200-error-body-moderation-blocked",
+        "wire/openai-responses/err-stream-error-event-moderation-blocked",
+        "wire/openai-responses/err-408",
+        "wire/openai-responses/err-stream-error-event-code-408",
+        "wire/openai-responses/err-200-error-body-integer-code",
+        "wire/openai-responses/err-200-error-body-code-404",
+        "wire/openai-responses/err-failed-response-stream-integer-code"
       ]
     },
     {
@@ -1865,7 +1929,7 @@
         "wire/openrouter/err-403-null-reasons-status",
         "wire/openrouter/err-403-moderation-reasons",
         "wire/openrouter/err-200-error-body-upstream-transient",
-        "wire/openrouter/err-200-error-body-402-configuration",
+        "wire/openrouter/err-200-error-body-402-quota",
         "wire/openrouter/err-200-error-body-408",
         "wire/openrouter/settled-cost-plain-decimal-unary",
         "wire/openrouter/settled-cost-plain-decimal-stream",
@@ -1888,7 +1952,7 @@
         "wire/openrouter/err-200-choice-error",
         "wire/openrouter/err-stream-502-without-metadata",
         "wire/openrouter/err-stream-429-typed",
-        "wire/openrouter/err-stream-402-configuration",
+        "wire/openrouter/err-stream-402-quota",
         "wire/openrouter/err-stream-typed-content-policy",
         "wire/openrouter/err-stream-typed-context-length-exceeded",
         "wire/openrouter/err-200-error-body-context-exceeded",
@@ -1913,7 +1977,9 @@
         "wire/openrouter/web-search-stream",
         "wire/openrouter/provider-options",
         "wire/openrouter/request-required-tool",
-        "wire/openrouter/request-auto-tool"
+        "wire/openrouter/request-auto-tool",
+        "wire/openrouter/err-400-content-policy-violation",
+        "wire/openrouter/err-content-list"
       ]
     },
     {
@@ -2066,7 +2132,27 @@
         "wire/preflight/err-anthropic-tool-use-in-system-message",
         "wire/preflight/err-openai-tool-use-in-system-message",
         "wire/preflight/err-gemini-tool-use-in-system-message",
-        "wire/preflight/err-compat-tool-use-in-system-message"
+        "wire/preflight/err-compat-tool-use-in-system-message",
+        "wire/preflight/err-anthropic-no-messages",
+        "wire/preflight/err-gemini-no-messages",
+        "wire/preflight/err-openai-no-messages",
+        "wire/preflight/err-compat-no-messages",
+        "wire/preflight/err-openrouter-no-messages",
+        "wire/preflight/err-anthropic-tool-use-in-user-message",
+        "wire/preflight/err-gemini-tool-use-in-user-message",
+        "wire/preflight/err-openai-tool-use-in-user-message",
+        "wire/preflight/err-compat-tool-use-in-user-message",
+        "wire/preflight/err-openrouter-tool-use-in-user-message",
+        "wire/preflight/err-anthropic-tool-result-in-assistant-message",
+        "wire/preflight/err-gemini-tool-result-in-assistant-message",
+        "wire/preflight/err-openai-tool-result-in-assistant-message",
+        "wire/preflight/err-compat-tool-result-in-assistant-message",
+        "wire/preflight/err-openrouter-tool-result-in-assistant-message",
+        "wire/preflight/err-thinking-in-user-message",
+        "wire/preflight/err-redacted-thinking-in-user-message",
+        "wire/preflight/err-provider-tool-in-user-message",
+        "wire/preflight/err-openrouter-tool-use-in-system-message",
+        "wire/preflight/err-mcp-on-vertex-with-override"
       ]
     },
     {
@@ -2173,7 +2259,9 @@
         "wire/speech/err-body-over-256mib",
         "wire/speech/stream-compat-json-error-typed-as-audio",
         "wire/speech/err-gemini-malformed-response",
-        "wire/speech/err-stream-gemini-malformed-response"
+        "wire/speech/err-stream-gemini-malformed-response",
+        "wire/speech/err-402",
+        "wire/speech/err-compat-content-filter"
       ]
     },
     {
@@ -2273,7 +2361,9 @@
         "wire/transcription/err-200-html",
         "wire/transcription/err-200-empty-body",
         "wire/transcription/err-body-over-32mib",
-        "wire/transcription/err-gemini-malformed-response"
+        "wire/transcription/err-gemini-malformed-response",
+        "wire/transcription/err-402",
+        "wire/transcription/err-content-filter"
       ]
     },
     {
@@ -2368,7 +2458,11 @@
         "wire/images/err-200-html",
         "wire/images/err-200-empty-body",
         "wire/images/err-provider-options-stream",
-        "wire/images/err-gemini-malformed-response"
+        "wire/images/err-gemini-malformed-response",
+        "wire/images/err-402",
+        "wire/images/err-gemini-402",
+        "wire/images/err-gemini-error-in-200",
+        "wire/images/gemini-count-of-one"
       ]
     },
     {

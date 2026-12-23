@@ -1011,8 +1011,8 @@
       {"rule": "is advertised by every kind but `openai_compatible`,", "cases": ["wire/preflight/err-openai-compatible-has-no-code-execution", "wire/preflight/err-openai-compatible-has-no-computer-use", "wire/preflight/err-openai-compatible-has-no-file-search", "wire/preflight/err-openai-compatible-has-no-mcp", "wire/preflight/err-openai-compatible-has-no-prompt-caching", "wire/preflight/err-openai-compatible-has-no-tool-search", "wire/preflight/err-openai-compatible-has-no-web-fetch", "wire/preflight/err-openrouter-has-no-file-search", "wire/preflight/err-tool-search-on-openrouter", "wire/anthropic/web-search-unary", "wire/gemini/web-search-unary", "wire/openai-responses/web-search-unary", "wire/openrouter/web-search-and-fetch-unary", "wire/anthropic/tool-search-unary", "wire/openai-responses/tool-search-unary", "wire/anthropic/mcp-unary", "wire/gemini/mcp-unary", "wire/openai-responses/mcp-unary", "wire/gemini/file-search-unary", "wire/openai-responses/file-search-unary"]}
     ] },
     { "section": "2.5", "digest": "90e3efff0fa9", "text": "`web_fetch` by `anthropic`, `gemini`, and `openrouter`, `code_execution` and `co" },
-    { "section": "2.5", "digest": "b67d3c83bcb8", "text": "and `gemini`, `file_search` by `openai` and `gemini`, `mcp` by `anthropic`, `ope" },
-    { "section": "2.5", "digest": "ce6e3f2147a7", "text": "by `anthropic` and `openai`. Callers MAY override the advertised set via `Client" },
+    { "section": "2.5", "digest": "4b0b2dc50964", "text": "and `gemini`, `file_search` by `openai` and `gemini`, `mcp` by `anthropic`, `ope" },
+    { "section": "2.5", "digest": "65692f255c7f", "text": "and `tool_search` by `anthropic` and `openai`. Callers MAY override the advertis" },
     { "section": "2.5", "digest": "509c9e493142", "text": "(§6.1)." },
     { "section": "2.5", "digest": "299ef1218809", "text": "`ModelInfo` is one model as its provider publishes it in the model list:" },
     { "section": "2.5", "digest": "202f2eb5e2a6", "text": "| Field | Type | Meaning |" },
@@ -1069,9 +1069,10 @@
     { "section": "2.5", "digest": "81ea48459022", "text": "- If `request.prompt_caching` is `true` and `capabilities()` lacks `\"prompt_cach", "rules": [
       {"rule": "If `request.prompt_caching` is `true` and `capabilities()` lacks `\"prompt_caching\"`, return `LlmProviderError.capability_unsupported", "cases": ["wire/preflight/err-capability-unsupported-prompt-caching", "wire/preflight/order-capability-streaming-before-prompt-caching", "wire/preflight/err-openai-compatible-has-no-prompt-caching"]}
     ] },
-    { "section": "2.5", "digest": "d4cc92b784a7", "text": "- If `request.provider_tools` has an entry and `capabilities()` lacks the capabi", "rules": [
+    { "section": "2.5", "digest": "ea9e2eb4ce51", "text": "- If `request.provider_tools` has an entry and `capabilities()` lacks the capabi", "rules": [
       {"rule": "return `LlmProviderError.capability_unsupported` with that capability, for the first such entry.", "cases": ["wire/preflight/err-capability-unsupported-web-search", "wire/preflight/err-capability-unsupported-web-fetch", "wire/preflight/err-capability-unsupported-code-execution", "wire/preflight/err-capability-unsupported-file-search", "wire/preflight/err-capability-unsupported-mcp", "wire/preflight/err-capability-unsupported-tool-search", "wire/preflight/order-capability-prompt-caching-before-web-search", "wire/preflight/order-capability-web-search-before-code-execution"]},
-      {"rule": "A kind whose wire has no form for the tool (§7, \"Provider tools\") is refused", "cases": ["wire/preflight/err-code-execution-without-wire-form-despite-override", "wire/preflight/err-computer-use-without-wire-form-despite-override", "wire/preflight/err-file-search-without-wire-form-despite-override", "wire/preflight/err-gemini-tool-search-despite-override", "wire/preflight/err-mcp-without-wire-form-despite-override", "wire/preflight/err-openai-compatible-code-execution-despite-override", "wire/preflight/err-openai-compatible-file-search-despite-override", "wire/preflight/err-openai-compatible-web-fetch-despite-override", "wire/preflight/err-openai-compatible-web-search-despite-override", "wire/preflight/err-openrouter-computer-use-despite-override", "wire/preflight/err-openrouter-file-search-despite-override", "wire/preflight/err-openrouter-mcp-despite-override", "wire/preflight/err-openrouter-tool-search-despite-override", "wire/preflight/err-tool-search-without-wire-form-despite-override", "wire/preflight/err-web-fetch-without-wire-form-despite-override"]}
+      {"rule": "A kind whose wire has no form for the tool (§7, \"Provider tools\") is refused", "cases": ["wire/preflight/err-code-execution-without-wire-form-despite-override", "wire/preflight/err-computer-use-without-wire-form-despite-override", "wire/preflight/err-file-search-without-wire-form-despite-override", "wire/preflight/err-gemini-tool-search-despite-override", "wire/preflight/err-mcp-without-wire-form-despite-override", "wire/preflight/err-openai-compatible-code-execution-despite-override", "wire/preflight/err-openai-compatible-file-search-despite-override", "wire/preflight/err-openai-compatible-web-fetch-despite-override", "wire/preflight/err-openai-compatible-web-search-despite-override", "wire/preflight/err-openrouter-computer-use-despite-override", "wire/preflight/err-openrouter-file-search-despite-override", "wire/preflight/err-openrouter-mcp-despite-override", "wire/preflight/err-openrouter-tool-search-despite-override", "wire/preflight/err-tool-search-without-wire-form-despite-override", "wire/preflight/err-web-fetch-without-wire-form-despite-override"]},
+      {"rule": "so is `mcp` on `gemini` with a `gcp_adc` credential", "cases": ["wire/preflight/err-mcp-on-vertex", "wire/preflight/err-mcp-on-vertex-with-override"]}
     ] },
     { "section": "2.5", "digest": "8c25388b8499", "text": "- If `request.computer_use` is set and `capabilities()` lacks `\"computer_use\"`, ", "rules": [
       {"rule": "If `request.computer_use` is set and `capabilities()` lacks `\"computer_use\"`, return `LlmProviderError.capability_unsupported", "cases": ["wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-openai-compatible-has-no-computer-use", "wire/preflight/err-openrouter-computer-use-despite-override", "wire/preflight/err-computer-use-without-wire-form-despite-override", "wire/preflight/order-capability-code-execution-before-computer-use"]}
@@ -1085,9 +1086,9 @@
       {"rule": "If `request.reasoning` is `\"none\"` and the provider kind is `gemini`,", "cases": ["wire/preflight/err-gemini-reasoning-none"]},
       {"rule": "for a `thinking` block with a non-empty `signature` or `encrypted` value and no `provider`", "cases": ["wire/gemini/err-signed-thinking-without-provider", "wire/openai-responses/err-encrypted-thinking-without-provider"]}
     ] },
-    { "section": "2.5", "digest": "80d79b1a702f", "text": "8. **Images and documents:** Return `LlmProviderError.configuration` for an `ima" },
-    { "section": "2.5", "digest": "65b0bcc50d20", "text": "- in a message whose role is not `user`;", "rules": [
-      {"rule": "in a message whose role is not `user`;", "cases": ["wire/preflight/err-image-in-system-message", "wire/preflight/err-image-in-assistant-message", "wire/preflight/err-document-in-assistant-message"]}
+    { "section": "2.5", "digest": "e66cd820eb8c", "text": "8. **Messages, images and documents:** Return `LlmProviderError.configuration` f", "rules": [
+      {"rule": "for an empty `messages`, and for a block in a message of the wrong role", "cases": ["wire/preflight/err-anthropic-no-messages", "wire/preflight/err-gemini-no-messages", "wire/preflight/err-openai-no-messages", "wire/preflight/err-compat-no-messages", "wire/preflight/err-openrouter-no-messages", "wire/preflight/err-anthropic-tool-use-in-user-message", "wire/preflight/err-gemini-tool-use-in-user-message", "wire/preflight/err-openai-tool-use-in-user-message", "wire/preflight/err-compat-tool-use-in-user-message", "wire/preflight/err-openrouter-tool-use-in-user-message", "wire/preflight/err-anthropic-tool-result-in-assistant-message", "wire/preflight/err-gemini-tool-result-in-assistant-message", "wire/preflight/err-openai-tool-result-in-assistant-message", "wire/preflight/err-compat-tool-result-in-assistant-message", "wire/preflight/err-openrouter-tool-result-in-assistant-message", "wire/preflight/err-thinking-in-user-message", "wire/preflight/err-redacted-thinking-in-user-message", "wire/preflight/err-provider-tool-in-user-message", "wire/preflight/err-image-in-assistant-message", "wire/preflight/err-document-in-assistant-message"]},
+      {"rule": "an `image` or `document` in it is refused here and any other block when the request is built", "cases": ["wire/preflight/err-image-in-system-message", "wire/preflight/err-anthropic-tool-use-in-system-message", "wire/preflight/err-gemini-tool-use-in-system-message", "wire/preflight/err-openai-tool-use-in-system-message", "wire/preflight/err-compat-tool-use-in-system-message", "wire/preflight/err-openrouter-tool-use-in-system-message"]}
     ] },
     { "section": "2.5", "digest": "b5b80773e39e", "text": "- with a `base64` source whose `media_type` is not `application/pdf` (`document`", "rules": [
       {"rule": "whose `media_type` is not `application/pdf` (`document`), or not `image/` followed", "cases": ["wire/preflight/err-document-not-a-pdf", "wire/preflight/err-image-media-type-empty-subtype", "wire/preflight/err-image-media-type-not-an-image", "wire/preflight/err-image-media-type-parameter", "wire/preflight/err-tool-result-media-not-a-pdf"]}
@@ -1143,11 +1144,8 @@
     { "section": "2.5", "digest": "945068456dbe", "text": "- of kind `mcp` with an `allowed_tools` that is empty, holds an empty name or ho", "rules": [
       {"rule": "with an `allowed_tools` that is empty, holds an empty name", "cases": ["wire/preflight/err-mcp-empty-allowed-tools", "wire/preflight/err-mcp-allowed-tool-empty-name", "wire/preflight/err-mcp-allowed-tool-twice", "wire/preflight/err-mcp-allowed-tools-on-gemini"]}
     ] },
-    { "section": "2.5", "digest": "4fdb326b3247", "text": "- of kind `mcp` with an `authorization` whose kind is not `oauth_bearer`, or tha", "rules": [
+    { "section": "2.5", "digest": "20603b68191a", "text": "- of kind `mcp` with an `authorization` whose kind is not `oauth_bearer`, or tha", "rules": [
       {"rule": "whose kind is not `oauth_bearer`, or that the caller has closed", "cases": ["wire/preflight/err-mcp-authorization-not-oauth-bearer", "wire/preflight/err-mcp-authorization-closed"]}
-    ] },
-    { "section": "2.5", "digest": "77a878dcc32f", "text": "- of kind `mcp` when the provider kind is `gemini` with a `gcp_adc` credential: ", "rules": [
-      {"rule": "Vertex AI has no MCP servers in `generateContent`.", "cases": ["wire/preflight/err-mcp-on-vertex"]}
     ] },
     { "section": "2.5", "digest": "906d6ebb61c3", "text": "Return `LlmProviderError.configuration` too when an entry of `request.tools` or ", "rules": [
       {"rule": "has `defer_loading: true` and `request.provider_tools` has no `tool_search`: nothing could", "cases": ["wire/preflight/err-defer-loading-without-tool-search", "wire/preflight/err-mcp-defer-loading-without-tool-search"]}
@@ -1182,8 +1180,9 @@
     { "section": "2.6", "digest": "e45c0eb8845e", "text": "| `cancelled` | *(none)* | No | The caller cancelled the call through the langua", "rules": [
       {"rule": "| `cancelled` | *(none)* | No | The caller cancelled", "cases": ["wire/preflight/err-already-cancelled", "wire/openai-responses/err-cancel-in-flight"]}
     ] },
-    { "section": "2.6", "digest": "b69056c687b0", "text": "| `configuration` | `message` | No | Invalid credential, profile, client options", "rules": [
-      {"rule": "| `configuration` | `message` | No | Invalid credential, profile,", "cases": ["wire/preflight/err-closed-provider", "wire/openrouter/err-402-insufficient-credits", "wire/list-models/err-gemini-vertex-configuration", "vectors/message-helpers/tool-results-err-empty"]}
+    { "section": "2.6", "digest": "b5e1fdcd7ae8", "text": "| `configuration` | `message` | No | Invalid credential, profile, client options", "rules": [
+      {"rule": "| `configuration` | `message` | No | Invalid credential, profile,", "cases": ["wire/preflight/err-closed-provider", "wire/list-models/err-gemini-vertex-configuration", "vectors/message-helpers/tool-results-err-empty"]},
+      {"rule": "a conversation the provider cannot take", "cases": ["wire/preflight/err-anthropic-no-messages", "wire/preflight/err-anthropic-tool-use-in-user-message", "wire/gemini/err-tool-result-unknown-id", "wire/anthropic/err-two-system-messages", "wire/gemini/err-two-system-messages", "wire/openai-responses/err-two-system-messages", "wire/anthropic/err-conversation-ends-on-assistant"]}
     ] },
     { "section": "2.6", "digest": "bdf25d399e6b", "text": "| `capability_unsupported` | `capability` | No | The request requires `tool_use`", "rules": [
       {"rule": "(or `dispatch_stream` on the chat of a `ReplayProvider`). |", "cases": ["wire/preflight/err-capability-unsupported-code-execution", "wire/preflight/err-capability-unsupported-computer-use", "wire/preflight/err-capability-unsupported-file-search", "wire/preflight/err-capability-unsupported-mcp", "wire/preflight/err-capability-unsupported-prompt-caching", "wire/preflight/err-capability-unsupported-streaming", "wire/preflight/err-capability-unsupported-structured-outputs", "wire/preflight/err-capability-unsupported-tool-search", "wire/preflight/err-capability-unsupported-tool-use", "wire/preflight/err-capability-unsupported-web-fetch", "wire/preflight/err-capability-unsupported-web-search", "vectors/cassette/replay-dispatch-stream-unsupported"]}
@@ -1194,12 +1193,13 @@
     { "section": "2.6", "digest": "5982d6a817fd", "text": "| `filtered` | `reason` | No | Vendor refused the request on safety or policy gr", "rules": [
       {"rule": "Vendor refused the request on safety or policy grounds. |", "cases": ["wire/openrouter/err-403-moderation-reasons", "wire/openrouter/err-403-null-reasons-status", "wire/openrouter/err-403-typed-content-policy-violation", "wire/openrouter/err-403-typed-refusal", "wire/images/err-openai-moderation"]}
     ] },
-    { "section": "2.6", "digest": "965337f74baa", "text": "| `rate_limited` | `reason`, `retry_after_seconds?` | `rate` and `limiter`: yes;", "rules": [
+    { "section": "2.6", "digest": "d876512b784e", "text": "| `rate_limited` | `reason`, `retry_after_seconds?` | `rate` and `limiter`: yes;", "rules": [
       {"rule": "when the vendor's rate limit answered `429` and the retry policy stopped", "cases": ["wire/openai-responses/err-retry-429-exhausted-7-attempts", "wire/openai-responses/err-429-insufficient-quota-not-retried", "wire/openai-responses/aimd-refuses-while-paused"]},
-      {"rule": "rounded up to whole seconds, when there is one. |", "cases": ["wire/gemini/err-429-retry-info-delay-hint", "wire/openai-responses/aimd-refuses-while-paused"]}
+      {"rule": "rounded up to whole seconds, when there is one. |", "cases": ["wire/gemini/err-429-retry-info-delay-hint", "wire/openai-responses/aimd-refuses-while-paused"]},
+      {"rule": "spend or billing limit is reached (a `402`, or what §6.2.4 names", "cases": ["wire/anthropic/err-402-billing-error", "wire/gemini/err-402-prepaid-credits", "wire/openai-responses/err-402-spent-credit", "wire/openai-chat/err-402-insufficient-balance", "wire/openrouter/err-402-insufficient-credits", "wire/openai-responses/err-403-insufficient-quota"]}
     ] },
-    { "section": "2.6", "digest": "c1731f56d7f8", "text": "| `transient` | `status`, `detail` | Yes | Vendor returned a `5xx` status, an er", "rules": [
-      {"rule": "Vendor returned a `5xx` status, an error inside a `2xx`", "cases": ["wire/openai-responses/err-transient-503-no-retry", "wire/gemini/err-500-internal", "wire/openrouter/err-408-request-timeout-transient"]}
+    { "section": "2.6", "digest": "4e61b8a7c5a4", "text": "| `transient` | `status`, `detail` | Yes | Vendor returned a `5xx` status or a `", "rules": [
+      {"rule": "Vendor returned a `5xx` status or a `408`, or an error inside a `2xx`", "cases": ["wire/openai-responses/err-transient-503-no-retry", "wire/gemini/err-500-internal", "wire/openrouter/err-408-request-timeout-transient", "wire/anthropic/err-408", "wire/gemini/err-408", "wire/openai-responses/err-408", "wire/openai-chat/err-408"]}
     ] },
     { "section": "2.6", "digest": "b92d78b97b89", "text": "| `upstream_timeout` | `phase` | Yes | A timeout expired. `phase` is one of `\"re", "rules": [
       {"rule": "A timeout expired. `phase` is one of `\"request_deadline\"`, `\"awaiting_response\"`, or", "cases": ["wire/openai-responses/err-request-deadline-timeout", "wire/openai-responses/err-awaiting-response-timeout", "wire/openai-responses/err-stream-idle-timeout"]}
@@ -1215,8 +1215,8 @@
       {"rule": "Transport-level failure (DNS, TLS handshake, connection reset). The detail text", "cases": ["wire/openai-responses/err-connection-closed-before-head", "wire/openai-responses/err-body-cut-off"]},
       {"rule": "The detail text MUST NOT contain the request URL. |", "tests": ["malformed-base-url-error-does-not-echo-the-url"]}
     ] },
-    { "section": "2.6", "digest": "dded7958b3f1", "text": "| `internal` | `detail` | No | Internal invariant violation such as an unknown `", "rules": [
-      {"rule": "Internal invariant violation such as an unknown `tool_use_id`, multiple `system`", "cases": ["wire/gemini/err-tool-result-unknown-id", "wire/anthropic/err-two-system-messages", "wire/gemini/err-two-system-messages", "wire/openai-responses/err-two-system-messages", "wire/anthropic/err-conversation-ends-on-assistant", "vectors/cassette/replay-miss-internal"]}
+    { "section": "2.6", "digest": "6a5455b5d14f", "text": "| `internal` | `detail` | No | A broken invariant, such as an invalid decision o", "rules": [
+      {"rule": "A broken invariant, such as an invalid decision", "cases": ["vectors/cassette/replay-miss-internal", "wire/openai-responses/scripted-invalid-decision-is-internal"]}
     ] },
     { "section": "2.6", "digest": "7b5d01746764", "text": "The `message` of a `status` error and the `detail` of a `transient` error carry ", "rules": [
       {"rule": "carry the vendor's own error text, after the vendor's error code, type or status name", "cases": ["wire/gemini/err-503-unavailable-detail", "wire/anthropic/streaming-midstream-overloaded-error", "wire/openai-responses/err-stream-error-event-server-error", "wire/openai-chat/err-200-error-body-server-error-transient"]},
@@ -1909,6 +1909,10 @@
       {"rule": "A reset that is not after the local clock's time is no hint", "cases": ["vectors/retry/hint-openrouter-reset-passed-none"]},
       {"rule": "No other `limit_source` gives a hint, because a daily limit", "cases": ["vectors/retry/hint-openrouter-no-reset-none"], "reason": "OpenRouter documents its daily limit without a limit_source, which is what the case holds."}
     ] },
+    { "section": "6.2.4", "digest": "98f47224524b", "text": "- **`reason` of a `402`:** `\"quota\"` on every provider kind and in every operati", "rules": [
+      {"rule": "`\"quota\"` on every provider kind and in every operation", "cases": ["wire/anthropic/err-402-billing-error", "wire/gemini/err-402-prepaid-credits", "wire/openai-responses/err-402-spent-credit", "wire/openai-chat/err-402-insufficient-balance", "wire/openrouter/err-402-insufficient-credits", "wire/decisions/err-402", "wire/decisions/err-openrouter-402", "wire/embeddings/err-402", "wire/embeddings/err-gemini-402", "wire/images/err-402", "wire/images/err-gemini-402", "wire/transcription/err-402", "wire/speech/err-402", "wire/list-models/err-402"]},
+      {"rule": "The one exception is OpenRouter's `402`", "cases": ["wire/openrouter/err-402-in-flight-budget", "wire/openrouter/retry-402-in-flight-budget", "wire/openrouter/err-402-weight-exceeds-budget"]}
+    ] },
     { "section": "6.2.4", "digest": "79dd39868956", "text": "- **`reason` of a `429`:** `\"quota\"` when the error body says the account's cred", "rules": [
       {"rule": "\"quota\"` when the error body says the account's credit, spend", "cases": ["vectors/retry/reason-anthropic-openai-shape-ignored", "vectors/retry/reason-anthropic-plain", "vectors/retry/reason-anthropic-ramp", "vectors/retry/reason-anthropic-spend-limit", "vectors/retry/reason-compatible-org-spend", "vectors/retry/reason-compatible-org-usage", "vectors/retry/reason-gemini-any-violation-quota", "vectors/retry/reason-gemini-limit-zero-quota", "vectors/retry/reason-gemini-no-details-rate", "vectors/retry/reason-gemini-per-day-quota", "vectors/retry/reason-gemini-per-minute-rate", "vectors/retry/reason-openai-api-key-spend", "vectors/retry/reason-openai-billing-not-active", "vectors/retry/reason-openai-credit-balance", "vectors/retry/reason-openai-insufficient-quota", "vectors/retry/reason-openai-not-json", "vectors/retry/reason-openai-project-spend", "vectors/retry/reason-openai-rate", "vectors/retry/reason-openai-slow-down-rate", "vectors/retry/reason-openrouter-always-rate", "vectors/retry/reason-system-one-always-rate"]}
     ] },
@@ -1922,16 +1926,19 @@
     { "section": "6.2.4", "digest": "ba47a7116305", "text": "| `gemini` | an `error.details[]` entry whose `@type` is `type.googleapis.com/go", "rules": [
       {"rule": "whose `quotaId` contains `PerDay` (the daily quota, which resets at", "cases": ["vectors/retry/reason-gemini-any-violation-quota", "vectors/retry/reason-gemini-limit-zero-quota", "vectors/retry/reason-gemini-no-details-rate", "vectors/retry/reason-gemini-per-day-quota", "vectors/retry/reason-gemini-per-minute-rate", "wire/gemini/err-429-daily-quota-not-retried", "wire/gemini/err-429-limit-zero-quota"]}
     ] },
-    { "section": "6.2.4", "digest": "63e00b0d3736", "text": "| `openrouter` | never: it reports spent credit as `402`, which maps to `configu", "rules": [
-      {"rule": "never: it reports spent credit as `402`, which maps to", "cases": ["vectors/retry/reason-openrouter-always-rate"]},
-      {"rule": "and a full in-flight budget as a `402` that is `rate_limited` with `reason: \"rate\"`", "cases": ["wire/openrouter/err-402-in-flight-budget", "wire/openrouter/retry-402-in-flight-budget"]}
+    { "section": "6.2.4", "digest": "fdfc3ad9f4b0", "text": "| `openrouter` | never: it reports spent credit as `402` |", "rules": [
+      {"rule": "never: it reports spent credit as `402`", "cases": ["vectors/retry/reason-openrouter-always-rate"]}
     ] },
     { "section": "6.2.4", "digest": "12e0f4ade1af", "text": "| `system_one` | never: no server of the protocol states a quota in its body |", "rules": [
       {"rule": "never: no server of the protocol states a quota in", "cases": ["vectors/retry/reason-system-one-always-rate"]}
     ] },
-    { "section": "6.2.4", "digest": "d4b43119498f", "text": "A body that is not JSON, or lacks these fields, gives `\"rate\"`; the message text", "rules": [
+    { "section": "6.2.4", "digest": "d9da78969e9d", "text": "A body that is not JSON, or lacks these fields, gives `\"rate\"`; the message text", "rules": [
       {"rule": "A body that is not JSON, or lacks these fields, gives `\"rate\"`", "cases": ["vectors/retry/reason-openai-not-json", "vectors/retry/reason-anthropic-plain", "vectors/retry/reason-gemini-no-details-rate", "wire/anthropic/retry-429-schema-compilation"]},
-      {"rule": "Its `reason` is read by this table from the error the event carries", "cases": ["wire/anthropic/streaming-error-event-spend-limit-quota", "wire/anthropic/streaming-error-event-rate-limit", "wire/gemini/streaming-error-event-429", "wire/gemini/streaming-error-event-429-daily-quota", "wire/openai-responses/err-stream-error-event-insufficient-quota", "wire/openai-chat/err-stream-error-chunk-insufficient-quota"]}
+      {"rule": "say it whatever the status: an error with one of them", "cases": ["wire/openai-responses/err-403-insufficient-quota", "wire/openai-chat/err-400-billing-not-active", "wire/openai-chat/err-503-insufficient-quota"]}
+    ] },
+    { "section": "6.2.4", "digest": "4bd801ddffc8", "text": "A rate limit or spent credit a vendor reports after its `2xx` head is `rate_limi", "rules": [
+      {"rule": "is `rate_limited` with no hint and is never retried", "cases": ["wire/gemini/streaming-error-event-429", "wire/gemini/streaming-error-event-402", "wire/openai-responses/err-stream-error-event-code-402", "wire/openai-chat/err-stream-error-code-402"]},
+      {"rule": "Its `reason` is read by these rules from the error object", "cases": ["wire/anthropic/streaming-error-event-spend-limit-quota", "wire/anthropic/streaming-error-event-rate-limit", "wire/gemini/streaming-error-event-429", "wire/gemini/streaming-error-event-429-daily-quota", "wire/openai-responses/err-stream-error-event-insufficient-quota", "wire/openai-chat/err-stream-error-chunk-insufficient-quota"]}
     ] },
     { "section": "6.2.5", "digest": "dc7fd4ecbd52", "text": "Limiter {\n  acquire(info: CallInfo, cancellation) -> Permit | LlmProviderError\n}", "rules": [
       {"rule": "error?: LlmProviderError      // absent when the attempt succeeded", "cases": ["wire/openai-responses/recording-limiter-acquire-and-release", "wire/gemini/recording-limiter-gets-body-hint"]}
@@ -2442,10 +2449,34 @@
       {"rule": "two halves of a pair in two events are two lone surrogates", "cases": ["wire/openai-chat/err-stream-text-pair-split-over-events"]},
       {"rule": "A key that appears twice in an object of a vendor's JSON", "cases": ["wire/openai-chat/unary-tool-args-repeated-key"]}
     ] },
-    { "section": "7", "digest": "eed91bf1d714", "text": "- **An answer is a JSON object with an answer in it:** The `2xx` body of a chat ", "rules": [
+    { "section": "7", "digest": "f9753554f603", "text": "- **An answer is a JSON object with an answer in it:** The `2xx` body of a chat ", "rules": [
       {"rule": "whose JSON is not an object (`null`, a list, a string) fails", "tests": ["answers"]},
       {"rule": "So does a unary `2xx` object without the field its answer is in", "cases": ["wire/openai-chat/err-200-body-without-choices"]},
-      {"rule": "A unary `2xx` object whose top-level `error` is an object", "cases": ["wire/openai-chat/err-200-error-body-api-error-transient", "wire/openai-chat/err-200-error-body-overloaded-transient", "wire/openai-chat/err-200-error-body-server-error-transient", "wire/openai-chat/err-200-error-body-status-field-ignored", "wire/openrouter/err-200-error-body-402-configuration", "wire/openrouter/err-200-error-body-408", "wire/openrouter/err-200-error-body-context-exceeded", "wire/openrouter/err-200-error-body-upstream-transient"]}
+      {"rule": "so an empty `choices` in a unary body is `parse`", "cases": ["wire/openai-chat/err-empty-choices"]},
+      {"rule": "A stream sends chunks with empty `choices`", "cases": ["wire/openai-chat/streaming-usage-and-done"]}
+    ] },
+    { "section": "7", "digest": "6e24ef844596", "text": "- **Errors of every kind:** A `402` is `rate_limited` with `reason: \"quota\"` (§6", "rules": [
+      {"rule": "A `402` is `rate_limited` with `reason: \"quota\"`", "cases": ["wire/anthropic/err-402-billing-error", "wire/gemini/err-402-prepaid-credits", "wire/openai-responses/err-402-spent-credit", "wire/openai-chat/err-402-insufficient-balance", "wire/openrouter/err-402-insufficient-credits", "wire/decisions/err-402", "wire/decisions/err-openrouter-402", "wire/embeddings/err-402", "wire/embeddings/err-gemini-402", "wire/images/err-402", "wire/images/err-gemini-402", "wire/transcription/err-402", "wire/speech/err-402", "wire/list-models/err-402"]},
+      {"rule": "a `408` is `transient`, as every `5xx` is", "cases": ["wire/anthropic/err-408", "wire/gemini/err-408", "wire/openai-responses/err-408", "wire/openai-chat/err-408", "wire/openrouter/err-408-request-timeout-transient", "wire/decisions/err-408", "wire/embeddings/err-408", "wire/list-models/err-408"]}
+    ] },
+    { "section": "7", "digest": "17a22c179165", "text": "- **A prompt refused by the content policy:** In OpenAI's dialect (`openai`, `op", "rules": [
+      {"rule": "is `filtered { reason: \"safety\" }`, in every operation", "cases": ["wire/openai-chat/err-400-azure-content-filter", "wire/openai-chat/err-200-error-body-content-filter", "wire/openai-chat/err-stream-error-content-filter", "wire/openai-responses/err-400-moderation-blocked", "wire/openai-responses/err-200-error-body-moderation-blocked", "wire/openai-responses/err-stream-error-event-moderation-blocked", "wire/openrouter/err-400-content-policy-violation", "wire/embeddings/err-content-filter", "wire/transcription/err-content-filter", "wire/speech/err-compat-content-filter", "wire/decisions/err-openai-content-filter", "wire/images/err-azure-content-filter", "wire/images/err-azure-content-policy", "wire/images/err-openai-moderation"]},
+      {"rule": "OpenAI's `invalid_prompt` stays `status`", "cases": ["wire/openai-responses/err-failed-response-invalid-prompt"]}
+    ] },
+    { "section": "7", "digest": "6feddca69586", "text": "- **Errors after a `2xx` head:** A JSON object whose top-level `error` is an obj", "rules": [
+      {"rule": "`decide` and `list_models` included", "cases": ["wire/decisions/err-200-error-body", "wire/decisions/err-200-error-body-402", "wire/decisions/err-200-error-body-408", "wire/decisions/err-openrouter-error-in-200", "wire/decisions/err-openai-error-in-200", "wire/decisions/err-openai-server-error-in-200", "wire/list-models/err-openai-error-in-200", "wire/list-models/err-openrouter-error-in-200", "wire/list-models/err-gemini-error-in-200", "wire/list-models/err-anthropic-error-on-second-page"]},
+      {"rule": "The call fails as it fails on an answer with that object as its body", "cases": ["wire/openai-chat/err-200-error-body-api-error-transient", "wire/openai-chat/err-200-error-body-overloaded-transient", "wire/openai-chat/err-200-error-body-server-error-transient", "wire/openai-chat/err-200-error-body-status-field-ignored", "wire/openrouter/err-200-error-body-402-quota", "wire/openrouter/err-200-error-body-408", "wire/openrouter/err-200-error-body-context-exceeded", "wire/openrouter/err-200-error-body-upstream-transient", "wire/anthropic/err-200-error-body-billing-error", "wire/decisions/err-200-error-body-over-context", "wire/embeddings/err-openai-text-too-long-in-200", "wire/embeddings/err-gemini-text-too-long-in-200"]},
+      {"rule": "An `error` that is `null` or absent is none.", "cases": ["wire/openai-chat/streaming-null-error-field-not-an-error"]}
+    ] },
+    { "section": "7", "digest": "faae625a3aae", "text": "- its `code`, when that is an integer from `400` to `599`; any other number coun", "rules": [
+      {"rule": "when that is an integer from `400` to `599`", "cases": ["wire/gemini/streaming-error-event-402", "wire/openai-responses/err-stream-error-event-code-402", "wire/openai-chat/err-stream-error-code-402", "wire/openai-chat/err-200-error-body-402", "wire/gemini/err-200-error-body-402", "wire/decisions/err-200-error-body-402", "wire/openrouter/err-200-error-body-402-quota", "wire/openrouter/err-stream-402-quota", "wire/anthropic/streaming-error-event-code-408", "wire/gemini/streaming-error-event-408", "wire/openai-responses/err-stream-error-event-code-408", "wire/openai-chat/err-stream-error-code-408", "wire/decisions/err-200-error-body-408", "wire/openrouter/err-200-error-body-408", "wire/openai-chat/err-stream-vllm-bad-request", "wire/openrouter/err-stream-429-typed", "wire/openrouter/err-stream-502-without-metadata", "wire/openai-responses/err-200-error-body-integer-code", "wire/openai-responses/err-200-error-body-code-404", "wire/openai-responses/err-failed-response-stream-integer-code", "wire/anthropic/streaming-error-event-integer-code"]},
+      {"rule": "any other number counts as absent", "tests": ["answers"]}
+    ] },
+    { "section": "7", "digest": "3c702a6d89bb", "text": "- the status of a `code` or `type` that the sections below name, for OpenAI's di", "rules": [
+      {"rule": "the status of a `code` or `type`", "cases": ["wire/anthropic/streaming-error-event-billing-error", "wire/openai-chat/err-200-error-body-server-error-transient", "wire/decisions/err-openai-server-error-in-200", "wire/list-models/err-openai-error-in-200"]}
+    ] },
+    { "section": "7", "digest": "eb740ab81d23", "text": "- `400`.", "rules": [
+      {"rule": "`400`.", "cases": ["wire/gemini/streaming-error-event-without-code", "wire/gemini/err-200-error-body-without-code", "wire/images/err-gemini-error-in-200", "wire/decisions/err-200-error-body"]}
     ] },
     { "section": "7", "digest": "14fa9e4e931d", "text": "- **An answer says how it ended:** Anthropic and Gemini state a reason in every ", "rules": [
       {"rule": "An answer without `stop_reason` or `finishReason`, where `null` and the", "cases": ["wire/gemini/err-unary-without-finish-reason"]},
@@ -2526,9 +2557,9 @@
     { "section": "7", "digest": "c99ff155eebc", "text": "- Asks for what its tools found with `include`, in the order of the request: `co", "rules": [
       {"rule": "Asks for what its tools found with `include`, in the order", "cases": ["wire/openai-responses/code-execution-unary", "wire/openai-responses/file-search-unary", "wire/openai-responses/code-execution-replayed", "wire/openai-responses/web-search-unary"]}
     ] },
-    { "section": "7", "digest": "e38c03edee4a", "text": "- Sends `store: false`, `max_output_tokens`, `instructions` (from at most one te", "rules": [
+    { "section": "7", "digest": "5a49bcf80356", "text": "- Sends `store: false`, `max_output_tokens`, `instructions` (from at most one te", "rules": [
       {"rule": "Sends `store: false`, `max_output_tokens`, `instructions` (from at most one text-only", "cases": ["wire/openai-responses/unary-chat-no-reasoning-double-count", "wire/openai-responses/request-required-tool", "wire/openai-responses/request-no-tool-json-schema", "wire/openai-responses/err-two-system-messages"]},
-      {"rule": "or a block in a `system` message that is neither text nor media, fail with `internal`", "cases": ["wire/preflight/err-openai-tool-use-in-system-message", "wire/openai-responses/err-two-system-messages", "wire/preflight/err-image-in-system-message"]},
+      {"rule": "or a block in a `system` message that is neither text nor media, fail with `configuration`", "cases": ["wire/preflight/err-openai-tool-use-in-system-message", "wire/openai-responses/err-two-system-messages", "wire/preflight/err-image-in-system-message"]},
       {"rule": "an `image` or `document` there is refused earlier, §2.5), `reasoning: { effort }` when", "cases": ["wire/openai-responses/unary-chat-no-reasoning-double-count", "wire/openai-responses/reasoning-max"]}
     ] },
     { "section": "7", "digest": "58e8119d9a11", "text": "- A `tool_result` with `is_error: true` wraps its output as `{\"error\": output}`.", "rules": [
@@ -2555,12 +2586,21 @@
       {"rule": "so a later one fails with `parse` (the stream's `overlapping_tool_use_start`).", "cases": ["wire/openai-responses/err-streaming-tool-item-after-cut-off-call", "wire/openai-responses/err-unary-tool-item-after-cut-off-call"]},
       {"rule": "`max_output_tokens` (or none) gives `FinishReason.max_tokens`", "cases": ["wire/openai-responses/unary-incomplete-without-details"]}
     ] },
-    { "section": "7", "digest": "cead09ccbff5", "text": "- A `failed` response (status `\"failed\"`, or the `response.failed` event) is an ", "rules": [
-      {"rule": "A `failed` response (status `\"failed\"`, or the `response.failed` event) is", "cases": ["wire/openai-responses/err-failed-response-invalid-prompt", "wire/openai-responses/err-failed-response-rate-limited-stream", "wire/openai-responses/err-failed-response-stream", "wire/openai-responses/err-failed-response-unary", "wire/openai-responses/err-failed-response-without-error"]},
+    { "section": "7", "digest": "b951a3f1eb4f", "text": "- A `failed` response (status `\"failed\"`, or the `response.failed` event) is an ", "rules": [
+      {"rule": "A `failed` response (status `\"failed\"`, or the `response.failed` event) is", "cases": ["wire/openai-responses/err-failed-response-invalid-prompt", "wire/openai-responses/err-failed-response-rate-limited-stream", "wire/openai-responses/err-failed-response-stream", "wire/openai-responses/err-failed-response-unary", "wire/openai-responses/err-failed-response-without-error", "wire/openai-responses/err-failed-response-stream-integer-code"]},
       {"rule": "Without an `error` object it is `transient { status: 500,", "cases": ["wire/openai-responses/err-failed-response-without-error"]}
     ] },
-    { "section": "7", "digest": "81e31a1419e4", "text": "- Mid-stream SSE `error` events surface typed upstream errors rather than `missi", "rules": [
-      {"rule": "the event's own `type: \"error\"` is not an error type,", "cases": ["wire/openai-responses/err-stream-error-event-api-error-type", "wire/openai-responses/err-stream-error-event-context-exceeded", "wire/openai-responses/err-stream-error-event-context-exceeded-by-message", "wire/openai-responses/err-stream-error-event-insufficient-quota", "wire/openai-responses/err-stream-error-event-overloaded", "wire/openai-responses/err-stream-error-event-rate-limit", "wire/openai-responses/err-stream-error-event-server-error", "wire/openai-responses/err-stream-error-event-status-field-ignored", "wire/openai-responses/err-stream-error-event-without-message"]}
+    { "section": "7", "digest": "acd9d6e05fb1", "text": "- A mid-stream SSE `error` event is an error after a `2xx` head, and not `missin", "rules": [
+      {"rule": "whose own `type: \"error\"` is not an error type", "cases": ["wire/openai-responses/err-stream-error-event-api-error-type", "wire/openai-responses/err-stream-error-event-context-exceeded", "wire/openai-responses/err-stream-error-event-context-exceeded-by-message", "wire/openai-responses/err-stream-error-event-insufficient-quota", "wire/openai-responses/err-stream-error-event-overloaded", "wire/openai-responses/err-stream-error-event-rate-limit", "wire/openai-responses/err-stream-error-event-server-error", "wire/openai-responses/err-stream-error-event-status-field-ignored", "wire/openai-responses/err-stream-error-event-without-message", "wire/openai-responses/err-stream-error-event-code-402", "wire/openai-responses/err-stream-error-event-moderation-blocked"]}
+    ] },
+    { "section": "7", "digest": "560a695f2dec", "text": "- **Names of errors:** An error after a `2xx` head that states no status has the", "rules": [
+      {"rule": "the one its `code` or `type` names", "cases": ["wire/openai-chat/err-200-error-body-overloaded-transient", "wire/openai-chat/err-stream-error-code-and-type", "wire/decisions/err-openai-server-error-in-200", "wire/list-models/err-openai-error-in-200"]}
+    ] },
+    { "section": "7", "digest": "e6d495f301ba", "text": "- `400`: the context-overflow rule below fits it.", "rules": [
+      {"rule": "the context-overflow rule below fits it", "cases": ["wire/openai-responses/err-stream-error-event-context-exceeded", "wire/openai-responses/err-stream-error-event-context-exceeded-by-message", "wire/openai-chat/err-stream-llama-cpp-exceed-context-size"]}
+    ] },
+    { "section": "7", "digest": "86a6aa1cf0cb", "text": "- `429`: `code` `rate_limit_exceeded` or `type` `rate_limit_error`.", "rules": [
+      {"rule": "`code` `rate_limit_exceeded` or `type` `rate_limit_error`", "cases": ["wire/openai-chat/err-stream-rate-limit-exceeded", "wire/openai-responses/err-stream-error-event-rate-limit"]}
     ] },
     { "section": "7", "digest": "8ca4d9098fe8", "text": "- `529`: `code` `overloaded` or `type` `overloaded_error`.", "rules": [
       {"rule": "`529`: `code` `overloaded` or `type` `overloaded_error`.", "cases": ["wire/openai-responses/err-stream-error-event-overloaded"]}
@@ -2571,8 +2611,8 @@
     { "section": "7", "digest": "c25082c295a5", "text": "- `500`: `code` `server_error`, or `type` `server_error` or `api_error`.", "rules": [
       {"rule": "`500`: `code` `server_error`, or `type` `server_error` or `api_error`.", "cases": ["wire/openai-responses/err-stream-error-event-server-error", "wire/openai-responses/err-stream-error-event-api-error-type"]}
     ] },
-    { "section": "7", "digest": "e448dcfe8462", "text": "Any other error is `status { status: 400 }`.", "rules": [
-      {"rule": "Any other error is `status { status: 400 }`.", "cases": ["wire/openai-responses/err-stream-error-event-without-message", "wire/openai-responses/err-failed-response-invalid-prompt", "wire/openai-responses/err-stream-error-event-status-field-ignored"]}
+    { "section": "7", "digest": "24ae8d451e9e", "text": "A `transient` error with no string `code` names its `type` in its text, `type: m", "rules": [
+      {"rule": "names its `type` in its text, `type: message`", "cases": ["wire/openai-chat/err-200-error-body-api-error-transient", "wire/openai-chat/err-stream-vllm-internal-server-error", "wire/openai-responses/err-200-error-body-integer-code"]}
     ] },
     { "section": "7", "digest": "a344c2b78041", "text": "- Only a response whose `status` is `completed`, `incomplete` or `failed`, or th", "rules": [
       {"rule": "Any other status (`queued` and `in_progress`, which `background: true` gives,", "cases": ["wire/openai-responses/err-unary-queued"]}
@@ -2598,9 +2638,9 @@
     { "section": "7", "digest": "a0c0420789e8", "text": "- A user message's text is sent as one string. With an `image` or `document` in ", "rules": [
       {"rule": "A user message's text is sent as one string. With", "cases": ["wire/openai-chat/loopback-authless-unary", "wire/openai-chat/image-and-document-input"]}
     ] },
-    { "section": "7", "digest": "751c777cfaf9", "text": "- `system` messages are forwarded inline into Chat Completions `messages[]` (a b", "rules": [
+    { "section": "7", "digest": "e2f9a9c1675b", "text": "- `system` messages are forwarded inline into Chat Completions `messages[]` (a b", "rules": [
       {"rule": "`system` messages are forwarded inline into Chat Completions `messages[]` (a", "cases": ["wire/openai-chat/system-messages-forwarded-inline"]},
-      {"rule": "(a block inside a `system` message that is neither text nor media fails with `internal`", "cases": ["wire/preflight/err-compat-tool-use-in-system-message"]}
+      {"rule": "(a block inside a `system` message that is neither text nor media fails with `configuration`", "cases": ["wire/preflight/err-compat-tool-use-in-system-message", "wire/preflight/err-openrouter-tool-use-in-system-message"]}
     ] },
     { "section": "7", "digest": "5b4e93871e42", "text": "- When `request.reasoning` is set, send it as the top-level `reasoning_effort` s", "rules": [
       {"rule": "send it as the top-level `reasoning_effort` string. Each tool has", "cases": ["wire/openai-chat/reasoning-content-stream"]}
@@ -2628,27 +2668,28 @@
       {"rule": "It hides nothing: the `content` and the `tool_calls` that come", "cases": ["wire/openai-chat/unary-refusal", "wire/openai-chat/unary-refusal-beside-content", "wire/openai-chat/streaming-refusal-beside-content", "wire/openai-chat/streaming-refusal-parity"]},
       {"rule": "only the last tool call can be cut off. It is kept when", "cases": ["wire/openai-chat/length-cut-after-tool-name-stream", "wire/openai-chat/length-cut-after-tool-name-unary", "wire/openai-chat/length-cut-between-tool-calls-stream", "wire/openai-chat/length-cut-between-tool-calls-unary", "wire/openai-chat/streaming-content-filter-cuts-tool-call", "wire/openai-chat/streaming-content-filter-with-tool-call", "wire/openai-chat/unary-content-filter-cuts-tool-call", "wire/openai-chat/unary-content-filter-with-tool-call"]}
     ] },
+    { "section": "7", "digest": "ef6e45c867e7", "text": "- **Nothing is dropped without a sign:** The `content` of a `message` or a `delt", "rules": [
+      {"rule": "Anything else, such as a list of parts, is `parse`", "cases": ["wire/openai-chat/err-content-list", "wire/openai-chat/err-stream-content-list", "wire/openrouter/err-content-list"]},
+      {"rule": "So is a tool call that is not a function call", "cases": ["wire/openai-chat/err-custom-tool-call", "wire/openai-chat/err-stream-custom-tool-call"]},
+      {"rule": "and in `dispatch` one without a `function`", "cases": ["wire/openai-chat/err-tool-call-without-function"]},
+      {"rule": "an entry of `tool_calls` that is no JSON object", "tests": ["answers"]}
+    ] },
     { "section": "7", "digest": "da40f1fb6714", "text": "- A `tool_calls` entry without a `function.name`, or with an empty one, is no ca", "rules": [
       {"rule": "A `tool_calls` entry without a `function.name`, or with an empty one", "tests": ["calls"]}
     ] },
     { "section": "7", "digest": "259b023868f8", "text": "- A complete call whose `arguments` are empty or the JSON value `null` has the i", "rules": [
       {"rule": "A complete call whose `arguments` are empty or the JSON value", "cases": ["wire/openrouter/null-tool-arguments-stream", "wire/openrouter/null-tool-arguments-unary"]}
     ] },
-    { "section": "7", "digest": "ef94e53592f1", "text": "- A unary `2xx` body or a stream chunk whose top-level `error` is an object is a", "rules": [
-      {"rule": "is an upstream failure, never a response or an ordinary chunk", "cases": ["wire/openai-chat/err-200-error-body-api-error-transient", "wire/openai-chat/err-200-error-body-overloaded-transient", "wire/openai-chat/err-200-error-body-server-error-transient", "wire/openai-chat/err-200-error-body-status-field-ignored", "wire/openai-chat/err-stream-401-repeats-the-key", "wire/openai-chat/err-stream-error-body-content-encoded", "wire/openai-chat/err-stream-error-chunk-insufficient-quota", "wire/openai-chat/err-stream-error-code-and-type", "wire/openai-chat/err-stream-error-event-lone-surrogate", "wire/openai-chat/err-stream-error-event-repeats-the-key", "wire/openai-chat/err-stream-llama-cpp-exceed-context-size", "wire/openai-chat/err-stream-rate-limit-exceeded", "wire/openai-chat/err-stream-text-pair-split-over-events", "wire/openai-chat/err-stream-vllm-bad-request", "wire/openai-chat/err-stream-vllm-internal-server-error", "wire/openai-chat/streaming-null-error-field-not-an-error"]},
-      {"rule": "with an integer `error.code` from `400` to `599` read as", "cases": ["wire/openrouter/err-stream-502-without-metadata", "wire/openai-chat/err-stream-vllm-bad-request", "wire/openai-chat/err-stream-vllm-internal-server-error", "wire/openrouter/err-200-error-body-402-configuration", "wire/openrouter/err-200-error-body-408", "wire/openrouter/err-200-error-body-context-exceeded", "wire/openrouter/err-200-error-body-upstream-transient"]},
-      {"rule": "The error text (§2.6) is `code: message` with a string", "cases": ["wire/openai-chat/err-stream-error-code-and-type"]},
-      {"rule": "instead; it is the same failure, and the partial answer is not returned", "cases": ["wire/openrouter/err-200-choice-error", "wire/openrouter/err-200-choice-provider-message"]},
-      {"rule": "without one a `transient` error names the type, `type: message`, and any other error is the message alone", "cases": ["wire/openai-chat/err-200-error-body-api-error-transient", "wire/openai-chat/err-200-error-body-overloaded-transient", "wire/openai-chat/err-200-error-body-server-error-transient", "wire/openai-chat/err-200-error-body-server-is-overloaded-transient", "wire/openai-chat/err-200-error-body-status-field-ignored"]},
-      {"rule": "On `openrouter` the OpenRouter error mapping (§7 OpenRouter) applies to that status first.", "cases": ["wire/openrouter/err-stream-402-configuration", "wire/openrouter/err-stream-429-typed", "wire/openrouter/err-stream-typed-content-policy"]}
+    { "section": "7", "digest": "6c2bec0d7969", "text": "- When part of the answer had arrived before the provider behind it failed, a un", "rules": [
+      {"rule": "it is the same failure", "cases": ["wire/openrouter/err-200-choice-error", "wire/openrouter/err-200-choice-provider-message"]}
     ] },
     { "section": "7", "digest": "c445db979c6b", "text": "- `finish_reason` maps the same way in unary and streaming modes: `stop` (or non", "rules": [
       {"rule": "`stop` (or none) to `end_turn`, `length` to `max_tokens`, `tool_calls` (or", "cases": ["wire/openai-chat/finish-reason-other-stream", "wire/openai-chat/finish-reason-other-unary", "wire/openai-chat/empty-finish-reason", "wire/openai-chat/streaming-empty-finish-reason", "wire/openai-chat/length-cut-between-tool-calls-stream", "wire/openai-chat/length-cut-between-tool-calls-unary", "wire/openai-chat/unary-content-filter-with-tool-call"]},
       {"rule": "`tool_calls` (or the older `function_call`) to `tool_use`, `content_filter` to `filtered", "cases": ["wire/openai-chat/finish-reason-function-call"]}
     ] },
-    { "section": "7", "digest": "8348f112552b", "text": "- Accepts at most one text-only `system` message, mapped to `systemInstruction: ", "rules": [
+    { "section": "7", "digest": "3a0828cc9db3", "text": "- Accepts at most one text-only `system` message, mapped to `systemInstruction: ", "rules": [
       {"rule": "mapped to `systemInstruction: { parts: [{ text }] }` (more", "cases": ["wire/gemini/unary-thinking-and-usage-rollout", "wire/gemini/request-required-tool", "wire/gemini/err-two-system-messages"]},
-      {"rule": "mapped to `systemInstruction: { parts: [{ text }] }` (more than one `system` message, or a block in it that is neither text nor media, fails with `internal`", "cases": ["wire/preflight/err-gemini-tool-use-in-system-message", "wire/gemini/err-two-system-messages"]}
+      {"rule": "mapped to `systemInstruction: { parts: [{ text }] }` (more than one `system` message, or a block in it that is neither text nor media, fails with `configuration`", "cases": ["wire/preflight/err-gemini-tool-use-in-system-message", "wire/gemini/err-two-system-messages"]}
     ] },
     { "section": "7", "digest": "4e162b68a219", "text": "- Maps `request.reasoning` to `generationConfig.thinkingConfig`: omitted when ab", "rules": [
       {"rule": "Maps `request.reasoning` to `generationConfig.thinkingConfig`: omitted when absent, and `{ includeThoughts:", "cases": ["wire/gemini/reasoning-high", "wire/gemini/reasoning-max", "wire/gemini/reasoning-medium", "wire/gemini/reasoning-minimal", "wire/gemini/reasoning-xhigh", "wire/gemini/unary-thinking-and-usage-rollout", "wire/gemini/request-required-tool", "wire/preflight/err-gemini-reasoning-none"]}
@@ -2675,8 +2716,8 @@
     { "section": "7", "digest": "3d743f775be0", "text": "- A stream collects the two metadata objects over its events, appending lists an", "rules": [
       {"rule": "A stream collects the two metadata objects over its events,", "cases": ["wire/gemini/web-search-stream-grounding-in-parts", "wire/gemini/web-search-beside-own-tool-stream"]}
     ] },
-    { "section": "7", "digest": "dbca9e08f97b", "text": "- Recovers `functionResponse.name` from prior `tool_use` blocks by matching `too", "rules": [
-      {"rule": "(an unknown `tool_use_id` fails with `internal`). Sets `response: { name,", "cases": ["wire/gemini/multiturn-thought-signature-and-tool-name-recovery", "wire/gemini/err-tool-result-unknown-id"]},
+    { "section": "7", "digest": "f2c55526f6a6", "text": "- Recovers `functionResponse.name` from prior `tool_use` blocks by matching `too", "rules": [
+      {"rule": "(an unknown `tool_use_id` fails with `configuration`). Sets `response: { name,", "cases": ["wire/gemini/multiturn-thought-signature-and-tool-name-recovery", "wire/gemini/err-tool-result-unknown-id"]},
       {"rule": "Sets `response: { name, error: output }` when `is_error: true`,", "cases": ["wire/gemini/request-named-tool-after-tool-results", "wire/gemini/multiturn-thought-signature-and-tool-name-recovery"]}
     ] },
     { "section": "7", "digest": "5fdc864f54c9", "text": "- When a wire `functionCall` omits `id`, mints `gemini:<name>:<uuid>` (Common Re", "rules": [
@@ -2710,14 +2751,14 @@
       {"rule": "contains both `\"input token count\"` and `\"exceeds the maximum number of tokens\"`", "cases": ["wire/gemini/err-context-exceeded-400", "wire/gemini/err-400-invalid-argument"]},
       {"rule": "classified as `LlmProviderError.context_exceeded` when `error.status == \"INVALID_ARGUMENT\"`", "cases": ["wire/gemini/err-400-api-key-invalid", "wire/gemini/err-400-failed-precondition"]}
     ] },
-    { "section": "7", "digest": "5005ceb7d605", "text": "- A stream event whose JSON object has a top-level `error` object (Gemini sends ", "rules": [
-      {"rule": "ends the stream with the error that object gives as the body", "cases": ["wire/gemini/streaming-error-event-400", "wire/gemini/streaming-error-event-400-context-exceeded", "wire/gemini/streaming-error-event-429", "wire/gemini/streaming-error-event-429-daily-quota", "wire/gemini/streaming-error-event-500", "wire/gemini/streaming-error-event-503"]},
-      {"rule": "(an integer from `400` to `599`; otherwise `500`), without a", "tests": ["answers"]}
+    { "section": "7", "digest": "bed4f32d7394", "text": "- Gemini gives up in the middle of a stream with an event `{\"error\": {\"code\": 50", "rules": [
+      {"rule": "an error after a `2xx` head: this one is `transient", "cases": ["wire/gemini/streaming-error-event-400", "wire/gemini/streaming-error-event-400-context-exceeded", "wire/gemini/streaming-error-event-429", "wire/gemini/streaming-error-event-429-daily-quota", "wire/gemini/streaming-error-event-500", "wire/gemini/streaming-error-event-503"]},
+      {"rule": "one without a `code` is `status { status: 400 }`", "cases": ["wire/gemini/streaming-error-event-without-code", "wire/gemini/err-200-error-body-without-code", "wire/images/err-gemini-error-in-200"]}
     ] },
-    { "section": "7", "digest": "2e000f33ef82", "text": "- Accepts at most one text-only `system` message mapped to the top-level `system", "rules": [
+    { "section": "7", "digest": "8d7859b8863a", "text": "- Accepts at most one text-only `system` message mapped to the top-level `system", "rules": [
       {"rule": "mapped to the top-level `system` string (more than one `system`", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage", "wire/anthropic/err-two-system-messages"]},
       {"rule": "The conversation MUST end on a `user` turn, or on", "cases": ["wire/anthropic/err-conversation-ends-on-assistant", "wire/anthropic/pause-turn-continued"]},
-      {"rule": "mapped to the top-level `system` string (more than one `system` message, or a block in it that is neither text nor media, fails with `internal`", "cases": ["wire/preflight/err-anthropic-tool-use-in-system-message", "wire/anthropic/err-two-system-messages"]}
+      {"rule": "mapped to the top-level `system` string (more than one `system` message, or a block in it that is neither text nor media, fails with `configuration`", "cases": ["wire/preflight/err-anthropic-tool-use-in-system-message", "wire/anthropic/err-two-system-messages"]}
     ] },
     { "section": "7", "digest": "b58bd4ecf287", "text": "- Omits `tools` when empty and omits `stream` when `false`.", "rules": [
       {"rule": "Omits `tools` when empty and omits `stream` when `false`.", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage"]}
@@ -2782,10 +2823,10 @@
     { "section": "7", "digest": "a82321925a34", "text": "- In a stream, a count that the `usage` of `message_delta` carries replaces the ", "rules": [
       {"rule": "replaces the one from `message_start`: the searches of the answer", "cases": ["wire/anthropic/web-search-stream", "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored"]}
     ] },
-    { "section": "7", "digest": "88e2344c464b", "text": "- Mid-stream SSE `error` events (`event: error` / `{\"type\":\"error\",\"error\":{...}", "rules": [
-      {"rule": "`overloaded_error` maps to `transient { status: 529 }`, `api_error` to", "cases": ["wire/anthropic/streaming-midstream-overloaded-error", "wire/anthropic/streaming-error-event-api-error", "wire/anthropic/streaming-error-event-context-exceeded", "wire/anthropic/streaming-error-event-rate-limit", "wire/anthropic/streaming-error-event-spend-limit-quota", "wire/anthropic/streaming-error-event-timeout"]},
-      {"rule": "`timeout_error` to `transient { status: 504 }`", "cases": ["wire/anthropic/streaming-error-event-timeout"]},
-      {"rule": "and other errors to `status { status: 400 }`.", "cases": ["wire/anthropic/streaming-error-event-permission-error"]}
+    { "section": "7", "digest": "dc2ce18899c2", "text": "- A mid-stream SSE `error` event (`event: error` / `{\"type\":\"error\",\"error\":{...", "rules": [
+      {"rule": "`overloaded_error` `529`, `api_error` `500` and `timeout_error` `504`", "cases": ["wire/anthropic/streaming-midstream-overloaded-error", "wire/anthropic/streaming-error-event-api-error", "wire/anthropic/streaming-error-event-timeout"]},
+      {"rule": "`rate_limit_error` `429` (with the `reason` of §6.2.4), `billing_error` `402`", "cases": ["wire/anthropic/streaming-error-event-rate-limit", "wire/anthropic/streaming-error-event-spend-limit-quota", "wire/anthropic/streaming-error-event-billing-error", "wire/anthropic/err-200-error-body-billing-error"]},
+      {"rule": "Any other type has `400`", "cases": ["wire/anthropic/streaming-error-event-context-exceeded", "wire/anthropic/streaming-error-event-permission-error"]}
     ] },
     { "section": "7", "digest": "c8e7bc3f20d0", "text": "- Context overflow (`400`): classified as `LlmProviderError.context_exceeded` wh", "rules": [
       {"rule": "message starts with `\"prompt is too long\"`, `\"input is too", "cases": ["wire/anthropic/err-context-exceeded-input-and-max-tokens", "wire/anthropic/err-context-exceeded-prompt-too-long", "wire/anthropic/streaming-error-event-context-exceeded"]},
@@ -2809,11 +2850,11 @@
       {"rule": "that is not a finite double (such as `1e400`) fails the response", "cases": ["wire/openrouter/err-cost-not-finite-parse"]},
       {"rule": "It also projects the response `id` into `LlmResponse.upstream_route.provider_receipt` (while the", "cases": ["wire/openrouter/unary-preferences-and-settled-cost"]}
     ] },
-    { "section": "7", "digest": "fd48c77a6ff3", "text": "- Error mapping (an error object's `code` is a number, the HTTP status): `402` m", "rules": [
+    { "section": "7", "digest": "492d3b677ff9", "text": "- Error mapping (an error object's `code` is a number, the HTTP status): `402` i", "rules": [
       {"rule": "maps to `context_exceeded`, whatever the code and the message say.", "cases": ["wire/openrouter/err-400-typed-context-length-exceeded", "wire/openrouter/err-stream-typed-context-length-exceeded"]},
       {"rule": "A metadata field whose value is JSON `null` counts as absent.", "cases": ["wire/openrouter/err-403-null-reasons-status"]},
-      {"rule": "`402` maps to `configuration`, except with `error.metadata.limit_source` `openrouter_in_flight_budget`", "cases": ["wire/openrouter/err-402-in-flight-budget", "wire/openrouter/err-402-insufficient-credits", "wire/openrouter/err-402-weight-exceeds-budget"]},
-      {"rule": "`403` with moderation metadata (`error.metadata.reasons`)", "cases": ["wire/openrouter/err-403-moderation-reasons", "wire/openrouter/err-403-null-reasons-status", "wire/openrouter/err-403-typed-content-policy-violation", "wire/openrouter/err-403-typed-refusal"]}
+      {"rule": "`402` is `rate_limited` with `reason: \"quota\"`", "cases": ["wire/openrouter/err-402-in-flight-budget", "wire/openrouter/err-402-insufficient-credits", "wire/openrouter/err-402-weight-exceeds-budget", "wire/openrouter/err-stream-402-quota", "wire/openrouter/err-200-error-body-402-quota"]},
+      {"rule": "`403` with moderation metadata (`error.metadata.reasons`)", "cases": ["wire/openrouter/err-403-moderation-reasons", "wire/openrouter/err-403-null-reasons-status", "wire/openrouter/err-403-typed-content-policy-violation", "wire/openrouter/err-403-typed-refusal", "wire/openrouter/err-stream-typed-content-policy"]}
     ] },
     { "section": "7", "digest": "e6c25fdabeae", "text": "- Provider errors: for an error of the provider behind it, OpenRouter's own `err", "rules": [
       {"rule": "the provider's text is the string `error.message` of `raw` read", "cases": ["wire/openrouter/err-200-choice-provider-message", "wire/openrouter/err-200-provider-message", "wire/openrouter/err-400-provider-message", "wire/openrouter/err-400-provider-message-not-json", "wire/openrouter/err-400-provider-message-top-level", "wire/openrouter/err-stream-provider-message", "wire/openrouter/err-stream-provider-context-exceeded"]}
@@ -2886,8 +2927,9 @@
       {"rule": "if more than 20 pages are required, if Anthropic returns", "cases": ["wire/list-models/err-anthropic-pagination-cap", "wire/list-models/err-gemini-pagination-cap", "wire/list-models/err-gemini-repeated-page-token", "wire/list-models/err-anthropic-repeated-last-id", "wire/list-models/err-anthropic-missing-last-id"]},
       {"rule": "MUST fail closed with `LlmProviderError.parse` if more than 20 pages are required", "cases": ["wire/list-models/anthropic-twenty-pages"]}
     ] },
-    { "section": "7.1", "digest": "c2b73c4feec8", "text": "- **Status and body parsing:** Non-`2xx` responses use the adapter's standard er", "rules": [
+    { "section": "7.1", "digest": "fbb01589c2e8", "text": "- **Status and body parsing:** Non-`2xx` responses use the adapter's standard er", "rules": [
       {"rule": "Non-`2xx` responses use the adapter's standard error classification (`429` as", "cases": ["wire/list-models/retry-429-then-ok", "wire/list-models/err-redirect-302-not-followed"]},
+      {"rule": "A `2xx` page with a top-level `error` object is that error", "cases": ["wire/list-models/err-openai-error-in-200", "wire/list-models/err-openrouter-error-in-200", "wire/list-models/err-gemini-error-in-200", "wire/list-models/err-anthropic-error-on-second-page"]},
       {"rule": "a missing or non-array `data` or `models` field, or an", "cases": ["wire/list-models/err-compat-data-null", "wire/decisions/err-list-models-entry-without-name", "wire/decisions/err-list-models-openai-shape"]},
       {"rule": "or an entry lacking a non-empty `id`/`name` string MUST fail", "tests": ["calls"]}
     ] },
@@ -2950,7 +2992,9 @@
     { "section": "7.2", "digest": "a83f7bf6e853", "text": "- on Gemini, when `error.status` is `\"INVALID_ARGUMENT\"` and the lowercased mess", "rules": [
       {"rule": "on Gemini, when `error.status` is `\"INVALID_ARGUMENT\"` and the lowercased message", "cases": ["wire/embeddings/err-gemini-text-too-long"]}
     ] },
-    { "section": "7.2", "digest": "219579b9d616", "text": "The error does not name the text: Gemini's message gives index 0 whichever text " },
+    { "section": "7.2", "digest": "01a68580102d", "text": "These rules hold for an error after a `2xx` head too. The error does not name th", "rules": [
+      {"rule": "These rules hold for an error after a `2xx` head too.", "cases": ["wire/embeddings/err-openai-text-too-long-in-200", "wire/embeddings/err-gemini-text-too-long-in-200"]}
+    ] },
     { "section": "7.2", "digest": "7e187c3b9e5d", "text": "**Reading the answer.** OpenAI's dialect has the vectors in `data[].embedding`, ", "rules": [
       {"rule": "each a list of numbers or a base64 string whatever was asked for", "cases": ["wire/embeddings/openrouter-numbers", "wire/embeddings/compat-numbers-rounded-to-binary32", "wire/embeddings/compat-numbers-without-index", "wire/embeddings/openai-base64-out-of-order"]},
       {"rule": "A number becomes the nearest binary32 value of its nearest", "cases": ["wire/embeddings/compat-numbers-rounded-to-binary32"]}
@@ -2968,8 +3012,9 @@
     { "section": "7.2", "digest": "20f2beb73908", "text": "- every vector has the length `dimensions` when it was given, at least one value", "rules": [
       {"rule": "every vector has the length `dimensions` when it was given,", "cases": ["wire/embeddings/err-unequal-lengths", "wire/embeddings/err-dimensions-ignored", "wire/embeddings/err-empty-vector"]}
     ] },
-    { "section": "7.2", "digest": "73daed050011", "text": "A `2xx` body with a top-level `error` object is an upstream failure, classified ", "rules": [
-      {"rule": "classified as in §7: in OpenAI's dialect as on Chat Completions, on", "cases": ["wire/embeddings/err-openrouter-error-in-200"]}
+    { "section": "7.2", "digest": "6d34b57ee662", "text": "A `2xx` body with a top-level `error` object is an upstream failure (§7, \"Errors", "rules": [
+      {"rule": "A `2xx` body with a top-level `error` object is an upstream failure", "cases": ["wire/embeddings/err-openrouter-error-in-200"]},
+      {"rule": "a text that is too long is `context_exceeded` there as well", "cases": ["wire/embeddings/err-openai-text-too-long-in-200", "wire/embeddings/err-gemini-text-too-long-in-200"]}
     ] },
     { "section": "7.3", "digest": "c422b9ce082b", "text": "`Transcriber` has one method, `transcribe(request, cancel) -> TranscriptionRespo", "rules": [
       {"rule": "The body of a `2xx` answer is bounded as that of `dispatch`.", "cases": ["wire/transcription/err-body-over-32mib"]}
@@ -3070,10 +3115,10 @@
       {"rule": "`audio_seconds` is `usage.seconds`, and absent when that is not a", "cases": ["wire/transcription/openai-plain", "wire/transcription/openai-usage-in-tokens"]},
       {"rule": "`input_tokens` and `output_tokens` are those of `usage`, read as token counts (§7).", "cases": ["wire/transcription/openai-usage-in-tokens"]}
     ] },
-    { "section": "7.3", "digest": "6b56b54e963d", "text": "- A `2xx` body with a top-level `error` object is an upstream failure, classifie", "rules": [
+    { "section": "7.3", "digest": "2411d63b40f9", "text": "- A `2xx` body with a top-level `error` object is an upstream failure (§7, \"Erro", "rules": [
       {"rule": "A `2xx` body with a top-level `error` object is an upstream failure", "cases": ["wire/transcription/err-openrouter-error-in-200"]}
     ] },
-    { "section": "7.3", "digest": "1016d55a5a1d", "text": "**Reading the answer** of Gemini: each part of the first candidate with an `audi", "rules": [
+    { "section": "7.3", "digest": "82c9e0ea3454", "text": "**Reading the answer** of Gemini: each part of the first candidate with an `audi", "rules": [
       {"rule": "is one segment, with its `text`, `speakerLabel` as `speaker` and", "cases": ["wire/transcription/gemini-speakers-and-words", "wire/transcription/gemini-plain"]},
       {"rule": "A candidate without parts that finished with `STOP` is a", "cases": ["wire/transcription/gemini-silence", "wire/transcription/openai-silence", "wire/transcription/err-gemini-blocked", "wire/transcription/err-gemini-safety", "wire/transcription/err-gemini-without-finish-reason"]}
     ] },
@@ -3161,8 +3206,8 @@
     { "section": "7.4", "digest": "1f6c0067a408", "text": "| `output_format` | `output_format` | `output_format` | `output_format` | `respo", "rules": [
       {"rule": "| `output_format` | `output_format` | `output_format` | `output_format` | `responseFormat.image.mimeType`:", "cases": ["wire/images/openai-every-field", "wire/images/gemini-every-field", "wire/images/err-gemini-webp"]}
     ] },
-    { "section": "7.4", "digest": "83334238bded", "text": "| `count` | `n` | `n` | `n` | refused |", "rules": [
-      {"rule": "| `count` | `n` | `n` | `n` | refused", "cases": ["wire/images/openai-every-field", "wire/images/err-gemini-count"]}
+    { "section": "7.4", "digest": "6863922023bc", "text": "| `count` | `n` | `n` | `n` | not sent; above `1` refused |", "rules": [
+      {"rule": "| `count` | `n` | `n` | `n` | not sent; above `1` refused", "cases": ["wire/images/openai-every-field", "wire/images/err-gemini-count", "wire/images/gemini-count-of-one"]}
     ] },
     { "section": "7.4", "digest": "9ecf353bc791", "text": "| `seed` | refused | `seed` | `seed` | refused |", "rules": [
       {"rule": "| `seed` | refused | `seed` | `seed` | refused", "cases": ["wire/images/compat-seed", "wire/images/openrouter-seed", "wire/images/err-openai-seed", "wire/images/err-gemini-seed"]}
@@ -3181,6 +3226,9 @@
     { "section": "7.4", "digest": "a5352a97b926", "text": "- **Editing on `openai_compatible`** is a `multipart/form-data` body, the only f", "rules": [
       {"rule": "One image is the part `image`, and each of several", "cases": ["wire/images/compat-edit", "wire/images/compat-edit-every-field", "wire/images/compat-edit-type-in-capitals", "wire/images/azure-edit"]}
     ] },
+    { "section": "7.4", "digest": "6f5ae8748bff", "text": "- Gemini makes one image a call and has no field for a number, so a `count` of `", "rules": [
+      {"rule": "a `count` of `1` asks for what it does and any other is refused", "cases": ["wire/images/gemini-count-of-one", "wire/images/err-gemini-count"]}
+    ] },
     { "section": "7.4", "digest": "cce1aa19f7ab", "text": "- `seed` goes only where it has an effect. OpenAI's image API has no such field." },
     { "section": "7.4", "digest": "51965724fa53", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
       {"rule": "an empty `prompt`, a `width` or `height` below `1`, an", "cases": ["wire/images/err-already-cancelled", "wire/images/err-closed", "wire/images/err-blank-model", "wire/images/err-empty-aspect-ratio", "wire/images/err-empty-prompt", "wire/images/err-empty-quality", "wire/images/err-empty-resolution", "wire/images/err-count-zero", "wire/images/err-size-zero", "wire/images/err-width-zero", "wire/images/err-seed-too-large", "wire/images/err-image-blank-url", "wire/images/err-image-data-empty", "wire/images/err-image-data-unused-bits", "wire/images/err-image-not-image", "wire/images/err-provider-options-replace-a-field"]}
@@ -3193,8 +3241,8 @@
       {"rule": "When none is stated it comes from the first bytes,", "cases": ["wire/images/compat-types-from-bytes", "wire/images/openrouter-type-stated", "wire/images/openai-every-field", "wire/images/err-compat-unknown-type"]}
     ] },
     { "section": "7.4", "digest": "4c7734867077", "text": "**A refused prompt** is `LlmProviderError.filtered`:" },
-    { "section": "7.4", "digest": "c078ab9008f5", "text": "- in OpenAI's dialect with reason `safety`, when the `code` of the error object ", "rules": [
-      {"rule": "is `moderation_blocked` (OpenAI), `content_policy_violation` or `contentFilter` (Azure), whatever the HTTP", "cases": ["wire/images/err-openai-moderation", "wire/images/err-azure-content-filter", "wire/images/err-azure-content-policy"]}
+    { "section": "7.4", "digest": "91ea46686240", "text": "- in OpenAI's dialect with reason `safety`, for the codes of §7 (\"A prompt refus", "rules": [
+      {"rule": "with reason `safety`, for the codes of §7", "cases": ["wire/images/err-openai-moderation", "wire/images/err-azure-content-filter", "wire/images/err-azure-content-policy"]}
     ] },
     { "section": "7.4", "digest": "30f5af23fe46", "text": "- on Gemini for a finish reason or a `promptFeedback.blockReason` that §7 maps t", "rules": [
       {"rule": "`NO_IMAGE` and `IMAGE_SAFETY` are such reasons: `other(value)`.", "cases": ["wire/images/err-gemini-no-image", "wire/images/err-gemini-image-safety", "wire/images/err-gemini-blocked"]}
@@ -3214,8 +3262,8 @@
     { "section": "7.4", "digest": "c7652cc3375d", "text": "- the data of an image is empty or not base64, or its type is neither stated nor", "rules": [
       {"rule": "the data of an image is empty or not base64, or its type", "cases": ["wire/images/err-openai-data-empty", "wire/images/err-openai-data-not-base64", "wire/images/err-compat-unknown-type"]}
     ] },
-    { "section": "7.4", "digest": "2f2065bc1239", "text": "A `2xx` body with a top-level `error` object is an upstream failure: in OpenAI's", "rules": [
-      {"rule": "in OpenAI's dialect classified as above and then as in §7", "cases": ["wire/images/err-openrouter-error-in-200"]}
+    { "section": "7.4", "digest": "42eb2ce3bae2", "text": "A `2xx` body with a top-level `error` object is an upstream failure (§7, \"Errors", "rules": [
+      {"rule": "A `2xx` body with a top-level `error` object is an upstream failure", "cases": ["wire/images/err-openrouter-error-in-200", "wire/images/err-gemini-error-in-200"]}
     ] },
     { "section": "7.5", "digest": "0a83d96250ec", "text": "`SpeechGenerator` has two methods: `generate_speech(request, cancel) -> SpeechRe", "rules": [
       {"rule": "`openai` gives none: every model of OpenAI's speech endpoint is", "cases": ["wire/speech/absent-anthropic", "wire/speech/absent-gemini-gcp-adc", "wire/speech/absent-openai", "wire/speech/absent-system-one"]}
@@ -3275,12 +3323,12 @@
     { "section": "7.5", "digest": "78c7df5b3c13", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
       {"rule": "an empty `input`, an empty `voice` or `instructions`, a `speed`", "cases": ["wire/speech/err-already-cancelled", "wire/speech/err-closed", "wire/speech/err-blank-model", "wire/speech/err-empty-input", "wire/speech/err-empty-instructions", "wire/speech/err-empty-voice", "wire/speech/err-speed-negative", "wire/speech/err-speed-zero", "wire/speech/err-provider-options-replace-a-field"]}
     ] },
-    { "section": "7.5", "digest": "2968294de993", "text": "**Reading the answer** of `openai_compatible` and `openrouter`: the body of a `2", "rules": [
+    { "section": "7.5", "digest": "340d60cd8240", "text": "**Reading the answer** of `openai_compatible` and `openrouter`: the body of a `2", "rules": [
       {"rule": "Its `media_type` is the `Content-Type` of the answer, as sent,", "cases": ["wire/speech/compat-wav", "wire/speech/compat-type-in-capitals"]},
       {"rule": "which is what the recipient assumes without one (RFC 9110", "cases": ["wire/speech/compat-octet-stream", "wire/speech/compat-no-content-type", "wire/speech/compat-opus", "wire/speech/compat-aac", "wire/speech/compat-flac"]},
       {"rule": "A `2xx` body that is not stated as `audio` and is a JSON object", "cases": ["wire/speech/err-compat-error-in-2xx", "wire/speech/err-compat-error-in-octet-stream", "wire/speech/err-compat-error-without-content-type"]}
     ] },
-    { "section": "7.5", "digest": "cb7e8f57a4c0", "text": "**Reading the answer** of Gemini: the audio is the `inlineData` of the one part ", "rules": [
+    { "section": "7.5", "digest": "0380c6dc56f5", "text": "**Reading the answer** of Gemini: the audio is the `inlineData` of the one part ", "rules": [
       {"rule": "the audio is the `inlineData` of the one part of", "cases": ["wire/speech/gemini-wav", "wire/speech/err-gemini-two-audio-parts"]}
     ] },
     { "section": "7.5", "digest": "f05204a5577e", "text": "**An answer without audio is an error.** The call fails with `LlmProviderError.p" },
@@ -3455,7 +3503,10 @@
       {"rule": "a member that `provider_options` adds to either comes after them.", "cases": ["wire/decisions/provider-options"]}
     ] },
     { "section": "7.6", "digest": "23c5b60e36fe", "text": "**Reading the answer.** The `2xx` body is a JSON object, which is read whole, wi" },
-    { "section": "7.6", "digest": "61fd6b10d5f2", "text": "- First, a top-level `truncated` that is `true` is `LlmProviderError.context_exc", "rules": [
+    { "section": "7.6", "digest": "efe8550f7614", "text": "- First, a top-level `error` that is an object is an upstream failure (§7, \"Erro", "rules": [
+      {"rule": "First, a top-level `error` that is an object is an upstream failure", "cases": ["wire/decisions/err-200-error-body", "wire/decisions/err-200-error-body-402", "wire/decisions/err-200-error-body-408", "wire/decisions/err-200-error-body-before-truncated"]}
+    ] },
+    { "section": "7.6", "digest": "a2f822843795", "text": "- Then a top-level `truncated` that is `true` is `LlmProviderError.context_excee", "rules": [
       {"rule": "a top-level `truncated` that is `true` is `LlmProviderError.context_exceeded` with the", "cases": ["vectors/decisions/err-truncated", "vectors/decisions/err-truncated-with-a-missing-answer", "wire/decisions/err-truncated"]}
     ] },
     { "section": "7.6", "digest": "50435a8392b2", "text": "- `model` is the top-level `model` when it is a non-empty string." },
@@ -3496,8 +3547,9 @@
     { "section": "7.6", "digest": "68186ac13b33", "text": "These checks are the pure function `parse_decision(kind, request, body)`, the an", "rules": [
       {"rule": "A `kind` without a `Decider` fails it with `configuration`.", "cases": ["vectors/decisions/err-kind-without-decider-anthropic", "vectors/decisions/err-kind-without-decider-gemini", "vectors/decisions/err-kind-without-decider-openai-compatible"]}
     ] },
-    { "section": "7.6", "digest": "e875f6467ec0", "text": "**Errors.** The text of a non-`2xx` body is read from the shapes the servers of ", "rules": [
-      {"rule": "the first shape the body has gives it:", "cases": ["wire/decisions/err-typesafe-400-detail", "wire/decisions/err-typesafe-422-validation", "wire/decisions/err-typesafe-detail-object", "wire/decisions/err-typesafe-max-tokens-exceeded", "wire/decisions/err-validation-integer-loc", "wire/decisions/err-detail-object-without-message", "wire/decisions/err-ollama-400", "wire/decisions/err-ollama-404", "wire/decisions/err-ollama-context", "wire/decisions/err-llamacpp-400", "wire/decisions/err-llamacpp-501", "wire/decisions/err-llamacpp-too-large", "wire/decisions/err-vllm-style", "wire/decisions/err-502-text"]}
+    { "section": "7.6", "digest": "d39a20ee7b45", "text": "**Errors.** The text of a non-`2xx` body, and of the error object of a `2xx` one", "rules": [
+      {"rule": "the first shape the body has gives it:", "cases": ["wire/decisions/err-typesafe-400-detail", "wire/decisions/err-typesafe-422-validation", "wire/decisions/err-typesafe-detail-object", "wire/decisions/err-typesafe-max-tokens-exceeded", "wire/decisions/err-validation-integer-loc", "wire/decisions/err-detail-object-without-message", "wire/decisions/err-ollama-400", "wire/decisions/err-ollama-404", "wire/decisions/err-ollama-context", "wire/decisions/err-llamacpp-400", "wire/decisions/err-llamacpp-501", "wire/decisions/err-llamacpp-too-large", "wire/decisions/err-vllm-style", "wire/decisions/err-502-text"]},
+      {"rule": "and of the error object of a `2xx` one", "cases": ["wire/decisions/err-200-error-body", "wire/decisions/err-200-error-body-over-context"]}
     ] },
     { "section": "7.6", "digest": "866a55a4df1b", "text": "| Body | Text |" },
     { "section": "7.6", "digest": "7bc8521e1cb2", "text": "| `{ \"detail\": string }` (TypeSafe) | the string |" },
@@ -3505,14 +3557,15 @@
     { "section": "7.6", "digest": "4cd2349dce01", "text": "| `{ \"detail\": object }`, `{ \"error\": object }` (llama.cpp), or a top-level `mes" },
     { "section": "7.6", "digest": "7364c5f2e9a7", "text": "| `{ \"error\": string }` (Ollama) | the string |" },
     { "section": "7.6", "digest": "f961c666fb9a", "text": "Any other body is its own text. Then, in order:" },
-    { "section": "7.6", "digest": "126048feeb79", "text": "1. `429` is `rate_limited` with `reason: \"rate\"` and the delay hint of §6.2.4.", "rules": [
-      {"rule": "`429` is `rate_limited` with `reason: \"rate\"` and the delay hint", "cases": ["wire/decisions/err-rate-limited", "wire/decisions/rate-limited-retried"]}
+    { "section": "7.6", "digest": "d11cfafa68a1", "text": "1. `429` is `rate_limited` with `reason: \"rate\"`, and `402` with `reason: \"quota", "rules": [
+      {"rule": "`429` is `rate_limited` with `reason: \"rate\"`", "cases": ["wire/decisions/err-rate-limited", "wire/decisions/rate-limited-retried"]},
+      {"rule": "and `402` with `reason: \"quota\"`", "cases": ["wire/decisions/err-402", "wire/decisions/err-200-error-body-402"]}
     ] },
     { "section": "7.6", "digest": "128e736654c1", "text": "2. Any other status of `400` or above whose text, lowercased, contains one of th", "rules": [
       {"rule": "contains one of the *over-context phrases* is `context_exceeded` with the", "cases": ["wire/decisions/err-typesafe-max-tokens-exceeded", "wire/decisions/err-llamacpp-too-large", "wire/decisions/err-ollama-context"]}
     ] },
-    { "section": "7.6", "digest": "79eb619eb4a6", "text": "3. Any other `5xx`, TypeSafe's `529` (overloaded) included, is `transient` with ", "rules": [
-      {"rule": "Any other `5xx`, TypeSafe's `529` (overloaded) included, is `transient` with", "cases": ["wire/decisions/err-529-overloaded", "wire/decisions/err-502-text", "wire/decisions/err-llamacpp-501"]}
+    { "section": "7.6", "digest": "8907adad4ba3", "text": "3. `408` and any other `5xx`, TypeSafe's `529` (overloaded) included, is `transi", "rules": [
+      {"rule": "`408` and any other `5xx`, TypeSafe's `529` (overloaded) included, is `transient` with", "cases": ["wire/decisions/err-529-overloaded", "wire/decisions/err-502-text", "wire/decisions/err-llamacpp-501", "wire/decisions/err-408", "wire/decisions/err-200-error-body-408"]}
     ] },
     { "section": "7.6", "digest": "76f7bf78406b", "text": "4. Any other status is `status` with the text as `message`." },
     { "section": "7.6", "digest": "a10f6d678b5c", "text": "These rules are the `system_one` kind's, whatever model it is sent." },
@@ -3523,10 +3576,11 @@
       {"rule": "and `upstream_route` is read as on its chat (§7, OpenRouter):", "cases": ["wire/decisions/openrouter-every-type", "vectors/decisions/parse-openrouter-cost-and-receipt", "vectors/decisions/parse-openrouter-cost-exponent", "vectors/decisions/parse-openrouter-cost-string", "vectors/decisions/parse-openrouter-truncated-false"]},
       {"rule": "which OpenRouter sends with some kinds of question, is not an error", "cases": ["vectors/decisions/parse-openrouter-truncated-false", "vectors/decisions/err-openrouter-truncated"]}
     ] },
-    { "section": "7.6", "digest": "e2225bcee2d4", "text": "**Errors** are read as on its chat (§7, OpenRouter): its envelope `{ \"error\": { ", "rules": [
+    { "section": "7.6", "digest": "c9106bf3eff9", "text": "**Errors** are read as on its chat (§7, OpenRouter): its envelope `{ \"error\": { ", "rules": [
       {"rule": "contains one of System One's over-context phrases (rule 2 above)", "cases": ["wire/decisions/err-openrouter-wrapped-over-context"]},
       {"rule": "that names the kinds of question the model takes (`error.metadata.accepted_question_types`)", "cases": ["wire/decisions/err-openrouter-model-refuses-type"]},
-      {"rule": "**Errors** are read as on its chat (§7, OpenRouter): its envelope", "cases": ["wire/decisions/err-openrouter-rate-limited", "wire/decisions/err-openrouter-model-refuses-type"]}
+      {"rule": "**Errors** are read as on its chat (§7, OpenRouter): its envelope", "cases": ["wire/decisions/err-openrouter-rate-limited", "wire/decisions/err-openrouter-model-refuses-type"]},
+      {"rule": "a status of `400` or above other than `402` and `429`", "cases": ["wire/decisions/err-openrouter-402", "wire/decisions/err-openrouter-rate-limited"]}
     ] },
     { "section": "7.6", "digest": "399417b77401", "text": "`list_models` is the `openrouter` kind's (§7.1)." },
     { "section": "7.6", "digest": "f903053d56c4", "text": "OpenAI states its decision route generally available. `decide` sends `POST {base", "rules": [
@@ -3553,10 +3607,11 @@
     { "section": "7.6", "digest": "45613f5d082b", "text": "OpenAI takes JSON as the `data` of an `input_json` part, an object or an array o", "rules": [
       {"rule": "are `provider_options`.", "cases": ["wire/decisions/openai-provider-options"]}
     ] },
-    { "section": "7.6", "digest": "6349cfe5a74e", "text": "**Reading the answer.** The `2xx` body is a JSON object, read as System One's (a", "rules": [
+    { "section": "7.6", "digest": "62ee54c2cba5", "text": "**Reading the answer.** The `2xx` body is a JSON object, read as System One's (a", "rules": [
       {"rule": "A top-level `truncated` is not read. `answers` is a list", "cases": ["vectors/decisions/parse-openai-truncated-is-a-vendor-field"]},
       {"rule": "matched to the questions by `name`; the `DecisionResponse` has them", "cases": ["vectors/decisions/parse-openai-answers-matched-by-name", "vectors/decisions/parse-openai-every-type", "vectors/decisions/parse-openai-level-value-written-as-float", "vectors/decisions/parse-openai-null-is-absent", "vectors/decisions/parse-openai-probabilities-in-another-order", "vectors/decisions/parse-openai-refusal", "vectors/decisions/parse-openai-vendor-fields", "vectors/decisions/parse-openai-without-usage-or-model"]},
-      {"rule": "with the same checks of the body, a probability, a `confidence` and a `score`", "cases": ["vectors/decisions/err-openai-confidence-negative", "vectors/decisions/err-openai-repeated-key", "vectors/decisions/err-openai-score-above-top-level", "vectors/decisions/err-openai-probability-above-one"]}
+      {"rule": "the same reading of a top-level `error`, a probability, a `confidence` and a `score`", "cases": ["vectors/decisions/err-openai-confidence-negative", "vectors/decisions/err-openai-repeated-key", "vectors/decisions/err-openai-score-above-top-level", "vectors/decisions/err-openai-probability-above-one"]},
+      {"rule": "the same reading of a top-level `error`", "cases": ["wire/decisions/err-openai-error-in-200", "wire/decisions/err-openai-server-error-in-200"]}
     ] },
     { "section": "7.6", "digest": "01c12da0116d", "text": "- `predicate`: `probability` and `confidence`;" },
     { "section": "7.6", "digest": "58fcd03233b5", "text": "- `choice`: `choice`, `probabilities` (a list of `{ value, probability }`, `valu" },
@@ -3575,8 +3630,9 @@
     { "section": "7.6", "digest": "efd2b1d01bc5", "text": "- `probabilities` is not a list of objects that has one entry for each option, w", "rules": [
       {"rule": "whose `value` is a number equal to the level's index, each once", "cases": ["vectors/decisions/err-openai-probabilities-object", "vectors/decisions/err-openai-probability-above-one", "vectors/decisions/err-openai-probability-entry-not-object", "vectors/decisions/err-openai-repeated-option-value", "vectors/decisions/err-openai-unknown-option-value", "vectors/decisions/err-openai-missing-level", "vectors/decisions/err-openai-level-value-fraction", "vectors/decisions/err-openai-level-value-out-of-range", "vectors/decisions/err-openai-level-value-string", "vectors/decisions/err-openai-sum-off", "vectors/decisions/parse-openai-level-value-written-as-float"]}
     ] },
-    { "section": "7.6", "digest": "b57fd5fe73c4", "text": "**Errors** are the `openai` kind's (§7, OpenAI Responses), so its `400` for an i", "rules": [
+    { "section": "7.6", "digest": "0445edbc3054", "text": "**Errors** are the `openai` kind's (§7, OpenAI Responses), so its `400` for an i", "rules": [
       {"rule": "contains `decision input exceeds the token limit` is `context_exceeded` with", "cases": ["wire/decisions/err-openai-over-context"]},
+      {"rule": "There is one more rule before them, also for the error object of a `2xx` body", "cases": ["wire/decisions/err-openai-over-context", "wire/decisions/err-openai-error-in-200"]},
       {"rule": "OpenAI's `404` `model_not_found`, a `status` error: OpenAI's model list does", "cases": ["wire/decisions/err-openai-model-not-found", "wire/decisions/err-openai-image-bytes", "wire/decisions/err-openai-unknown-parameter", "wire/decisions/err-openai-rate-limited"]}
     ] },
     { "section": "7.6", "digest": "8e7aaa3ccbf2", "text": "`list_models` is the `openai` kind's (§7.1)." },
