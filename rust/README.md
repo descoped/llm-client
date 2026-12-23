@@ -2,16 +2,30 @@
 
 Direct, zero-framework, standalone LLM client library for Rust.
 
-Owns one clean boundary: **profile & credentials → wire request → typed `LlmResponse` or `ChunkStream`**, with 100% conformance to `spec/v0.3.md` across OpenAI Responses, OpenAI-compatible Chat Completions (Azure, Ollama, vLLM, LM Studio), Google Gemini / Vertex AI, Anthropic Messages, and OpenRouter.
+The crate owns one boundary: **profile & credentials → wire request → typed `LlmResponse` or `ChunkStream`**. It
+conforms fully to `spec/v0.3.md` across OpenAI Responses, OpenAI-compatible Chat Completions (Azure, Ollama, vLLM, LM
+Studio), Google Gemini / Vertex AI, Anthropic Messages, and OpenRouter.
 
 ## Highlights
 
-- **Strict separation of concerns:** `ProviderKind`, secret-free `ProviderProfile`, and opaque `ProviderCredential` (`Zeroizing<String>` wiped on drop; `Debug`/`Display` always emit `<redacted:kind>`).
-- **Direct vendor factories & config-driven path:** Start in a few lines with `openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`, or `system_one` (decisions), or wire validated `ProviderProfile` + `ProviderCredential` via `create_provider`.
-- **Fail-closed defaults:** Refuses unknown fields (`deny_unknown_fields`), non-ASCII or control bytes in secrets, non-loopback `http://` base URLs, unadvertised capabilities, and HTTP `3xx` redirects.
-- **Explicit budgets & cancellation:** `model` and `max_tokens` are always caller-supplied. Every call accepts a `CancellationToken` (re-exported at the crate root) with cancel-biased streaming. Failed attempts go through a pluggable `RetryPolicy` (default `RateLimitRetry`: `429` with reason `rate` only, honouring `retry-after-ms` / `Retry-After`, else equal-jitter backoff) and an optional `Limiter` (`AimdLimiter` ships, cut only by a `429` rate limit). `ResilientRetry` also retries `5xx`, overload and transport errors before a `2xx` head, paid from a retry budget that successes refill.
-- **Normative `StreamAggregator` & `collect_stream`:** Folds any provider's `ChunkStream` into a typed `LlmResponse` matching unary parity.
-- **Live model listing:** `provider.list_models(&cancel)` queries each vendor's models endpoint (paginated for Gemini Developer API and Anthropic; Vertex `gcp_adc` and `ReplayProvider` fail closed with `configuration`).
+- **Strict separation of concerns:** `ProviderKind`, secret-free `ProviderProfile`, and opaque `ProviderCredential`
+  (`Zeroizing<String>` wiped on drop; `Debug`/`Display` always emit `<redacted:kind>`).
+- **Direct vendor factories & config-driven path:** Construct a provider with `openai`, `gemini`, `gemini_vertex`,
+  `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`, or `system_one` (decisions), or pass a validated
+  `ProviderProfile` and a `ProviderCredential` to `create_provider`.
+- **Fail-closed defaults:** Rejects unknown fields (`deny_unknown_fields`), non-ASCII or control bytes in secrets,
+  non-loopback `http://` base URLs, unadvertised capabilities, and HTTP `3xx` redirects.
+- **Explicit budgets & cancellation:** `model` and `max_tokens` are always caller-supplied. Every call accepts a
+  `CancellationToken` (re-exported at the crate root), and streams check cancellation before each chunk.
+- **Pluggable retries:** The default `RateLimitRetry` retries only a `429` with reason `rate`. It honours
+  `retry-after-ms` / `Retry-After` and otherwise applies equal-jitter backoff. `ResilientRetry` also retries `5xx`,
+  overload and transport errors before `2xx` response headers arrive, within a retry budget that successes refill.
+- **Pluggable limiters:** An optional `Limiter` admits each attempt. The built-in `AimdLimiter` reduces its concurrency
+  limit only on a `429` rate limit.
+- **Normative `StreamAggregator` & `collect_stream`:** Folds any provider's `ChunkStream` into a typed `LlmResponse`
+  matching unary parity.
+- **Live model listing:** `provider.list_models(&cancel)` queries each vendor's models endpoint (paginated for Gemini
+  Developer API and Anthropic; Vertex `gcp_adc` and `ReplayProvider` fail closed with `configuration`).
 - **Deterministic cassettes:** RFC 8785 (JCS) SHA-256 request digests via `RecordingProvider` and `ReplayProvider`.
 
 ## Installation
@@ -25,9 +39,14 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 ## Quickstart
 
-A provider is the connection to one provider instance. Each kind of call goes through a call interface it gives out: `provider.chat()` returns the `Chat` (`dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()`), and `embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` return theirs, each `None` when the provider does not offer that kind of call. Every adapter but `system_one` has a chat; `list_models()` is on the provider itself.
+A provider is the connection to one configured endpoint. It exposes one call interface per operation type.
+`provider.chat()` returns the `Chat` (`dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()`).
+`embedder()`, `transcriber()`, `image_generator()`, `speech_generator()` and `decider()` return the others. Each
+accessor returns `None` when the provider does not support the operation. Every adapter except `system_one` exposes a
+`Chat`; `list_models()` is a method of the provider itself.
 
-All snippets below are copied verbatim from [`tests/readme_quickstart.rs`](tests/readme_quickstart.rs), which is compile-checked in CI.
+All snippets below are copied verbatim from [`tests/readme_quickstart.rs`](tests/readme_quickstart.rs), which is
+compile-checked in CI.
 
 ### Unary & streaming completion
 
@@ -65,7 +84,8 @@ async fn quickstart_unary_and_streaming() -> Result<(), Box<dyn std::error::Erro
 
 ### Multi-turn tool replay (`to_assistant_message` + `Message::tool_results`)
 
-Use `turn1.to_assistant_message()` to preserve `Thinking`, `RedactedThinking`, and opaque `ToolUse.signature` fields verbatim across turns, and `Message::tool_results(results)` to bundle parallel tool results into one `user` turn.
+Use `turn1.to_assistant_message()` to preserve `Thinking`, `RedactedThinking`, and opaque `ToolUse.signature` fields
+verbatim across turns, and `Message::tool_results(results)` to bundle parallel tool results into one `user` turn.
 
 ```rust
 use descoped_llm_client::{
@@ -124,7 +144,8 @@ where
 
 ### Structured outputs (`parse_json`)
 
-`reply.parse_json()` parses the text of the final answer strictly as JSON (no markdown-fence stripping) and fails closed with `LlmProviderError::Parse` on invalid output.
+`reply.parse_json()` parses the text of the final answer strictly as JSON (no markdown-fence stripping) and fails closed
+with `LlmProviderError::Parse` on invalid output.
 
 ```rust
 use descoped_llm_client::{CancellationToken, Chat, LlmRequest, Message, ResponseFormat};
@@ -149,7 +170,9 @@ async fn structured_output_example(chat: &dyn Chat) -> Result<Value, Box<dyn std
 
 ### Local Ollama / vLLM (`openai_compatible`)
 
-The `openai_compatible` adapter automatically appends `/v1/chat/completions` and `/v1/models` to `base_url`. Omit `/v1` when configuring local servers (for example `http://127.0.0.1:11434` for Ollama or `http://127.0.0.1:8000` for vLLM). Loopback `http://` profiles without Azure fields may pass `None` for the API key.
+The `openai_compatible` adapter appends `/v1/chat/completions` and `/v1/models` to `base_url`. Omit `/v1` when
+configuring local servers (for example `http://127.0.0.1:11434` for Ollama or `http://127.0.0.1:8000` for vLLM).
+Loopback `http://` profiles without Azure fields accept `None` as the API key.
 
 ```rust
 use descoped_llm_client::{Provider, openai_compatible};
@@ -163,7 +186,17 @@ fn local_openai_compatible_example() -> Result<Arc<dyn Provider>, Box<dyn std::e
 
 ### Decisions (`system_one`, `openrouter`, `openai`)
 
-A `system_one` provider speaks TypeSafe's System One decision protocol and gives out a `Decider` and no chat. `decide` asks typed questions about one state and returns the probabilities the model sent ([Decisions](../docs/guide/decisions.md)). An `openrouter` provider gives out a `Decider` too, over OpenRouter's `/decisions` route, with its cost and receipt in `upstream_route`, and so does an `openai` provider, over OpenAI's `/v1/decisions` route, whose yes/no questions take no definitions of yes and no. On `openai` the state may also be `DecisionState::parts`: texts, JSON values and images (`StatePart`) in the order given; an image alone is one part.
+A `system_one` provider implements TypeSafe's System One decision protocol and exposes a `Decider` but no `Chat`.
+`decide` evaluates typed questions about one state and returns the probabilities reported by the model. See
+[Decisions](../docs/guide/decisions.md).
+
+`openrouter` and `openai` providers also expose a `Decider`:
+
+- `openrouter` uses OpenRouter's `/decisions` route and reports `settled_cost_usd` and `provider_receipt` in
+  `upstream_route`.
+- `openai` uses OpenAI's `/v1/decisions` route. Its yes/no questions do not support `true_means` and `false_means`. The
+  state can also be `DecisionState::parts`, an ordered list of texts, JSON values and images (`StatePart`). Send a
+  single image as one part.
 
 ```rust
 async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {
@@ -195,7 +228,7 @@ async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {
     );
     let response = decider.decide(request, &CancellationToken::new()).await?;
     for answer in &response.answers {
-        // Each field is what the provider sent, `None` when it sent none.
+        // Fields hold the provider's values; `None` when absent.
         match answer {
             Answer::YesNo {
                 id, probability, ..
@@ -216,7 +249,8 @@ async fn decide_example() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Multi-provider routing recipe
 
-For applications serving multiple providers, validate your profile table once at startup with `refuse_ambiguous_routes`, then resolve each model call deterministically via `resolve_model_route`:
+For applications with multiple providers, validate the profile table once at startup with `refuse_ambiguous_routes`,
+then resolve each model name deterministically with `resolve_model_route`:
 
 ```rust
 use descoped_llm_client::{
@@ -292,19 +326,37 @@ async fn multi_provider_routing_example(
 }
 ```
 
-To keep the catalog in step with a platform, compare the output of `list_models()` with it: `reconcile_catalog(kind, &catalog, &listed)` is pure and returns `CatalogReconciliation { uncataloged, unlisted }`, the listed models your catalog lacks and the cataloged models the platform did not list.
+To detect drift between the catalog and a vendor's live model list, pass the output of `list_models()` to
+`reconcile_catalog(kind, &catalog, &listed)`. This pure function returns
+`CatalogReconciliation { uncataloged, unlisted }`: `uncataloged` holds listed model IDs missing from the catalog, and
+`unlisted` holds cataloged model IDs missing from the vendor's list.
 
 ### Certificates and trace context (`trust_anchors_pem`, `client_identity`, `trace_context`)
 
-On `ClientOptions`, `trust_anchors_pem` is PEM text with the only authorities the provider trusts, for a server with a certificate from a private authority, and `client_identity: Some(ClientIdentity::new(chain, key)?)` is what it presents to a server that asks for a client certificate. `trace_context` is a `TraceContextSource` that gives each HTTP attempt its W3C `traceparent` and `tracestate` headers; it must not block.
+These `ClientOptions` fields configure TLS and W3C Trace Context for one provider:
+
+- `trust_anchors_pem` contains PEM CA certificates that replace the default trust store, for servers with a certificate
+  from a private certificate authority (CA).
+- `client_identity: Some(ClientIdentity::new(chain, key)?)` supplies the client certificate and private key for mutual
+  TLS (mTLS).
+- `trace_context` is a `TraceContextSource`, invoked once per HTTP attempt. It supplies the W3C `traceparent` and
+  `tracestate` headers and must not block.
 
 ### Observing calls (`ClientOptions.observer`)
 
-Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`. `on_attempt_end` receives an `AttemptEndEvent` after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `on_call_end` receives one `CallEndEvent` per call of any kind, `list_models` included (outcome, attempts, time to first output chunk, error kind). A panic inside a callback is contained and never changes the call.
+Set `observer: Some(Arc::new(MyObserver))` on `ClientOptions`, with `MyObserver` implementing `LlmObserver`.
+
+- `on_attempt_end` receives one `AttemptEndEvent` after every HTTP attempt: status, safe headers, duration, the delay
+  before a retry, and the time queued in a `Limiter` when one is configured.
+- `on_call_end` receives one `CallEndEvent` per call of any operation, including `list_models`: outcome, attempts, time
+  to first output chunk (`ttft_ms`), and error kind.
+
+A panic inside a callback is contained and never affects the call.
 
 ### Deterministic cassette recording & replay
 
-Record real completions into a portable RFC 8785 (JCS) SHA-256 cassette with `RecordingProvider`, whose chat records each successful unary `dispatch`, then replay them offline in tests through the chat of a `ReplayProvider`:
+`RecordingProvider` records each successful unary `dispatch` of its `Chat` into a portable cassette keyed by RFC 8785
+(JCS) SHA-256 request digests. The `Chat` of a `ReplayProvider` replays the cassette offline in tests:
 
 ```rust
 use descoped_llm_client::{
@@ -330,11 +382,16 @@ async fn cassette_example(
 }
 ```
 
-## Live Smoke Test
+## Live smoke test
 
-`cargo test` (outside CI, where it is skipped) runs `smoke_harness_loopback_selftest` against the shared loopback server (`tck/smoke-selftest`) across all six vendor wire shapes (`openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`).
+`cargo test` runs `smoke_harness_loopback_selftest` against the shared loopback server (`tck/smoke-selftest`) for every
+target: `openai`, `gemini`, `anthropic`, `openrouter`, `azure`, `compat`, and `system_one`. The self-test is skipped in
+CI.
 
-To exercise real vendor endpoints with the same harness (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI, Gemini and OpenRouter edge checks), export one or more target credentials and run the ignored test:
+To run the same harness against live vendor endpoints, export the credentials of one or more targets and run the ignored
+test. It runs `unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` (Anthropic, OpenAI and
+Gemini) and `list_models`, then the Anthropic, OpenAI, Gemini and OpenRouter edge checks. The `system_one` target runs
+only the `decisions` check.
 
 ```sh
 just smoke-rust
@@ -349,9 +406,11 @@ LLM_CLIENT_LIVE_SMOKE=1 cargo test --manifest-path rust/Cargo.toml --test live_s
 | `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (`claude-haiku-5-5`), `SMOKE_ANTHROPIC_BASE_URL` |
 | `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`), `SMOKE_AZURE_MODEL` (deployment) |
-| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` (omit for keyless loopback servers) |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` (omit for keyless loopback servers), `SMOKE_COMPAT_EMBEDDING_MODEL`, `SMOKE_COMPAT_TRANSCRIPTION_MODEL`, `SMOKE_COMPAT_SPEECH_MODEL` |
+| `system_one` | `SMOKE_SYSTEM_ONE_BASE_URL`, `SMOKE_SYSTEM_ONE_MODEL` | `SMOKE_SYSTEM_ONE_API_KEY` |
 
-When no target is configured, the live test prints the variable table and exits cleanly unless `SMOKE_REQUIRE_ANY=1` (or `true`); `just smoke-rust` sets it for you.
+When no target is configured, the live test prints the supported variables and exits cleanly unless
+`SMOKE_REQUIRE_ANY=1` (or `true`) is set; `just smoke-rust` sets it.
 
 ## License
 

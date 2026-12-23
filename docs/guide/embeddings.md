@@ -16,15 +16,15 @@ usable after the provider handle is dropped.
 
 | Provider kind | `Embedder` | `input_type` |
 |---|---|---|
-| `openai` | yes | refused |
-| `openai_compatible` (including Azure) | yes | refused |
+| `openai` | yes | rejected |
+| `openai_compatible` (including Azure) | yes | rejected |
 | `openrouter` | yes | sent as `input_type` |
 | `gemini` (API key or OAuth) | yes | sent as `taskType` |
 | `gemini` (`gcp_adc`) | none | |
-| `anthropic` | none | |
+| `anthropic`, `system_one` | none | |
 
-Checking `embedder()` is the sole indicator of embedding support; the chat's `capabilities()` says nothing about it.
-Because llm-client maintains no static model catalog, passing a non-embedding model fails upstream with `status`.
+`embedder()` is the sole indicator of embedding support; the chat's `capabilities()` does not report it. Because
+llm-client maintains no static model catalog, passing a non-embedding model fails upstream with `status`.
 
 ## Example
 
@@ -87,9 +87,9 @@ asyncio.run(main())
 | `EmbeddingResponse` field | Meaning |
 |---|---|
 | `embeddings` | 32-bit float vectors aligned 1:1 with `inputs` (`embeddings[i]` corresponds to `inputs[i]`) |
-| `model` | Model identifier reported by the provider, if present |
+| `model` | Model identifier, when reported by the provider |
 | `usage` | `input_tokens` across the batch, when reported by the provider |
-| `upstream_route` | `openrouter` only: upstream host and cost metadata |
+| `upstream_route` | `openrouter` only: settled cost and provider receipt; see [Routing metadata](responses.md#routing-metadata) |
 
 Preflight rejects unknown keys, a blank `model`, empty `inputs`, any empty input string, `dimensions` below 1 or
 above 2147483647, and `input_type` on providers without that wire field with `configuration` before any network call.
@@ -106,7 +106,7 @@ domain-specific and owned by the caller; embed each chunk separately and store o
 - **Oversized batch** fails with HTTP `400` (`status`). Documented batch caps include 2,048 inputs and 300,000 tokens
   per request on OpenAI, and 100 inputs on Gemini.
 
-Some backends silently truncate over-length inputs without signaling an error; enforce model token limits client-side
+Some backends silently truncate over-length inputs without signalling an error; enforce model token limits client-side
 for these backends:
 
 - `gemini-embedding-001` truncates at 2,048 tokens even though llm-client requests strict rejection
@@ -127,11 +127,11 @@ for these backends:
 ## Single base URL per provider
 
 Each provider targets one base URL. On Azure OpenAI, a base URL maps to a single deployment, so an embedding deployment
-requires a separate provider instance from chat—as does a local embedding server on a distinct port. Separate providers
-can share a [limiter](limiters.md) and an [observer](observer.md).
+requires a separate provider instance from chat. The same applies to a local embedding server on a different port.
+Separate providers can share a [limiter](limiters.md) and an [observer](observer.md).
 
 ## Next
 
-- [Names across languages](names.md#embeddings) has the names in each language.
+- [Names across languages](names.md#embeddings) lists the names in each language.
 - [Errors](errors.md) lists every error kind.
 - [Retries and timeouts](retries-and-timeouts.md) covers the attempt loop, which `embed` shares with `dispatch`.

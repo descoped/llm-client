@@ -12,8 +12,8 @@ image editing. It inherits the parent provider's credentials, base URL, limiter,
 Its lifecycle is bound to the provider: calling `generate_image` after closing the provider fails with `configuration`.
 Rust has no explicit close method, and an `ImageGenerator` there remains usable after the provider handle is dropped.
 
-Checking `image_generator()` is the sole indicator of image support; the chat's `capabilities()` says nothing about it.
-`anthropic` and `gemini` with `gcp_adc` return no image generator.
+`image_generator()` is the sole indicator of image support; the chat's `capabilities()` does not report it.
+`anthropic`, `system_one`, and `gemini` with `gcp_adc` return no image generator.
 
 ## Example
 
@@ -71,24 +71,27 @@ Image generation is stateless across calls; pass the source image again for iter
 | `model` | Target image model identifier | yes | yes | yes | yes |
 | `prompt` | Generation or editing prompt | yes | yes | yes | yes |
 | `images` | Optional. Reference or source images for editing, as base64 data or URLs | yes | base64 data only | yes | yes |
-| `size` | Optional. Explicit `width` and `height` in pixels | yes | yes | yes | refused |
-| `aspect_ratio` | Optional. Output aspect ratio, such as `16:9` | refused | refused | yes | yes |
-| `resolution` | Optional. Resolution tier paired with `aspect_ratio`, such as `2K` | refused | refused | yes | yes |
-| `quality` | Optional. Provider-specific quality level, such as `low` or `high` | yes | yes | yes | refused |
+| `size` | Optional. Explicit `width` and `height` in pixels | yes | yes | yes | rejected |
+| `aspect_ratio` | Optional. Output aspect ratio, such as `16:9` | rejected | rejected | yes | yes |
+| `resolution` | Optional. Resolution tier paired with `aspect_ratio`, such as `2K` | rejected | rejected | yes | yes |
+| `quality` | Optional. Provider-specific quality level, such as `low` or `high` | yes | yes | yes | rejected |
 | `background` | Optional. `opaque` or `transparent` | yes | yes | yes | yes |
 | `output_format` | Optional. `png`, `jpeg`, or `webp` | yes | yes | yes | `png`, `jpeg` |
-| `count` | Optional. Number of images to generate | yes | yes | yes | only `1`, which is what Gemini makes |
-| `seed` | Optional. Reproducibility seed, where supported by the server | refused | yes | yes | refused |
+| `count` | Optional. Number of images to generate | yes | yes | yes | `1` only |
+| `seed` | Optional. Reproducibility seed, where supported by the server | rejected | yes | yes | rejected |
 | `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
 
-Azure uses the `openai_compatible` adapter. "Refused" denotes a preflight `configuration` error before any network call
+Azure uses the `openai_compatible` adapter. "Rejected" denotes a preflight `configuration` error before any network call
 because the provider lacks that wire field. Individual models may still reject fields supported by their provider with
 HTTP `400` (`status`), while `openrouter` may ignore unsupported fields or coerce them to the nearest supported value.
 Verify output dimensions when exact sizing is required.
 
-Preflight also rejects unknown keys, a blank `model`, empty `prompt`, zero `size` or `count` or one above 2147483647,
-`seed` above 2^53 − 1, blank `aspect_ratio`, `resolution`, or `quality`, and images with missing data, invalid base64,
-or non-`image/*` media types with `configuration`.
+Preflight also rejects these values with `configuration`:
+
+- unknown keys, a blank `model`, or an empty `prompt`, `aspect_ratio`, `resolution`, or `quality`
+- a `width`, `height`, or `count` below 1 or above 2147483647
+- a `seed` above 2^53 − 1
+- images with missing data, invalid base64, or non-`image/*` media types
 
 Omitted fields defer to the provider's defaults. For `quality` and `size`, defaults directly affect billing.
 
@@ -139,9 +142,9 @@ Local diffusion servers expose model-specific parameters through distinct mechan
 | `ImageResponse` field | Meaning |
 |---|---|
 | `images` | Non-empty list of generated images, each with `media_type` and raw file `data` bytes; providers may return fewer than `count` |
-| `model` | Model identifier reported by the provider, if present |
+| `model` | Model identifier, when reported by the provider |
 | `usage` | `input_tokens` and `output_tokens`, each omitted when unreported; `usage` is absent if neither is reported |
-| `upstream_route` | `openrouter` only: upstream host and cost metadata |
+| `upstream_route` | `openrouter` only: settled cost and provider receipt; see [Routing metadata](responses.md#routing-metadata) |
 
 Accompanying assistant text and intermediate Gemini reasoning drafts are discarded from `ImageResponse`.
 
@@ -168,6 +171,6 @@ instance from chat. Separate providers can share a [limiter](limiters.md) and an
 
 ## Next
 
-- [Names across languages](names.md#images) has the names in each language.
+- [Names across languages](names.md#images) lists the names in each language.
 - [Errors](errors.md) lists every error kind.
 - [Requests](requests.md) covers image inputs for chat completions.

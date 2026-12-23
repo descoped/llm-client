@@ -13,8 +13,8 @@ against live model metadata from `list_models`.
 
 ## Multi-model dispatch
 
-Every `LlmRequest` carries an explicit `model`, so one provider's chat dispatches any model accepted by its endpoint.
-Callers never repeat credentials or profiles per model. See [Providers and endpoints](providers.md) and
+Every `LlmRequest` carries an explicit `model`, so one provider's chat dispatches requests for any model its endpoint
+accepts. Credentials and profiles are not repeated per model. See [Providers and endpoints](providers.md) and
 [Credentials](credentials.md).
 
 Each `ProviderKind` maps to a catalog key via `catalog_provider()`. Both `openai` and `openai_compatible` map to
@@ -38,19 +38,19 @@ and vendor-published metadata. Gemini's leading `models/` prefix is stripped fro
 | `structured_outputs` | yes | — | yes | — |
 | `web_search`, `code_execution` | yes | — | — | — |
 
-Unpublished fields are absent (`None`), which indicates unknown metadata rather than `false`: OpenAI's endpoint returns
-only model IDs, so capability fields remain `None`. `llm-client` never infers metadata from model names.
+Unpublished fields are absent (`None`), which indicates unknown metadata rather than `false`. OpenAI's endpoint returns
+only model IDs, so every other field is `None`. `llm-client` never infers metadata from model names.
 
 `input_modalities` and `output_modalities` normalize standard values to `text`, `image`, `audio`, `video`, and
 `document` (PDFs map to `document`); unrecognized vendor values pass through verbatim. `reasoning_efforts` lists the
 `LlmRequest.reasoning` levels supported by the model, with `none` indicating reasoning can be disabled.
 
 `ModelInfo` metadata is informational only and never triggers client-side preflight rejections. For request inputs,
-`llm-client` supports text, [images, and PDFs](requests.md#images-and-pdfs); audio and video inputs have no completion
+`llm-client` supports text, [images, and PDFs](requests.md#images-and-pdfs); audio and video inputs have no content
 block type.
 
-OpenRouter lists only text-capable models. Its reported metadata aggregates capabilities across all upstream hosts
-serving a model, so an individual upstream host may still reject a specific feature.
+OpenRouter's list contains only models with text output. Its reported metadata aggregates capabilities across all
+upstream hosts serving a model, so an individual upstream host may still reject a specific feature.
 
 Anthropic (`GET /v1/models?limit=1000`) paginates via `has_more` and `last_id` (`after_id`). Gemini Developer API
 (`GET /v1beta/models?pageSize=1000`) paginates via `nextPageToken` (`pageToken`). Both cap pagination at
@@ -59,7 +59,8 @@ Anthropic (`GET /v1/models?limit=1000`) paginates via `has_more` and `last_id` (
 
 OpenAI, `openai_compatible` (including Azure), and OpenRouter return a single `data` array. `system_one` reads the
 `models` array of a single page for `id` only; see [Decisions](decisions.md#servers-and-credentials). Gemini Vertex
-(`gcp_adc`) and `ReplayProvider` reject `list_models` with `LlmProviderError.configuration` after checking cancellation.
+(`gcp_adc`) and `ReplayProvider` reject `list_models` with `LlmProviderError.configuration` after the cancellation
+check.
 
 ## Caller-supplied catalog
 
@@ -67,14 +68,14 @@ OpenAI, `openai_compatible` (including Azure), and OpenRouter return a single `d
 library releases. Each `ModelSpec` holds `provider`, `id`, `aliases`, `display_name`, `context_window`, `max_output`,
 `capabilities`, and `supported_reasoning`.
 
-`ModelSpec.capabilities` and `ModelSpec.supported_reasoning` are caller metadata, which routing and the wire adapters do
-not read. Deserializing a `ModelSpec` from a map or JSON rejects values outside the closed enums.
+`ModelSpec.capabilities` and `ModelSpec.supported_reasoning` are caller metadata; routing and the wire adapters ignore
+them. Deserializing a `ModelSpec` from a map or JSON rejects values outside the closed enums.
 
 ## Fail-closed routing
 
 `resolve_model_route(model, catalog, profiles)` resolves a canonical ID or alias to a single
-`ResolvedModelRoute(profile_id, canonical_model)`. Explicit `serves` matches beat wildcard profiles, and multiple
-surviving profiles fail closed with no tie-breaker.
+`ResolvedModelRoute(profile_id, canonical_model)`. Explicit `serves` matches take precedence over wildcard profiles, and
+multiple surviving profiles fail closed with no tie-breaker.
 
 ```mermaid
 flowchart TD

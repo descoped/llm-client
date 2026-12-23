@@ -135,7 +135,7 @@ The code is the source. A README, a comment, an older page or a memory is a lead
 ## Voice
 
 Direct, concise engineering English for developers and AI assistants. One idea per sentence (about 25 words max), at
-most three sentences per paragraph. Headings are crisp, scannable noun phrases in sentence case (`Pre-flight
+most three sentences per paragraph. Headings are crisp, scannable noun phrases in sentence case (`Preflight
 validation`, `Pluggable retry policies`, `Local diffusion servers`, `Custom providers`, `Stream aggregation`).
 
 - **Use standard engineering terms, never awkward circumlocutions.** Write for engineers who know HTTP, JSON, SDKs,
@@ -143,6 +143,28 @@ validation`, `Pluggable retry policies`, `Local diffusion servers`, `Custom prov
   images you have"), `text-to-speech` (not "reads a text aloud"), `custom providers` (not "a provider you write
   yourself"), `pluggable` (not "you can replace"), `strict output validation` (not "you get what you asked for"),
   `paused turns` (not "a paused answer"), `timeouts and size limits` (not "time and size").
+- **One term for one thing, on every page.** Describing a named concept in everyday words is the fault that comes back
+  most often when a page gets a new paragraph. The terms:
+
+  | Not | But |
+  |---|---|
+  | the provider gives out a chat | the provider exposes a `Chat` |
+  | kind of call | operation |
+  | an answer of a provider or a model | a response, model output (`answer` is a decision's `Answer`) |
+  | answers with `400`, comes back as | returns HTTP `400`, maps to |
+  | an answer that breaks off | a truncated response |
+  | refused | rejected |
+  | takes a value | accepts, supports |
+  | a count the provider states | a count the provider reports |
+  | sent in its place | sent at its original position |
+  | goes out, goes back | is serialized, is replayed |
+  | a certificate of its own | client certificate, mutual TLS (mTLS) |
+  | joins the caller's trace | trace context propagation |
+  | gives back its place at the limiter | releases its permit |
+  | asks the policy | invokes the policy |
+  | built by hand | constructed manually |
+
+  Exact is not heavy: the established term in a short sentence, and a sentence that is already exact stays as it is.
 - **Introduce library-specific words cleanly.** Standard engineering terminology needs no euphemism; library-specific
   terms (`profile`, `aggregator`, `preflight`, `TCK`, `cassette`) are explained once and linked to the glossary.
 - **Be concrete and factual.** Say what a thing does, not what it is "designed to" do. No empty adjectives or marketing

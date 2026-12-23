@@ -1,6 +1,7 @@
 ---
 title: Reasoning
-description: Set reasoning effort across dialects and preserve thinking blocks, signatures and redacted reasoning verbatim.
+description: >-
+  Set reasoning effort on every provider kind and preserve thinking blocks, signatures and redacted reasoning verbatim.
 order: 9
 section: Core
 ---
@@ -11,7 +12,7 @@ section: Core
 `max`. Leaving `reasoning` unset omits all reasoning fields from the wire payload so the vendor applies its own default.
 For exact type and accessor names in each language, see [Names across languages](names.md).
 
-## Wire mapping by dialect
+## Wire mapping by provider kind
 
 Each adapter translates `ReasoningEffort` into the fields its wire protocol expects. See [Providers](providers.md) for
 how each provider kind maps to an endpoint.
@@ -32,54 +33,56 @@ never sends `budget_tokens`.
 Supported effort levels vary by model: many models reject `xhigh` or `max`, and some cannot disable reasoning.
 Unsupported levels return HTTP `400`, surfacing as a non-retried `status` error.
 
-OpenRouter also takes a limit in tokens in place of an effort level. Send it with
+OpenRouter also accepts a reasoning token limit instead of an effort level. Set it with
 [`provider_options`](requests.md#provider-options), as `{"reasoning": {"max_tokens": 2000}}`, and leave `reasoning`
-unset: OpenRouter answers `400` to a request that has both.
+unset: OpenRouter returns HTTP `400` for a request that sets both.
 
-## Reasoning is paid from `max_tokens`
+## Reasoning tokens and `max_tokens`
 
-`max_tokens` limits reasoning and answer together: the vendors count reasoning tokens as output, also when the response
-does not show them. A limit sized for the answer alone can be used up while the model still reasons. The response then
-ends with the finish reason `max_tokens` and holds little or no text, and the tokens are billed.
+`max_tokens` limits reasoning and visible output together: vendors count reasoning tokens as output tokens, even when
+the response omits the reasoning. A limit sized only for the visible output can be exhausted during reasoning. The
+response then has the finish reason `max_tokens` and little or no text, and the tokens are billed.
 
-- Set `max_tokens` well above the length of the answer when the model reasons. OpenAI advises at least 25,000 tokens
-  while you find out what a task needs. The limit is a ceiling, and only generated tokens are billed.
-- Check `finish_reason` before you read the answer. JSON cut off at the limit does not parse.
-- A model can reason when `reasoning` is unset, because the vendor's default applies. Lower the effort, or use `none`
-  where the model takes it, to spend less.
-- `usage.output_tokens` includes the reasoning, so it shows what a call used of its limit.
+- For reasoning models, set `max_tokens` well above the expected length of the visible output. OpenAI recommends at
+  least 25,000 tokens while you determine what a task needs. The limit is an upper bound; only generated tokens are
+  billed.
+- Check `finish_reason` before reading the text. JSON truncated at the limit does not parse.
+- A model can reason when `reasoning` is unset, because the vendor default applies. To reduce reasoning tokens, lower
+  the effort, or use `none` where the model supports it.
+- `usage.output_tokens` includes reasoning tokens, so it reports the total counted toward `max_tokens`.
 
 ## Thinking blocks in responses
 
 Reasoning output is represented by dedicated `ContentBlock` variants alongside `text` and `tool_use` blocks. See
 [Responses](responses.md) for the full `LlmResponse` layout.
 
-- `thinking` carries `text`, optional opaque `signature` and `encrypted` strings, and `provider`, the provider kind
-  that can read them, which is there whenever one of them is. Anthropic populates `signature`, Gemini populates
-  `signature` from `thoughtSignature`, OpenAI Responses populates `encrypted` from `encrypted_content`, and OpenRouter
-  populates `encrypted` from `reasoning_details`. OpenAI-compatible servers return `text` only, from `reasoning_content`
-  or `reasoning`. On `openai`, `text` is OpenAI's summary of the reasoning, or the reasoning itself from a server that
-  sends it. `text` can be empty when a block holds only a signature or encrypted payload.
+- `thinking` carries `text`, optional opaque `signature` and `encrypted` strings, and `provider`. `provider` is the
+  provider kind that issued the `signature` or `encrypted` payload, and is set whenever either is present. Anthropic
+  populates `signature`, Gemini populates `signature` from `thoughtSignature`, OpenAI Responses populates `encrypted`
+  from `encrypted_content`, and OpenRouter populates `encrypted` from `reasoning_details`. OpenAI-compatible servers
+  return `text` only, from `reasoning_content` or `reasoning`. On `openai`, `text` is OpenAI's reasoning summary, or the
+  full reasoning text from a server that returns it. `text` can be empty when a block holds only a signature or
+  encrypted payload.
 - `redacted_thinking` carries an opaque `data` string emitted by Anthropic when safety filters redact a thinking block.
 
-Later Claude models leave the `text` of a `thinking` block empty unless the request asks for it. Ask with
-[`provider_options`](requests.md#provider-options): `{"thinking": {"display": "summarized"}}` when `reasoning` is set,
-or `{"thinking": {"type": "adaptive", "display": "summarized"}}` when it is unset. A Claude model without
-adaptive thinking answers the second form with a `400`. There is no `thinking` block when Claude answers without
-thinking.
+Later Claude models return `thinking` blocks with empty `text` unless the request enables summarized thinking. Enable it
+with [`provider_options`](requests.md#provider-options): `{"thinking": {"display": "summarized"}}` when `reasoning` is
+set, or `{"thinking": {"type": "adaptive", "display": "summarized"}}` when it is unset. A Claude model without adaptive
+thinking returns HTTP `400` for the second form. When Claude responds without thinking, the response has no `thinking`
+block.
 
 `response.thinking` concatenates all `thinking` block `text` fields in wire order and excludes `redacted_thinking`.
 `response.text` concatenates only `text` blocks. On Gemini, a `tool_use` block and a `text` block can also carry an
-opaque `signature` (`thoughtSignature`). A `text` block that has only a `signature` has empty `text`.
+opaque `signature` (`thoughtSignature`). A `text` block that carries only a `signature` has empty `text`.
 
 ## Multi-turn replay
 
-Always pass `response.to_assistant_message()` back in `messages` when continuing a conversation. Rebuilding a turn with
+Always append `response.to_assistant_message()` to `messages` when continuing a conversation. Rebuilding a turn with
 `Message.assistant(response.text)` drops `thinking`, `redacted_thinking`, and every
 [reasoning signature](../glossary.md#reasoning-signature).
 
 - **Anthropic** replays signed `thinking` and `redacted_thinking` blocks verbatim. It omits a `thinking` block without a
-  `signature`, which the Messages API refuses.
+  `signature`, which the Messages API rejects.
 - **Gemini** replays `thinking` blocks with their `thoughtSignature` and echoes the `signature` of `tool_use` and `text`
   blocks on their parts. It omits `redacted_thinking`.
 - **OpenAI Responses** replays `thinking` blocks that have non-empty `text` or an `encrypted` payload as
@@ -90,38 +93,40 @@ Always pass `response.to_assistant_message()` back in `messages` when continuing
 - **OpenAI-compatible** servers receive plain thinking text on replay only when the profile sets `reasoning_field`,
   because vendors use incompatible field names and some reject unknown fields. DeepSeek, Moonshot, and Z.ai expect
   `reasoning_content` (required by DeepSeek in multi-turn tool loops); Cerebras expects `reasoning`; Mistral expects
-  `content`, which sends the thinking as a part of the message's `content`. Direct factories omit this parameter;
-  construct a `ProviderProfile` and pass it to `create_provider`.
-- **Thinking parts in `content`**, on OpenAI-compatible servers and OpenRouter: a server can send reasoning as a
-  `thinking` part of a `content` list, as [Mistral](https://docs.mistral.ai/capabilities/reasoning) does. It becomes a
-  `thinking` block. A message with a block whose `signature` came from that provider kind, or with one of its
-  `provider_tool` blocks, goes back as a list of parts in the order of its blocks, reasoning without a signature
-  included. In every other message, `reasoning_field` decides whether reasoning without a signature is sent.
+  `content`, which serializes the reasoning as a `thinking` part of the message's `content` list. Direct factories omit
+  this parameter; construct a `ProviderProfile` and pass it to `create_provider`.
+- **Thinking parts in `content`:** OpenAI-compatible servers and OpenRouter can return reasoning as a `thinking` part of
+  a `content` list, as [Mistral](https://docs.mistral.ai/capabilities/reasoning) does. The adapter maps it to a
+  `thinking` block. An assistant message with a `thinking` block whose `signature` was issued by that provider kind, or
+  with one of its `provider_tool` blocks, is replayed as a list of parts in block order, including unsigned reasoning.
+  In every other message to an OpenAI-compatible server, `reasoning_field` determines whether unsigned reasoning is
+  sent.
 
 OpenRouter and OpenAI-compatible requests omit `redacted_thinking`.
 
 A `thinking` block with a `signature` or an `encrypted` payload and no `provider` fails preflight with `configuration`,
-because nothing says who can read it. This happens only to a block built by hand or read from JSON without the field.
+because its issuer is unknown. This affects only blocks constructed manually or deserialized from JSON without the
+field.
 
 ## Continue with another provider
 
-A conversation can change provider at any turn: send the same `messages` to the other provider's chat. Each adapter
-sends what its vendor can read and omits the rest:
+A conversation can switch providers at any turn: send the same `messages` to the other provider's chat. Each adapter
+serializes the blocks its vendor can process and omits the rest:
 
-| Part of the earlier answer | What the other provider is sent |
+| Block in the conversation history | Sent to a provider of another kind |
 |---|---|
 | `text` | The text, without Gemini's `signature` |
-| `thinking` with a `signature` or `encrypted` payload | Nothing |
-| `thinking` with only `text` | The text as reasoning; nothing on `anthropic`, and nothing on `openai_compatible` without a `reasoning_field` |
-| `redacted_thinking` and `provider_tool` | Nothing |
-| `tool_use` and `tool_result` | The call and its result |
+| `thinking` with a `signature` or `encrypted` payload | Omitted |
+| `thinking` with only `text` | The text as reasoning; omitted on `anthropic`, and on `openai_compatible` without a `reasoning_field` |
+| `redacted_thinking` and `provider_tool` | Omitted |
+| `tool_use` and `tool_result` | The tool call and its result |
 
-Two vendors have rules for the calls of another provider, and the adapters follow them:
+Two vendors restrict tool calls that another provider issued, and the adapters apply their rules:
 
-- **Gemini** requires a signature on the first call of each answer. When it has none, the adapter sends the value Google
-  documents for calls from another model.
-- **Anthropic** takes only ASCII letters, digits, `_` and `-` in the id of a call. The adapter sends every other
-  character as `_`, in the call and in its result. The `messages` keep the original id.
+- **Gemini** requires a signature on the first tool call of each response. When the call has none, the adapter sends the
+  placeholder signature that Google documents for calls from another model.
+- **Anthropic** accepts only ASCII letters, digits, `_` and `-` in a tool call id. The adapter replaces every other
+  character with `_`, in the call and in its result. The ids in `messages` are unchanged.
 
 ## Example
 

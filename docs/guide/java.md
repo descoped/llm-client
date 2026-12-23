@@ -62,7 +62,7 @@ module com.example.app {
 }
 ```
 
-The library requires `tools.jackson.core:jackson-databind` 3.x at runtime, pulled transitively by Maven, and does not
+The library requires `tools.jackson.core:jackson-databind` 3.x at runtime, a transitive Maven dependency, and does not
 expose Jackson types in its public API. Secret bytes are stored in private heap `byte[]` buffers by default, requiring
 no optional dependencies or JVM flags. For opt-in off-heap guarded memory via optional `io.descoped.safe:safe-buffers`
 (`requires static io.descoped.safe;`), see [Java optional off-heap storage](secrets.md#java-optional-off-heap-storage).
@@ -71,17 +71,17 @@ Every exported package carries optional JSpecify `@NullMarked` / `@Nullable` ann
 org.jspecify;`, zero runtime dependency) for static null checkers and Kotlin JVM 25 callers; see
 [Kotlin compatibility](#kotlin-compatibility) for a complete example.
 
-## Providers and closing
+## Provider lifecycle
 
-See [Providers](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for wire kinds, credential
+See [Providers](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for provider kinds, credential
 compatibility, and secret handling rules.
 
 `Provider` and `ProviderCredential` implement `AutoCloseable`. Static factories on `LlmProviders` (`openai`, `gemini`,
 `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`, and `systemOne`) accept either `String` or
 `char[]` secrets. Every `char[]` overload wipes the caller array in place with `'\0'` before returning, including on
-error. Chat is a call interface the provider gives out ([Providers](providers.md)): `provider.chat()` returns an
-`Optional<Chat>`, present for every built-in adapter but `systemOne`'s, and the `Chat` holds `dispatch`,
-`dispatchStream`, `capabilities()` and `minOutputTokens()`.
+error. The provider exposes its [call interfaces](providers.md) as `Optional` accessors. `provider.chat()` returns an
+`Optional<Chat>`, present for every built-in adapter except `system_one`. `Chat` declares `dispatch`, `dispatchStream`,
+`capabilities()` and `minOutputTokens()`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -100,9 +100,9 @@ try (var provider = LlmProviders.openai(key)) {
 }
 ```
 
-For explicit profiles and transport settings, build `ProviderProfile` and `ClientOptions.builder()` separately and pass
-them to `LlmProviders.create(...)`. Close the credential immediately after construction; the provider retains an
-independent copy of the secret bytes.
+For explicit profiles and transport settings, build a `ProviderProfile` and a `ClientOptions` separately and pass them
+to `LlmProviders.create(...)`. Close the credential immediately after construction; the provider retains an independent
+copy of the secret bytes.
 
 ```java
 import java.time.Duration;
@@ -131,14 +131,13 @@ try (provider) {
 See [Requests](requests.md), [Responses](responses.md), and [Structured output](structured-output.md) for request
 fields, response projections, and strict JSON rules.
 
-Build immutable `LlmRequest` records with `LlmRequest.builder(model, messages, maxTokens)`. Every operation of a
-provider and of the call interfaces it gives out has an overload without a token, which uses
-`CancellationToken.none()`, and one that takes a `CancellationToken` as its last argument. `LlmResponse` exposes
-`text()`, `thinking()`, `toolUses()`, `parseJson()`, and `toAssistantMessage()`.
+Build immutable `LlmRequest` records with `LlmRequest.builder(model, messages, maxTokens)`. Every operation has two
+overloads: one accepts a `CancellationToken` as its last argument, and one omits it and uses `CancellationToken.none()`.
+`LlmResponse` exposes `text()`, `thinking()`, `toolUses()`, `parseJson()`, and `toAssistantMessage()`.
 
-`toJson()` writes the [JSON form](responses.md#json-form) of a request, a response, a chunk, a `ModelSpec` or a
-`ModelInfo` as a `JsonValue.JsonObject`, and the static `fromJson` reads it. `JsonCodec.stringify` and
-`JsonCodec.parse` turn that object into text and back.
+`toJson()` serializes a request, a response, a chunk, a `ModelSpec` or a `ModelInfo` to its
+[JSON form](responses.md#json-form) as a `JsonValue.JsonObject`, and the static `fromJson` deserializes it.
+`JsonCodec.stringify` and `JsonCodec.parse` convert between that object and JSON text.
 
 ```java
 import io.descoped.llm.client.*;
@@ -186,7 +185,7 @@ assistantRole=ASSISTANT blocks=1
 
 ## Tool use
 
-See [Tool use](tool-use.md) for tool choice, tool-loop mechanics, and pre-flight validation.
+See [Tool use](tool-use.md) for tool choice, tool-loop mechanics, and preflight validation.
 
 `ToolDefinition` is a record of `name`, `description`, and `inputSchema` (a `JsonValue`); the three-argument constructor
 leaves `strict` and `deferLoading` unset. `ToolChoice` is sealed: `ToolChoice.AUTO`, `NONE`, `REQUIRED`, and
@@ -253,11 +252,11 @@ See [Provider tools](provider-tools.md) for tool behaviour, provider support, an
 `ProviderTool` is sealed, with a static factory per tool kind: `webSearch()`, `webFetch()`, `codeExecution()`,
 `fileSearch(stores)`, `mcp(servers)`, and `toolSearch()`. Configure options with immutable `with*` methods such as
 `withMaxUses`, `withAllowedDomains`, `withUserLocation(new UserLocation(city, region, country, timezone))`,
-`withTimeRange(new TimeRange(start, end))`, and
-`codeExecution().withContainer(reply.containerId())`. `FileSearch.withFilter` accepts a `String` for `gemini` and a
-`JsonValue.JsonObject` for `openai`. Configure MCP servers via `new McpServer(name, url)` with `withAllowedTools`,
-`withAuthorization(ProviderCredential.oauthBearer(token))`, and `withDeferLoading`; mark deferred function tools with
-`tool.withDeferLoading(true)`. Pass the list to `providerTools(...)` on the request builder.
+`withTimeRange(new TimeRange(start, end))`, and `codeExecution().withContainer(reply.containerId())`.
+`FileSearch.withFilter` accepts a `String` for `gemini` and a `JsonValue.JsonObject` for `openai`. Configure MCP servers
+via `new McpServer(name, url)` with `withAllowedTools`, `withAuthorization(ProviderCredential.oauthBearer(token))`, and
+`withDeferLoading`; mark deferred function tools with `tool.withDeferLoading(true)`. Pass the list to
+`providerTools(...)` on the request builder.
 
 ```java
 import io.descoped.llm.client.*;
@@ -323,7 +322,7 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 
-/** Carry out the call on your screen here, then return a new screenshot. */
+/** Execute the requested action here, then return a screenshot of the result. */
 static ContentBlock.Image perform(ContentBlock.ToolUse call) throws IOException {
     System.out.println(call.toolset() + " " + call.name() + ": " + JsonCodec.stringify(call.input()));
     String png = Base64.getEncoder().encodeToString(Files.readAllBytes(Path.of("screen.png")));
@@ -574,7 +573,7 @@ audio/wav
 ```
 
 `generateSpeechStream` streams synthesized audio incrementally as a `SpeechStream` of `SpeechChunk.Audio` and
-`SpeechChunk.End` frames. Closing the stream cancels the in-flight request.
+`SpeechChunk.End` chunks. Closing the stream cancels the in-flight request.
 
 ```java
 import io.descoped.llm.client.*;
@@ -605,12 +604,12 @@ try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
 
 ## Decisions
 
-See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
+See [Decisions](decisions.md) for question kinds, answers, preflight validation, and errors.
 
-`decider()` returns `Optional<Decider>`, empty on every kind but `system_one`, `openrouter`, and `openai`.
-`LlmProviders.systemOne(baseUrl, options)` builds one for a keyless local server. `DecisionState`, `Question`, and
-`Answer` are sealed interfaces of records to match with an exhaustive `switch`; an answer field the provider did not
-send is `null`.
+`decider()` returns `Optional<Decider>`, empty for every provider kind except `system_one`, `openrouter`, and `openai`.
+`LlmProviders.systemOne(baseUrl, options)` builds a provider for a keyless local server. `DecisionState`, `Question`,
+and `Answer` are sealed interfaces implemented by records; match them with an exhaustive `switch`. An answer field that
+the provider omits is `null`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -675,8 +674,8 @@ assembled=PONG
 out=2
 ```
 
-When pulling frames manually with `stream.next()`, feed each frame into `StreamAggregator` and finish with
-`finalizeResponse()`. Java uses `finalizeResponse()` so the method does not collide with `Object.finalize()`.
+When consuming chunks manually with `stream.next()`, push each chunk into a `StreamAggregator` and finish with
+`finalizeResponse()`. The method is not named `finalize()` because that name collides with `Object.finalize()`.
 
 ```java
 import java.util.Optional;
@@ -697,7 +696,8 @@ See [Errors](errors.md) for the closed error variants and retry classification.
 
 Error types live in `io.descoped.llm.client.error`. Provider operations throw unchecked `LlmProviderException`, which
 wraps the sealed interface `LlmProviderError`. Switch on `e.error()` without a `default` branch so the compiler checks
-every variant. `status()` of `Status` and `Transient` is an `Integer`, and `null` when the provider states none.
+every variant. `status()` of `Status` and `Transient` is a nullable `Integer`, `null` when the provider reports no
+status.
 
 ```java
 import io.descoped.llm.client.error.*;
@@ -735,11 +735,11 @@ Retry policies live in `io.descoped.llm.client.egress` and limiters in `io.desco
 `retryPolicy(...)` and `limiter(...)` on `ClientOptions.builder()`. The default policy is `new RateLimitRetry()`;
 `new RateLimitRetry(params)` and `new ResilientRetry(params, maxElapsed, budget)` accept `RetryParams` from
 `RetryParams.builder()` or `RetryParams.DEFAULTS`, while `NoRetry.INSTANCE` disables retries. Durations use
-`java.time.Duration`. Read the parameters back with `params()`, and with `maxElapsed()` and `budget()` on
-`ResilientRetry`. `AimdLimiter` (`new AimdLimiter()` or `new AimdLimiter(params)` with `AimdParams.builder()`) is
-thread-safe and shareable across providers; `acquire` blocks the calling thread until a permit is available. Implement a
-custom policy via `RetryPolicy.decide` (and optional `onSuccess`, which defaults to a no-op), or a custom limiter via
-`Limiter` and `Permit`.
+`java.time.Duration`. `params()` returns the configured parameters; `ResilientRetry` also exposes `maxElapsed()` and
+`budget()`. `AimdLimiter` (`new AimdLimiter()` or `new AimdLimiter(params)` with `AimdParams.builder()`) is thread-safe
+and shareable across providers; `acquire` blocks the calling thread while the attempt is queued. Implement a custom
+policy via `RetryPolicy.decide` (and optional `onSuccess`, which defaults to a no-op), or a custom limiter via `Limiter`
+and `Permit`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -780,8 +780,7 @@ AimdSnapshot[limit=32.0, inFlight=0, waiting=0, pausedUntilMs=null]
 
 See [Cancellation](cancellation.md) for cancellation semantics across connect, stream, and retry sleep phases.
 
-Create a cooperative handle with `CancellationToken.create()` and pass it as the last argument of a call.
-The overloads without a token pass `CancellationToken.none()`.
+Create a token with `CancellationToken.create()` and pass it as the last argument of any operation.
 
 `CancellationToken.isCancelled()` also checks `Thread.currentThread().isInterrupted()`. Interrupting a thread inside
 HTTP I/O, stream reads, or retry sleep restores the interrupt flag and throws `LlmProviderException` carrying
@@ -815,11 +814,12 @@ thread interrupt -> cancelled flag=true
 
 ## Certificates and trace context
 
-See [Certificates of one provider](providers.md#certificates-of-one-provider) and
-[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+See [Trust anchors and mutual TLS](providers.md#certificates-of-one-provider) and
+[Trace context propagation](observer.md#trace-context-propagation) for validation rules and header semantics.
 
-`ClientIdentity.of` takes the key as a `String` or as a `char[]`, which it wipes, and an optional `SecretStorage`.
-`traceContext` is a `TraceContextSource`, called on the thread that performs the call; it may return `null`.
+`ClientIdentity.of` accepts the PEM private key as a `String` or as a `char[]`, which it wipes, and an optional
+`SecretStorage`. `traceContext` is a `TraceContextSource`, invoked once per HTTP attempt on the calling thread. It
+returns a `TraceContext`, or `null` to send no trace headers.
 
 ```java
 import io.descoped.llm.client.*;
@@ -838,8 +838,8 @@ static Provider gateway(
 }
 ```
 
-A provider with `trustAnchorsPem` uses its own TLS settings, so a client certificate set with the JVM property
-`javax.net.ssl.keyStore` is not presented. Set `clientIdentity` instead.
+A provider with `trustAnchorsPem` uses a dedicated `SSLContext`, so it does not present a client certificate configured
+through the JVM property `javax.net.ssl.keyStore`. Set `clientIdentity` instead.
 
 ## Observer and cassettes
 
@@ -849,8 +849,9 @@ Implement `LlmObserver` (`io.descoped.llm.client.observer`), where both `onAttem
 no-ops, and attach it with `ClientOptions.builder().observer(...)`. Both `AttemptEndEvent` and `CallEndEvent` provide
 `toJson()` for canonical snake_case serialization through `JsonCodec.stringify(...)`.
 
-Wrap a live provider with `RecordingProvider` (`io.descoped.llm.client.cassette`), export the unary calls of its chat
-via `toCassette(scenario)`, and replay offline with the chat of `ReplayProvider.fromCassette(kind, cassette)`.
+Wrap a live provider in a `RecordingProvider` (`io.descoped.llm.client.cassette`), which records the successful unary
+`dispatch` calls of its chat. Export them with `toCassette(scenario)`, and replay them offline through the chat of
+`ReplayProvider.fromCassette(kind, cassette)`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -924,15 +925,15 @@ the [cross-language OpenTelemetry contract](../../otel/README.md) for all span, 
 Kotlin callers targeting JVM 25 (Kotlin 2.3+ with `jvmToolchain(25)` or `-jvm-target 25`) can use
 `io.descoped.llm:llm-client` directly with no wrapper dependency:
 
-- **JSpecify nullability:** Every exported package carries `@NullMarked` with `@Nullable` on nullable parameters,
-  return types, and record components (`org.jspecify:jspecify` is optional at compile time and not required at runtime).
-  Kotlin reads those annotations directly from bytecode, so `reply.text()` is `String` while `reply.upstreamRoute()` and
-  `err.retryAfterSeconds()` are nullable (`UpstreamRoute?`, `Long?`).
+- **JSpecify nullability:** Every exported package carries `@NullMarked` with `@Nullable` on nullable parameters, return
+  types, and record components (`org.jspecify:jspecify` is optional at compile time and not required at runtime). The
+  Kotlin compiler reads those annotations from the class files, so `reply.text()` is `String` while
+  `reply.upstreamRoute()` and `err.retryAfterSeconds()` are nullable (`UpstreamRoute?`, `Long?`).
 - **Exhaustive `when`:** Java sealed interfaces (`LlmProviderError`, `StreamingChunk`, `ContentBlock`, `MediaSource`,
-  `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) work in exhaustive Kotlin `when` expressions with no
+  `FinishReason`, `ToolChoice`, `ResponseFormat`, `JsonValue`) support exhaustive Kotlin `when` expressions without an
   `else` branch.
-- **Idiomatic cleanup and keyless loopback:** `Provider`, `ProviderCredential`, and `ChunkStream` implement
-  `AutoCloseable` and work with `.use { ... }`. Collection fields on `LlmRequest` and `ModelSpec` are non-null; pass
+- **Resource management and keyless loopback:** `Provider`, `ProviderCredential`, and `ChunkStream` implement
+  `AutoCloseable` and support `.use { ... }`. Collection fields on `LlmRequest` and `ModelSpec` are non-null; pass
   `emptyList()` or use the builder instead of `null`. Collections annotated `@Nullable`, such as
   `ModelInfo.inputModalities()`, are `null` when omitted or unpublished. Use the single-argument
   `LlmProviders.openaiCompatible(baseUrl)` overload for keyless loopback endpoints.

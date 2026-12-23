@@ -34,17 +34,15 @@ the order of the contract.
 ## The owner's decisions
 
 1. **Where**: `https://llmc.descoped.io`, GitHub Pages with the Actions source, built by
-   `.github/workflows/pages.yml`. The DNS record is made in another repository. Turning Pages on, setting the custom
-   domain, enforcing HTTPS and setting `PAGES_PUBLISH` wait for the owner's word. Until then, build and check locally
-   and in the pull request; merging site changes is safe because the workflow publishes nothing without the variable.
+   `.github/workflows/pages.yml`. The DNS record is made in another repository. The site is live: `PAGES_PUBLISH` is
+   `true`, so merging a change of `docs/` or `site/` publishes it. Build, check and measure on the branch before.
 2. **Readers**: developers and AI assistants who use llm-client ("Using llm-client", `docs/guide/`) and people who work
    on it ("Working on llm-client", `docs/developer/`). The site is for engineers; nothing on it is addressed to a buyer.
 3. **No problem-and-solution framing**, on the landing page or in any document: no "The challenge", "Our approach",
    "Before and after", no section that sets up a pain and then relieves it. The page says what llm-client does, why it
    does it that way and how it is used. The why is a design reason stated as a fact, from the spec and the invariants.
-4. **Truth over polish**: nothing is published to a registry, and hosted vendors are proven by the shared tests, not by
-   live runs. The pages say that where the reader needs it (the install section, a vendor claim). No version number of
-   llm-client appears in documents or on the landing page; the SEO data carries the version and moves with a release.
+4. **Truth over polish**: a claim about a hosted vendor stays at what the shared tests prove. No version number of
+   llm-client appears in documents, on the landing page or in the SEO data.
 5. **No visit counting and no analytics code** until the owner decides, and nothing about it in the repository.
 6. **No closing call to action** beyond "Add it to your project", which is a real section. The hero keeps one primary
    action (Get started, filled) and one secondary (See how it works).
@@ -63,7 +61,7 @@ the code backs it and its row kind are in `references/landing-sections.md`.
 
 1. One unified API across every vendor
 2. Request lifecycle and architecture
-3. Pre-flight validation and secret safety
+3. Preflight validation and secret safety
 4. Typed responses and verbatim multi-turn replay
 5. Streaming with unary parity
 6. Embeddings, transcription, speech and images
@@ -87,12 +85,12 @@ Direct, precise engineering English for AI developers: state what it does, why i
 it, backed only by what the code does.
 
 - **Use standard engineering terminology.** Write for engineers who know HTTP, JSON, SDKs, retries, observability and
-  LLM APIs. Use crisp, direct technical terms (`pre-flight validation`, `pluggable`, `observability`, `text-to-speech`,
+  LLM APIs. Use crisp, direct technical terms (`preflight validation`, `pluggable`, `observability`, `text-to-speech`,
   `image editing`, `local servers`, `conformance suite`, `custom providers`) instead of folksy circumlocutions
   (never "a server of your own", "changes images you have", "reads a text aloud", "a provider you write yourself", or
   "tools the vendor runs during a call").
 - **Scannable noun-phrase headings in sentence case.** Headings should be short, concrete and immediately scannable
-  (`Pre-flight validation and secret safety`, `Pluggable retries, timeouts and limiters`, `Observability with hooks
+  (`Preflight validation and secret safety`, `Pluggable retries, timeouts and limiters`, `Observability with hooks
   and OpenTelemetry`). Avoid abstract or wordy relative-clause headings ("Retries, timeouts and limiters you can
   replace", "Checked before anything is sent").
 - **Introduce library-specific terms cleanly.** Standard engineering terms need no paraphrase; library-specific terms
@@ -150,14 +148,10 @@ page to a file outside `docs/` (the spec, a README, source) goes to that file on
 that touches them builds the site and checks its links without publishing. Actions are pinned by full commit SHA with
 the version in a comment. pnpm refuses a package younger than a day (`site/pnpm-workspace.yaml`); Renovate's three days
 (`.github/renovate.json`) are stricter and apply to everything but `@krantho/*`, which both let through the day it is
-released. Nothing is published until the repository variable `PAGES_PUBLISH` is `true`: until then every run only builds
-the site and checks its links, so merging site changes publishes nothing. Do not turn it on while a page says
-`Not finished` or a landing section holds `<!-- draft pending -->`. When the owner says to publish: set the Pages
-source to Actions with `gh api`, set the custom domain, check `build_type` again (setting the domain can reset it),
-`gh variable set PAGES_PUBLISH --body true`, run the workflow, wait for the certificate, enforce HTTPS, and check the
-live page. After each release, a follow-up change updates the install
-sections of the docs, `softwareVersion` in `krantho.config.ts`, and `docs/whats-new.md`. When the site is live, add its
-address to the root `README.md`'s documentation table.
+released. The repository variable `PAGES_PUBLISH` is `true`: a merge to `main` that touches these paths publishes the
+site. Do not merge a landing section that holds `<!-- draft pending -->`. After each publication, check the live page.
+The install sections name no version, so a release needs a site change only where behaviour or a feature on a page
+changed.
 
 ## Checks before the owner sees anything
 

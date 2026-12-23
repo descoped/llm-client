@@ -143,7 +143,7 @@
       "id": 1,
       "type": "stat",
       "title": "Calls",
-      "description": "Finished calls, without the listing of models.",
+      "description": "Completed calls, excluding model listing.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -197,7 +197,7 @@
       "id": 2,
       "type": "stat",
       "title": "Failed calls",
-      "description": "Share of calls that ended with an error. A call that succeeded after a retry is not one.",
+      "description": "Share of calls that ended with an error. A call that succeeds after a retry is not counted.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -359,7 +359,7 @@
       "id": 5,
       "type": "stat",
       "title": "From the cache",
-      "description": "Share of the input tokens that the provider served from its cache.",
+      "description": "Share of input tokens served from the provider's prompt cache.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -413,7 +413,7 @@
       "id": 6,
       "type": "stat",
       "title": "Rate limited",
-      "description": "HTTP attempts answered with 429, retried or not.",
+      "description": "HTTP attempts that received 429, including retried attempts.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -531,7 +531,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Failed calls per minute, by error",
-      "description": "The kind of error the caller got, after any retries.",
+      "description": "The error kind returned to the caller, after any retries.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -595,7 +595,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Duration, 95th percentile, by model",
-      "description": "From the start of the call to its end: retries, waiting and the whole stream. Calls longer than a minute count as a minute.",
+      "description": "Total call duration, including retries, waits and the complete stream. Values over 60 s are reported as 60 s.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -659,7 +659,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "Time to the first output, 95th percentile, by model",
-      "description": "Streaming calls only, from the start of the call. Longer than a minute counts as a minute.",
+      "description": "Streaming calls only, measured from the start of the call. Values over 60 s are reported as 60 s.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -851,7 +851,7 @@
       "id": 13,
       "type": "timeseries",
       "title": "Rate-limited attempts per minute, by provider",
-      "description": "HTTP attempts answered with 429. Most are retried, so few of them become a failed call.",
+      "description": "HTTP attempts that received 429. Most are retried, so few result in a failed call.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -914,8 +914,8 @@
     {
       "id": 14,
       "type": "timeseries",
-      "title": "Other failed attempts per minute, by answer",
-      "description": "The HTTP status of the answer. \"no answer\" is a connection that failed, a timeout or a cancellation.",
+      "title": "Other failed attempts per minute, by status",
+      "description": "The HTTP status of the response. \"no response\" is a failed connection, a timeout or a cancellation.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -946,7 +946,7 @@
             "uid": "${datasource}"
           },
           "expr": "60 * sum(rate(io_descoped_llm_client_attempt_duration_seconds_count{job=~\"$application\",gen_ai_provider_name=~\"$provider\",io_descoped_llm_client_profile=~\"$profile\",gen_ai_request_model=~\"$model\",http_response_status_code=\"\"}[$__rate_interval]))",
-          "legendFormat": "no answer",
+          "legendFormat": "no response",
           "refId": "B",
           "range": true,
           "instant": false
@@ -990,7 +990,7 @@
       "id": 15,
       "type": "timeseries",
       "title": "Seconds spent waiting per minute, by cause",
-      "description": "All calls together. \"retry\" is the wait before the next attempt, \"limiter\" the wait for the application's own limiter.",
+      "description": "Summed over all calls. \"retry\" is the delay before the next attempt, \"limiter\" the wait for admission by the configured limiter.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1255,7 +1255,7 @@
       "id": 17,
       "type": "timeseries",
       "title": "Embeddings calls per minute, by model",
-      "description": "The panels above this row count chat, transcription and image calls, apart from those on attempts and waiting, which count embeddings too.",
+      "description": "The panels above this row exclude embeddings calls, except the panels on attempts and waits.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1330,7 +1330,7 @@
       "id": 18,
       "type": "timeseries",
       "title": "Embeddings duration, 95th percentile, by model",
-      "description": "From the start of the call to its end, retries and waiting included.",
+      "description": "Total call duration, including retries and waits.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1394,7 +1394,7 @@
       "id": 19,
       "type": "timeseries",
       "title": "Embeddings input tokens per minute, by model",
-      "description": "As the provider reports them. Some models report none.",
+      "description": "As reported by the provider. Some models report none.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1458,7 +1458,7 @@
       "id": 20,
       "type": "timeseries",
       "title": "Audio transcribed per minute, by model",
-      "description": "Length of the recordings, where the provider counts in seconds. Others count tokens, which the panels above show.",
+      "description": "Audio duration, for providers that report usage in seconds. Token-based usage is shown in the panels above.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

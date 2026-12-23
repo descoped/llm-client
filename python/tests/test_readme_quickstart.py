@@ -399,7 +399,7 @@ async def multi_provider_routing_example() -> tuple[str, str]:
 
 
 async def decide_example(base_url: str) -> DecisionResponse:
-    # Keyless on a loopback server; system_one("<key>") asks TypeSafe's hosted API.
+    # Keyless on a loopback server; system_one("<key>") calls TypeSafe's hosted API.
     async with system_one(base_url=base_url) as provider:
         decider = provider.decider()
         if decider is None:

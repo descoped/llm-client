@@ -7,7 +7,7 @@ without its place in the code or a run.
 
 ## Contents
 
-- 1 to 7: the unified API, request lifecycle, pre-flight & secrets, typed replay, streaming, modalities and provider tools
+- 1 to 7: the unified API, request lifecycle, preflight & secrets, typed replay, streaming, modalities and provider tools
 - 8 to 11: pluggable resilience, observability & OpenTelemetry, six native languages and offline cassettes
 - 12 to 15: conformance suite, scope, documentation and install
 
@@ -33,9 +33,9 @@ without its place in the code or a run.
   vendor and the response comes back up (one still frame under reduced motion). The words on it are the docs'
   words.
 
-## 3 Pre-flight validation and secret safety (row-thirds)
+## 3 Preflight validation and secret safety (row-thirds)
 
-- **Question**: What does the library validate pre-flight, and how does it handle credentials?
+- **Question**: What does the library validate preflight, and how does it handle credentials?
 - **About**: three groups of local checks before opening a socket: credentials and secret hygiene (`<redacted:kind>`,
   provider-owned copies wiped on close, zero runtime deps in TS/Go, `httpx` only in Python, no redirects), strict
   request and capability checks (unknown keys, empty/duplicate tool names, unadvertised capabilities), and strict

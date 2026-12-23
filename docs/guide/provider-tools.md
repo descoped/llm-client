@@ -24,8 +24,8 @@ client-executed screen actions, see [Computer use](computer-use.md).
 | `tool_search` | Searches deferred client tools and loads matches into model context | `anthropic`, `openai` |
 
 Preflight rejects unsupported provider tool kinds with `capability_unsupported` before any network call, and permits
-each kind at most once per request. Individual models may not support every provider tool; unsupported models return
-HTTP `400` (`status`). Vendors may bill tool invocations and container runtime separately from tokens.
+each kind at most once per request. Individual models may not support every provider tool; a request to a model without
+support returns HTTP `400` (`status`). Vendors may bill tool invocations and container runtime separately from tokens.
 
 ## Web search
 
@@ -153,7 +153,7 @@ referenced files through the provider's own API.
 
 ## File search
 
-Upload documents to vendor storage first—a vector store on `openai` or a file search store on `gemini`—then reference
+Upload documents to vendor storage first (a vector store on `openai`, a file search store on `gemini`), then reference
 the store IDs. The provider retrieves relevant chunks and passes them to the model.
 
 ```python
@@ -231,8 +231,8 @@ attempt, including retries; closing it mid-call fails the next attempt with `con
 not wipe copies already serialized into an in-flight HTTP body.
 
 On `openai`, remote MCP calls execute without interactive approval; declaring the server constitutes consent, which
-`allowed_tools` restricts. `gemini` rejects `allowed_tools`. Vertex AI (`gcp_adc`) has no MCP: the
-chat does not advertise `mcp`, and a request with it fails with `capability_unsupported`.
+`allowed_tools` restricts. `gemini` rejects `allowed_tools`. Vertex AI (`gcp_adc`) does not support MCP: its chat does
+not advertise `mcp`, and a request with `Mcp` fails preflight with `capability_unsupported`.
 
 ## Tool search
 
@@ -306,7 +306,7 @@ payload.
 | `allowed_domains` | `web_search`, `web_fetch` | Allowlist of domains the tool may access |
 | `blocked_domains` | `web_search`, `web_fetch` | Denylist of domains the tool must not access |
 | `user_location` | `web_search` | Geographic context: any of `city`, `region`, `country` (ISO 3166-1 alpha-2), or `timezone` (IANA identifier) |
-| `time_range` | `web_search` | Only pages of this time, from `start` on and before `end`; both are required RFC 3339 times such as `2026-12-01T00:00:00Z` |
+| `time_range` | `web_search` | Restricts results to a time range, `start` inclusive and `end` exclusive; both are required RFC 3339 timestamps such as `2026-12-01T00:00:00Z` |
 | `max_content_tokens` | `web_fetch` | Maximum tokens injected into context per fetched page |
 | `container` | `code_execution` | Existing container ID to reuse across turns |
 | `stores` | `file_search` | Provider store IDs or resource names to query |
@@ -320,12 +320,12 @@ Preflight rejects these configurations with `configuration`:
 
 - setting both `allowed_domains` and `blocked_domains` on one tool, an empty domain list, or an empty `user_location`
 - an empty `container`, empty `stores`, or a blank store name
-- empty `servers`, a blank or duplicate server `name`, a `url` without `https://` and host, blank or duplicate entries
-  in `allowed_tools`, or a non-`oauth_bearer` or closed `authorization` credential
+- empty `servers`, a blank or duplicate server `name`, a `url` without `https://` and host, an empty `allowed_tools` or
+  one with empty or duplicate entries, or a non-`oauth_bearer` or closed `authorization` credential
 - on `gemini`, setting `allowed_tools`
 - on `openai`, setting `max_uses` alongside another provider tool (OpenAI enforces one shared invocation cap across all
   provider tools)
-- setting `time_range` anywhere but on the Gemini API: no other provider has a field for it, and neither has Vertex AI
+- setting `time_range` on any provider except the Gemini API; other providers and Vertex AI have no wire field for it
 - on `gemini`, setting any other option on `web_search`, or any option on `web_fetch`
 - on `gemini`, combining any provider tool with `tool_choice: none` (Gemini ignores `none` for server-side tools; omit
   the tool instead)
@@ -350,16 +350,21 @@ index by UTF-8 bytes or UTF-16 code units and require conversion before slicing.
 
 ## Provider tool blocks and replay
 
-A `provider_tool` block holds a piece of the answer in the vendor's own form, usually tool activity, with `provider`
-(source `ProviderKind`) and `data` (verbatim vendor JSON object). Payload shapes are vendor-specific: paired call and
-result objects on `anthropic`, items such as `web_search_call`, `code_interpreter_call`, or `mcp_call` on `openai`, and
-tool parts plus grounding metadata on `gemini`. `openrouter` emits no `provider_tool` blocks for these
-tools. Anthropic appends container metadata as a trailing `{"container": {…}}` block.
+A `provider_tool` block preserves vendor-specific response content, usually provider tool activity. `provider` is the
+source `ProviderKind`, and `data` is the verbatim vendor JSON object. Payload shapes are vendor-specific:
+
+| Provider kind | `provider_tool` blocks for provider tools |
+|---|---|
+| `anthropic` | Paired call and result objects; container metadata as a trailing `{"container": {…}}` block |
+| `openai` | Output items such as `web_search_call`, `code_interpreter_call`, or `mcp_call` |
+| `gemini` | Tool parts, and grounding metadata |
+| `openrouter` | None |
 
 Continue multi-turn conversations by appending `response.to_assistant_message()`. Provider tool blocks and Anthropic
-citations replay to the same provider, excluding Gemini grounding metadata, Anthropic container blocks (non-message
-metadata), and Gemini MCP calls (rejected by Gemini on replay). A conversation can also
-[continue with another provider](reasoning.md#continue-with-another-provider), which is not sent these blocks.
+citations are replayed to the same provider kind. Gemini grounding metadata and Anthropic container blocks are omitted
+because they are not message content, and Gemini MCP calls because Gemini rejects them on replay. When a conversation
+[continues with a provider of another kind](reasoning.md#continue-with-another-provider), its adapter omits all
+`provider_tool` blocks.
 
 `usage.web_search_requests` reports the search count when provided (`anthropic` and `openrouter`), and is otherwise
 absent. Fetched web content counts toward `input_tokens`.
@@ -367,16 +372,17 @@ absent. Fetched web content counts toward `input_tokens`.
 ### Blocks of an unknown type
 
 Vendors add output types within an API version. An Anthropic content block, OpenAI Responses output item, Gemini part,
-or part of a Chat Completions `content` list with no other `ContentBlock` kind also becomes a `provider_tool` block, in
-its place and with the whole object as `data`, and replays unchanged like the others. Check `data["type"]` (on Gemini,
-the field names) before you interpret a block.
+or Chat Completions `content` part that maps to no other `ContentBlock` kind also becomes a `provider_tool` block. The
+block keeps its position in `content`, holds the complete object in `data`, and is replayed unchanged. Check
+`data["type"]` (on Gemini, the field names) before interpreting a block.
 
-Some servers of the Chat Completions format answer with a list of parts instead of a string.
-[Mistral](https://docs.mistral.ai/capabilities/citations) puts a `reference` part between two texts, which gives a
-`text`, a `provider_tool`, and a `text` block; `response.text` joins the texts.
+Some Chat Completions servers return `content` as a list of parts instead of a string.
+[Mistral](https://docs.mistral.ai/capabilities/citations) emits a `reference` part between two text parts, which maps to
+a `text`, a `provider_tool`, and a `text` block; `response.text` concatenates the text blocks.
 
-The call fails with `parse` when the block cannot be kept whole: a stream sends a delta that llm-client cannot apply to
-it, or an OpenAI message has a part of an unknown type. The error names the type and quotes nothing else of the answer.
+The call fails with `parse` when a block cannot be preserved completely: llm-client cannot apply a stream delta to it,
+or an OpenAI `message` item contains a part of an unknown type. The error names the type and includes no other response
+content.
 
 ## Paused turns
 

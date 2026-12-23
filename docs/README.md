@@ -24,16 +24,16 @@ and coding assistants.
 
 ### Core
 
-- [Providers and endpoints](guide/providers.md): the provider and the call interfaces it gives out, provider kinds,
-  profile validation, direct factories, and Responses vs. Chat Completions.
+- [Providers and endpoints](guide/providers.md): the provider and its call interfaces, provider kinds, profile
+  validation, direct factories, and Responses vs. Chat Completions.
 - [Credentials](guide/credentials.md): credential variants, provider compatibility rules, and auth mode projections.
 - [Requests](guide/requests.md): `LlmRequest`, messages, content blocks, sampling, and preflight checks.
 - [Responses](guide/responses.md): `LlmResponse`, projections, per-vendor token accounting, and finish reasons.
 - [Tool use](guide/tool-use.md): tool definitions, tool choice, multi-turn loops, and signature replay.
 - [Provider tools](guide/provider-tools.md): provider-hosted web search, web fetch, code execution, file search, MCP
   servers, and tool search, with citations and paused turns.
-- [Computer use](guide/computer-use.md): provider-driven screen actions, screenshot tool results, and safety checks.
-- [Reasoning](guide/reasoning.md): reasoning effort per dialect and verbatim thinking round trips.
+- [Computer use](guide/computer-use.md): model-requested screen actions, screenshot tool results, and safety checks.
+- [Reasoning](guide/reasoning.md): reasoning effort per provider kind and verbatim thinking round trips.
 - [Structured output](guide/structured-output.md): JSON that conforms to a schema, `validate_dialect`, `parse_json`, and
   opt-in tool coercion.
 - [Streaming](guide/streaming.md): `dispatch_stream`, chunk kinds, `StreamAggregator`, `collect_stream`, and SSE bounds.
@@ -42,14 +42,15 @@ and coding assistants.
 - [Embeddings](guide/embeddings.md): text embeddings, input limits, and semantic similarity.
 - [Transcription](guide/transcription.md): audio transcription with word timestamps and speaker diarization.
 - [Images](guide/images.md): text-to-image generation and image editing.
-- [Text to speech](guide/speech.md): text-to-speech synthesis in WAV, raw PCM, MP3, Opus, AAC or FLAC.
-- [Decisions](guide/decisions.md): calibrated probabilities for yes/no, choice, and score questions about a state.
+- [Text-to-speech](guide/speech.md): speech synthesis in WAV, raw PCM, MP3, Opus, AAC or FLAC.
+- [Decisions](guide/decisions.md): calibrated probabilities for yes/no, choice, and score questions about a text, JSON,
+  or image state.
 
 ### Reliability and security
 
 - [Errors](guide/errors.md): the closed `LlmProviderError` vocabulary, related error sets, and error hygiene.
-- [Retries and timeouts](guide/retries-and-timeouts.md): `ClientOptions`, timeouts, attempt loop, retry policies,
-  delay hints, redirect refusal, and body limits.
+- [Retries and timeouts](guide/retries-and-timeouts.md): `ClientOptions`, timeouts, attempt loop, retry policies, delay
+  hints, disabled redirects, and body limits.
 - [Limiters](guide/limiters.md): the `Limiter` contract, `AimdLimiter` and `AimdCore`, and custom limiters.
 - [Cancellation](guide/cancellation.md): per-language cancellation primitives, retry-wait interruption, and tie rules.
 - [Secrets](guide/secrets.md): redaction, safe header capture, memory wiping on close or drop, and Java off-heap
@@ -58,7 +59,8 @@ and coding assistants.
 ### Testing and observability
 
 - [Cassettes](guide/cassettes.md): `RecordingProvider`, `ReplayProvider`, and cross-language RFC 8785 digests.
-- [Observer](guide/observer.md): `ClientOptions.observer`, attempt and call events, privacy rules, and containment.
+- [Observer](guide/observer.md): `ClientOptions.observer`, attempt and call events, privacy rules, and failure
+  containment.
 
 ### Languages
 
@@ -75,7 +77,7 @@ and coding assistants.
 - [Architecture](developer/architecture.md): internal layers, per-language module layouts, and runtime dependencies.
 - [Specification](developer/specification.md): structure and validation of `spec/v0.3.md` and `spec/schemas/`.
 - [Conformance suite](developer/tck.md): Layer 1 vectors, Layer 2 wire scenarios, loopback server, and parity gate.
-- [Wire adapters](developer/wire-adapters.md): adapter translation rules and every closed union touched by a new
+- [Wire adapters](developer/wire-adapters.md): adapter translation rules and every closed union affected by a new
   provider kind.
 - [Changing behaviour](developer/changing-behaviour.md): mandatory spec-first change order and verification gate.
 - [CI, smoke tests and releases](developer/ci-and-releases.md): toolchain matrices, opt-in live smoke tests, site

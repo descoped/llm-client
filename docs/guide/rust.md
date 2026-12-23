@@ -30,32 +30,31 @@ cargo add tokio-stream
 The crate sends HTTP requests with `reqwest` backed by `rustls` (no OpenSSL dependency) on `tokio`, with HTTP redirects
 disabled via `reqwest::redirect::Policy::none()`.
 
-The crate's feature `preserve_order` is on by default. It turns on the feature of that name in `serde_json`, so a
-schema goes out with its keys in the order you wrote them, and Cargo then applies it to every crate of your build. If
-your own code needs the sorted keys that `serde_json` has without it, add the crate with
-`cargo add descoped-llm-client --no-default-features`. Schemas then go out with sorted keys, and models write the
-fields of an answer in the order of the schema.
+The default feature `preserve_order` enables the `serde_json` feature of the same name, so schemas are serialized in
+insertion order. Cargo feature unification applies it to every crate in the build. If your code depends on the sorted
+keys of `serde_json` without that feature, add the crate with `cargo add descoped-llm-client --no-default-features`.
+Schemas are then serialized with sorted keys, and models generate output fields in schema order.
 
-## Building a provider and dropping secrets
+## Provider lifecycle
 
 See [Providers and endpoints](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for endpoint
 rules, credential compatibility, and secret handling.
 
 Direct factories (`openai`, `gemini`, `gemini_vertex`, `anthropic`, `openrouter`, `openai_compatible`, `azure_openai`,
 `system_one`) return `Result<Arc<dyn Provider>, LlmProviderError>`. Each factory pairs with a `*_with` variant that also
-takes `ClientOptions` and an optional base URL; `openai_compatible` and `azure_openai` always take their URL, so their
+accepts `ClientOptions` and an optional base URL; `openai_compatible` and `azure_openai` always require a URL, so their
 variants add only `ClientOptions`.
 
 For profile-driven setup, validate `ProviderProfileParams` with `ProviderProfile::new`, build a `ProviderCredential`,
 and pass both to `create_provider`. `Arc<dyn Provider>` is `Send + Sync` and clones across Tokio tasks without locks.
 
-Chat is a call interface the provider gives out: `provider.chat()` returns `Option<Arc<dyn Chat>>`, and every adapter
-but `system_one` has one. `Chat` holds `dispatch`, `dispatch_stream`, `capabilities()` and `min_output_tokens()`.
+`provider.chat()` returns `Option<Arc<dyn Chat>>`, which is `Some` for every adapter except `system_one`. `Chat` defines
+`dispatch`, `dispatch_stream`, `capabilities()` and `min_output_tokens()`.
 
 `ProviderCredential` holds keys and tokens in `zeroize::Zeroizing<String>`. Formatting a credential with `Debug` or
 `Display` prints `<redacted:kind>`, and `ProviderCredential` does not implement `Serialize`. There is no `close()`
-method because Rust wipes secret memory and drops the `reqwest` connection pool when the last `Arc<dyn Provider>`,
-everything it gave out and the credential leave scope.
+method. Rust zeroizes secret memory and drops the `reqwest` connection pool when the credential, the last
+`Arc<dyn Provider>` and every call interface obtained from it go out of scope.
 
 ```rust
 use descoped_llm_client::{
@@ -89,8 +88,8 @@ credential: <redacted:api_key>
 
 ## Closed enums from configuration
 
-Every closed enum reads its name with `str::parse`, writes it with `as_str`, and lists its values in `ALL`. A name that
-does not exist is `LlmProviderError::Configuration`, and the message lists the names that do:
+Every closed enum parses its name with `str::parse`, formats it with `as_str`, and lists its values in `ALL`. An unknown
+name returns `LlmProviderError::Configuration`, whose message lists the valid names:
 
 ```rust
 use descoped_llm_client::{LlmProviderError, ProviderKind, ReasoningEffort};
@@ -127,8 +126,8 @@ On `LlmResponse`, `text()` and `thinking()` concatenate matching blocks into own
 parses the final answer strictly into `serde_json::Value`, `tool_uses()` borrows `Vec<ToolUseRef<'_>>`, and
 `to_assistant_message()` wraps the response content verbatim for replay.
 
-Requests, responses, chunks, `ModelSpec` and `ModelInfo` implement `serde`'s `Serialize` and `Deserialize`, which write
-and read their [JSON form](responses.md#json-form).
+Requests, responses, chunks, `ModelSpec` and `ModelInfo` implement `serde`'s `Serialize` and `Deserialize` for their
+[JSON form](responses.md#json-form).
 
 ```rust
 use descoped_llm_client::{CancellationToken, Chat, LlmRequest, Message};
@@ -241,11 +240,11 @@ Weather in Oslo is 2C and clear. finish=EndTurn
 
 See [Provider tools](provider-tools.md) for tool semantics, provider support, and options.
 
-`with_provider_tools` takes a `Vec<ProviderTool>`, an enum with variants `WebSearch(WebSearch)`, `WebFetch(WebFetch)`,
+`with_provider_tools` accepts a `Vec<ProviderTool>`, an enum with variants `WebSearch(WebSearch)`, `WebFetch(WebFetch)`,
 `CodeExecution(CodeExecution)`, `FileSearch(FileSearch)`, `Mcp(Mcp)`, and `ToolSearch(ToolSearch)`. Convenience
-constructors `ProviderTool::web_search()`, `web_fetch()`, `code_execution()`, `file_search(stores)`, `mcp(servers)`,
-and `tool_search()` build default configurations. `WebSearch`, `WebFetch`, and `CodeExecution` derive `Default`, so set
-the desired fields and fill the rest with `..Default::default()`.
+constructors `ProviderTool::web_search()`, `web_fetch()`, `code_execution()`, `file_search(stores)`, `mcp(servers)`, and
+`tool_search()` build default configurations. `WebSearch`, `WebFetch`, and `CodeExecution` derive `Default`, so set the
+desired fields and fill the rest with `..Default::default()`.
 
 | Rust | Purpose |
 |---|---|
@@ -254,7 +253,7 @@ the desired fields and fill the rest with `..Default::default()`.
 | `reply.container_id()` | `Option<&str>` passed to `CodeExecution { container }` on follow-up calls |
 | `ContentBlock::ProviderTool { provider, data }` | Provider-executed tool event, or a block of an unknown type, as a provider-specific JSON object |
 | `ContentBlock::Text { citations, .. }` | Source citations (`Vec<Citation>`) attached to text |
-| `TokenUsage::web_search_requests` | `Option<u64>` count of billed web search requests, in the `reply.usage` option |
+| `TokenUsage::web_search_requests` | `Option<u64>` count of billed web search requests, in `reply.usage` |
 | `FinishReason::Paused` | Paused turn to replay on the next request |
 
 `Citation::start` and `end` are Unicode scalar (`char`) offsets, not UTF-8 byte offsets; slice with `text.chars()`
@@ -353,7 +352,7 @@ async fn computer_use_example(
     Err("no answer after 10 rounds".into())
 }
 
-/// Carry out `call.input` in your browser here, then answer with a new screenshot.
+/// Execute `call.input` in your browser here, then return a new screenshot.
 fn perform(call: ToolUseRef<'_>) -> ContentBlock {
     println!("{} {:?}: {}", call.name, call.toolset, Value::Object(call.input.clone()));
     let png = take_screenshot();
@@ -381,7 +380,7 @@ fn person_confirms(checks: &Value) -> bool {
 See [Reasoning](reasoning.md) for effort mapping and thinking-block replay across provider kinds.
 
 `with_reasoning` accepts a `ReasoningEffort`: `None`, `Minimal`, `Low`, `Medium`, `High`, `Xhigh`, or `Max`. Reasoning
-returns as `ContentBlock::Thinking { text, signature, encrypted, provider }` and
+is returned as `ContentBlock::Thinking { text, signature, encrypted, provider }` and
 `ContentBlock::RedactedThinking { data }`; `reply.thinking()` concatenates the `text` of all `Thinking` blocks. For
 `openai_compatible`, configure `ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or
 `Reasoning` or `Content`) and construct the provider with `create_provider` to replay thinking text on subsequent turns.
@@ -612,11 +611,11 @@ async fn speech_stream_example(api_key: String) -> Result<(), Box<dyn std::error
 
 ## Decisions
 
-See [Decisions](decisions.md) for question kinds, answers, request checks, and errors.
+See [Decisions](decisions.md) for question kinds, answers, preflight validation, and errors.
 
-`decider()` returns `Option<Arc<dyn Decider>>`, which only a `system_one`, `openrouter`, or `openai` provider has.
-`system_one_with(None, Some(base_url), options)` builds one for a keyless local server. Answer fields are `Option`s,
-`None` when the provider sent none.
+`decider()` returns `Option<Arc<dyn Decider>>`, which is `Some` only for `system_one`, `openrouter`, and `openai`
+providers. `system_one_with(None, Some(base_url), options)` constructs a provider for a keyless local server. Answer
+fields are `Option`s; a field that the provider omits is `None`.
 
 ```rust
 use descoped_llm_client::{
@@ -732,10 +731,12 @@ See [Retry policies](retries-and-timeouts.md#retry-policies) and [Limiters](limi
 `ClientOptions.retry_policy` is an `Arc<dyn RetryPolicy>` (defaulting to `RateLimitRetry::default()`), and
 `ClientOptions.limiter` is an `Option<Arc<dyn Limiter>>`. `RateLimitRetry::new(RetryParams)` and
 `ResilientRetry::new(RetryParams, max_elapsed, RetryBudgetParams)` validate their parameters and return a `Result`;
-`NoRetry` is a unit struct. Durations in `RetryParams` use `std::time::Duration`. Clones of `ResilientRetry` share one
-retry budget and clones of `AimdLimiter` share one state; keep a clone to inspect `budget_tokens()` or
-`snapshot(&CallInfo)`, and pass the same `Arc` to multiple providers to share budgets or limits. `params()` returns the
-parameters of a policy or a limiter, `max_elapsed()` and `budget_params()` the other two of a `ResilientRetry`.
+`NoRetry` is a unit struct. Durations in `RetryParams` use `std::time::Duration`.
+
+Clones of `ResilientRetry` share one retry budget and clones of `AimdLimiter` share one state; keep a clone to inspect
+`budget_tokens()` or `snapshot(&CallInfo)`, and pass the same `Arc` to multiple providers to share budgets or limits.
+`params()` returns the configured parameters of `RateLimitRetry`, `ResilientRetry`, and `AimdLimiter`. `ResilientRetry`
+also exposes `max_elapsed()` and `budget_params()`.
 
 Custom retry policies implement `RetryPolicy` (`decide`, plus `on_success` when stateful). Custom limiters implement
 the async `Limiter` trait with `#[async_trait::async_trait]` and return a `Box<dyn Permit>`.
@@ -790,7 +791,7 @@ AimdSnapshot { limit: 64.0, in_flight: 0, waiting: 0, paused_until_ms: None }
 
 See [Cancellation](cancellation.md) for cancellation guarantees across retries and streams.
 
-`CancellationToken` is re-exported at the crate root from `tokio_util::sync`. Every async call takes a
+`CancellationToken` is re-exported at the crate root from `tokio_util::sync`. Every async call accepts a
 `&CancellationToken`, so clone the token or create a `child_token()` to cancel from another task.
 
 ```rust
@@ -824,12 +825,12 @@ cancel result: kind=cancelled (cancelled by caller)
 
 ## Certificates and trace context
 
-See [Certificates of one provider](providers.md#certificates-of-one-provider) and
-[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+See [Trust anchors and mutual TLS](providers.md#certificates-of-one-provider) and
+[Trace context propagation](observer.md#trace-context-propagation) for validation rules and header semantics.
 
-`ClientIdentity::new` checks the certificate and the key and returns a `Result`. The options take the identity, and its
-key is wiped once the provider is built. `trace_context` is an `Arc<dyn TraceContextSource>`, called on the thread that
-polls the call.
+`ClientIdentity::new` validates the certificate chain and private key and returns a `Result`. `ClientOptions` takes
+ownership of the identity, and its key is zeroized once the provider is constructed. `trace_context` is an
+`Arc<dyn TraceContextSource>`, invoked for each HTTP attempt on the thread that polls the call.
 
 ```rust
 use descoped_llm_client::{
@@ -876,8 +877,10 @@ See [Observer](observer.md) and [Cassettes](cassettes.md) for event payloads, sa
 
 Implement `LlmObserver` (`Send + Sync + Debug`, with default no-op `on_attempt_end` and `on_call_end`) and attach it
 through `ClientOptions { observer: Some(Arc::new(...)), ..Default::default() }` on `create_provider` or any `*_with`
-factory. Wrap an `Arc<dyn Provider>` in `RecordingProvider::new`, whose chat records each successful unary `dispatch`,
-export an `LlmCassette` with `into_cassette`, and replay offline through the chat of `ReplayProvider::from_cassette`.
+factory.
+
+`RecordingProvider::new` wraps an `Arc<dyn Provider>`; its `Chat` records each successful unary `dispatch`. Export an
+`LlmCassette` with `into_cassette` and replay it offline through the `Chat` of `ReplayProvider::from_cassette`.
 
 ```rust
 use descoped_llm_client::{

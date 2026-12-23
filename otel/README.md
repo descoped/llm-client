@@ -1,8 +1,8 @@
 # OpenTelemetry for llm-client
 
-Optional packages that turn the events of an [observer](../docs/guide/observer.md) into OpenTelemetry traces and
-metrics. The core libraries do not depend on them, and they depend on the OpenTelemetry API only: without an SDK in the
-application they do nothing.
+Optional packages that convert [observer](../docs/guide/observer.md) events into OpenTelemetry traces and metrics. The
+core libraries do not depend on these packages. The packages depend only on the OpenTelemetry API, so without an SDK in
+the application they are a no-op.
 
 | Language | Package | Folder |
 |---|---|---|
@@ -12,80 +12,91 @@ application they do nothing.
 | Java | `io.descoped.llm:llm-client-otel` | [`java/`](java/README.md) |
 | Go | `github.com/descoped/llm-client/otel/go` | [`go/`](go/README.md) |
 
-A package works with the clients of its own minor version, and from 1.0 on of its own major version: upgrade both
-together. This is what another client gives:
+A package is compatible with client versions that share its minor version, and from 1.0 on its major version. Upgrade
+both together. An incompatible client version fails as follows:
 
-| Language | With another client |
+| Language | With an incompatible client version |
 |---|---|
-| Rust | Cargo gives the package a second copy of the client, whose types do not fit yours: the build fails |
-| TypeScript | The peer dependency does not match: npm refuses the installation, pnpm warns |
-| Python | The installer finds no versions that fit |
-| Java | The constructor of the observer throws an `IllegalStateException` that names both versions |
-| Go | The build fails when a field or a type that the package reads has changed. Go has no upper limit for a version |
+| Rust | Cargo resolves a second copy of the client for the package. Its types are distinct from yours, so the build fails |
+| TypeScript | Peer dependency conflict: npm rejects the installation, pnpm warns |
+| Python | Dependency resolution fails |
+| Java | The observer constructor throws an `IllegalStateException` that names both versions |
+| Go | The build fails if a field or type that the package reads has changed. Go modules cannot declare an upper version bound |
 
-A [Grafana dashboard](grafana/README.md) shows what they report.
+A [Grafana dashboard](grafana/README.md) visualizes the metrics.
 
-This page is the contract every package follows, and [`vectors.json`](vectors.json) holds the cases that check it:
-observer events in, spans and measurements out. The names come from the [OpenTelemetry conventions for generative
-AI](https://github.com/open-telemetry/semantic-conventions-genai), release 0.1.0. Those conventions are still in
-development, so their names can change. That is why these packages stand apart from the core.
+This page is the contract every package implements. [`vectors.json`](vectors.json) holds its conformance cases, which
+map observer events to the expected spans and measurements. The names follow the [OpenTelemetry semantic conventions for
+generative AI](https://github.com/open-telemetry/semantic-conventions-genai), release 0.1.0. Those conventions are still
+in development and their names can change, so these packages are separate from the core libraries.
 
-## What never leaves
+## Excluded data
 
-Spans and measurements hold only what the events hold: names, numbers and error kinds. They never hold a prompt, an
-answer, a header, a URL or a credential.
+Spans and measurements contain only the names, numbers and error kinds of the events. They never contain prompts, model
+output, headers, URLs or credentials.
 
 ## Names
 
-`gen_ai.operation.name` is `generate_content` for `gemini` and `chat` for every other kind, on `dispatch` and
-`dispatch_stream` alike. On `embed` it is `embeddings`. On `transcribe`, `generate_image`, `generate_speech` and
-`generate_speech_stream` it is `generate_content` for `gemini`, which does them all through that operation, and
-`transcription`, `image_generation` and `speech_generation` (both speech calls) for every other kind. On `decide` it is
-`decision`. Those four and `list_models`, the name on `list_models`, are our own, since the conventions have none.
+`gen_ai.operation.name` depends on the operation and the provider kind:
+
+| Operation | `gemini` | Every other kind |
+|---|---|---|
+| `dispatch`, `dispatch_stream` | `generate_content` | `chat` |
+| `embed` | `embeddings` | `embeddings` |
+| `transcribe` | `generate_content` | `transcription` |
+| `generate_image` | `generate_content` | `image_generation` |
+| `generate_speech`, `generate_speech_stream` | `generate_content` | `speech_generation` |
+| `decide` | `decision` | `decision` |
+| `list_models` | `list_models` | `list_models` |
+
+`transcription`, `image_generation`, `speech_generation`, `decision` and `list_models` are custom values, because the
+conventions define none for these operations. On `gemini`, transcription, image generation and speech generation use the
+`generate_content` operation of the API.
 
 `gen_ai.provider.name` is the first of these that applies:
 
-1. the name the caller gives for the profile `id`, in the observer's provider names;
+1. the provider name configured on the observer for the profile `id`;
 2. `azure.ai.openai` for the profile `azure-openai` of kind `openai_compatible`, and `gcp.vertex_ai` for the profile
-   `gemini-vertex` of kind `gemini`: the ids the direct factories `azure_openai` and `gemini_vertex` set;
-3. by kind: `openai`, `anthropic`, `gcp.gemini`, and our own names `openrouter`, `openai_compatible` and
-   `system_one`.
+   `gemini-vertex` of kind `gemini`, the profile IDs set by the direct factories `azure_openai` and `gemini_vertex`;
+3. the default of the provider kind: `openai`, `anthropic`, `gcp.gemini`, or the custom values `openrouter`,
+   `openai_compatible` and `system_one`.
 
-The attributes and metrics the conventions do not have are named `io.descoped.llm_client.*`.
+Attributes and metrics that the conventions do not define are named `io.descoped.llm_client.*`.
 
 ## Span
 
-Each call gives one span, made when the call ends. It starts `duration_ms` earlier, so it covers retries, waiting and
-the whole stream. Its parent is the span that is active where the call ends: for a stream, where the caller reads its
-end or closes it. In Go it is the span in the context passed to the call. A call still running is not visible.
+Each call produces one span, created when the call ends. Its start time is `duration_ms` earlier, so the span covers
+retries, retry delays, limiter waits and the entire stream. In-flight calls have no span.
 
-The span does not exist yet when the request is sent. A server that joins the trace through
-[`trace_context`](../docs/guide/observer.md#joining-the-callers-trace) therefore gets the caller's active span as its
-parent: its span stands beside the call's span, not under it.
+The parent is the span that is active where the call ends. For a stream, that is where the caller reads the end of the
+stream or closes it. In Go, the parent is the span in the `context.Context` passed to the call.
 
-The kind is `CLIENT`, and the name is the operation name and the model with a space between them, or the operation name
-alone for `list_models`.
+The span does not exist yet when the request is sent. With
+[trace context propagation](../docs/guide/observer.md#trace-context-propagation), the server therefore receives the
+caller's active span as the parent, and the server span is a sibling of the call's span, not its child.
+
+The span kind is `CLIENT`. The span name is `<operation name> <model>`, or the operation name alone for `list_models`.
 
 | Attribute | Value | Present |
 |---|---|---|
 | `gen_ai.operation.name`, `gen_ai.provider.name` | As above | Always |
 | `gen_ai.request.model` | `model` | Except on `list_models` |
 | `gen_ai.request.stream` | `true` | On `dispatch_stream` |
-| `gen_ai.response.time_to_first_chunk` | `ttft_ms` in seconds | When a stream gave output |
-| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `input_tokens`, `output_tokens` | When the event has them, also when 0 |
+| `gen_ai.response.time_to_first_chunk` | `ttft_ms` in seconds | When a stream produced output |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `input_tokens`, `output_tokens` | When present in the event, including 0 |
 | `gen_ai.usage.cache_read.input_tokens` | `cached_tokens` | When above 0 |
-| `io.descoped.llm_client.audio_seconds` | `audio_seconds` | On `transcribe`, when the event has it |
+| `io.descoped.llm_client.audio_seconds` | `audio_seconds` | On `transcribe`, when present in the event |
 | `error.type` | `error_kind` | When `outcome` is `error` |
 | `io.descoped.llm_client.profile` | `provider`, the profile `id` | Always |
 | `io.descoped.llm_client.outcome` | `outcome` | Always |
 | `io.descoped.llm_client.attempts` | `attempts` | Always |
 | `io.descoped.llm_client.timeout_phase` | `timeout_phase` | On `upstream_timeout` |
 
-The span status is `Error` when `outcome` is `error`, without a description, and unset otherwise. A stream the caller
-closed early is not an error. An attempt that was retried leaves no error on the span.
+The span status is `Error`, without a description, when `outcome` is `error`, and `Unset` otherwise. A stream closed
+early by the caller is not an error. A retried attempt records no error on the span.
 
-A call that failed or that the caller closed early has the token counts the provider had stated by then, on the span and
-in the counters. They can be lower than those the provider bills.
+For failed and abandoned calls, the span and the counters carry the token counts the provider reported before the call
+ended. These can be lower than the billed usage.
 
 ## Metrics
 
@@ -95,42 +106,49 @@ From the call event, on `dispatch`, `dispatch_stream`, `transcribe`, `generate_i
 | Metric | Instrument, unit | Value |
 |---|---|---|
 | `gen_ai.client.inference.duration` | Histogram, `s` | `duration_ms` in seconds, with `error.type` on an error |
-| `gen_ai.client.inference.time_to_first_chunk` | Histogram, `s` | `ttft_ms` in seconds, when the event has it |
+| `gen_ai.client.inference.time_to_first_chunk` | Histogram, `s` | `ttft_ms` in seconds, when present in the event |
 | `gen_ai.client.inference.usage.input_tokens` | Counter, `{token}` | `input_tokens`, when above 0 |
 | `gen_ai.client.inference.usage.output_tokens` | Counter, `{token}` | `output_tokens`, when above 0 |
 | `gen_ai.client.inference.usage.cache_read.input_tokens` | Counter, `{token}` | `cached_tokens`, when above 0 |
 | `io.descoped.llm_client.web_searches` | Counter, `{search}` | `web_search_requests`, when above 0 |
 | `io.descoped.llm_client.transcription.audio` | Counter, `s` | `audio_seconds`, when above 0 |
 
-From the call event, on `embed`, for which the conventions have metrics of their own:
+From the call event, on `embed`, for which the conventions define separate metrics:
 
 | Metric | Instrument, unit | Value |
 |---|---|---|
 | `gen_ai.client.embeddings.duration` | Histogram, `s` | `duration_ms` in seconds, with `error.type` on an error |
-| `gen_ai.client.embeddings.operation.input_tokens` | Histogram, `{token}` | `input_tokens`, 0 when the event has none, with `error.type` on an error |
+| `gen_ai.client.embeddings.operation.input_tokens` | Histogram, `{token}` | `input_tokens`, or 0 when absent from the event, with `error.type` on an error |
 
 From the attempt event, on every operation:
 
 | Metric | Instrument, unit | Value |
 |---|---|---|
-| `io.descoped.llm_client.attempt.duration` | Histogram, `s` | `duration_ms` in seconds, with `http.response.status_code` when the provider answered |
+| `io.descoped.llm_client.attempt.duration` | Histogram, `s` | `duration_ms` in seconds, with `http.response.status_code` when a response was received |
 | `io.descoped.llm_client.retry.delay` | Histogram, `s` | `retry.delay_ms` in seconds, with `io.descoped.llm_client.retry.source`, when the attempt is retried |
-| `io.descoped.llm_client.limiter.wait` | Histogram, `s` | `queued_ms` in seconds, when the event has it |
+| `io.descoped.llm_client.limiter.wait` | Histogram, `s` | `queued_ms` in seconds, when present in the event |
 
-Every measurement has `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` (except on `list_models`)
-and `io.descoped.llm_client.profile`. The three token counters also have `gen_ai.token.modality` `unknown`: a provider's
-count may hold image or audio tokens, and the events do not split them.
+Every measurement carries `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` (except on
+`list_models`) and `io.descoped.llm_client.profile`. The three token counters also carry `gen_ai.token.modality` with
+the value `unknown`, because a provider's count can include image or audio tokens and the events do not separate them.
 
-A count that the provider does not report is not in the event, so the span has no attribute for it. A reported 0 is on
-the span. The conventions leave a cache count of 0 off the span, and take only a count above 0 for a counter, so a 0 is
-not there. The conventions ask for a measurement of every `embed` call, so one without a count gives a 0.
+An unreported token count is absent from the event, so the span has no attribute for it. A reported 0 is set on the
+span, except for the cache-read count, which the conventions omit when it is 0. The conventions increment token counters
+only for counts above 0. They require an input token measurement for every `embed` call, so a call without a reported
+count records 0.
 
-The two `gen_ai.client.inference` histograms use the buckets the conventions give: `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30,
-60`. Ours use the same and then `120, 300, 600`, because a call may run for ten minutes. The two for embeddings use
-theirs: `0.01` doubled up to `81.92` for the duration, and the powers of four up to `67108864` for the tokens. An application sets its own
-buckets with an OpenTelemetry view.
+Histogram bucket boundaries:
+
+| Histograms | Boundaries |
+|---|---|
+| `gen_ai.client.inference.*` | From the conventions: `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60` |
+| `io.descoped.llm_client.*` | The same, extended with `120, 300, 600`, because a call can run for ten minutes |
+| `gen_ai.client.embeddings.duration` | From the conventions: `0.01` doubled up to `81.92` |
+| `gen_ai.client.embeddings.operation.input_tokens` | From the conventions: powers of four from `1` to `67108864` |
+
+An application overrides them with an OpenTelemetry view.
 
 ## Scope
 
-The instrumentation scope is the package's name and version, with the schema URL
+The instrumentation scope carries the package name and version, and the schema URL
 `https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev`.

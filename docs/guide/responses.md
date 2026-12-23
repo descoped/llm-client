@@ -7,19 +7,19 @@ section: Core
 
 # Responses
 
-Every unary `dispatch` call and every finalized [Streaming](streaming.md) call returns the same `LlmResponse` type.
-Responses normalize vendor wire payloads into ordered content blocks, a closed finish reason, token counts, a served
-model ID, and optional routing metadata.
+Unary `dispatch` returns an `LlmResponse`, and aggregating a [stream](streaming.md) produces the same type. It
+normalizes vendor wire payloads into ordered content blocks, a closed finish reason, token counts, a served model ID,
+and optional routing metadata.
 
 ## Response fields
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `content` | `ContentBlock[]` | Ordered output blocks (`text`, `thinking`, `redacted_thinking`, `tool_use`, `provider_tool`); see [Requests](requests.md) |
-| `finish_reason` | `FinishReason` | Closed stop reason explaining why generation ended |
+| `finish_reason` | `FinishReason` | Stop reason, normalized to a closed set |
 | `usage` | `TokenUsage?` | Normalized [token counts](#token-usage-accounting), absent when the provider reports none |
 | `model_id` | `string` | Wire-reported model identifier, falling back to the requested `model` when absent |
-| `upstream_route` | `UpstreamRoute?` | Routing receipt and settled cost when reported by an aggregator (`openrouter`) |
+| `upstream_route` | `UpstreamRoute?` | Routing receipt and settled cost when reported by a routing aggregator (`openrouter`) |
 
 ## Projections
 
@@ -31,29 +31,29 @@ method, and free-function names are listed in [Names across languages](names.md#
 | `text` | Concatenates all `text` blocks in wire order (`""` when none exist) |
 | `thinking` | Concatenates all `thinking` blocks' text in wire order (`""` when none exist; excludes `redacted_thinking`) |
 | `tool_uses` | Returns all `tool_use` blocks in wire order; see [Tool use](tool-use.md) |
-| `container_id` | ID of the provider code-execution container when present on a block; see [Provider tools](provider-tools.md#code-execution) |
+| `container_id` | ID of the provider's code-execution container when a block reports one; see [Provider tools](provider-tools.md#code-execution) |
 | `to_assistant_message()` | Wraps `content` verbatim in an assistant `Message` for multi-turn replay |
 | `parse_json()` | Parses the text of the final answer strictly as JSON without stripping markdown fences; see [Structured output](structured-output.md) |
 
-Use `to_assistant_message()` when appending an assistant turn to conversation history. Vendors such as Anthropic,
-Gemini, and OpenAI Responses require opaque tokens (`thinking.signature`, `thinking.encrypted`, `tool_use.signature`,
-`text.signature` and `redacted_thinking.data`) to round-trip unaltered; reconstructing a message from `text` drops them.
-See [Reasoning](reasoning.md).
+Use `to_assistant_message()` when appending an assistant turn to conversation history. Anthropic, Gemini, and OpenAI
+Responses issue opaque tokens (`thinking.signature`, `thinking.encrypted`, `tool_use.signature`, `text.signature` and
+`redacted_thinking.data`) that must round-trip unaltered; reconstructing a message from `text` drops them. See
+[Reasoning](reasoning.md).
 
 ### Commentary and final answer
 
-An OpenAI model can write remarks on the way to its answer, for example between two web searches. A `text` block has
-the `phase` OpenAI gives it: `commentary` for a remark, `final_answer` for the answer. It is absent when the provider
-gives none, and only OpenAI does. A stream has the same `phase` on each `text_delta`, so an application can show
-remarks apart from the answer.
+An OpenAI model can emit commentary before its final answer, for example between two web searches. The `phase` field of
+a `text` block carries OpenAI's classification: `commentary` or `final_answer`. It is absent when the provider reports
+none, and only OpenAI reports it. In a stream, each `text_delta` carries the same `phase`, so an application can render
+commentary separately from the final answer.
 
-`text` has both. `to_assistant_message()` keeps the `phase`, which OpenAI asks to have back: a model that does not get
-it can take a remark for its answer and stop early.
+`text` includes both phases. `to_assistant_message()` preserves `phase`, which OpenAI requests on replay: without it, a
+model can treat commentary as its final answer and stop early.
 
 ## Finish reasons and safety categories
 
-`finish_reason` is a closed `FinishReason` union (see [Finish reason](../glossary.md#finish-reason)). A response ending
-in `end_turn` that contains a `tool_use` block normalizes to `tool_use`, in `dispatch` and on a stream.
+`finish_reason` is a closed `FinishReason` union (see [Finish reason](../glossary.md#finish-reason)). In both `dispatch`
+and streaming, `end_turn` normalizes to `tool_use` when the response contains a `tool_use` block.
 
 | Variant | Meaning |
 | --- | --- |
@@ -62,16 +62,16 @@ in `end_turn` that contains a `tool_use` block normalizes to `tool_use`, in `dis
 | `stop_sequence` | Output matched a stop sequence (Anthropic `stop_sequence`) |
 | `tool_use` | Model emitted one or more tool calls |
 | `paused` | Provider paused mid-turn during provider-executed tool calls (Anthropic `pause_turn`); see [Paused turns](provider-tools.md#paused-turns) |
-| `malformed_output` | Vendor reports that the output broke the requested schema or tool-call format (Anthropic `schema_enforcement_failed`; Gemini `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, or `MALFORMED_RESPONSE`); see [Malformed output](#malformed-output) |
-| `filtered` | Output was blocked or refused; carries `reason: SafetyCategory` |
+| `malformed_output` | Vendor reports that the output violates the requested schema or tool-call format (Anthropic `schema_enforcement_failed`; Gemini `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, or `MALFORMED_RESPONSE`); see [Malformed output](#malformed-output) |
+| `filtered` | Prompt or output was blocked, or the model returned a refusal; carries `reason: SafetyCategory` |
 
-When an OpenAI Responses reply is `incomplete`, truncated tool calls are dropped while retaining emitted text in both
-`dispatch` and streaming; `content_filter` maps to `filtered` (`safety`). Because an `openai` stream emits tool-call
-chunks as arguments arrive, a truncated tool call remains open and is dropped by the aggregator under `max_tokens` or
-`filtered`.
+When an OpenAI Responses response has the status `incomplete`, `dispatch` and streaming both drop truncated tool calls
+and retain the emitted text; `content_filter` maps to `filtered` (`safety`). An `openai` stream emits tool-call chunks
+as arguments arrive, so a truncated tool call remains open. The aggregator drops it when the finish reason is
+`max_tokens` or `filtered`.
 
-When OpenAI Responses or Chat Completions emits a `refusal` block, the adapter preserves the refusal text in `content`
-and sets `finish_reason` to `filtered` (`safety`); text and tool calls that come with the refusal are kept. When Gemini
+When OpenAI Responses or Chat Completions emits a `refusal`, the adapter preserves the refusal text in `content` and
+sets `finish_reason` to `filtered` (`safety`). Other text and tool calls in the same response are retained. When Gemini
 returns `promptFeedback.blockReason` with no candidates, `content` is empty and `finish_reason` carries the mapped
 `SafetyCategory`.
 
@@ -92,24 +92,25 @@ returns `promptFeedback.blockReason` with no candidates, `content` is empty and 
 
 ### Malformed output
 
-A `malformed_output` response keeps its `content` and `usage` for logging and token accounting. Discard the rest: do not
-run its tool calls or append it to the conversation, because text and tool inputs can be truncated or break the schema.
-A tool call in it never changes the finish reason to `tool_use`. `parse_json()` fails with `parse` and
-`extract_coerced_response` with `malformed_output`, even when the content is valid JSON. llm-client does not retry the
-request; sending it again can succeed.
+A `malformed_output` response retains its `content` and `usage` for logging and token accounting. Do not execute its
+tool calls or append it to the conversation: text and tool inputs can be truncated or violate the schema. A tool call in
+it never normalizes the finish reason to `tool_use`.
+
+`parse_json()` fails with `parse` and `extract_coerced_response` with `malformed_output`, even when the content is valid
+JSON. llm-client does not retry the request; a caller can resend it, and the new attempt can succeed.
 
 ## Token usage accounting
 
-`TokenUsage` has `input_tokens`, `output_tokens`, `cached_tokens` and `web_search_requests` as non-negative integers.
-Each one is absent when the provider does not report it, so a `0` is a `0` the provider sent. `usage` as a whole is
-absent when no count is reported. A sum in the table adds the counts that are reported. A missing `cached_tokens` does
-not mean that nothing was cached: some servers report it only when they are configured to.
+`TokenUsage` has `input_tokens`, `output_tokens`, `cached_tokens` and `web_search_requests` as non-negative integers. An
+unreported count is absent, so `0` is always a reported zero. `usage` itself is absent when the provider reports no
+count. Sums in the table add only the reported counts. An absent `cached_tokens` does not imply that nothing was cached:
+some servers report it only when configured to.
 
 Values that are negative, non-integer, formatted with fractional or exponent notation (`12.0`, `1e2`), or greater than
 `2^53 - 1` are treated as unreported; summed counts saturate at `2^53 - 1`. `cached_tokens` is a subset of
 `input_tokens`, never additive.
 
-| Dialect | `input_tokens` | `output_tokens` | `cached_tokens` |
+| Wire API | `input_tokens` | `output_tokens` | `cached_tokens` |
 | --- | --- | --- | --- |
 | OpenAI Responses (`openai`) | `usage.input_tokens` | `usage.output_tokens` (already includes `reasoning_tokens`; never added again) | `usage.input_tokens_details.cached_tokens` |
 | OpenAI Chat (`openai_compatible`, Azure, `openrouter`) | `usage.prompt_tokens` | `usage.completion_tokens` (already includes reasoning tokens; never added again) | `usage.prompt_tokens_details.cached_tokens` |
@@ -126,10 +127,11 @@ stores the upstream response `id`, while the served model identifier always live
 
 ## JSON form
 
-Every request, response, stream chunk, `ModelSpec` and `ModelInfo` has one JSON form, the same in every language. A
-value written by one language is read by the others, for example from a queue or a database. An integer is from 0 to
-2^53 − 1, and a count of a request to 2147483647; a reader refuses any other with `configuration`. See
-[names](names.md#json-form) for the writer and the reader in each language.
+Every request, response, stream chunk, `ModelSpec` and `ModelInfo` has one JSON form, identical in every language. A
+value serialized in one language can be deserialized in any other, for example from a queue or a database. Integers
+range from 0 to `2^53 - 1`, and request counts such as `max_tokens` from 0 to 2147483647. Deserialization rejects any
+other value with `configuration`. See [names](names.md#json-form) for the serialization and deserialization functions in
+each language.
 
 ```python
 import json
@@ -152,12 +154,12 @@ print(LlmResponse.from_dict(json.loads(text)) == response)
 True
 ```
 
-- An absent optional field is left out. A number of an embedding is written with the fewest digits that read back as the
-  same 32-bit value, and image and audio bytes are base64 with padding.
-- A reader refuses an unknown key, a missing required field and a value of another type with `configuration`, and takes
-  `null` in an optional field as absent.
-- An [error](errors.md) is written, and not read. A credential is neither, and the `authorization` of an MCP server is
-  left out of a request, so set it again on a request that was read.
+- Absent optional fields are omitted. Embedding values are serialized with the fewest digits that round-trip to the same
+  32-bit float, and image and audio bytes as padded base64.
+- Deserialization rejects an unknown key, a missing required field and a value of the wrong type with `configuration`.
+  It treats `null` in an optional field as absent.
+- An [error](errors.md) is serialized but never deserialized. A credential is neither. The `authorization` of an MCP
+  server is omitted from a serialized request, so set it again after deserialization.
 
 ## Example
 

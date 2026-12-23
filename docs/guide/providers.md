@@ -1,6 +1,7 @@
 ---
 title: Providers and endpoints
-description: The provider and its call interfaces, provider kinds, endpoint validation, factories, local servers, and proxies.
+description: >-
+  The provider and its call interfaces, provider kinds, endpoint validation, factories, local servers, and proxies.
 order: 2
 section: Core
 ---
@@ -16,42 +17,43 @@ section: Core
 
 ## Provider and call interfaces
 
-A `Provider` is the connection to one provider instance: its profile, its credential, and the HTTP client. Apart from
-`list_models` it makes no call of its own. Each kind of call goes through a call interface the provider gives out:
+A `Provider` is the connection to one configured endpoint. It holds the profile, the credential, and the HTTP client.
+Apart from `list_models` it sends no requests itself. Each operation belongs to a call interface that the provider
+exposes:
 
-| Accessor | Interface | Calls | Guide |
+| Accessor | Interface | Methods | Guide |
 |---|---|---|---|
 | `chat()` | `Chat` | `dispatch`, `dispatch_stream`, `capabilities()`, `min_output_tokens()` | [Requests](requests.md), [Streaming](streaming.md) |
 | `embedder()` | `Embedder` | `embed` | [Embeddings](embeddings.md) |
 | `transcriber()` | `Transcriber` | `transcribe` | [Transcription](transcription.md) |
 | `image_generator()` | `ImageGenerator` | `generate_image` | [Images](images.md) |
-| `speech_generator()` | `SpeechGenerator` | `generate_speech`, `generate_speech_stream` | [Text to speech](speech.md) |
+| `speech_generator()` | `SpeechGenerator` | `generate_speech`, `generate_speech_stream` | [Text-to-speech](speech.md) |
 | `decider()` | `Decider` | `decide`, `capabilities()` | [Decisions](decisions.md) |
 
-An absent accessor means the provider does not offer that kind of call; the provider kind and its credential decide it,
-never a model name. Every adapter but `system_one` gives out a chat; `system_one` gives out only a decider, and
-`openrouter` and `openai` have one beside their chat. A call interface shares the provider's credential, limiter, retry
-policy, timeouts, and observer, and has no close of its own. [Names across languages](names.md#core-call-interface)
-gives each language's spelling.
+An absent interface means the provider does not support the operation. The provider kind and its credential determine
+this, never a model name. Every adapter except `system_one` exposes a `Chat`. `system_one` exposes only a `Decider`, and
+`openrouter` and `openai` expose a `Decider` in addition to their `Chat`. A call interface shares the provider's
+credential, limiter, retry policy, timeouts, and observer, and has no `close` method.
+[Names across languages](names.md#core-call-interface) lists the names in each language.
 
 ## Closing a provider
 
-Closing a provider returns at once. It wipes the provider's copy of the secret and sends nothing new, and what was
-already sent finishes, because the vendor may have run and billed it:
+Closing a provider returns immediately. It wipes the provider's copy of the secret and sends no further requests.
+In-flight requests run to completion, because the vendor may already have processed and billed them:
 
-| At the close | What happens |
+| State when the provider closes | Result |
 | --- | --- |
-| A later call | Fails with `configuration`, `provider has been closed` |
-| A call waiting in the [limiter](retries-and-timeouts.md) or for a retry, and `list_models` between two pages | Ends at once with the same error |
-| A request already sent, also when its body or stream is still arriving | Runs to its answer or its own error, under its own timeouts |
-| A request already sent that fails and would be retried | Ends with the same `configuration` error; nothing is sent again |
+| Call started after the close | Fails with `configuration`, `provider has been closed` |
+| Call waiting for [limiter](limiters.md) admission or a retry delay, and `list_models` between two pages | Fails immediately with the same error |
+| Request in flight, including one whose body or stream is still being received | Completes with its response or its own error, under its own timeouts |
+| Request in flight that fails and is eligible for retry | Fails with the same `configuration` error; the request is not sent again |
 
-A stream can therefore be returned out of the block that closes its provider and read afterwards. To stop a call that
-was sent, [cancel it](cancellation.md) or close its stream. The connections go when the last call or stream ends, so
-read every stream to its end or close it.
+A function can therefore close its provider and return an open stream for the caller to consume. To stop an in-flight
+call, [cancel it](cancellation.md) or close its stream. The provider's connections are released when the last call or
+stream ends, so consume every stream to its end or close it.
 
-Rust has no close. A chat or another call interface keeps working after the provider is dropped, a stream needs
-neither, and the secret is wiped when the last of them is dropped.
+Rust has no `close`. A `Chat` or other call interface remains usable after the provider is dropped, and a stream
+requires neither. The secret is wiped when the last of them is dropped.
 
 ## Provider kinds
 
@@ -67,7 +69,7 @@ credential to `create_provider` fails closed with a configuration error.
 | `openrouter` | OpenRouter Chat Completions (`POST /chat/completions`), and decisions (`POST /decisions`) | `https://openrouter.ai/api/v1` (resolves to `/api/v1/chat/completions` and `/api/v1/decisions`) | `api_key` (`Authorization: Bearer`) |
 | `system_one` | System One decisions (`POST /v1/systemone`), no chat | `https://api.typesafe.ai` | `api_key` or `oauth_bearer` (`Authorization: Bearer`); omitted on loopback |
 
-The chat of the `openai` adapter has a `min_output_tokens()` of 16; all other kinds have 1. Every adapter strips
+`min_output_tokens()` returns 16 for the `openai` chat and 1 for the chat of every other kind. Every adapter strips
 trailing slashes from `base_url` before appending its wire path.
 
 ## Profiles and endpoint rules
@@ -86,12 +88,12 @@ Validation enforces these rules at construction and rejects violations with `Pro
 - `base_url` rejects whitespace (Unicode `White_Space`) and control characters anywhere, userinfo (`@`), query
   strings (`?`), and fragments (`#`). The authority must be ASCII without `\` or `%`, ensuring the validated host
   matches the dialed host; encode internationalized hostnames in IDNA ASCII (`xn--exmple-cua.com`, not `exämple.com`).
-- The host in `base_url` is an IPv6 address in brackets, an IPv4 address of four octets, or a name of letters, digits,
-  `-` and `_` between dots. A name whose last part is a number (`1.2.3.999`, `gateway.1`) is refused, as are an `xn--`
-  part that is not Punycode and a port outside 1 to 65535. Java's HTTP client cannot reach a host with `_`, so Java
-  refuses one.
-- The path in `base_url` is kept as written, without its trailing `/` characters. It holds only the characters of an
-  RFC 3986 path; write any other percent-encoded (`caf%C3%A9`, not `café`).
+- The host in `base_url` is a bracketed IPv6 address, an IPv4 address of four decimal octets, or a DNS name whose labels
+  contain only letters, digits, `-` and `_`. A name whose last label is numeric (`1.2.3.999`, `gateway.1`), an `xn--`
+  label that is not valid Punycode, and a port outside 1 to 65535 are rejected. Java also rejects a host that
+  `java.net.URI` cannot represent, such as one containing `_`.
+- The path in `base_url` is preserved verbatim, except that trailing `/` characters are stripped. It may contain only
+  RFC 3986 path characters; percent-encode all others (`caf%C3%A9`, not `café`).
 - `deployment` and `api_version` are valid only on `openai_compatible` and must be set or omitted together. Both must be
   non-blank (not empty or only Unicode `White_Space`), and `deployment` cannot be `.` or `..`.
 - `reasoning_field` (`reasoning_content`, `reasoning` or `content`) is valid only on `openai_compatible` without Azure
@@ -121,7 +123,7 @@ v1 route. Omit `/v1` from `base_url`; the adapter appends `/v1/responses` and `/
 
 The Responses adapter surfaces reasoning summaries and encrypted reasoning blocks. It requires an `api_key` credential,
 so a keyless local server requires a placeholder ASCII key. Among custom Responses endpoints, only Ollama has been
-live-tested; Azure OpenAI's v1 route is implemented per vendor documentation.
+tested live; Azure OpenAI's v1 route is implemented from the vendor documentation.
 
 Use `openai_compatible` (Chat Completions) for keyless loopback servers, Chat Completions endpoints, and Azure OpenAI
 deployments configured with `deployment` and `api_version`. Setting both Azure fields switches the adapter to the
@@ -136,20 +138,22 @@ Ollama, LM Studio, and llama.cpp's `llama-server` expose loopback Chat Completio
 streaming, JSON schemas, tool calls, and cancellation work across all three, with the following server-specific
 behaviours:
 
-- **`tool_choice`.** Only `llama-server` enforces `tool_choice`. Ollama ignores it (tools may fire under `none` or
-  ignore named selection). LM Studio rejects named tools with HTTP `400` and does not enforce `required`. Inspect
-  `tool_uses` on the response rather than assuming compliance, and omit `tools` to prohibit tool calls.
+- **`tool_choice`.** Only `llama-server` enforces `tool_choice`. Ollama ignores it, so the model may call tools under
+  `none` or call a tool other than the named one. LM Studio rejects named tools with HTTP `400` and does not enforce
+  `required`. Inspect `tool_uses` on the response rather than assuming compliance, and omit `tools` to prohibit tool
+  calls.
 - **Unknown model.** Ollama returns HTTP `404`. LM Studio and `llama-server` fall back to the currently loaded model;
   check `response.model_id` to identify the serving model.
-- **Images and PDFs.** Images work with vision-capable models. All three servers reject PDF inputs with HTTP `400`.
+- **Images and PDFs.** Image inputs work with vision-capable models. All three servers reject PDF inputs with HTTP
+  `400`.
 - **Reasoning.** Ollama emits reasoning in the `reasoning` field, mapped to `thinking` blocks. Set `reasoning_field` on
   the profile to replay reasoning on subsequent turns.
 - **Unsupported inputs as HTTP `500`.** `llama-server` rejects unsupported images with HTTP `500`, which maps to
   `transient` and is retried by `ResilientRetry`.
 
-Additional endpoint support on local servers:
+Support for other operations on local servers:
 
-| Call | Ollama | `llama-server` | LM Studio |
+| Operation | Ollama | `llama-server` | LM Studio |
 |---|---|---|---|
 | [Embeddings](embeddings.md) | Supported | Supported (requires `--embedding`) | Supported |
 | `dimensions` | Truncates output vector | Ignored (`parse` error on length mismatch) | Ignored (`parse` error on length mismatch) |
@@ -162,7 +166,7 @@ Additional endpoint support on local servers:
 
 ## Proxies and certificates
 
-Each runtime uses its native platform settings for `https://` requests, for every provider of the process:
+For `https://` requests, proxy and CA settings come from the runtime's native configuration and apply process-wide:
 
 | Language | Proxy | Custom CA bundle |
 |---|---|---|
@@ -179,8 +183,8 @@ vendors; `NODE_EXTRA_CA_CERTS` appends to Node's defaults. Untrusted certificate
 
 ### Certificates of one provider
 
-Two `ClientOptions` set certificates for a single provider, such as a gateway with a private certificate authority (CA)
-that accepts only callers with a certificate of their own (mutual TLS):
+Two `ClientOptions` fields configure TLS for a single provider: `trust_anchors_pem` for a private certificate authority
+(CA), and `client_identity` for mutual TLS (mTLS). This example connects to a gateway that requires both:
 
 ```python
 import os
@@ -200,42 +204,44 @@ with ClientIdentity((pem / "client.pem").read_text(), (pem / "client.key").read_
     )
 ```
 
-- **`trust_anchors_pem`** holds the CA certificates the provider trusts, one or more, root or intermediate. They replace
-  the default trust store for this provider. To trust public servers too, add the public root certificates to the text.
-- **`client_identity`** holds the certificate chain, the client's own certificate first, and its private key. The key is
-  unencrypted PEM in PKCS#8, PKCS#1 or SEC1 form. RSA keys from 2048 bits and EC keys on P-256 and P-384 work in every
-  language.
-- **Checked first.** Text that is no certificate or key, an encrypted key, a key of another certificate, and either
-  option on an `http://` base URL fail with `configuration` before any call.
-- **Always verified.** The server's certificate and host name are checked on every connection. No option turns that off.
-- **Rotation.** A provider keeps the certificates it was built with. To rotate them, build a new provider and close the
-  old one. Requests already sent finish.
-- **The key is a secret.** `ClientIdentity` prints redacted and wipes its copy when it is closed, which is safe as soon
-  as the provider is built. See [Secrets](secrets.md).
+- **`trust_anchors_pem`** contains one or more root or intermediate CA certificates in PEM form. They replace the
+  default trust store for this provider. To trust public CAs as well, include their root certificates.
+- **`client_identity`** contains the certificate chain, starting with the client certificate, and its private key. The
+  key is unencrypted PEM in PKCS#8, PKCS#1 or SEC1 form. Every language supports RSA keys of at least 2048 bits and EC
+  keys on P-256 and P-384.
+- **Validation at construction.** PEM text without a valid certificate or key, an encrypted key, a key that does not
+  match the client certificate, and either option with an `http://` base URL fail with `configuration` before any
+  network call.
+- **Mandatory server verification.** The server's certificate chain and host name are verified on every connection. No
+  option disables verification.
+- **Rotation.** Certificates are fixed when the provider is constructed. To rotate them, create a new provider and close
+  the old one. In-flight requests run to completion.
+- **Private key handling.** `ClientIdentity` formats as `<redacted:client_identity>` and wipes its copy of the key on
+  close. Closing it is safe as soon as the provider is constructed. See [Secrets](secrets.md).
 
-Both options are for the server of the base URL, also when the request goes through a proxy. A proxy whose own URL is
-`https://` is checked with the same trust anchors in Rust and Go, and with the default trust store in TypeScript and
-Python.
+Both options apply to the TLS connection with the `base_url` host, including through a proxy tunnel. The certificate of
+an `https://` proxy is verified against the same trust anchors in Rust and Go, and against the default trust store in
+TypeScript and Python.
 
 ## Gemini capacity and 503 handling
 
 Google's Gemini Developer API returns HTTP `503 UNAVAILABLE` during transient shared-capacity shortages regardless of
-account quota. Google documents these errors as quota-independent and recommends retrying with backoff.
+account quota. Google recommends retrying these errors with backoff.
 
 - **Retry `503` with `ResilientRetry`.** The default `RateLimitRetry` retries only HTTP `429` rate limits, so Gemini
   `503` responses return `transient` after one attempt. Configure `ResilientRetry` to retry `503` with backoff; its
   retry budget stops retries promptly during sustained outages. See
   [Retries and timeouts](retries-and-timeouts.md#retry-policies).
 - **Distinguish `429` reasons.** Per-minute limits map to `rate_limited` with reason `rate` and retry after the delay in
-  Gemini's error body. Exhausted daily quotas, zero-quota models and spent prepaid credit (`402`) map to reason `quota`
-  and fail immediately without retrying.
+  Gemini's error body. Exhausted daily quotas, zero-quota models and exhausted prepaid credit (`402`) map to reason
+  `quota` and fail immediately without retrying.
 - **Concurrency limits do not prevent `503`.** Because `503` reflects shared vendor capacity rather than caller
   concurrency, `AimdLimiter` ignores `503` and backs off only on `429` (`rate`). See [Limiters](limiters.md).
-- **Long reasoning latency.** Reasoning models may spend minutes generating internal thoughts before emitting output.
-  Default `unary_deadline` is `600 s`; streaming uses `stream_idle` between wire bytes, and Gemini may emit no bytes
-  during thinking unless thought summaries are enabled via `reasoning`.
+- **Long reasoning latency.** Reasoning models may spend minutes on reasoning before emitting output. Default
+  `unary_deadline` is `600 s`; streaming uses `stream_idle` between wire bytes, and Gemini may emit no bytes during
+  thinking unless thought summaries are enabled via `reasoning`.
 - **Mid-stream errors.** Gemini can terminate an active stream with an error event such as `503`. The stream fails with
-  the mapped typed error; no retry occurs after a `2xx` response head.
+  the mapped typed error; no retry occurs after `2xx` response headers arrive.
 
 ## Example
 

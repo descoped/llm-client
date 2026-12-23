@@ -4,12 +4,16 @@ Direct, zero-framework TypeScript LLM client library for Node.js (`>= 24.0.0`) w
 
 Implements the `spec/v0.3.md` contract across six wire adapters:
 
-- `openai` — OpenAI Responses API (`/v1/responses`, `/v1/models`)
-- `openai_compatible` — OpenAI Chat Completions (generic/loopback uses `/v1/chat/completions` and `/v1/models`; Azure profiles with `deployment` + `api_version` use `/openai/deployments/{deployment}/chat/completions?api-version={api_version}` and `/openai/models?api-version={api_version}`)
-- `openrouter` — OpenRouter Chat Completions (`https://openrouter.ai/api/v1/chat/completions`, `/models`)
-- `gemini` — Google Gemini Developer API (`/v1beta/models`) & Vertex AI (`gcp_adc`)
-- `anthropic` — Anthropic Messages API (`/v1/messages`, `/v1/models`, API key and OAuth Bearer)
-- `system_one` — TypeSafe's System One decision protocol (`/v1/systemone`, `/v1/models`), as TypeSafe and local decision servers speak it: decisions, no chat
+- `openai`: OpenAI Responses API (`/v1/responses`, `/v1/models`)
+- `openai_compatible`: OpenAI Chat Completions. Generic and loopback endpoints use `/v1/chat/completions` and
+  `/v1/models`. Azure profiles with `deployment` + `api_version` use
+  `/openai/deployments/{deployment}/chat/completions?api-version={api_version}` and
+  `/openai/models?api-version={api_version}`
+- `openrouter`: OpenRouter Chat Completions (`https://openrouter.ai/api/v1/chat/completions`, `/models`)
+- `gemini`: Google Gemini Developer API (`/v1beta/models`) & Vertex AI (`gcp_adc`)
+- `anthropic`: Anthropic Messages API (`/v1/messages`, `/v1/models`, API key and OAuth Bearer)
+- `system_one`: TypeSafe's System One decision protocol (`/v1/systemone`, `/v1/models`), for TypeSafe's hosted API and
+  local decision servers. It supports decisions but not chat
 
 ## Install
 
@@ -17,9 +21,20 @@ Implements the `spec/v0.3.md` contract across six wire adapters:
 pnpm add @descoped/llm-client
 ```
 
-## Quickstart (Unary)
+## Quickstart (unary)
 
-Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`, `azureOpenai`, `systemOne`) validate credentials and profiles eagerly and return a `Provider` that wipes its owned secret bytes on `close()` / `[Symbol.dispose]()`. A provider makes no call of its own apart from `listModels()`: each kind of call goes through an interface it gives out, `chat` for conversations (`dispatch`, `dispatchStream`), and `embedder`, `transcriber`, `imageGenerator`, `speechGenerator` and `decider` where the provider has them. A property left out means the provider does not offer that kind of call; every adapter but `system_one` has a `chat`, and only `system_one`, `openrouter` and `openai` have a `decider`. A key you pass as a JavaScript `string` is your copy, and the library cannot wipe it. The `using` declarations below need TypeScript 5.2+ and a runtime with `Symbol.dispose` (Node 24 has it); call `close()` yourself otherwise.
+Direct vendor factories (`openai`, `gemini`, `geminiVertex`, `anthropic`, `openrouter`, `openaiCompatible`,
+`azureOpenai`, `systemOne`) validate credentials and profiles at construction. They return a `Provider` that wipes its
+owned secret bytes on `close()` / `[Symbol.dispose]()`. An API key passed as a JavaScript `string` remains in caller
+memory, and the library cannot wipe it.
+
+Apart from `listModels()`, a provider sends no requests itself. It exposes one call interface per operation type: `chat`
+(`dispatch`, `dispatchStream`), `embedder`, `transcriber`, `imageGenerator`, `speechGenerator` and `decider`. A property
+is `undefined` when the provider does not support the operation. Every adapter except `system_one` exposes a `chat`, and
+only `system_one`, `openrouter` and `openai` expose a `decider`.
+
+The `using` declarations below require TypeScript 5.2+ and a runtime with `Symbol.dispose` (included in Node 24).
+Otherwise, call `close()` explicitly.
 
 ```ts
 import {
@@ -50,7 +65,10 @@ const response = await chat.dispatch(
 console.log(responseText(response), response.usage);
 ```
 
-> **Note on `openai_compatible` base URLs:** `openaiCompatible(baseUrl, apiKey?)` appends `/v1/chat/completions` (and `/v1/models`) to `baseUrl` (for example, `"http://localhost:11434"` posts to `http://localhost:11434/v1/chat/completions`). Pass the origin/prefix without `/v1/chat/completions`. Loopback `http://` endpoints (`localhost`, `127.0.0.1`, `[::1]`) may omit `apiKey`.
+> **Note on `openai_compatible` base URLs:** `openaiCompatible(baseUrl, apiKey?)` appends `/v1/chat/completions` (and
+> `/v1/models`) to `baseUrl` (for example, `"http://localhost:11434"` posts to
+> `http://localhost:11434/v1/chat/completions`). Pass the origin/prefix without `/v1/chat/completions`. Loopback
+> `http://` endpoints (`localhost`, `127.0.0.1`, `[::1]`) may omit `apiKey`.
 
 ## Streaming with `collectStream`
 
@@ -87,9 +105,11 @@ const finalResponse = await collectStream(stream, (chunk) => {
 console.log("\nFinish:", finalResponse.finish_reason, "Usage:", finalResponse.usage);
 ```
 
-## Multi-Turn Tool Replay
+## Multi-turn tool replay
 
-`toAssistantMessage(response)` preserves `thinking` signatures, encrypted reasoning payloads, `redacted_thinking`, and `tool_use.signature` verbatim across turns. Use `toolResultMessage` / `toolErrorMessage` for single tool calls or `toolResultsMessage` + `toolResultBlock` to bundle parallel tool results in one `user` turn.
+`toAssistantMessage(response)` preserves `thinking` signatures, encrypted reasoning payloads, `redacted_thinking`, and
+`tool_use.signature` verbatim across turns. Use `toolResultMessage` / `toolErrorMessage` for single tool calls or
+`toolResultsMessage` + `toolResultBlock` to bundle parallel tool results in one `user` turn.
 
 ```ts
 import {
@@ -151,9 +171,11 @@ if (toolCalls.length > 0) {
 }
 ```
 
-## Structured Outputs
+## Structured outputs
 
-The schema goes out as you wrote it, and a provider that does not take it answers with its own `400`. `validateDialect(schema)` checks a schema meant for several providers. `responseParseJson` strictly parses the text of the final answer without stripping markdown fences.
+The schema is serialized unchanged. A provider that does not support it returns HTTP `400`, which maps to a `status`
+error. To check a schema against the cross-provider dialect before sending it, call `validateDialect(schema)`.
+`responseParseJson` parses the text of the final answer strictly as JSON, without stripping markdown fences.
 
 ```ts
 import {
@@ -196,12 +218,27 @@ console.log(parsed);
 
 ## Decisions
 
-A `system_one` provider's `decider` answers typed questions about one state, a text or a JSON object or array, in one call, with the probabilities the model gives: `yes_no` (the probability of yes, with optional `true_means` and `false_means`), `choice` (2 to 255 options, in order) and `score` (2 to 10 levels, lowest first). `systemOne(apiKey)` calls TypeSafe at `https://api.typesafe.ai`; with a `base_url` it calls any server that speaks the protocol, and on a loopback address it needs no key. A request that breaks a rule is refused with `configuration` before any call. An `openrouter` provider has a `decider` too, over OpenRouter's `/decisions` route, with its settled cost and receipt in `upstream_route`, and so does an `openai` provider, over OpenAI's `/v1/decisions` route, whose `yes_no` questions take no `true_means` or `false_means` and whose JSON array may hold only objects. On `openai` the state may also be `{ kind: "parts", parts }`: texts, JSON values and images (`StatePart`) in the order given; an image alone is one part.
+A `Decider` evaluates typed questions about one state in one call and returns the probabilities reported by the model.
+The state is text, or a JSON object or array. The question kinds are:
+
+- `yes_no`: the probability of yes, with optional `true_means` and `false_means`
+- `choice`: 2 to 255 options, in order
+- `score`: 2 to 10 levels, lowest first
+
+An invalid request is rejected with `configuration` before any network call. Three provider kinds expose a `decider`:
+
+- `system_one`: `systemOne(apiKey)` calls TypeSafe at `https://api.typesafe.ai`. With a `base_url` it calls any server
+  that implements the protocol, and a loopback address requires no key.
+- `openrouter`: uses OpenRouter's `/decisions` route and reports `settled_cost_usd` and `provider_receipt` in
+  `upstream_route`.
+- `openai`: uses OpenAI's `/v1/decisions` route. Its `yes_no` questions do not support `true_means` and `false_means`,
+  and a JSON array may contain only objects. The state can also be `{ kind: "parts", parts }`, an ordered list of texts,
+  JSON values and images (`StatePart`). Send a single image as one part.
 
 ```ts
 import { decisionAnswer, systemOne } from "@descoped/llm-client";
 
-// Ollama on this machine, serving a decision model.
+// A local Ollama server with a decision model.
 using provider = systemOne(undefined, { base_url: "http://localhost:11434" });
 const decider = provider.decider;
 if (decider === undefined) {
@@ -241,14 +278,35 @@ if (topic?.kind === "choice") {
 }
 ```
 
-Answers come back one per question, in the order asked, each as the provider sent it: `probability`, `choice`, `score`, `probabilities` and `confidence` are absent when the provider sent none, a declined question is `{ kind: "refused" }`, and fields llm-client has no name for are under `vendor`. An answer that leaves out a question, answers one not asked, or has probabilities that do not add up to 1 fails as `parse`. A cassette does not record decisions, and a `ReplayProvider` has no `decider`.
+The response contains one answer per question, in request order, with values exactly as the provider sent them.
+`probability`, `choice`, `score`, `probabilities` and `confidence` are absent when the provider omits them. A declined
+question is `{ kind: "refused" }`. Response fields without a typed equivalent are preserved under `vendor`.
 
-## Retries and Limits
+`decide` fails with `parse` when a question has no answer, when an answer matches no question, or when probabilities do
+not sum to 1 within 0.02. Cassettes do not record decisions, and a `ReplayProvider` has no `decider`.
 
-Every `dispatch`, `dispatchStream` and `listModels` page runs through one attempt loop with two replaceable parts in `ClientOptions`:
+## Retries and limits
 
-- `retryPolicy` decides whether a failed attempt is tried again. The default `RateLimitRetry` retries only a `429` whose `rate_limited.reason` is `"rate"`, waiting the vendor's `retry-after-ms` or `Retry-After` (a hint longer than `maxRetryAfterMs`, 60 s, ends the call at once), else an equal-jitter backoff. `ResilientRetry` also retries `transient` (`5xx`, overload) and `http` failures within `maxElapsedMs`, paying each such retry from a retry budget shared by every call that uses the instance (`budgetCapacity` 500 tokens, `budgetRetryCost` 5 per retry, `budgetSuccessCredit` 1 back per `2xx` answer), so that a vendor's outage fails calls at once instead of multiplying the load; `NoRetry` never retries. A `402`, or a `429` that says the account's quota or spend limit is reached, has `reason: "quota"` and is never retried. Nothing is retried after a `2xx` head arrived.
-- `limiter` admits each attempt (absent by default). `AimdLimiter` keeps an additive-increase, multiplicative-decrease concurrency limit per profile and model, pauses a key for a `429`'s delay hint, and refuses an attempt that would wait past `maxQueueWaitMs` as `rate_limited` with `reason: "limiter"`. Pass one instance to several providers to share its limits.
+Every operation, and each `listModels` page, runs through one attempt loop with two pluggable hooks in `ClientOptions`:
+`retryPolicy` and `limiter`.
+
+- `retryPolicy` decides whether to retry a failed attempt. Nothing is retried after `2xx` response headers arrive.
+  - `RateLimitRetry` (default) retries only a `429` whose `rate_limited.reason` is `"rate"`. It waits for the vendor's
+    `retry-after-ms` or `Retry-After` delay, or else applies equal-jitter backoff. A delay hint longer than
+    `maxRetryAfterMs` (60 s) ends the call immediately.
+  - `ResilientRetry` also retries `transient` (`5xx`, overload) and `http` failures within `maxElapsedMs`. Each such
+    retry consumes tokens from a retry budget shared by every call that uses the instance: `budgetCapacity` 500 tokens,
+    `budgetRetryCost` 5 per retry, `budgetSuccessCredit` 1 credited per `2xx` response. During a vendor outage the
+    budget runs out and calls fail immediately instead of multiplying the load.
+  - `NoRetry` never retries.
+- `limiter` admits each attempt (absent by default). `AimdLimiter` maintains an additive-increase,
+  multiplicative-decrease concurrency limit per profile and model, and pauses a key for the delay hint of a `429`. It
+  rejects an attempt that would wait past `maxQueueWaitMs` as `rate_limited` with `reason: "limiter"`. Pass one instance
+  to several providers to share its limits.
+
+An exhausted quota or spend limit is `rate_limited` with `reason: "quota"` and is never retried. It applies to a `402`,
+and to a `429` whose body reports the exhausted limit. The exception is OpenRouter's `402` for its in-flight budget,
+which has `reason: "rate"`.
 
 ```ts
 import { AimdLimiter, anthropic, ResilientRetry } from "@descoped/llm-client";
@@ -261,19 +319,38 @@ using provider = anthropic(process.env["ANTHROPIC_API_KEY"]!, {
 });
 ```
 
-A caller's own policy implements `decide(context)` (synchronous, returning `{ kind: "stop" }` or `{ kind: "retry", delay_ms, source }`) and, optionally, `onSuccess(info)`, called once for each attempt that gets a `2xx` head; and its own limiter implements `acquire(info, signal)`, resolving to a permit whose `release(outcome)` is called exactly once per admitted attempt.
+A custom retry policy implements a synchronous `decide(context)` that returns `{ kind: "stop" }` or
+`{ kind: "retry", delay_ms, source }`. Its optional `onSuccess(info)` is invoked once per attempt that receives `2xx`
+response headers. A custom limiter implements `acquire(info, signal)`, which resolves to a permit. The permit's
+`release(outcome)` is called exactly once per admitted attempt.
 
-## TLS and Trace Context
+## TLS and trace context
 
-For a server with a certificate from a private authority, `trustAnchorsPem` in `ClientOptions` is PEM text with the only authorities the provider trusts, and `clientIdentity: ClientIdentity.fromPem(certificateChainPem, privateKeyPem)` is the certificate it presents to a server that asks for one; close the identity once the provider is built. `traceContext: () => ({ traceparent, tracestate })` gives each HTTP attempt its [W3C Trace Context](https://www.w3.org/TR/trace-context/) headers; it runs in the async context of the call, must not block, and may return `undefined` for none.
+These `ClientOptions` fields configure TLS and trace context for one provider:
 
-## Observing Calls
+- `trustAnchorsPem` contains PEM CA certificates that replace the default trust store, for servers with a certificate
+  from a private certificate authority (CA).
+- `clientIdentity: ClientIdentity.fromPem(certificateChainPem, privateKeyPem)` supplies the client certificate and
+  private key for mutual TLS (mTLS). Close the identity once the provider is constructed.
+- `traceContext: () => ({ traceparent, tracestate })` supplies the [W3C Trace
+  Context](https://www.w3.org/TR/trace-context/) headers of each HTTP attempt. It runs in the async context of the call,
+  must not block, and may return `undefined` to send no headers.
 
-Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptions`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose before a retry, and the time queued in a `Limiter` when one is set); `onCallEnd` fires once per call: `dispatch`, `dispatchStream`, `listModels`, and the calls of the other interfaces a provider gives out, `decide` among them (outcome, attempts, time to first output chunk, error kind). A throw or a rejected promise inside a callback is swallowed and never changes the call.
+## Observing calls
 
-## Cassette Recording & Deterministic Replay
+Pass `observer: { onAttemptEnd(event) {}, onCallEnd(event) {} }` in `ClientOptions`.
 
-`RecordingProvider` gives out what the provider it wraps gives out; its `chat` records each successful unary `dispatch`. The `chat` of a `ReplayProvider` serves the recorded answers with no network access.
+- `onAttemptEnd` receives one `AttemptEndEvent` after every HTTP attempt: status, safe headers, duration, the delay
+  before a retry, and the time queued in a `Limiter` when one is configured.
+- `onCallEnd` receives one `CallEndEvent` per call of any operation, including `listModels` and `decide`: outcome,
+  attempts, time to first output chunk (`ttft_ms`), and error kind.
+
+A throw or a rejected promise inside a callback is swallowed and never affects the call.
+
+## Cassette recording & deterministic replay
+
+`RecordingProvider` wraps a provider and exposes the same call interfaces; its `chat` records each successful unary
+`dispatch`. The `chat` of a `ReplayProvider` serves the recorded responses without network access.
 
 ```ts
 import {
@@ -307,9 +384,11 @@ const replayedResponse = await replayer.chat.dispatch(request);
 console.log(responseText(liveResponse) === responseText(replayedResponse));
 ```
 
-## Multi-Provider Routing & `listModels()`
+## Multi-provider routing & `listModels()`
 
-For config-driven applications with multiple profiles, keep profiles secret-free (`ProviderProfile`), store credentials separately (`ProviderCredential`), validate unambiguous routes with `refuseAmbiguousRoutes` / `resolveModelRoute`, and construct providers via `createProvider`.
+For config-driven applications with multiple profiles, keep profiles secret-free (`ProviderProfile`) and store
+credentials separately (`ProviderCredential`). Validate the routes with `refuseAmbiguousRoutes`, resolve a model name
+with `resolveModelRoute`, and construct providers with `createProvider`.
 
 ```ts
 import {
@@ -376,13 +455,19 @@ const models = await provider.listModels();
 console.log(route.canonical_model, models.map((m) => m.id));
 ```
 
-To keep the catalog in step with a platform, compare the output of `listModels()` with it: `reconcileCatalog(kind, catalog, listed)` is pure and returns `{ uncataloged, unlisted }`, the listed models your catalog lacks and the cataloged models the platform did not list.
+To detect drift between the catalog and a vendor's live model list, pass the output of `listModels()` to
+`reconcileCatalog(kind, catalog, listed)`. This pure function returns `{ uncataloged, unlisted }`: `uncataloged` holds
+listed model IDs missing from the catalog, and `unlisted` holds cataloged model IDs missing from the vendor's list.
 
-## Live Smoke Test
+## Live smoke test
 
-The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`, skipped in CI) that exercises every smoke check (`unary_text`, `stream_text`, `tool_roundtrip`, `structured_output`, `prompt_cache` for Anthropic, OpenAI and Gemini, `list_models`, then the Anthropic, OpenAI and Gemini edge checks) across all provider configurations against `tck/server` during every `pnpm test` run.
+The test suite includes a deterministic loopback self-test (`tests/live-smoke.test.ts`) against `tck/server`. It runs
+with every local `pnpm test` and is skipped in CI. For every chat target it runs `unary_text`, `stream_text`,
+`tool_roundtrip`, `structured_output`, `prompt_cache` (Anthropic, OpenAI and Gemini) and `list_models`, then the
+Anthropic, OpenAI and Gemini edge checks. The `system_one` target runs only the `decisions` check.
 
-To run the same checks against live vendor endpoints, set `LLM_CLIENT_LIVE_SMOKE=1` together with credentials for one or more providers:
+To run the same checks, and the OpenRouter edge checks, against live vendor endpoints, set `LLM_CLIENT_LIVE_SMOKE=1`
+together with credentials for one or more providers:
 
 ```bash
 LLM_CLIENT_LIVE_SMOKE=1 OPENAI_API_KEY=... \
@@ -398,10 +483,11 @@ Supported environment variables:
 | `anthropic` | `ANTHROPIC_API_KEY` | `SMOKE_ANTHROPIC_MODEL` (`claude-haiku-5-5`), `SMOKE_ANTHROPIC_BASE_URL` |
 | `openrouter` | `OPENROUTER_API_KEY` | `SMOKE_OPENROUTER_MODEL` (`openai/gpt-6-luna`), `SMOKE_OPENROUTER_BASE_URL` |
 | `azure` | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` | `SMOKE_AZURE_API_VERSION` (`2025-04-01-preview`), `SMOKE_AZURE_MODEL` (deployment) |
-| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY` |
+| `compat` | `SMOKE_COMPAT_BASE_URL`, `SMOKE_COMPAT_MODEL` | `SMOKE_COMPAT_API_KEY`, `SMOKE_COMPAT_EMBEDDING_MODEL`, `SMOKE_COMPAT_TRANSCRIPTION_MODEL`, `SMOKE_COMPAT_SPEECH_MODEL` |
 | `system_one` | `SMOKE_SYSTEM_ONE_BASE_URL`, `SMOKE_SYSTEM_ONE_MODEL` | `SMOKE_SYSTEM_ONE_API_KEY` |
 
-Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail instead of exiting cleanly when no vendor environment variables are configured; `just smoke-ts` sets it for you.
+Set `SMOKE_REQUIRE_ANY=1` (or `true`) to fail instead of exiting cleanly when no vendor environment variables are
+configured; `just smoke-ts` sets it.
 
 ## Development
 

@@ -36,7 +36,7 @@ const landing = defineCollection({
   sections: [
     'One unified API across every vendor',
     'Request lifecycle and architecture',
-    'Pre-flight validation and secret safety',
+    'Preflight validation and secret safety',
     'Typed responses and verbatim multi-turn replay',
     'Streaming with unary parity',
     'Embeddings, transcription, speech and images',

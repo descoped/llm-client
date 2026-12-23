@@ -12,8 +12,8 @@ It inherits the parent provider's credentials, base URL, limiter, retry policy, 
 bound to the provider: calling `transcribe` after closing the provider fails with `configuration`. Rust has no explicit
 close method, and a `Transcriber` there remains usable after the provider handle is dropped.
 
-Checking `transcriber()` is the sole indicator of speech-to-text support; the chat's `capabilities()` says nothing
-about it. `anthropic` and `gemini` with `gcp_adc` return no transcriber.
+`transcriber()` is the sole indicator of speech-to-text support; the chat's `capabilities()` does not report it.
+`anthropic`, `system_one`, and `gemini` with `gcp_adc` return no transcriber.
 
 ## Example
 
@@ -62,17 +62,17 @@ spk:0: Great. Then we send it today.
 |---|---|---|---|---|---|
 | `model` | Target transcription model identifier | yes | yes | yes | yes |
 | `audio` | Audio recording as base64 data | yes | yes | yes | yes |
-| | Audio recording as a provider-fetched URL | refused | refused | yes | yes |
-| `languages` | Optional. Expected spoken language hints (for example `en`) | yes | one | one | yes |
-| `vocabulary` | Optional. Domain terms and proper nouns to bias recognition | yes | refused | yes | yes |
-| `prompt` | Optional. Context string describing the recording | yes | yes | yes | refused |
+| | Audio recording as a provider-fetched URL | rejected | rejected | yes | yes |
+| `languages` | Optional. Expected spoken language hints (for example `en`) | yes | one only | one only | yes |
+| `vocabulary` | Optional. Domain terms and proper nouns to bias recognition | yes | rejected | yes | yes |
+| `prompt` | Optional. Context string describing the recording | yes | yes | yes | rejected |
 | `word_timestamps` | Request per-word start and end timestamps | yes | yes | yes | yes |
-| `speakers` | Request speaker diarization labels | refused | refused | yes | yes |
+| `speakers` | Request speaker diarization labels | rejected | rejected | yes | yes |
 | `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
 
-Azure uses the `openai_compatible` adapter. "Refused" denotes a preflight `configuration` error before any network call
-because the provider lacks a matching wire field. Individual models may still reject fields supported by their provider
-with HTTP `400` (`status`)—for example, OpenAI's `gpt-transcribe` does not return word timestamps.
+Azure uses the `openai_compatible` adapter. "Rejected" denotes a preflight `configuration` error before any network
+call because the provider lacks a matching wire field. Individual models may still reject fields supported by their
+provider with HTTP `400` (`status`). For example, OpenAI's `gpt-transcribe` does not return word timestamps.
 
 Audio inputs require a bare `audio/*` media type without parameters. Every adapter except `gemini` derives the container
 format name from the media type and requires one of the following:
@@ -95,11 +95,11 @@ or invalid base64 audio with `configuration`.
 |---|---|
 | `text` | Full transcript text; empty when no speech is detected |
 | `languages` | Provider-reported detected languages in vendor format (`en`, `eng`, `english`, etc.) |
-| `segments` | Transcript segments with `text` and optional `start`, `end`, `speaker`, and `language`; empty if omitted |
-| `words` | Word entries with `text`, `start`, `end`, and optional `speaker`; empty if omitted |
-| `model` | Model identifier reported by the provider, if present |
+| `segments` | Transcript segments with `text` and optional `start`, `end`, `speaker`, and `language`; empty when not reported |
+| `words` | Word entries with `text`, `start`, `end`, and optional `speaker`; empty when not reported |
+| `model` | Model identifier, when reported by the provider |
 | `usage` | `audio_seconds`, or `input_tokens` and `output_tokens`; absent if neither is reported |
-| `upstream_route` | `openrouter` only: upstream host and cost metadata |
+| `upstream_route` | `openrouter` only: settled cost and provider receipt; see [Routing metadata](responses.md#routing-metadata) |
 
 Timestamps are measured in seconds from the start of the recording. Speaker identifiers are opaque provider labels (such
 as `spk:0`), not personal names, and appear on segments, words, or both depending on the provider.
@@ -111,7 +111,7 @@ conditions fail closed with `parse`:
 
 - Non-empty transcript text lacking word timestamps when `word_timestamps` was requested, or lacking speaker labels when
   `speakers` was requested.
-- A non-transcription Gemini model replying with conversational text instead of a transcript.
+- Conversational text instead of a transcript from a Gemini model without transcription support.
 - A Gemini response truncated at its output token limit or reported as [malformed](responses.md#malformed-output).
 
 Audio blocked by provider safety filters fails with `filtered`.
@@ -135,6 +135,6 @@ instance from chat. Separate providers can share a [limiter](limiters.md) and an
 
 ## Next
 
-- [Names across languages](names.md#transcription) has the names in each language.
+- [Names across languages](names.md#transcription) lists the names in each language.
 - [Errors](errors.md) lists every error kind.
 - [Observer](observer.md) reports transcribed audio duration via `audio_seconds`.

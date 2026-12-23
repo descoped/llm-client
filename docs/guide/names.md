@@ -9,8 +9,8 @@ section: Languages
 
 # Names across languages
 
-All five implementations expose the same contract across six languages (Kotlin uses the Java API directly with JSpecify
-nullability annotations and exhaustive `when` over sealed interfaces). In Java and Kotlin, core types live in
+Five implementations expose the same contract to six languages. Kotlin uses the Java API directly, with JSpecify
+nullability annotations and exhaustive `when` over sealed interfaces. In Java and Kotlin, core types live in
 `io.descoped.llm.client`; subpackage names appear in each section where they differ.
 
 ## Packages and modules
@@ -22,9 +22,9 @@ nullability annotations and exhaustive `when` over sealed interfaces). In Java a
 
 ## Provider factories and construction
 
-Rust pairs each direct factory with a `*_with` variant for custom base URLs or `ClientOptions`. TypeScript takes an
+Rust pairs each direct factory with a `*_with` variant for custom base URLs or `ClientOptions`. TypeScript accepts an
 optional options object, and Python uses keyword arguments. Java overloads static methods on `LlmProviders` (including
-`char[]` overloads), and Go takes variadic `DirectOption` functions.
+`char[]` overloads), and Go accepts variadic `DirectOption` functions.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -42,7 +42,7 @@ optional options object, and Python uses keyword arguments. Java overloads stati
 ## Profiles, credentials and auth mode
 
 In Python, `ProviderCredential` is a type alias for the three credential classes. Java adds `SecretStorage` (`HEAP`
-default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
+default, `SAFE_BUFFERS` opt-in) to select the storage backend for secret bytes.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -55,22 +55,23 @@ default, `SAFE_BUFFERS` opt-in) for selecting how secret bytes rest in memory.
 | API key credential | `ProviderCredential::api_key` | `ProviderCredential.apiKey` | `ApiKeyCredential` | `ProviderCredential.apiKey` | `NewAPIKeyCredential` |
 | OAuth bearer credential | `ProviderCredential::oauth_bearer` | `ProviderCredential.oauthBearer` | `OauthBearerCredential` | `ProviderCredential.oauthBearer` | `NewOAuthBearerCredential` |
 | GCP ADC credential | `ProviderCredential::gcp_adc` | `ProviderCredential.gcpAdc` | `GcpAdcCredential` | `ProviderCredential.gcpAdc` | `NewGCPADCCredential` |
-| Project and location of a GCP ADC credential | `gcp_project()`, `gcp_location()` (`Option`) | `gcpProject`, `gcpLocation` | `project`, `location` | `project()`, `location()` | `GCPProject()`, `GCPLocation()` (and a `bool`) |
-| Closed credential | None: dropping it closes it | `isClosed` | `is_closed` | `isClosed()` | `IsClosed()` |
+| GCP ADC project and location | `gcp_project()`, `gcp_location()` (`Option`) | `gcpProject`, `gcpLocation` | `project`, `location` | `project()`, `location()` | `GCPProject()`, `GCPLocation()` (and a `bool`) |
+| Credential closed state | None (closed on `Drop`) | `isClosed` | `is_closed` | `isClosed()` | `IsClosed()` |
 | Auth mode projection | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` |
 | Secret storage backend | `Drop` zeroization | `Uint8Array` zeroed on `close` | `bytearray` zeroed on `close` | `SecretStorage` (`HEAP`, `SAFE_BUFFERS`) | `[]byte` cleared on `Close` |
 
 ## Closed vocabularies by name
 
-Every closed vocabulary has a name for each value, the same in configuration, in JSON and in every language. The table
-shows `ReasoningEffort`. Every vocabulary that a caller sets a value from, such as `ProviderKind` and `ImageFormat`, has
-the same in Rust, Python, Java and Go. In TypeScript they are string unions with an `ALL_` list each.
+Every value of a closed vocabulary has one wire name, identical in configuration, in JSON and in every language. The
+table shows `ReasoningEffort`. In Rust, Python, Java and Go, every vocabulary with caller-settable values, such as
+`ProviderKind` and `ImageFormat`, has the same functions. In TypeScript, each of these vocabularies is a string union
+with an `ALL_` list.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
-| Read a name | `"high".parse::<ReasoningEffort>()` | `parseReasoningEffort("high")` | `ReasoningEffort("high")` | `ReasoningEffort.fromWireValue("high")` | `ReasoningEffort("high")`, then `IsValid()` |
-| Name of a value | `effort.as_str()` | The value itself | `effort.value` | `effort.wireValue()` | `string(effort)` |
-| List of values | `ReasoningEffort::ALL` | `ALL_REASONING_EFFORTS` | `list(ReasoningEffort)` | `ReasoningEffort.values()` | `AllReasoningEfforts()` |
+| Parse a wire name | `"high".parse::<ReasoningEffort>()` | `parseReasoningEffort("high")` | `ReasoningEffort("high")` | `ReasoningEffort.fromWireValue("high")` | `ReasoningEffort("high")`, then `IsValid()` |
+| Wire name of a value | `effort.as_str()` | The value itself | `effort.value` | `effort.wireValue()` | `string(effort)` |
+| All values | `ReasoningEffort::ALL` | `ALL_REASONING_EFFORTS` | `list(ReasoningEffort)` | `ReasoningEffort.values()` | `AllReasoningEfforts()` |
 
 ## Core call interface
 
@@ -89,12 +90,12 @@ closing methods and scoped resource syntax.
 | Image generator accessor | `image_generator()` (`Option`) | `imageGenerator` (optional property) | `image_generator()` (or `None`) | `imageGenerator()` (`Optional`) | `ImageGenerator()` (and a `bool`) |
 | Speech generator accessor | `speech_generator()` (`Option`) | `speechGenerator` (optional property) | `speech_generator()` (or `None`) | `speechGenerator()` (`Optional`) | `SpeechGenerator()` (and a `bool`) |
 | Decider accessor | `decider()` (`Option`) | `decider` (optional property) | `decider()` (or `None`) | `decider()` (`Optional`) | `Decider()` (and a `bool`) |
-| No call interfaces (custom provider) | trait defaults | properties left out | method defaults | interface defaults | embed `NoCalls` |
+| No call interfaces (custom provider) | trait defaults | properties omitted | method defaults | interface defaults | embed `NoCalls` |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
 | Chat interface | `Chat` | `Chat` | `Chat` | `Chat` | `Chat` |
 | Chat capability enum | `ChatCapability` | `ChatCapability` | `ChatCapability` | `ChatCapability` | `ChatCapability` |
 | Chat capabilities | `capabilities()` | `capabilities()` | `capabilities()` | `capabilities()` | `Capabilities()` |
-| Several opening system messages capability | `ChatCapability::MultipleOpeningSystemMessages` | `"multiple_opening_system_messages"` | `ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES` | `ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES` | `CapabilityMultipleOpeningSystemMessages` |
+| Multiple opening system messages capability | `ChatCapability::MultipleOpeningSystemMessages` | `"multiple_opening_system_messages"` | `ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES` | `ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES` | `CapabilityMultipleOpeningSystemMessages` |
 | Later system message capability | `ChatCapability::LaterSystemMessage` | `"later_system_message"` | `ChatCapability.LATER_SYSTEM_MESSAGE` | `ChatCapability.LATER_SYSTEM_MESSAGE` | `CapabilityLaterSystemMessage` |
 | Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
 | Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
@@ -197,11 +198,11 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Catalog model spec | `ModelSpec` | `ModelSpec` | `ModelSpec` | `ModelSpec` | `ModelSpec` |
-| Live listed model info | `ModelInfo` | `ModelInfo` | `ModelInfo` | `ModelInfo` | `ModelInfo` |
+| Listed model metadata | `ModelInfo` | `ModelInfo` | `ModelInfo` | `ModelInfo` | `ModelInfo` |
 | Resolved route | `ResolvedModelRoute` | `ResolvedModelRoute` | `ResolvedModelRoute` | `ResolvedModelRoute` | `ResolvedModelRoute` |
 | Reconciliation result | `CatalogReconciliation` | `CatalogReconciliation` | `CatalogReconciliation` | `CatalogReconciliation` | `CatalogReconciliation` |
 | Resolve one model | `resolve_model_route` | `resolveModelRoute` | `resolve_model_route` | `ModelRouter.resolveModelRoute` | `ResolveModelRoute` |
-| Check all routes | `refuse_ambiguous_routes` | `refuseAmbiguousRoutes` | `refuse_ambiguous_routes` | `ModelRouter.refuseAmbiguousRoutes` | `RefuseAmbiguousRoutes` |
+| Reject ambiguous routes | `refuse_ambiguous_routes` | `refuseAmbiguousRoutes` | `refuse_ambiguous_routes` | `ModelRouter.refuseAmbiguousRoutes` | `RefuseAmbiguousRoutes` |
 | Reconcile catalog | `reconcile_catalog` | `reconcileCatalog` | `reconcile_catalog` | `ModelRouter.reconcileCatalog` | `ReconcileCatalog` |
 
 ## Embeddings
@@ -242,7 +243,7 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Image bytes | `Vec<u8>` | `Uint8Array` | `bytes` | `byte[]` | `[]byte` |
 | Usage counts | `ImageUsage` | `ImageUsage` | `ImageUsage` | `ImageUsage` | `*ImageUsage` |
 
-## Text to speech
+## Text-to-speech
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -270,8 +271,8 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Request | `DecisionRequest::new` + `with_provider_options` | `DecisionRequest` | `DecisionRequest(...)` | `new DecisionRequest(...)` + `withProviderOptions` | `DecisionRequest{...}` |
 | Text state | `DecisionState::text` | `{ kind: "text" }` | `TextState` | `DecisionState.text` | `TextState` |
 | JSON state | `DecisionState::json` | `{ kind: "json" }` | `JsonState` | `DecisionState.json` | `JSONState` |
-| State of parts | `DecisionState::parts` | `{ kind: "parts" }` | `PartsState` | `DecisionState.parts` | `PartsState` |
-| Part of a state | `StatePart::text`, `json`, `image` | `StatePart` (`{ kind: "text" \| "json" \| "image" }`) | `TextPart`, `JsonPart`, `ImagePart` | `StatePart.text`, `json`, `image` | `TextPart`, `JSONPart`, `ImagePart` |
+| Parts state | `DecisionState::parts` | `{ kind: "parts" }` | `PartsState` | `DecisionState.parts` | `PartsState` |
+| State part union | `StatePart::text`, `json`, `image` | `StatePart` (`{ kind: "text" \| "json" \| "image" }`) | `TextPart`, `JsonPart`, `ImagePart` | `StatePart.text`, `json`, `image` | `TextPart`, `JSONPart`, `ImagePart` |
 | Yes/no question | `Question::yes_no`, or `Question::YesNo { .. }` with `true_means`, `false_means` | `{ kind: "yes_no" }` | `YesNoQuestion` | `Question.yesNo` + `withDefinitions` | `YesNoQuestion` |
 | Choice question | `Question::choice` | `{ kind: "choice" }` | `ChoiceQuestion` | `Question.choice` | `ChoiceQuestion` |
 | Score question | `Question::score` | `{ kind: "score" }` | `ScoreQuestion` | `Question.score` | `ScoreQuestion` |
@@ -286,8 +287,8 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Option probability | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` | `ChoiceProbability` |
 | Usage counts | `DecisionUsage` | `DecisionUsage` | `DecisionUsage` | `DecisionUsage` | `*DecisionUsage` |
 | Settled cost and receipt | `upstream_route` | `upstream_route` | `upstream_route` | `upstreamRoute()` | `UpstreamRoute` |
-| Request checks | `check_decision_request` | `checkDecisionRequest` | `check_decision_request` | `Decisions.checkRequest` | `CheckDecisionRequest` |
-| Parse an answer body | `parse_decision` | `parseDecision` | `parse_decision` | `Decisions.parse` | `ParseDecision` |
+| Request preflight | `check_decision_request` | `checkDecisionRequest` | `check_decision_request` | `Decisions.checkRequest` | `CheckDecisionRequest` |
+| Parse a response body | `parse_decision` | `parseDecision` | `parse_decision` | `Decisions.parse` | `ParseDecision` |
 
 ## Structured output helpers
 
@@ -295,7 +296,7 @@ Java schema helpers live in `io.descoped.llm.client.schema`.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
-| Check a schema for several providers | `validate_dialect` | `validateDialect` | `validate_dialect` | `SchemaValidator.validateDialect` | `ValidateDialect` |
+| Validate against the cross-provider dialect | `validate_dialect` | `validateDialect` | `validate_dialect` | `SchemaValidator.validateDialect` | `ValidateDialect` |
 | Dialect violation value | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` | `DialectViolation` |
 | OpenAI strict predicate | `is_strict_conformant` | `isStrictConformant` | `is_strict_conformant` | `SchemaValidator.isStrictConformant` | `IsStrictConformant` |
 | Build tool coercion | `coerce_via_tool_use` | `coerceViaToolUse` | `coerce_via_tool_use` | `ToolCoercion.coerceViaToolUse` | `CoerceViaToolUse` |
@@ -337,10 +338,10 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 
 ## Retry policy and limiter
 
-See [Retries and timeouts](retries-and-timeouts.md) and [Limiters](limiters.md) for behavioral contracts. Java retry
+See [Retries and timeouts](retries-and-timeouts.md) and [Limiters](limiters.md) for behavioural contracts. Java retry
 policies live in `io.descoped.llm.client.egress` and limiter types in `io.descoped.llm.client.limiter`. Rust, Java, and
 Go represent durations with native `Duration` types; TypeScript and Python use integer millisecond (`_ms`) fields on
-`RetryContext`, `RetryDecision`, and `AttemptOutcome`, while Python policy and limiter parameters take `float` seconds.
+`RetryContext`, `RetryDecision`, and `AttemptOutcome`, while Python policy and limiter parameters are `float` seconds.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
@@ -366,15 +367,15 @@ Go represent durations with native `Duration` types; TypeScript and Python use i
 | Built-in AIMD limiter | `AimdLimiter::default()`, `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `NewAimdLimiter(params)` |
 | Limiter parameters | `AimdParams` (`AimdParams::default()`) | `AimdParams` | `AimdParams` | `AimdParams` (`AimdParams.DEFAULTS`, `AimdParams.builder()`) | `AimdParams` (`DefaultAimdParams()`) |
 | Limiter parameter names | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPauseMs`, `maxQueueWaitMs`, ... | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPause`, `maxQueueWait`, ... | `InitialLimit`, `MaxPause`, `MaxQueueWait`, ... |
-| Read the parameters back | `params()`; `max_elapsed()`, `budget_params()` on `ResilientRetry` | `params` | A property per policy parameter; `params` on `AimdCore` and `AimdLimiter` | `params()`; `maxElapsed()`, `budget()` on `ResilientRetry` | `Params()`; `MaxElapsed()`, `BudgetParams()` on `*ResilientRetry` |
+| Configured parameters | `params()`; `max_elapsed()`, `budget_params()` on `ResilientRetry` | `params` | A property per policy parameter; `params` on `AimdCore` and `AimdLimiter` | `params()`; `maxElapsed()`, `budget()` on `ResilientRetry` | `Params()`; `MaxElapsed()`, `BudgetParams()` on `*ResilientRetry` |
 | Limiter key | `AimdKey::ProviderModel`, `AimdKey::Provider` | `"provider_model"`, `"provider"` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKeyProviderModel`, `AimdKeyProvider` |
 | State machine | `AimdCore::default()`, `AimdCore::new(params)` | `new AimdCore(params?)` | `AimdCore(params=None)` | `new AimdCore(params)` | `NewAimdCore(params)` |
 | State machine methods | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `TryAcquire`, `Release`, `Advance`, `Withdraw`, `Snapshot` |
 | Admission result | `Admission::{Admitted, Queued, Refused}` | `{ kind: "admitted" \| "queued" \| "refused" }` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` | `Admission.Admitted`, `Admission.Queued`, `Admission.Refused` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` |
 | Step, refusal, and snapshot | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` |
 | Rate limit reason | `RateLimitReason::{Rate, Quota, Limiter}` | `"rate" \| "quota" \| "limiter"` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReasonRate`, `RateLimitReasonQuota`, `RateLimitReasonLimiter` |
-| Error rate-limit reason | `RateLimited { reason, .. }` | `reason` | `RateLimitedErrorDetail.reason` | `RateLimited.reason()` | `RateLimitReason` field |
-| Error rate-limit text of the provider | `RateLimited { message, .. }` | `message` | `RateLimitedErrorDetail.message` | `RateLimited.providerMessage()` | `Message` field |
+| Reason on a rate-limit error | `RateLimited { reason, .. }` | `reason` | `RateLimitedErrorDetail.reason` | `RateLimited.reason()` | `RateLimitReason` field |
+| Provider message on a rate-limit error | `RateLimited { message, .. }` | `message` | `RateLimitedErrorDetail.message` | `RateLimited.providerMessage()` | `Message` field |
 | Parse delay hint | `parse_delay_hint` | `parseDelayHint` | `parse_delay_hint` | `RetryPolicy.parseDelayHint` | `ParseDelayHint` |
 | Classify `429` reason | `rate_limit_reason` | `rateLimitReason` | `rate_limit_reason` | `RetryPolicy.rateLimitReason` | `RateLimitReasonFor` |
 | Parse `429` body delay hint | `body_delay_hint` | `bodyDelayHint` (milliseconds) | `body_delay_hint` (milliseconds) | `RetryPolicy.bodyDelayHint` | `BodyDelayHint` (milliseconds) |
@@ -396,18 +397,18 @@ Java cassette types live in `io.descoped.llm.client.cassette`.
 
 ## JSON form
 
-Every request, response and chunk, `ModelSpec` and `ModelInfo` has [one JSON form](responses.md#json-form) in every
-language. A request also reads from a plain map with `fromMap` in Java. An error is written only.
+Every request, response, chunk, `ModelSpec` and `ModelInfo` has the same [JSON form](responses.md#json-form) in every
+language. In Java, `fromMap` also deserializes a request from a plain map. Errors support serialization only.
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
-| Write a request or a response | `serde_json::to_value` | `requestToJson`, `responseToJson`, and `embedding`, `transcription`, `image`, `speech`, `decision` + `RequestToJson`, `ResponseToJson` | `to_dict()` | `toJson()` | `json.Marshal` |
-| Read a request or a response | `serde_json::from_value` | `parseLlmRequest`, `parseLlmResponse`, and `parse` + `Embedding`, `Transcription`, `Image`, `Speech`, `Decision` + `Request`, `Response` | `from_dict` | `fromJson` | `json.Unmarshal` |
-| Write a chunk | `serde_json::to_value` | `streamingChunkToJson`, `speechChunkToJson` | `streaming_chunk_to_dict`, `speech_chunk_to_dict` | `toJson()` | `json.Marshal` |
-| Read a chunk | `serde_json::from_value` | `parseStreamingChunk`, `parseSpeechChunk` | `streaming_chunk_from_dict`, `speech_chunk_from_dict` | `StreamingChunk.fromJson`, `SpeechChunk.fromJson` | `UnmarshalStreamingChunk`, `UnmarshalSpeechChunk` |
-| Write a `ModelSpec` or `ModelInfo` | `serde_json::to_value` | `modelSpecToJson`, `modelInfoToJson` | `to_dict()` | `toJson()` | `json.Marshal` |
-| Read a `ModelSpec` or `ModelInfo` | `serde_json::from_value` | `parseModelSpec`, `parseModelInfo` | `from_dict` | `fromJson` | `json.Unmarshal` |
-| Write an error | `serde_json::to_value` | `toJSON()` of `LlmClientError` | `to_dict()` | `toJson()` | `json.Marshal` |
+| Serialize a request or a response | `serde_json::to_value` | `requestToJson`, `responseToJson`, and `embedding`, `transcription`, `image`, `speech`, `decision` + `RequestToJson`, `ResponseToJson` | `to_dict()` | `toJson()` | `json.Marshal` |
+| Deserialize a request or a response | `serde_json::from_value` | `parseLlmRequest`, `parseLlmResponse`, and `parse` + `Embedding`, `Transcription`, `Image`, `Speech`, `Decision` + `Request`, `Response` | `from_dict` | `fromJson` | `json.Unmarshal` |
+| Serialize a chunk | `serde_json::to_value` | `streamingChunkToJson`, `speechChunkToJson` | `streaming_chunk_to_dict`, `speech_chunk_to_dict` | `toJson()` | `json.Marshal` |
+| Deserialize a chunk | `serde_json::from_value` | `parseStreamingChunk`, `parseSpeechChunk` | `streaming_chunk_from_dict`, `speech_chunk_from_dict` | `StreamingChunk.fromJson`, `SpeechChunk.fromJson` | `UnmarshalStreamingChunk`, `UnmarshalSpeechChunk` |
+| Serialize a `ModelSpec` or `ModelInfo` | `serde_json::to_value` | `modelSpecToJson`, `modelInfoToJson` | `to_dict()` | `toJson()` | `json.Marshal` |
+| Deserialize a `ModelSpec` or `ModelInfo` | `serde_json::from_value` | `parseModelSpec`, `parseModelInfo` | `from_dict` | `fromJson` | `json.Unmarshal` |
+| Serialize an error | `serde_json::to_value` | `toJSON()` of `LlmClientError` | `to_dict()` | `toJson()` | `json.Marshal` |
 
 ## Errors
 
@@ -419,7 +420,7 @@ live in `io.descoped.llm.client.error`.
 | --- | --- | --- | --- | --- | --- |
 | Provider call error | `LlmProviderError` | `LlmProviderError` / `LlmClientError` | `LlmProviderError` | `LlmProviderError` / `LlmProviderException` | `*LlmProviderError` |
 | Timeout phase enum | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` |
-| Status of a provider error | `Option<u16>` | `status?: number` | `int \| None` | `@Nullable Integer` | `uint16`, `0` for none |
+| Status of a provider error | `Option<u16>` | `status?: number` | `int \| None` | `@Nullable Integer` | `uint16`, `0` when absent |
 | Profile validation error | `ProfileError` | `ProfileError` / `ProfileValidationError` | `ProfileError` | `ProfileError` / `ProfileException` | `*ProfileError` |
 | Model routing error | `ModelRouteError` | `ModelRouteError` / `ModelRoutingError` | `ModelRouteError` | `ModelRouteError` / `ModelRouteException` | `*ModelRouteError` |
 | Stream aggregator error | `AggregatorError` | `AggregatorError` / `StreamAggregatorError` | `AggregatorError` | `AggregatorError` / `AggregatorException` | `*AggregatorError` |

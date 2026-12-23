@@ -1,20 +1,22 @@
 ---
-title: Text to speech
-description: Synthesize unary or streaming speech audio as WAV, raw 16-bit PCM, MP3, Opus, AAC or FLAC through an existing provider.
+title: Text-to-speech
+description: >-
+  Synthesize unary or streaming speech audio as WAV, raw 16-bit PCM, MP3, Opus, AAC or FLAC through an existing
+  provider.
 order: 16
 section: Core
 ---
 
-# Text to speech
+# Text-to-speech
 
 Supported providers expose a `SpeechGenerator` with `generate_speech` and `generate_speech_stream` for text-to-speech
 synthesis. It inherits the parent provider's credentials, base URL, limiter, retry policy, timeouts, and observer. Its
 lifecycle is bound to the provider: calling it after closing the provider fails with `configuration`. Rust has no
 explicit close method, and a `SpeechGenerator` there remains usable after the provider handle is dropped.
 
-`openai_compatible`, `openrouter`, and `gemini` expose a `SpeechGenerator`. `openai` returns none because its HTTP
-speech endpoint models are deprecated and their replacement operates only over realtime sessions. `anthropic` and
-`gemini` with `gcp_adc` also return none.
+`openai_compatible`, `openrouter`, and `gemini` expose a `SpeechGenerator`. `openai` returns none because all models of
+its HTTP speech endpoint are deprecated and their replacement supports only realtime sessions. `anthropic`,
+`system_one`, and `gemini` with `gcp_adc` also return none.
 
 ## Example
 
@@ -59,17 +61,18 @@ audio/wav gemini-3.8-flash-lite-tts SpeechUsage(input_tokens=11, output_tokens=8
 |---|---|---|---|
 | `model` | Target TTS model identifier | `model` | path parameter |
 | `input` | Input text to synthesize | `input` | text part |
-| `format` | `wav`, `pcm` (headerless 16-bit samples), `mp3`, `opus` (in an Ogg container), `aac` or `flac`; required because provider defaults differ | `response_format` | `responseFormat.audio.mimeType`; `opus`, `aac` and `flac` are refused before the call |
+| `format` | `wav`, `pcm` (headerless 16-bit samples), `mp3`, `opus` (in an Ogg container), `aac` or `flac`; required because provider defaults differ | `response_format` | `responseFormat.audio.mimeType`; `opus`, `aac` and `flac` are rejected |
 | `voice` | Optional. Provider-specific voice identifier | `voice` | `prebuiltVoiceConfig.voiceName` |
 | `instructions` | Optional. Delivery guidance (tone, pace, accent) | `instructions` | `speechMetadata.style` |
-| `speed` | Optional. Playback speed multiplier (`1` = default pace) | `speed` | refused |
+| `speed` | Optional. Playback speed multiplier (`1` = default pace) | `speed` | rejected |
 | `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) | yes | yes |
 
 Azure uses the `openai_compatible` adapter. Gemini has no `speed` wire field and rejects it with `configuration` during
-preflight; specify speaking pace in `instructions` instead. It rejects `opus`, `aac` and `flac` in the same way: the
-Gemini API has no value for them. Any other format is sent, and a model that cannot make it answers with HTTP `400`.
+preflight; specify speaking pace in `instructions` instead. It also rejects `opus`, `aac` and `flac` with
+`configuration` before any network call, because the Gemini API defines no value for them. All other formats are sent; a
+model that does not support the format returns HTTP `400` (`status`).
 
-Preflight also rejects unknown keys, a blank `model`, empty `input`, blank `voice` or `instructions`, and non-positive
+Preflight also rejects unknown keys, a blank `model`, an empty `input`, `voice`, or `instructions`, and a non-positive
 or non-finite `speed` with `configuration`.
 
 Model support for optional parameters varies: models may silently ignore `voice`, `instructions`, or `speed`, or reject
@@ -89,8 +92,9 @@ them with HTTP `400` (`status`).
 big-endian.
 
 `openai_compatible` and `openrouter` return raw audio in the HTTP response body. If `Content-Type` is absent or
-`application/octet-stream`, `media_type` falls back to the requested format (`audio/wav`, `audio/pcm`, or `audio/mpeg`
-per RFC 9110 §8.3). Non-audio responses and empty bodies fail closed with `parse`.
+`application/octet-stream` (RFC 9110 §8.3), `media_type` falls back to the type of the requested format: `audio/wav`,
+`audio/pcm`, `audio/mpeg`, `audio/ogg` for `opus`, `audio/aac`, or `audio/flac`. Non-audio responses and empty bodies
+fail closed with `parse`.
 
 Gemini responses truncated at the output limit, reported as [malformed](responses.md#malformed-output), missing audio,
 containing multiple audio parts, or carrying invalid base64 fail with `parse`. Safety-blocked Gemini responses fail with
@@ -99,7 +103,7 @@ containing multiple audio parts, or carrying invalid base64 fail with `parse`. S
 ## Streaming
 
 `generate_speech_stream` accepts the same `SpeechRequest` and streams audio chunks as they are synthesized, reducing
-time to first audio. A valid stream yields one or more `audio` chunks followed by a single `end` chunk.
+time to first chunk (TTFC). A valid stream yields one or more `audio` chunks followed by a single `end` chunk.
 
 ```python
 import asyncio
@@ -146,17 +150,17 @@ and are not aligned to audio frames.
   `Content-Type` are buffered and fail identically to `generate_speech`.
 - `gemini` streams each event-stream audio payload. Streaming `wav` is rejected with `configuration` during preflight
   because Gemini wraps only the first chunk in a WAV header and emits raw PCM thereafter; use `pcm` or `mp3`.
-- Retries occur only before response headers arrive. Mid-stream truncation fails with `http`, streams ending without
-  audio fail with `parse`, and pauses exceeding `stream_idle` fail with `upstream_timeout`. Chunks delivered before an
-  error reach the caller first.
-- Closing the stream early cancels the in-flight request. Observers record the operation as `generate_speech_stream`
-  with time-to-first-audio in `ttft_ms`.
+- Retries occur only before `2xx` response headers arrive. Mid-stream truncation fails with `http`, streams ending
+  without audio fail with `parse`, and idle periods exceeding `stream_idle` fail with `upstream_timeout`. Chunks
+  received before an error are delivered before it.
+- Closing the stream early cancels the in-flight request. The [observer](observer.md) reports the operation as
+  `generate_speech_stream`, with the time to the first `audio` chunk in `ttft_ms`.
 
 ## Providers
 
 | Provider | Observed behaviour |
 |---|---|
-| `gemini` | Supports `wav`, `pcm` and `mp3`; preview models refuse a format they do not make with HTTP `400`. `voice` is optional; unknown voices return HTTP `400`. |
+| `gemini` | Supports `wav`, `pcm` and `mp3`; preview models return HTTP `400` for unsupported formats. `voice` is optional; unknown voices return HTTP `400`. |
 | `openrouter` (Google models) | Supports `wav` and `pcm` only (`mp3` returns HTTP `400`). `voice` is required; omitting it returns HTTP `400`. |
 | `llama-server` (Qwen3-TTS) | Supports `wav` and `pcm` only. Ignores `voice` and `instructions`, and rejects `speed` with HTTP `400`. |
 
@@ -194,11 +198,11 @@ audio/pcm;rate=24000;encoding=signed-int;bits=16 99840
 
 Speech synthesis typically takes longer than chat completion. `generate_speech` is bounded by `unary_deadline` (see
 [Retries and timeouts](retries-and-timeouts.md#clientoptions)) and accepts `2xx` response bodies up to 256 MiB.
-`generate_speech_stream` has no overall call deadline; `awaiting_response` bounds time to response headers and
-`stream_idle` bounds inter-chunk wire silence.
+`generate_speech_stream` has no overall call deadline; `awaiting_response` bounds the time to response headers and
+`stream_idle` bounds the time between body bytes on the wire.
 
 ## Next
 
-- [Names across languages](names.md#text-to-speech) has the names in each language.
+- [Names across languages](names.md#text-to-speech) lists the names in each language.
 - [Transcription](transcription.md) converts speech audio back to text.
 - [Errors](errors.md) lists every error kind.
