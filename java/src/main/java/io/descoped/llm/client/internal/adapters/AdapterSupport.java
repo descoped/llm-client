@@ -32,7 +32,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -181,17 +180,27 @@ public final class AdapterSupport {
     }
 
     /**
-     * Totals vendor token counts, at most {@link #MAX_TOKEN_COUNT} ({@code spec/v0.3.md} §7).
+     * Totals the named vendor token counts that are reported, at most {@link #MAX_TOKEN_COUNT}
+     * ({@code spec/v0.3.md} §2.4, §7).
      *
-     * @param counts counts read with {@link #tokenCount}
-     * @return the total
+     * @param usage vendor usage object
+     * @param keys count fields
+     * @return the total, or {@code null} when none of them is reported
      */
-    static long sumTokenCounts(long... counts) {
-        long sum = 0L;
-        for (long n : counts) {
-            sum = Math.min(sum + n, MAX_TOKEN_COUNT);
+    static @Nullable Long sumOf(JsonValue.JsonObject usage, String... keys) {
+        Long sum = null;
+        for (String key : keys) {
+            Long count = tokenCount(usage, key).orElse(null);
+            if (count != null) {
+                sum = sum == null ? count : Math.min(sum + count, MAX_TOKEN_COUNT);
+            }
         }
         return sum;
+    }
+
+    /** The usage, or {@code null} when it has no count ({@code spec/v0.3.md} §7). */
+    static @Nullable TokenUsage reported(TokenUsage usage) {
+        return usage.equals(new TokenUsage(null, null, null)) ? null : usage;
     }
 
     /**
@@ -915,23 +924,13 @@ public final class AdapterSupport {
 
     private static @Nullable Long geminiTokens(
             JsonValue.JsonObject answer, String one, String other) {
-        Optional<JsonValue.JsonObject> counts = answer.getObject("usageMetadata");
-        Optional<Long> first = counts.flatMap(found -> tokenCount(found, one));
-        Optional<Long> second = counts.flatMap(found -> tokenCount(found, other));
-        return first.isEmpty() && second.isEmpty()
-                ? null
-                : sumTokenCounts(first.orElse(0L), second.orElse(0L));
+        return answer.getObject("usageMetadata").map(counts -> sumOf(counts, one, other)).orElse(null);
     }
 
     /** The tokens as an observer and a limiter get them, or {@code null} when there are none. */
     static @Nullable TokenUsage countedTokens(
             @Nullable Long inputTokens, @Nullable Long outputTokens) {
-        return inputTokens == null && outputTokens == null
-                ? null
-                : new TokenUsage(
-                        Objects.requireNonNullElse(inputTokens, 0L),
-                        Objects.requireNonNullElse(outputTokens, 0L),
-                        0L);
+        return reported(new TokenUsage(inputTokens, outputTokens, null));
     }
 
     static LlmProviderException malformed(String message) {

@@ -25,6 +25,7 @@
         "vectors/cassette/err-unknown-key-in-response",
         "vectors/cassette/err-unknown-finish-reason",
         "vectors/cassette/err-negative-usage",
+        "vectors/cassette/err-usage-without-a-count",
         "vectors/cassette/err-unknown-capability",
         "vectors/cassette/jcs-provider-tools-request",
         "vectors/cassette/jcs-text-phase-request",
@@ -36,7 +37,8 @@
         "vectors/cassette/jcs-provider-options-request",
         "vectors/cassette/jcs-mcp-request",
         "vectors/cassette/jcs-tool-search-request",
-        "vectors/cassette/jcs-mcp-request-with-authorization"
+        "vectors/cassette/jcs-mcp-request-with-authorization",
+        "vectors/cassette/replay-usage-left-out"
       ]
     },
     {
@@ -925,7 +927,8 @@
         "vectors/aggregator/tool-args-surrogate-pair-escape",
         "vectors/aggregator/tool-args-nested-100-levels",
         "vectors/aggregator/malformed-output-discards-open-tool",
-        "vectors/aggregator/malformed-output-with-tool-use"
+        "vectors/aggregator/malformed-output-with-tool-use",
+        "vectors/aggregator/usage-with-counts-left-out"
       ]
     },
     {
@@ -1105,6 +1108,11 @@
         "wire/anthropic/streaming-error-event-context-exceeded",
         "wire/anthropic/streaming-error-event-timeout",
         "wire/anthropic/streaming-error-event-permission-error",
+        "wire/anthropic/streaming-error-event-authentication-error",
+        "wire/anthropic/streaming-error-event-not-found-error",
+        "wire/anthropic/streaming-error-event-conflict-error",
+        "wire/anthropic/streaming-error-event-request-too-large",
+        "wire/anthropic/streaming-error-event-invalid-request",
         "wire/anthropic/err-stream-should-retry-false",
         "wire/anthropic/streaming-error-event-api-error",
         "wire/anthropic/streaming-error-event-spend-limit-quota",
@@ -1743,7 +1751,9 @@
         "wire/openai-chat/err-content-object",
         "wire/openai-chat/err-402-repeats-the-key",
         "wire/openai-chat/err-402-without-text",
-        "wire/openai-chat/err-stream-error-code-402-without-message"
+        "wire/openai-chat/err-stream-error-code-402-without-message",
+        "wire/openai-chat/unary-without-usage",
+        "wire/openai-chat/streaming-without-usage"
       ]
     },
     {
@@ -1858,6 +1868,8 @@
         "wire/openai-responses/scripted-policy-on-success",
         "wire/openai-responses/scripted-policy-on-success-stream-head",
         "wire/openai-responses/err-stream-error-event-rate-limit",
+        "wire/openai-responses/err-stream-error-event-slow-down",
+        "wire/openai-responses/err-stream-error-event-flex-unavailable",
         "wire/openai-responses/err-stream-error-event-insufficient-quota",
         "wire/openai-responses/err-redirect-307-stream-not-followed",
         "wire/openai-responses/err-closed-while-waiting-for-admission",
@@ -2030,7 +2042,8 @@
         "wire/openrouter/content-parts-stream",
         "wire/openrouter/content-parts-replayed",
         "wire/openrouter/err-content-part-without-type",
-        "wire/openrouter/later-system-message"
+        "wire/openrouter/later-system-message",
+        "wire/openrouter/usage-zero-cached-tokens"
       ]
     },
     {

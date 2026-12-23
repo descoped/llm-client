@@ -60,7 +60,7 @@ Observed output against `tck/server` streaming `Hel`, `lo`, a finish reason, and
 Hello
 Hello
 FinishReasonEndTurn(kind='end_turn')
-TokenUsage(input_tokens=10, output_tokens=2, cached_tokens=0, web_search_requests=None)
+TokenUsage(input_tokens=10, output_tokens=2, cached_tokens=None, web_search_requests=None)
 ```
 
 The first line streams live via `on_chunk` as text deltas arrive; the remaining lines print the finalized `LlmResponse`

@@ -372,9 +372,8 @@ func (r smokeTargetRun) unaryText(t *testing.T, ctx context.Context) {
 	if text == "" {
 		t.Fatalf("%s/unary_text: expected non-empty text response", r.targetName)
 	}
-	if resp.Usage.InputTokens == 0 || resp.Usage.OutputTokens == 0 {
-		t.Fatalf("%s/unary_text: expected positive token usage, got in=%d out=%d",
-			r.targetName, resp.Usage.InputTokens, resp.Usage.OutputTokens)
+	if in, out, _ := smokeTokens(resp.Usage); in == 0 || out == 0 {
+		t.Fatalf("%s/unary_text: expected positive token usage, got in=%d out=%d", r.targetName, in, out)
 	}
 	assertTextFinishReason(t, r.targetName, "unary_text", resp.FinishReason)
 	logSmokeOK(t, r.targetName, r.model, "unary_text", resp.Usage)
@@ -567,18 +566,18 @@ func (r smokeTargetRun) promptCache(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatalf("%s/prompt_cache: call 2 failed: %v", r.targetName, err)
 	}
-	cached := second.Usage.CachedTokens
-	if (cached == 0 && r.edges.cacheGuaranteed) || cached > second.Usage.InputTokens {
+	input, _, cached := smokeTokens(second.Usage)
+	if (cached == 0 && r.edges.cacheGuaranteed) || cached > input {
 		t.Fatalf("%s/prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got cached=%d input=%d",
-			r.targetName, cached, second.Usage.InputTokens)
+			r.targetName, cached, input)
 	}
 	notCached := ""
 	if cached == 0 {
 		notCached = " not_cached"
 	}
+	in, out, read := smokeTokens(first.Usage, second.Usage)
 	t.Logf("[smoke] target=%s model=%s check=prompt_cache ok input_tokens=%d output_tokens=%d cached_tokens=%d%s",
-		r.targetName, r.model, first.Usage.InputTokens+second.Usage.InputTokens,
-		first.Usage.OutputTokens+second.Usage.OutputTokens, first.Usage.CachedTokens+cached, notCached)
+		r.targetName, r.model, in, out, read, notCached)
 }
 
 func (r smokeTargetRun) listModels(t *testing.T, ctx context.Context) {
@@ -601,14 +600,25 @@ func (r smokeTargetRun) listModels(t *testing.T, ctx context.Context) {
 	t.Logf("[smoke] target=%s model=%s check=list_models ok models=%d", r.targetName, r.model, len(models))
 }
 
-// logSmokeOK reports a passed check with the tokens of its calls, in the line every runner prints.
-func logSmokeOK(t *testing.T, targetName, model, check string, usages ...TokenUsage) {
-	t.Helper()
-	var in, out uint64
+// smokeTokens is the totals of the counts that the usages report.
+func smokeTokens(usages ...*TokenUsage) (in, out, cached uint64) {
 	for _, u := range usages {
-		in += u.InputTokens
-		out += u.OutputTokens
+		if u == nil {
+			continue
+		}
+		for total, count := range map[*uint64]*uint64{&in: u.InputTokens, &out: u.OutputTokens, &cached: u.CachedTokens} {
+			if count != nil {
+				*total += *count
+			}
+		}
 	}
+	return in, out, cached
+}
+
+// logSmokeOK reports a passed check with the tokens of its calls, in the line every runner prints.
+func logSmokeOK(t *testing.T, targetName, model, check string, usages ...*TokenUsage) {
+	t.Helper()
+	in, out, _ := smokeTokens(usages...)
 	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d", targetName, model, check, in, out)
 }
 
@@ -723,13 +733,9 @@ func isSmokeStatus(err error, status uint16) bool {
 
 // logSmokeParams reports a check that sends one request per parameter value: which were accepted
 // (:ok), refused by the model (:refused) or refused before the network (:preflight).
-func logSmokeParams(t *testing.T, targetName, model, check string, usages []TokenUsage, seen []string) {
+func logSmokeParams(t *testing.T, targetName, model, check string, usages []*TokenUsage, seen []string) {
 	t.Helper()
-	var in, out uint64
-	for _, u := range usages {
-		in += u.InputTokens
-		out += u.OutputTokens
-	}
+	in, out, _ := smokeTokens(usages...)
 	t.Logf("[smoke] target=%s model=%s check=%s ok input_tokens=%d output_tokens=%d %s",
 		targetName, model, check, in, out, strings.Join(seen, ","))
 }
@@ -988,7 +994,7 @@ func (r smokeEdgeRun) unicode(t *testing.T, ctx context.Context) {
 // reasoning: every level, one call each; none sends thinking disabled, so its reply holds
 // no thinking (Gemini refuses none before the network). A model may refuse any level.
 func (r smokeEdgeRun) reasoning(t *testing.T, ctx context.Context) {
-	var usages []TokenUsage
+	var usages []*TokenUsage
 	var seen []string
 	for _, lv := range smokeReasoningLevels {
 		level := lv.level
@@ -1050,7 +1056,7 @@ func (r smokeEdgeRun) sampling(t *testing.T, ctx context.Context) {
 		{"top_p", Sampling{TopP: &topP}},
 		{"top_k", Sampling{TopK: &topK}},
 	}
-	var usages []TokenUsage
+	var usages []*TokenUsage
 	var seen []string
 	for _, v := range variants {
 		preflight := slices.Contains(r.vendor.samplingPreflight, v.name)
@@ -1223,7 +1229,7 @@ func (r smokeEdgeRun) toolLoop(t *testing.T, ctx context.Context) {
 	messages := []Message{SystemMessage(smokeSystemPrompt), UserMessage(doc.Task)}
 	called := map[string]bool{}
 	failed := 0
-	var usages []TokenUsage
+	var usages []*TokenUsage
 	var answer *LlmResponse
 	for answer == nil {
 		if len(usages) == smokeMaxLoopRounds {
@@ -1387,7 +1393,7 @@ func (r smokeEdgeRun) webSearch(t *testing.T, ctx context.Context) {
 		t.Fatalf("%s/web_search: turn 2 returned empty text", r.targetName)
 	}
 	if !cited {
-		logSmokeParams(t, r.targetName, r.model, "web_search", []TokenUsage{turn1.Usage, turn2.Usage}, []string{"not_cited"})
+		logSmokeParams(t, r.targetName, r.model, "web_search", []*TokenUsage{turn1.Usage, turn2.Usage}, []string{"not_cited"})
 		return
 	}
 	logSmokeOK(t, r.targetName, r.model, "web_search", turn1.Usage, turn2.Usage)
@@ -1678,7 +1684,7 @@ func (r smokeEdgeRun) thinkingReplay(t *testing.T, ctx context.Context) {
 		t.Fatalf("%s/thinking_replay: turn 2 returned no text", r.targetName)
 	}
 	if notReasoned {
-		logSmokeParams(t, r.targetName, r.model, "thinking_replay", []TokenUsage{turn1Resp.Usage, turn2Resp.Usage}, []string{"not_reasoned"})
+		logSmokeParams(t, r.targetName, r.model, "thinking_replay", []*TokenUsage{turn1Resp.Usage, turn2Resp.Usage}, []string{"not_reasoned"})
 		return
 	}
 	logSmokeOK(t, r.targetName, r.model, "thinking_replay", turn1Resp.Usage, turn2Resp.Usage)
@@ -1764,7 +1770,7 @@ func (r smokeEdgeRun) embeddings(t *testing.T, ctx context.Context) {
 	if pe := smokeProviderError(err); pe == nil || pe.Kind != ErrKindContextExceeded {
 		t.Fatalf("%s/embeddings: expected context_exceeded for a long text, got %v", r.targetName, err)
 	}
-	logSmokeOK(t, r.targetName, r.model, "embeddings", TokenUsage{InputTokens: resp.Usage.InputTokens})
+	logSmokeOK(t, r.targetName, r.model, "embeddings", embedCallUsage(resp))
 }
 
 // transcription: the recording comes back as text, with word times and a speaker where the
@@ -1799,11 +1805,7 @@ func (r smokeEdgeRun) transcription(t *testing.T, ctx context.Context) {
 	if resp.Usage == nil {
 		t.Fatalf("%s/transcription: no usage", r.targetName)
 	}
-	var tokens TokenUsage
-	if counted := transcribeCallUsage(resp); counted != nil {
-		tokens = *counted
-	}
-	logSmokeOK(t, r.targetName, r.model, "transcription", tokens)
+	logSmokeOK(t, r.targetName, r.model, "transcription", transcribeCallUsage(resp))
 }
 
 // image: one image from a text, and that image changed.
@@ -1820,7 +1822,7 @@ func (r smokeEdgeRun) image(t *testing.T, ctx context.Context) {
 	if r.recorded.Kind() != ProviderKindGemini {
 		req.Quality = new("low")
 	}
-	var usages []TokenUsage
+	var usages []*TokenUsage
 	for _, prompt := range []string{media.ImagePrompt, media.ImageEditPrompt} {
 		req.Prompt = prompt
 		resp, err := generator.GenerateImage(ctx, req)
@@ -1838,7 +1840,7 @@ func (r smokeEdgeRun) image(t *testing.T, ctx context.Context) {
 		if usage == nil {
 			t.Fatalf("%s/image: no usage", r.targetName)
 		}
-		usages = append(usages, *usage)
+		usages = append(usages, usage)
 	}
 	logSmokeOK(t, r.targetName, r.model, "image", usages...)
 }
@@ -1886,7 +1888,7 @@ func smokeDecisionRequest(model string, state DecisionState) DecisionRequest {
 // smokeDecide is one call of the decisions check: the three questions about state, and what their answers must hold.
 // The confidence, and the probabilities of a choice, may be absent. It returns the usage, nil when the provider counts
 // no tokens.
-func smokeDecide(t *testing.T, ctx context.Context, provider Provider, targetName, decisionModel string, state DecisionState) *DecisionUsage {
+func smokeDecide(t *testing.T, ctx context.Context, provider Provider, targetName, decisionModel string, state DecisionState) *TokenUsage {
 	t.Helper()
 	decider, ok := provider.Decider()
 	if !ok {
@@ -1921,7 +1923,7 @@ func smokeDecide(t *testing.T, ctx context.Context, provider Provider, targetNam
 	if *urgency.Score < 0 || *urgency.Score > 2 {
 		t.Fatalf("%s/decisions: the score is not from 0 to 2: %v", targetName, *urgency.Score)
 	}
-	return resp.Usage
+	return decideCallUsage(resp)
 }
 
 // smokeCheckChoice requires the pick to be one of the teams and, when probabilities came, the most probable one, with
@@ -1954,16 +1956,16 @@ func (r smokeEdgeRun) decisions(t *testing.T, ctx context.Context) {
 	if r.vendor.decisionModel == "" {
 		return
 	}
-	counted := func(state DecisionState) TokenUsage {
+	counted := func(state DecisionState) *TokenUsage {
 		t.Helper()
 		usage := smokeDecide(t, ctx, r.recorded, r.targetName, r.vendor.decisionModel, state)
-		if usage == nil || usage.InputTokens == 0 {
+		if usage == nil || *usage.InputTokens == 0 {
 			t.Fatalf("%s/decisions: %s state: no token count", r.targetName, state.DecisionStateKind())
 		}
-		return smokeDecisionTokens(usage)
+		return usage
 	}
 	text := TextState{Text: smokeDecisionText}
-	usages := []TokenUsage{counted(text)}
+	usages := []*TokenUsage{counted(text)}
 
 	decider, _ := r.recorded.Decider()
 	resp, err := decider.Decide(ctx, smokeDecisionRequest(r.vendor.unknownModel, text))
@@ -1979,25 +1981,13 @@ func (r smokeEdgeRun) decisions(t *testing.T, ctx context.Context) {
 	logSmokeOK(t, r.targetName, r.model, "decisions", usages...)
 }
 
-// smokeDecisionTokens is the token count of a decision, zero where the provider sent none.
-func smokeDecisionTokens(usage *DecisionUsage) TokenUsage {
-	if usage == nil {
-		return TokenUsage{}
-	}
-	tokens := TokenUsage{InputTokens: usage.InputTokens}
-	if usage.OutputTokens != nil {
-		tokens.OutputTokens = *usage.OutputTokens
-	}
-	return tokens
-}
-
 // runSmokeSystemOne runs the decisions check of a System One server of one's own, its only check: it has no chat, and
 // may count no tokens.
 func runSmokeSystemOne(t *testing.T, ctx context.Context, provider Provider, targetName, model string) {
 	t.Helper()
 	t.Run("decisions", func(t *testing.T) {
 		usage := smokeDecide(t, ctx, provider, targetName, model, TextState{Text: smokeDecisionText})
-		logSmokeOK(t, targetName, model, "decisions", smokeDecisionTokens(usage))
+		logSmokeOK(t, targetName, model, "decisions", usage)
 	})
 }
 
@@ -2415,7 +2405,7 @@ func smokeSpeechRequest(t *testing.T, speechModel, voice string, format SpeechFo
 
 // smokeSpeak is the speech check: smoke-media.json's sentence read aloud, which must come back as WAV. An empty voice
 // leaves it to the server.
-func smokeSpeak(t *testing.T, ctx context.Context, provider Provider, targetName, speechModel, voice string) TokenUsage {
+func smokeSpeak(t *testing.T, ctx context.Context, provider Provider, targetName, speechModel, voice string) *TokenUsage {
 	t.Helper()
 	generator, ok := provider.SpeechGenerator()
 	if !ok {
@@ -2431,15 +2421,12 @@ func smokeSpeak(t *testing.T, ctx context.Context, provider Provider, targetName
 		string(audio[:4]) != "RIFF" || string(audio[8:12]) != "WAVE" {
 		t.Fatalf("%s/speech: not WAV: %v", targetName, resp)
 	}
-	if usage := speechCallUsage(resp); usage != nil {
-		return *usage
-	}
-	return TokenUsage{}
+	return speechCallUsage(resp)
 }
 
 // smokeSpeakStream is the speech_stream check: the same sentence streamed as PCM, which must come as audio chunks and
 // then one end chunk. An empty voice leaves it to the server.
-func smokeSpeakStream(t *testing.T, ctx context.Context, provider Provider, targetName, speechModel, voice string) TokenUsage {
+func smokeSpeakStream(t *testing.T, ctx context.Context, provider Provider, targetName, speechModel, voice string) *TokenUsage {
 	t.Helper()
 	generator, ok := provider.SpeechGenerator()
 	if !ok {
@@ -2478,10 +2465,7 @@ func smokeSpeakStream(t *testing.T, ctx context.Context, provider Provider, targ
 	if audioBytes == 0 {
 		t.Fatalf("%s/speech_stream: the stream has no audio", targetName)
 	}
-	if usage := speechChunks.usage(*end); usage != nil {
-		return *usage
-	}
-	return TokenUsage{}
+	return speechChunks.usage(*end)
 }
 
 func envTrimmed(key string) string {

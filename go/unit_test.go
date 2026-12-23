@@ -723,7 +723,7 @@ func TestStrictJSONProfileCassetteAndDuplicateKeys(t *testing.T) {
 		t.Fatal("expected error for uppercase KIND in ContentBlock")
 	}
 
-	// 4. Null rejection on LlmResponse.content, ChatCapabilitySet, ModelSpec.aliases elements, TokenUsage fields.
+	// 4. Null rejection on LlmResponse.content, ChatCapabilitySet, ModelSpec.aliases elements.
 	var resp LlmResponse
 	if err := json.Unmarshal([]byte(`{"content":null,"finish_reason":{"kind":"end_turn"},"usage":{"input_tokens":1,"output_tokens":1,"cached_tokens":0},"model_id":"m"}`), &resp); err == nil {
 		t.Fatal("expected error for null LlmResponse.content")
@@ -736,12 +736,13 @@ func TestStrictJSONProfileCassetteAndDuplicateKeys(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"provider":"openai","id":"m1","aliases":["a",null],"context_window":1000,"max_output":100,"capabilities":["streaming"]}`), &ms); err == nil {
 		t.Fatal("expected error for null element in ModelSpec.aliases")
 	}
+	// A count left out or null is absent, and a 0 stays one.
 	var tu TokenUsage
-	if err := json.Unmarshal([]byte(`{"input_tokens":1,"output_tokens":2}`), &tu); err == nil {
-		t.Fatal("expected error for missing cached_tokens in TokenUsage")
+	if err := json.Unmarshal([]byte(`{"input_tokens":null,"output_tokens":0}`), &tu); err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(`{"input_tokens":null,"output_tokens":2,"cached_tokens":0}`), &tu); err == nil {
-		t.Fatal("expected error for null input_tokens in TokenUsage")
+	if tu.InputTokens != nil || tu.OutputTokens == nil || *tu.OutputTokens != 0 || tu.CachedTokens != nil {
+		t.Fatalf("%+v", tu)
 	}
 
 	// 5. Strict LlmCassette and CassetteEntry unmarshaling.
@@ -1180,8 +1181,8 @@ func hardeningResponsesTypeFallback(t *testing.T) {
 	}
 	_, err = rtr.translate(SSEEvent{Data: `{"type":"error","code":"server_error","message":"boom"}`})
 	var pe *LlmProviderError
-	if !errors.As(err, &pe) || pe.Kind != ErrKindTransient || pe.Status != 500 {
-		t.Fatalf("expected Transient(500) on Responses mid-stream server_error, got %v", err)
+	if !errors.As(err, &pe) || pe.Kind != ErrKindTransient || pe.Status != 0 {
+		t.Fatalf("expected Transient without a status on Responses mid-stream server_error, got %v", err)
 	}
 }
 
@@ -1439,7 +1440,7 @@ func collectStreamContractNilCallback(t *testing.T) {
 	ch1 <- chunkItem[StreamingChunk]{chunk: ModelIDChunk{Model: "gpt-6-luna"}}
 	ch1 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "Hello "}}
 	ch1 <- chunkItem[StreamingChunk]{chunk: TextDeltaChunk{Text: "world"}}
-	ch1 <- chunkItem[StreamingChunk]{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}, Usage: &TokenUsage{InputTokens: 2, OutputTokens: 3}}}
+	ch1 <- chunkItem[StreamingChunk]{chunk: MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}, Usage: &TokenUsage{InputTokens: new(uint64(2)), OutputTokens: new(uint64(3))}}}
 	close(ch1)
 	s1 := channelStream(ch1, func() { closed.Store(true) })
 
@@ -1872,7 +1873,7 @@ func TestPointerFinishReasonFailsClosed(t *testing.T) {
 	for _, chunk := range []StreamingChunk{
 		TextDeltaChunk{Text: "hi"},
 		MessageDeltaChunk{FinishReason: FinishReasonEndTurn{}},
-		MessageDeltaChunk{Usage: &TokenUsage{InputTokens: 1, OutputTokens: 1}},
+		MessageDeltaChunk{Usage: &TokenUsage{InputTokens: new(uint64(1)), OutputTokens: new(uint64(1))}},
 	} {
 		if err := agg.Push(chunk); err != nil {
 			t.Fatalf("Push(%T): %v", chunk, err)
@@ -2045,6 +2046,27 @@ func chatOf(t testing.TB, provider Provider) Chat {
 }
 
 // The reason is all a filtered error knows, so its text names it.
+func TestErrorWithoutAStatusPrintsNoNumber(t *testing.T) {
+	for _, c := range []struct {
+		err  *LlmProviderError
+		text string
+		json string
+	}{
+		{NewStatusError(0, "boom"), "upstream error: boom", `{"kind":"status","message":"boom"}`},
+		{NewTransientError(0, "busy"), "transient upstream error: busy", `{"detail":"busy","kind":"transient"}`},
+		{NewStatusError(503, "boom"), "unexpected HTTP status 503: boom", `{"kind":"status","message":"boom","status":503}`},
+		{NewTransientError(503, "busy"), "transient upstream error (503): busy",
+			`{"detail":"busy","kind":"transient","status":503}`},
+	} {
+		if got := c.err.Error(); got != c.text {
+			t.Fatalf("got %q, want %q", got, c.text)
+		}
+		if got, err := json.Marshal(c.err); err != nil || string(got) != c.json {
+			t.Fatalf("got %s, %v, want %s", got, err, c.json)
+		}
+	}
+}
+
 func TestFilteredErrorTextNamesTheReason(t *testing.T) {
 	for _, tc := range []struct {
 		reason SafetyCategory

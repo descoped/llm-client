@@ -940,15 +940,47 @@ pub enum FinishReason {
     },
 }
 
+/// What the provider counted for one call; a count it does not report is `None`, never 0 (`spec/v0.3.md` §2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "TokenCounts")]
 pub struct TokenUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cached_tokens: u64,
-    /// Searches the provider reports; `None` when it reports no count.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    /// The part of `input_tokens` read from the provider's cache.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<u64>,
+    /// Searches the provider reports.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub web_search_requests: Option<u64>,
+}
+
+/// The JSON form of a [`TokenUsage`], which has at least one count.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenCounts {
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cached_tokens: Option<u64>,
+    web_search_requests: Option<u64>,
+}
+
+impl TryFrom<TokenCounts> for TokenUsage {
+    type Error = &'static str;
+
+    fn try_from(counts: TokenCounts) -> Result<Self, Self::Error> {
+        let usage = Self {
+            input_tokens: counts.input_tokens,
+            output_tokens: counts.output_tokens,
+            cached_tokens: counts.cached_tokens,
+            web_search_requests: counts.web_search_requests,
+        };
+        if usage == Self::default() {
+            return Err("TokenUsage must have a count");
+        }
+        Ok(usage)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1027,7 +1059,7 @@ pub struct EmbeddingUsage {
 impl From<EmbeddingUsage> for TokenUsage {
     fn from(usage: EmbeddingUsage) -> Self {
         Self {
-            input_tokens: usage.input_tokens,
+            input_tokens: Some(usage.input_tokens),
             ..Self::default()
         }
     }
@@ -1191,8 +1223,8 @@ impl TranscriptionUsage {
 
 fn token_usage(input_tokens: Option<u64>, output_tokens: Option<u64>) -> Option<TokenUsage> {
     (input_tokens.is_some() || output_tokens.is_some()).then(|| TokenUsage {
-        input_tokens: input_tokens.unwrap_or(0),
-        output_tokens: output_tokens.unwrap_or(0),
+        input_tokens,
+        output_tokens,
         ..TokenUsage::default()
     })
 }
@@ -1634,7 +1666,9 @@ impl std::fmt::Debug for SpeechChunk {
 pub struct LlmResponse {
     pub content: Vec<ContentBlock>,
     pub finish_reason: FinishReason,
-    pub usage: TokenUsage,
+    /// `None` when the provider reports no count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TokenUsage>,
     pub model_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_route: Option<UpstreamRoute>,

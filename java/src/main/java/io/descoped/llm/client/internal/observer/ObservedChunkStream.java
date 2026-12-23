@@ -15,7 +15,7 @@ final class ObservedChunkStream extends ObservedStream<StreamingChunk> implement
     private final ChunkStream inner;
 
     ObservedChunkStream(ChunkStream inner, CallObservation call) {
-        super(call, TokenUsage.ZERO);
+        super(call);
         this.inner = Objects.requireNonNull(inner, "inner");
     }
 

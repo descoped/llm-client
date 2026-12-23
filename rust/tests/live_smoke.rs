@@ -368,10 +368,11 @@ async fn smoke_unary_text(
     if unary_text.trim().is_empty() {
         return Err(format!("{target_name}/unary_text returned empty text"));
     }
-    if unary_resp.usage.input_tokens == 0 || unary_resp.usage.output_tokens == 0 {
+    let usages = [unary_resp.usage];
+    if input_tokens(&usages) == 0 || output_tokens(&usages) == 0 {
         return Err(format!(
-            "{target_name}/unary_text expected positive token usage, got input={} output={}",
-            unary_resp.usage.input_tokens, unary_resp.usage.output_tokens
+            "{target_name}/unary_text expected positive token usage, got {:?}",
+            unary_resp.usage
         ));
     }
     if !is_text_finish_reason(&unary_resp.finish_reason) {
@@ -380,10 +381,7 @@ async fn smoke_unary_text(
             unary_resp.finish_reason
         ));
     }
-    println!(
-        "[smoke] target={target_name} model={model} check=unary_text ok input_tokens={} output_tokens={}",
-        unary_resp.usage.input_tokens, unary_resp.usage.output_tokens
-    );
+    report(target_name, model, "unary_text", &usages);
     Ok(())
 }
 
@@ -453,10 +451,7 @@ async fn smoke_stream_text(
             stream_resp.finish_reason
         ));
     }
-    println!(
-        "[smoke] target={target_name} model={model} check=stream_text ok input_tokens={} output_tokens={}",
-        stream_resp.usage.input_tokens, stream_resp.usage.output_tokens
-    );
+    report(target_name, model, "stream_text", &[stream_resp.usage]);
     Ok(())
 }
 
@@ -568,10 +563,11 @@ async fn smoke_tool_roundtrip(
             turn2_resp.finish_reason
         ));
     }
-    println!(
-        "[smoke] target={target_name} model={model} check=tool_roundtrip ok input_tokens={} output_tokens={}",
-        turn1_resp.usage.input_tokens + turn2_resp.usage.input_tokens,
-        turn1_resp.usage.output_tokens + turn2_resp.usage.output_tokens
+    report(
+        target_name,
+        model,
+        "tool_roundtrip",
+        &[turn1_resp.usage, turn2_resp.usage],
     );
     Ok(())
 }
@@ -615,9 +611,11 @@ async fn smoke_structured_output(
             "{target_name}/structured_output expected answer=42, got {parsed}"
         ));
     }
-    println!(
-        "[smoke] target={target_name} model={model} check=structured_output ok input_tokens={} output_tokens={}",
-        structured_resp.usage.input_tokens, structured_resp.usage.output_tokens
+    report(
+        target_name,
+        model,
+        "structured_output",
+        &[structured_resp.usage],
     );
     Ok(())
 }
@@ -650,18 +648,19 @@ async fn smoke_prompt_cache(
         .dispatch(cache_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/prompt_cache call 2 failed: {e}"))?;
-    let cached = second.usage.cached_tokens;
-    if (cached == 0 && vendor.cache_guaranteed) || cached > second.usage.input_tokens {
+    let cached = cached_tokens(&[second.usage]);
+    if (cached == 0 && vendor.cache_guaranteed) || cached > input_tokens(&[second.usage]) {
         return Err(format!(
-            "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got cached={cached} input={}",
-            second.usage.input_tokens
+            "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got {:?}",
+            second.usage
         ));
     }
+    let usages = [first.usage, second.usage];
     println!(
         "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}{}",
-        first.usage.input_tokens + second.usage.input_tokens,
-        first.usage.output_tokens + second.usage.output_tokens,
-        first.usage.cached_tokens + cached,
+        input_tokens(&usages),
+        output_tokens(&usages),
+        cached_tokens(&usages),
         if cached == 0 { " not_cached" } else { "" }
     );
     Ok(())
@@ -743,7 +742,7 @@ fn bad_key_provider(vendor: &EdgeVendor, base_url: Option<&str>) -> Arc<dyn Prov
 fn refused_by_model(err: &LlmProviderError) -> bool {
     match err {
         LlmProviderError::Status {
-            status: 400,
+            status: Some(400),
             message,
         } => {
             let m = message.to_ascii_lowercase();
@@ -754,7 +753,7 @@ fn refused_by_model(err: &LlmProviderError) -> bool {
         }
         // OpenRouter, for a model no host of which takes the input.
         LlmProviderError::Status {
-            status: 404,
+            status: Some(404),
             message,
         } => message.contains("No endpoints found that support"),
         _ => false,
@@ -822,9 +821,31 @@ fn smoke_options(target: &str) -> ClientOptions {
     }
 }
 
-fn report(target_name: &str, model: &str, check: &str, usages: &[&TokenUsage]) {
-    let input: u64 = usages.iter().map(|u| u.input_tokens).sum();
-    let output: u64 = usages.iter().map(|u| u.output_tokens).sum();
+/// The reported input tokens of the calls.
+fn input_tokens(usages: &[Option<TokenUsage>]) -> u64 {
+    usages.iter().flatten().filter_map(|u| u.input_tokens).sum()
+}
+
+/// The reported output tokens of the calls.
+fn output_tokens(usages: &[Option<TokenUsage>]) -> u64 {
+    usages
+        .iter()
+        .flatten()
+        .filter_map(|u| u.output_tokens)
+        .sum()
+}
+
+/// The reported cached tokens of the calls.
+fn cached_tokens(usages: &[Option<TokenUsage>]) -> u64 {
+    usages
+        .iter()
+        .flatten()
+        .filter_map(|u| u.cached_tokens)
+        .sum()
+}
+
+fn report(target_name: &str, model: &str, check: &str, usages: &[Option<TokenUsage>]) {
+    let (input, output) = (input_tokens(usages), output_tokens(usages));
     println!(
         "[smoke] target={target_name} model={model} check={check} ok input_tokens={input} output_tokens={output}"
     );
@@ -836,11 +857,10 @@ fn report_params(
     target_name: &str,
     model: &str,
     check: &str,
-    usages: &[TokenUsage],
+    usages: &[Option<TokenUsage>],
     seen: &[String],
 ) {
-    let input: u64 = usages.iter().map(|u| u.input_tokens).sum();
-    let output: u64 = usages.iter().map(|u| u.output_tokens).sum();
+    let (input, output) = (input_tokens(usages), output_tokens(usages));
     println!(
         "[smoke] target={target_name} model={model} check={check} ok input_tokens={input} output_tokens={output} {}",
         seen.join(",")
@@ -1078,11 +1098,11 @@ async fn run_compat_extras(
         let tokens = speak(recorded, &speech_model, None, &cancel)
             .await
             .map_err(|e| fail("speech", e))?;
-        report(target_name, model, "speech", &[&tokens]);
+        report(target_name, model, "speech", &[tokens]);
         let tokens = speak_stream(recorded, &speech_model, None, &cancel)
             .await
             .map_err(|e| fail("speech_stream", e))?;
-        report(target_name, model, "speech_stream", &[&tokens]);
+        report(target_name, model, "speech_stream", &[tokens]);
     }
     Ok(())
 }
@@ -1093,7 +1113,7 @@ async fn speak(
     speech_model: &str,
     voice: Option<&str>,
     cancel: &CancellationToken,
-) -> Result<TokenUsage, String> {
+) -> Result<Option<TokenUsage>, String> {
     let generator = provider
         .speech_generator()
         .ok_or_else(|| "the provider gives out no speech generator".to_string())?;
@@ -1120,13 +1140,11 @@ async fn speak(
             audio.len()
         ));
     }
-    Ok(resp
-        .usage
-        .map_or_else(TokenUsage::default, |usage| TokenUsage {
-            input_tokens: usage.input_tokens.unwrap_or(0),
-            output_tokens: usage.output_tokens.unwrap_or(0),
-            ..TokenUsage::default()
-        }))
+    Ok(resp.usage.map(|usage| TokenUsage {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        ..TokenUsage::default()
+    }))
 }
 
 /// The `speech_stream` check: the same sentence streamed as PCM, which must come as audio chunks
@@ -1136,7 +1154,7 @@ async fn speak_stream(
     speech_model: &str,
     voice: Option<&str>,
     cancel: &CancellationToken,
-) -> Result<TokenUsage, String> {
+) -> Result<Option<TokenUsage>, String> {
     let generator = provider
         .speech_generator()
         .ok_or_else(|| "the provider gives out no speech generator".to_string())?;
@@ -1172,9 +1190,9 @@ async fn speak_stream(
     if audio_bytes == 0 {
         return Err("the stream has no audio".to_string());
     }
-    Ok(usage.map_or_else(TokenUsage::default, |usage| TokenUsage {
-        input_tokens: usage.input_tokens.unwrap_or(0),
-        output_tokens: usage.output_tokens.unwrap_or(0),
+    Ok(usage.map(|usage| TokenUsage {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
         ..TokenUsage::default()
     }))
 }
@@ -1290,12 +1308,7 @@ async fn run_system_one(
     let usage = decide(provider, model, state, &CancellationToken::new())
         .await
         .map_err(|e| format!("{target_name}/decisions {e}"))?;
-    report(
-        target_name,
-        model,
-        "decisions",
-        &[&usage.unwrap_or_default()],
-    );
+    report(target_name, model, "decisions", &[usage]);
     Ok(())
 }
 
@@ -1356,7 +1369,7 @@ impl Edges<'_> {
                 return Err(self.fail("unicode", format!("reply lacks {needle:?}: {text:?}")));
             }
         }
-        report(target_name, model, "unicode", &[&resp.usage]);
+        report(target_name, model, "unicode", &[resp.usage]);
         Ok(())
     }
 
@@ -1451,7 +1464,7 @@ impl Edges<'_> {
                 ),
             ));
         }
-        report(target_name, model, "max_tokens", &[&resp.usage]);
+        report(target_name, model, "max_tokens", &[resp.usage]);
         Ok(())
     }
 
@@ -1567,7 +1580,7 @@ impl Edges<'_> {
                         self.fail("structured_reasoning", format!("unexpected JSON {parsed}"))
                     );
                 }
-                report(target_name, model, "structured_reasoning", &[&resp.usage]);
+                report(target_name, model, "structured_reasoning", &[resp.usage]);
             }
             Err(e) if vendor.reasoning_optional && refused_by_model(&e) => {
                 report_refused(target_name, model, "structured_reasoning", &e);
@@ -1594,7 +1607,7 @@ impl Edges<'_> {
                 if tool_uses(&resp).is_empty() || resp.finish_reason != FinishReason::ToolUse {
                     return Err(self.fail("tool_choice_required", "returned no tool call".into()));
                 }
-                report(target_name, model, "tool_choice_required", &[&resp.usage]);
+                report(target_name, model, "tool_choice_required", &[resp.usage]);
             }
             Err(e) if refused_by_model(&e) => {
                 report_refused(target_name, model, "tool_choice_required", &e);
@@ -1638,7 +1651,7 @@ impl Edges<'_> {
                         format!("expected a get-ticket call, got {names:?}"),
                     ));
                 }
-                report(target_name, model, "tool_choice_named", &[&resp.usage]);
+                report(target_name, model, "tool_choice_named", &[resp.usage]);
             }
             Err(e) if refused_by_model(&e) => {
                 report_refused(target_name, model, "tool_choice_named", &e);
@@ -1714,7 +1727,7 @@ impl Edges<'_> {
             target_name,
             model,
             "parallel_tools",
-            &[&turn1_resp.usage, &turn2_resp.usage],
+            &[turn1_resp.usage, turn2_resp.usage],
         );
         Ok(())
     }
@@ -1756,7 +1769,7 @@ impl Edges<'_> {
                 format!("unexpected finish_reason {:?}", resp.finish_reason),
             ));
         }
-        report(target_name, model, "stream_tool", &[&resp.usage]);
+        report(target_name, model, "stream_tool", &[resp.usage]);
         Ok(())
     }
 
@@ -1832,12 +1845,7 @@ impl Edges<'_> {
                 format!("unexpected answer {text:?} ({:?})", answer.finish_reason),
             ));
         }
-        report(
-            target_name,
-            model,
-            "tool_loop",
-            &usages.iter().collect::<Vec<_>>(),
-        );
+        report(target_name, model, "tool_loop", &usages);
         Ok(())
     }
 
@@ -1886,7 +1894,7 @@ impl Edges<'_> {
                 {
                     return Err(self.fail("media_input", format!("unexpected answer {text:?}")));
                 }
-                report(target_name, model, "media_input", &[&resp.usage]);
+                report(target_name, model, "media_input", &[resp.usage]);
             }
         }
         Ok(())
@@ -1950,7 +1958,7 @@ impl Edges<'_> {
                     target_name,
                     model,
                     "tool_media",
-                    &[&turn1.usage, &turn2.usage],
+                    &[turn1.usage, turn2.usage],
                 );
             }
         }
@@ -2009,7 +2017,7 @@ impl Edges<'_> {
                 }
                 let usage = [turn1.usage, turn2.usage];
                 if cited {
-                    report(target_name, model, "web_search", &[&usage[0], &usage[1]]);
+                    report(target_name, model, "web_search", &usage);
                 } else {
                     report_params(
                         target_name,
@@ -2052,7 +2060,7 @@ impl Edges<'_> {
                 if vendor.provider_tool_blocks && !has_provider_tool(&resp) {
                     return Err(self.fail("web_fetch", "no provider_tool block".into()));
                 }
-                report(target_name, model, "web_fetch", &[&resp.usage]);
+                report(target_name, model, "web_fetch", &[resp.usage]);
             }
         }
         Ok(())
@@ -2113,7 +2121,7 @@ impl Edges<'_> {
                     target_name,
                     model,
                     "code_execution",
-                    &[&turn1.usage, &turn2.usage],
+                    &[turn1.usage, turn2.usage],
                 );
             }
         }
@@ -2197,7 +2205,7 @@ impl Edges<'_> {
                     target_name,
                     model,
                     "computer_use",
-                    &[&turn1.usage, &turn2.usage],
+                    &[turn1.usage, turn2.usage],
                 );
             }
         }
@@ -2245,7 +2253,7 @@ impl Edges<'_> {
                 if collect_text(&turn2.content).trim().is_empty() {
                     return Err(self.fail("mcp", "turn 2 has no text".into()));
                 }
-                report(target_name, model, "mcp", &[&turn1.usage, &turn2.usage]);
+                report(target_name, model, "mcp", &[turn1.usage, turn2.usage]);
             }
         }
         Ok(())
@@ -2323,7 +2331,7 @@ impl Edges<'_> {
                     target_name,
                     model,
                     "tool_search",
-                    &[&turn1.usage, &turn2.usage],
+                    &[turn1.usage, turn2.usage],
                 );
             }
         }
@@ -2426,7 +2434,7 @@ impl Edges<'_> {
                         target_name,
                         model,
                         "thinking_replay",
-                        &[&turn1_resp.usage, &turn2_resp.usage],
+                        &[turn1_resp.usage, turn2_resp.usage],
                     );
                 }
             }
@@ -2529,7 +2537,7 @@ impl Edges<'_> {
                 ));
             }
         }
-        report(target_name, model, "embeddings", &[&usage.into()]);
+        report(target_name, model, "embeddings", &[Some(usage.into())]);
         Ok(())
     }
 
@@ -2587,11 +2595,11 @@ impl Edges<'_> {
             .usage
             .ok_or_else(|| self.fail("transcription", "no usage".into()))?;
         let tokens = TokenUsage {
-            input_tokens: usage.input_tokens.unwrap_or(0),
-            output_tokens: usage.output_tokens.unwrap_or(0),
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
             ..TokenUsage::default()
         };
-        report(target_name, model, "transcription", &[&tokens]);
+        report(target_name, model, "transcription", &[Some(tokens)]);
         Ok(())
     }
 
@@ -2631,13 +2639,13 @@ impl Edges<'_> {
             let usage = resp
                 .usage
                 .ok_or_else(|| self.fail("image", "no usage".into()))?;
-            usages.push(TokenUsage {
-                input_tokens: usage.input_tokens.unwrap_or(0),
-                output_tokens: usage.output_tokens.unwrap_or(0),
+            usages.push(Some(TokenUsage {
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
                 ..TokenUsage::default()
-            });
+            }));
         }
-        report(target_name, model, "image", &[&usages[0], &usages[1]]);
+        report(target_name, model, "image", &usages);
         Ok(())
     }
 
@@ -2652,11 +2660,11 @@ impl Edges<'_> {
         let tokens = speak(recorder, speech_model, Some(voice), &self.cancel)
             .await
             .map_err(|e| self.fail("speech", e))?;
-        report(target_name, model, "speech", &[&tokens]);
+        report(target_name, model, "speech", &[tokens]);
         let tokens = speak_stream(recorder, speech_model, Some(voice), &self.cancel)
             .await
             .map_err(|e| self.fail("speech_stream", e))?;
-        report(target_name, model, "speech_stream", &[&tokens]);
+        report(target_name, model, "speech_stream", &[tokens]);
         Ok(())
     }
 
@@ -2672,14 +2680,14 @@ impl Edges<'_> {
         } = *self;
         let counted = |usage: Option<TokenUsage>| {
             usage
-                .filter(|u| u.input_tokens > 0)
+                .filter(|u| u.input_tokens.is_some_and(|n| n > 0))
                 .ok_or_else(|| self.fail("decisions", "no token count".into()))
         };
         let state = DecisionState::text(DECISION_TEXT);
         let usage = decide(recorder, decision_model, state.clone(), &self.cancel)
             .await
             .map_err(|e| self.fail("decisions", e))?;
-        let mut usages = vec![counted(usage)?];
+        let mut usages = vec![Some(counted(usage)?)];
 
         let decider = recorder
             .decider()
@@ -2702,14 +2710,9 @@ impl Edges<'_> {
             let usage = decide(recorder, decision_model, state, &self.cancel)
                 .await
                 .map_err(|e| self.fail("decisions", format!("JSON state: {e}")))?;
-            usages.push(counted(usage)?);
+            usages.push(Some(counted(usage)?));
         }
-        report(
-            target_name,
-            model,
-            "decisions",
-            &usages.iter().collect::<Vec<_>>(),
-        );
+        report(target_name, model, "decisions", &usages);
         Ok(())
     }
 
@@ -2730,7 +2733,7 @@ impl Edges<'_> {
         );
         match direct.dispatch(req.clone(), &self.cancel).await {
             Err(LlmProviderError::Status { status, .. })
-                if status == vendor.unknown_model_status => {}
+                if status == Some(vendor.unknown_model_status) => {}
             other => {
                 return Err(self.fail(
                     "error_unknown_model",
@@ -2748,7 +2751,8 @@ impl Edges<'_> {
             16,
         );
         match bad_key.dispatch(req, &self.cancel).await {
-            Err(LlmProviderError::Status { status, .. }) if status == vendor.bad_key_status => {}
+            Err(LlmProviderError::Status { status, .. })
+                if status == Some(vendor.bad_key_status) => {}
             other => {
                 return Err(self.fail(
                     "error_bad_key",

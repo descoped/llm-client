@@ -1,27 +1,25 @@
 package io.descoped.llm.client;
 
-import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Normalized token usage accounting ({@code spec/v0.3.md} §2.4).
+ * What the provider counted for one call ({@code spec/v0.3.md} §2.4). A count it does not report is
+ * {@code null}, never zero in its place.
  *
- * @param inputTokens total input tokens including cached tokens
- * @param outputTokens total output tokens including billed reasoning tokens (never double-counted)
- * @param cachedTokens cached input tokens (0 if unreported)
- * @param webSearchRequests searches the provider reports; {@code null} when it reports no count
+ * @param inputTokens total input tokens including cached tokens, or {@code null} when not reported
+ * @param outputTokens total output tokens including billed reasoning tokens (never double-counted), or
+ *     {@code null} when not reported
+ * @param cachedTokens input tokens read from the provider's cache, or {@code null} when not reported
+ * @param webSearchRequests searches the provider made, or {@code null} when not reported
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record TokenUsage(
-        long inputTokens,
-        long outputTokens,
-        long cachedTokens,
+        @Nullable Long inputTokens,
+        @Nullable Long outputTokens,
+        @Nullable Long cachedTokens,
         @Nullable Long webSearchRequests) {
-    /** Zero token usage constant. */
-    public static final TokenUsage ZERO = new TokenUsage(0L, 0L, 0L);
-
     private static final String INPUT_TOKENS = "input_tokens";
     private static final String OUTPUT_TOKENS = "output_tokens";
     private static final String CACHED_TOKENS = "cached_tokens";
@@ -33,80 +31,52 @@ public record TokenUsage(
     /**
      * Creates usage without a search count.
      *
-     * @param inputTokens total input tokens including cached tokens
-     * @param outputTokens total output tokens including billed reasoning tokens
-     * @param cachedTokens cached input tokens
+     * @param inputTokens total input tokens including cached tokens, or {@code null}
+     * @param outputTokens total output tokens including billed reasoning tokens, or {@code null}
+     * @param cachedTokens cached input tokens, or {@code null}
      */
-    public TokenUsage(long inputTokens, long outputTokens, long cachedTokens) {
+    public TokenUsage(
+            @Nullable Long inputTokens, @Nullable Long outputTokens, @Nullable Long cachedTokens) {
         this(inputTokens, outputTokens, cachedTokens, null);
     }
 
     /**
-     * Serializes this usage record to JSON.
+     * Serializes this usage record to JSON, without the counts that are not reported.
      *
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        JsonValue.JsonObject.Builder b =
-                JsonValue.objectBuilder()
-                        .put(INPUT_TOKENS, inputTokens)
-                        .put(OUTPUT_TOKENS, outputTokens)
-                        .put(CACHED_TOKENS, cachedTokens);
-        if (webSearchRequests != null) {
-            b.put(WEB_SEARCH_REQUESTS, webSearchRequests.longValue());
+        JsonValue.JsonObject.Builder out = JsonValue.objectBuilder();
+        put(out, INPUT_TOKENS, inputTokens);
+        put(out, OUTPUT_TOKENS, outputTokens);
+        put(out, CACHED_TOKENS, cachedTokens);
+        put(out, WEB_SEARCH_REQUESTS, webSearchRequests);
+        return out.build();
+    }
+
+    private static void put(JsonValue.JsonObject.Builder out, String key, @Nullable Long count) {
+        if (count != null) {
+            out.put(key, count.longValue());
         }
-        return b.build();
     }
 
     /**
-     * Strictly parses {@link TokenUsage} from JSON, refusing unknown fields and negative counts.
+     * Strictly parses {@link TokenUsage} from JSON, refusing unknown fields, negative counts and an
+     * object without a count.
      *
      * @param value JSON object
      * @return token usage
      */
     public static TokenUsage fromJson(JsonValue value) {
-        JsonValue.JsonObject obj =
-                value.asObject()
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Configuration(
-                                                        "TokenUsage must be a JSON object")
-                                                .toException());
-        for (String key : obj.fields().keySet()) {
-            if (!KNOWN_FIELDS.contains(key)) {
-                throw new LlmProviderError.Configuration(
-                                "unknown field '" + key + "' in TokenUsage")
-                        .toException();
-            }
+        JsonFields fields = JsonFields.of(value, "TokenUsage", KNOWN_FIELDS);
+        TokenUsage usage = new TokenUsage(
+                fields.optionalCount(INPUT_TOKENS, Long.MAX_VALUE),
+                fields.optionalCount(OUTPUT_TOKENS, Long.MAX_VALUE),
+                fields.optionalCount(CACHED_TOKENS, Long.MAX_VALUE),
+                fields.optionalCount(WEB_SEARCH_REQUESTS, Long.MAX_VALUE));
+        if (usage.equals(new TokenUsage(null, null, null))) {
+            throw JsonFields.refused("TokenUsage must have a count");
         }
-        long in =
-                obj.getLong(INPUT_TOKENS)
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Configuration(
-                                                        "TokenUsage missing integer 'input_tokens'")
-                                                .toException());
-        long out =
-                obj.getLong(OUTPUT_TOKENS)
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Configuration(
-                                                        "TokenUsage missing integer 'output_tokens'")
-                                                .toException());
-        long cached =
-                obj.getLong(CACHED_TOKENS)
-                        .orElseThrow(
-                                () ->
-                                        new LlmProviderError.Configuration(
-                                                        "TokenUsage missing integer 'cached_tokens'")
-                                                .toException());
-        if (in < 0 || out < 0 || cached < 0) {
-            throw new LlmProviderError.Configuration("TokenUsage counts must be non-negative")
-                    .toException();
-        }
-        Long searches =
-                new JsonFields(obj, "TokenUsage")
-                        .optionalCount(WEB_SEARCH_REQUESTS, Long.MAX_VALUE);
-        return new TokenUsage(in, out, cached, searches);
+        return usage;
     }
 }

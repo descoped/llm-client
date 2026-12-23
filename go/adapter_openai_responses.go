@@ -779,22 +779,14 @@ func responsesCodeInterpreter(tool CodeExecutionTool) map[string]any {
 	return map[string]any{"type": "code_interpreter", "container": container}
 }
 
-func parseResponsesUsage(usageVal map[string]any) TokenUsage {
-	if usageVal == nil {
-		return TokenUsage{}
-	}
-	// OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count!
-	inputTokens, _ := jsonTokenCount(usageVal, "input_tokens")
-	outputTokens, _ := jsonTokenCount(usageVal, "output_tokens")
-	var cachedTokens uint64
-	if details, ok := jsonMap(usageVal, "input_tokens_details"); ok {
-		cachedTokens, _ = jsonTokenCount(details, "cached_tokens")
-	}
-	return TokenUsage{
-		InputTokens:  inputTokens,
-		OutputTokens: outputTokens,
-		CachedTokens: cachedTokens,
-	}
+func parseResponsesUsage(usageVal map[string]any) *TokenUsage {
+	details, _ := jsonMap(usageVal, "input_tokens_details")
+	return reportedUsage(TokenUsage{
+		InputTokens: tokenCount(usageVal, "input_tokens"),
+		// OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count!
+		OutputTokens: tokenCount(usageVal, "output_tokens"),
+		CachedTokens: tokenCount(details, "cached_tokens"),
+	})
 }
 
 // checkResponseEnded refuses a response that has not ended, such as a queued or a cancelled one; one without
@@ -1067,7 +1059,7 @@ func failedResponseError(response map[string]any, model string) *LlmProviderErro
 	if errObj, ok := jsonMap(response, "error"); ok {
 		return openAIErrorObject(errObj, model)
 	}
-	return NewTransientError(500, eventResponseFailed)
+	return NewTransientError(0, eventResponseFailed)
 }
 
 // openAIErrorObject is the error of an OpenAI error object after a 2xx head: the error of an answer or of a
@@ -1479,13 +1471,9 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 	default:
 		finishReason = FinishReasonEndTurn{}
 	}
-	var usage *TokenUsage
-	if uMap, ok := jsonMap(resp, "usage"); ok {
-		u := parseResponsesUsage(uMap)
-		usage = &u
-	}
+	usageMap, _ := jsonMap(resp, "usage")
 	return append(chunks, MessageDeltaChunk{
 		FinishReason: finishReason,
-		Usage:        usage,
+		Usage:        parseResponsesUsage(usageMap),
 	}), nil
 }

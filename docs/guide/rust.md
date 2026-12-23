@@ -143,12 +143,10 @@ async fn unary_example(
         1024,
     );
     let reply = chat.dispatch(req, cancel).await?;
-    println!(
-        "unary: {} (in={}, out={})",
-        reply.text(),
-        reply.usage.input_tokens,
-        reply.usage.output_tokens
-    );
+    println!("unary: {}", reply.text());
+    if let Some(usage) = reply.usage {
+        println!("in={:?} out={:?}", usage.input_tokens, usage.output_tokens);
+    }
     Ok(())
 }
 ```
@@ -157,7 +155,8 @@ The `smoke/openai` scenario on `tck/server` serves `unary_example`, `streaming_e
 `structured_output_example` in sequence. Observed output for `unary_example`:
 
 ```text
-unary: PONG (in=12, out=2)
+unary: PONG
+in=Some(12) out=Some(2)
 ```
 
 ## Tool use
@@ -252,7 +251,7 @@ the desired fields and fill the rest with `..Default::default()`.
 | `reply.container_id()` | `Option<&str>` passed to `CodeExecution { container }` on follow-up calls |
 | `ContentBlock::ProviderTool { provider, data }` | Provider-executed tool event, or a block of an unknown type, as a provider-specific JSON object |
 | `ContentBlock::Text { citations, .. }` | Source citations (`Vec<Citation>`) attached to text |
-| `reply.usage.web_search_requests` | `Option<u64>` count of billed web search requests |
+| `TokenUsage::web_search_requests` | `Option<u64>` count of billed web search requests, in the `reply.usage` option |
 | `FinishReason::Paused` | Paused turn to replay on the next request |
 
 `Citation::start` and `end` are Unicode scalar (`char`) offsets, not UTF-8 byte offsets; slice with `text.chars()`
@@ -406,7 +405,8 @@ async fn reasoning_example(
             );
         }
     }
-    println!("answer: {} (out={})", reply.text(), reply.usage.output_tokens);
+    let output_tokens = reply.usage.and_then(|usage| usage.output_tokens);
+    println!("answer: {} (out={output_tokens:?})", reply.text());
     messages.push(reply.to_assistant_message());
     Ok(messages)
 }
@@ -416,7 +416,7 @@ Observed output against `tck/server` (`wire/openai-responses/reasoning-max`):
 
 ```text
 thinking: "Short greeting." signature=false encrypted=true
-answer: Hello! (out=42)
+answer: Hello! (out=Some(42))
 ```
 
 ## Structured output

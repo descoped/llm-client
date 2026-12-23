@@ -9,7 +9,7 @@ import os
 import pathlib
 import subprocess
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, assert_never
@@ -513,8 +513,8 @@ async def run_smoke_target(
     assert unary_resp.model_id.strip(), f"{target_name}: unary_text returned empty model_id"
     assert unary_text.strip(), f"{target_name}: unary_text returned empty text"
     no_usage = f"{target_name}: unary_text expected positive token usage, got {unary_resp.usage!r}"
-    assert unary_resp.usage.input_tokens > 0, no_usage
-    assert unary_resp.usage.output_tokens > 0, no_usage
+    assert _total([unary_resp.usage], "input_tokens") > 0, no_usage
+    assert _total([unary_resp.usage], "output_tokens") > 0, no_usage
     assert unary_resp.finish_reason.kind in _ALLOWED_TEXT_FINISH_REASONS, (
         f"{target_name}: unary_text unexpected finish_reason {unary_resp.finish_reason!r}"
     )
@@ -647,21 +647,22 @@ async def run_smoke_target(
         )
         first = await _chat(provider).dispatch(cache_req)
         second = await _chat(provider).dispatch(cache_req)
-        cached = second.usage.cached_tokens
+        cached = _total([second.usage], "cached_tokens")
         guaranteed = prompt_cache.cache_guaranteed
-        cache_counts = f"got cached={cached} input={second.usage.input_tokens}"
+        cache_counts = f"got {second.usage!r}"
         assert cached > 0 or not guaranteed, (
             f"{target_name}: prompt_cache expected cached_tokens > 0 on call 2, {cache_counts}"
         )
-        assert cached <= second.usage.input_tokens, (
+        assert cached <= _total([second.usage], "input_tokens"), (
             f"{target_name}: prompt_cache expected cached_tokens <= input_tokens on call 2, "
             f"{cache_counts}"
         )
+        usages = [first.usage, second.usage]
         print(
             f"[smoke] target={target_name} model={model} check=prompt_cache ok "
-            f"input_tokens={first.usage.input_tokens + second.usage.input_tokens} "
-            f"output_tokens={first.usage.output_tokens + second.usage.output_tokens} "
-            f"cached_tokens={first.usage.cached_tokens + cached}"
+            f"input_tokens={_total(usages, 'input_tokens')} "
+            f"output_tokens={_total(usages, 'output_tokens')} "
+            f"cached_tokens={_total(usages, 'cached_tokens')}"
             f"{' not_cached' if cached == 0 else ''}"
         )
 
@@ -677,9 +678,14 @@ async def run_smoke_target(
     print(f"[smoke] target={target_name} model={model} check=list_models ok models={len(models)}")
 
 
-def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage) -> None:
-    input_tokens = sum(u.input_tokens for u in usages)
-    output_tokens = sum(u.output_tokens for u in usages)
+def _total(usages: Sequence[TokenUsage | None], count: str) -> int:
+    """The total of one count over the calls that report it."""
+    return sum(getattr(usage, count) or 0 for usage in usages if usage is not None)
+
+
+def _report_ok(target_name: str, model: str, check: str, *usages: TokenUsage | None) -> None:
+    input_tokens = _total(usages, "input_tokens")
+    output_tokens = _total(usages, "output_tokens")
     print(
         f"[smoke] target={target_name} model={model} check={check} ok "
         f"input_tokens={input_tokens} output_tokens={output_tokens}"
@@ -767,12 +773,16 @@ def _smoke_options(target: str) -> ClientOptions:
 
 
 def _report_params(
-    target_name: str, model: str, check: str, usages: list[TokenUsage], seen: list[str]
+    target_name: str,
+    model: str,
+    check: str,
+    usages: Sequence[TokenUsage | None],
+    seen: list[str],
 ) -> None:
     """One line for a check that sends one request per parameter value: which were accepted
     (`:ok`), refused by the model (`:refused`) or refused before the network (`:preflight`)."""
-    input_tokens = sum(u.input_tokens for u in usages)
-    output_tokens = sum(u.output_tokens for u in usages)
+    input_tokens = _total(usages, "input_tokens")
+    output_tokens = _total(usages, "output_tokens")
     print(
         f"[smoke] target={target_name} model={model} check={check} ok "
         f"input_tokens={input_tokens} output_tokens={output_tokens} {','.join(seen)}"
@@ -953,7 +963,7 @@ async def run_compat_extras(recorded: Provider, target_name: str, model: str) ->
         _report_ok(target_name, model, "speech_stream", streamed)
 
 
-async def _speak(provider: Provider, speech_model: str, voice: str | None) -> TokenUsage:
+async def _speak(provider: Provider, speech_model: str, voice: str | None) -> TokenUsage | None:
     """The `speech` check: `smoke-media.json`'s sentence read aloud, which must come back as WAV."""
     generator = provider.speech_generator()
     if generator is None:
@@ -971,7 +981,9 @@ async def _speak(provider: Provider, speech_model: str, voice: str | None) -> To
     return _spoken_tokens(resp.usage)
 
 
-async def _speak_stream(provider: Provider, speech_model: str, voice: str | None) -> TokenUsage:
+async def _speak_stream(
+    provider: Provider, speech_model: str, voice: str | None
+) -> TokenUsage | None:
     """The `speech_stream` check: the same sentence streamed as PCM, which must come as audio
     chunks and then one end chunk."""
     generator = provider.speech_generator()
@@ -1002,12 +1014,9 @@ async def _speak_stream(provider: Provider, speech_model: str, voice: str | None
     return _spoken_tokens(end.usage)
 
 
-def _spoken_tokens(usage: SpeechUsage | None) -> TokenUsage:
-    """The tokens of a speech check, 0 for a count the provider does not report."""
-    return TokenUsage(
-        0 if usage is None else usage.input_tokens or 0,
-        0 if usage is None else usage.output_tokens or 0,
-    )
+def _spoken_tokens(usage: SpeechUsage | None) -> TokenUsage | None:
+    """The tokens of a speech check, None when the provider reports none."""
+    return None if usage is None else TokenUsage(usage.input_tokens, usage.output_tokens)
 
 
 # The message the `decisions` check asks about.
@@ -1082,7 +1091,7 @@ async def run_system_one(provider: Provider, target_name: str, model: str) -> No
         usage = await _decide(provider, model, TextState(_DECISION_TEXT))
     except (LlmProviderError, ValueError) as exc:
         raise AssertionError(f"{target_name}: decisions {exc}") from exc
-    _report_ok(target_name, model, "decisions", *([usage] if usage is not None else []))
+    _report_ok(target_name, model, "decisions", usage)
 
 
 async def run_edges(
@@ -1116,7 +1125,7 @@ async def run_edges(
 
     # reasoning: every level, one call each; `none` sends thinking disabled, so its reply holds
     # no thinking (Gemini refuses `none` before the network). A model may refuse any level.
-    reasoning_usage: list[TokenUsage] = []
+    reasoning_usage: list[TokenUsage | None] = []
     reasoning_seen: list[str] = []
     for name, level in _REASONING_LEVELS:
         req = LlmRequest(
@@ -1166,7 +1175,7 @@ async def run_edges(
     _report_ok(target_name, model, "max_tokens", resp.usage)
 
     # sampling: temperature, top_p and top_k, one call each; a model may refuse any of them.
-    sampling_usage: list[TokenUsage] = []
+    sampling_usage: list[TokenUsage | None] = []
     sampling_seen: list[str] = []
     for name, sampling in (
         ("temperature", Sampling(temperature=0.5)),
@@ -1338,7 +1347,7 @@ async def run_edges(
     messages = [Message.system(_SYSTEM_PROMPT), Message.user(tool_doc["task"])]
     called: set[str] = set()
     failed_results = 0
-    loop_usage: list[TokenUsage] = []
+    loop_usage: list[TokenUsage | None] = []
     while True:
         if len(loop_usage) == _MAX_LOOP_ROUNDS:
             raise fail("tool_loop", f"no answer after {_MAX_LOOP_ROUNDS} rounds")
@@ -1845,7 +1854,7 @@ async def run_edges(
             refusal = exc.detail
         if not isinstance(refusal, ContextExceededErrorDetail):
             raise fail("embeddings", f"expected context_exceeded for a long text, got {refusal!r}")
-        usage = TokenUsage(input_tokens=embedded.usage.input_tokens, output_tokens=0)
+        usage = TokenUsage(input_tokens=embedded.usage.input_tokens)
         _report_ok(target_name, model, "embeddings", usage)
 
     # transcription: the recording comes back as text, with word times and a speaker where the
@@ -1877,9 +1886,7 @@ async def run_edges(
         counted = transcript.usage
         if counted is None:
             raise fail("transcription", "no usage")
-        usage = TokenUsage(
-            input_tokens=counted.input_tokens or 0, output_tokens=counted.output_tokens or 0
-        )
+        usage = TokenUsage(input_tokens=counted.input_tokens, output_tokens=counted.output_tokens)
         _report_ok(target_name, model, "transcription", usage)
 
     # image: one image from a text, and that image changed.
@@ -1909,9 +1916,7 @@ async def run_edges(
             made = (Base64Source(image.media_type, base64.b64encode(image.data).decode()),)
             if drawn.usage is None:
                 raise fail("image", "no usage")
-            image_usages.append(
-                TokenUsage(drawn.usage.input_tokens or 0, drawn.usage.output_tokens or 0)
-            )
+            image_usages.append(TokenUsage(drawn.usage.input_tokens, drawn.usage.output_tokens))
         _report_ok(target_name, model, "image", *image_usages)
 
     # speech: a sentence read aloud as WAV; speech_stream: the same as PCM while it is made.
@@ -1938,7 +1943,7 @@ async def run_edges(
                 usage = await _decide(recorded, decision_model, state)
             except (LlmProviderError, ValueError) as exc:
                 raise fail("decisions", f"{type(state).__name__}: {exc}") from exc
-            if usage is None or usage.input_tokens == 0:
+            if usage is None or not usage.input_tokens:
                 raise fail("decisions", f"{type(state).__name__}: no token count")
             return usage
 

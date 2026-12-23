@@ -981,10 +981,24 @@ final class TckConformanceTest {
         return p.getLong(name).map(Math::toIntExact).orElse(fallback);
     }
 
+    /** The status of an error; a case that states none expects none. */
+    private static void checkStatus(Integer status, JsonValue.JsonObject expected) {
+        Integer want = expected.getLong("status").map(Long::intValue).orElse(null);
+        if (!Objects.equals(status, want)) {
+            throw new AssertionError("status mismatch: got " + status + ", exp " + want);
+        }
+    }
+
+    private static void putStatus(JsonValue.JsonObject.Builder out, Integer status) {
+        if (status != null) {
+            out.put("status", status.longValue());
+        }
+    }
+
     /** An error from its TCK form {@code {kind, reason?, retry_after_seconds?, status?, phase?}}. */
     private static LlmProviderError errorFrom(JsonValue.JsonObject v) {
         String kind = v.getString("kind").orElseThrow();
-        int status = v.getLong("status").orElse(0L).intValue();
+        Integer status = v.getLong("status").map(Long::intValue).orElse(null);
         return switch (kind) {
             case "rate_limited" ->
                     new LlmProviderError.RateLimited(
@@ -1019,8 +1033,8 @@ final class TckConformanceTest {
                     out.put("retry_after_seconds", (long) secs);
                 }
             }
-            case LlmProviderError.Transient(var status, _) -> out.put("status", (long) status);
-            case LlmProviderError.Status(var status, _) -> out.put("status", (long) status);
+            case LlmProviderError.Transient(var status, _) -> putStatus(out, status);
+            case LlmProviderError.Status(var status, _) -> putStatus(out, status);
             case LlmProviderError.UpstreamTimeout(var phase) -> out.put("phase", phase.wireValue());
             case LlmProviderError.Cancelled _,
                     LlmProviderError.Configuration _,
@@ -1128,7 +1142,7 @@ final class TckConformanceTest {
                 v.getObject("error").map(TckConformanceTest::errorFrom).orElse(null),
                 durationMs(v, "retry_after_ms").orElse(null),
                 Map.of(),
-                v.getBoolean("usage").orElse(false) ? TokenUsage.ZERO : null);
+                v.getBoolean("usage").orElse(false) ? new TokenUsage(0L, 0L, 0L) : null);
     }
 
     private static void runLimiterVectors(Path root, List<String> passed, List<String> failed)
@@ -2975,9 +2989,14 @@ final class TckConformanceTest {
         withTtft.put("has_ttft", call.containsKey("ttft_ms"));
         withTtft.put("has_usage", call.containsKey("usage"));
         Optional<JsonValue.JsonObject> want = exp.getObject("call_end");
+        // A stated usage is compared exactly, and one that the case states in no way fails it.
         if (want.isPresent()
                 && (hasUnstated(want.get(), call, "error_kind", "timeout_phase")
-                        || !isSubset(want.get(), withTtft.build()))) {
+                        || !isSubset(want.get(), withTtft.build())
+                        || (want.get().containsKey("usage")
+                                ? !want.get().get("usage").equals(call.get("usage"))
+                                : !want.get().containsKey("has_usage")
+                                        && call.containsKey("usage")))) {
             throw new AssertionError("observer call_end: got " + call + ", exp " + want.get());
         }
         if (secret != null) {
@@ -3271,20 +3290,14 @@ final class TckConformanceTest {
                 }
             }
             case LlmProviderError.Transient(var status, var detail) -> {
-                Optional<Long> s = expErr.getLong("status");
-                if (s.isPresent() && status != s.get().intValue()) {
-                    throw new AssertionError("status mismatch: got " + status + ", exp " + s.get());
-                }
+                checkStatus(status, expErr);
                 Optional<String> d = expErr.getString("detail");
                 if (d.isPresent() && !d.get().equals(detail)) {
                     throw new AssertionError("detail mismatch: got " + detail + ", exp " + d.get());
                 }
             }
             case LlmProviderError.Status(var status, var message) -> {
-                Optional<Long> s = expErr.getLong("status");
-                if (s.isPresent() && status != s.get().intValue()) {
-                    throw new AssertionError("status mismatch: got " + status + ", exp " + s.get());
-                }
+                checkStatus(status, expErr);
                 Optional<String> m = expErr.getString("message");
                 if (m.isPresent() && !m.get().equals(message)) {
                     throw new AssertionError(

@@ -238,7 +238,7 @@ impl Chat for Connection {
                     let val = json_object(raw_body, "Responses")?;
                     parse_responses_body(&val, model)
                 },
-                |response| Some(response.usage),
+                |response| response.usage,
             )
             .await
     }
@@ -767,30 +767,16 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     with_options(Value::Object(body), &request.provider_options)
 }
 
-fn parse_responses_usage(usage_val: Option<&Value>) -> TokenUsage {
-    let Some(u) = usage_val.and_then(Value::as_object) else {
-        return TokenUsage::default();
-    };
-    // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count!
-    let input_tokens = u
-        .get("input_tokens")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let output_tokens = u
-        .get("output_tokens")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let cached_tokens = u
-        .get("input_tokens_details")
-        .and_then(|d| d.get("cached_tokens"))
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    TokenUsage {
-        input_tokens,
-        output_tokens,
-        cached_tokens,
+fn parse_responses_usage(usage: Option<&Value>) -> Option<TokenUsage> {
+    let usage = usage?;
+    let count = |path: &str| usage.pointer(path).and_then(super::token_count);
+    super::reported(TokenUsage {
+        input_tokens: count("/input_tokens"),
+        // OpenAI's output_tokens already include reasoning_tokens: never add them.
+        output_tokens: count("/output_tokens"),
+        cached_tokens: count("/input_tokens_details/cached_tokens"),
         web_search_requests: None,
-    }
+    })
 }
 
 fn parse_annotation(annotation: &Value) -> Option<Citation> {
@@ -1123,7 +1109,7 @@ fn failed_response_error(response: &Value, model: &str) -> LlmProviderError {
     match response.get("error").and_then(Value::as_object) {
         Some(error) => error_object(error, model),
         None => LlmProviderError::Transient {
-            status: 500,
+            status: None,
             detail: "response.failed".into(),
         },
     }
@@ -1455,10 +1441,7 @@ impl ResponsesStreamTranslator {
         }
         let incomplete = status == "incomplete" || event_name == "response.incomplete";
         let finish_reason = answer_finish(resp, incomplete, self.saw_refusal, self.saw_tool_call);
-        let usage = resp
-            .get("usage")
-            .filter(|u| u.is_object())
-            .map(|u| parse_responses_usage(Some(u)));
+        let usage = parse_responses_usage(resp.get("usage"));
         chunks.push(StreamingChunk::MessageDelta {
             finish_reason: Some(finish_reason),
             usage,

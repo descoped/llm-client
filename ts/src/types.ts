@@ -444,11 +444,13 @@ export type FinishReason =
   | { readonly kind: "malformed_output" }
   | { readonly kind: "filtered"; readonly reason: SafetyCategory };
 
+/** What the provider counted for one call; a count it does not report is absent, never 0 (spec §2.4). */
 export interface TokenUsage {
-  readonly input_tokens: number;
-  readonly output_tokens: number;
-  readonly cached_tokens: number;
-  /** Searches the provider reports; absent when it reports no count. */
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+  /** The part of `input_tokens` read from the provider's cache. */
+  readonly cached_tokens?: number;
+  /** Searches the provider reports. */
   readonly web_search_requests?: number;
 }
 
@@ -460,7 +462,8 @@ export interface UpstreamRoute {
 export interface LlmResponse {
   readonly content: readonly ContentBlock[];
   readonly finish_reason: FinishReason;
-  readonly usage: TokenUsage;
+  /** Absent when the provider reports no count. */
+  readonly usage?: TokenUsage;
   readonly model_id: string;
   readonly upstream_route?: UpstreamRoute;
 }
@@ -2041,13 +2044,16 @@ const TOKEN_USAGE_KEYS = new Set([
 export function parseTokenUsage(value: unknown): TokenUsage {
   const obj = assertObject(value, "TokenUsage");
   rejectUnknownKeys(obj, TOKEN_USAGE_KEYS, "TokenUsage");
-  const web_search_requests = optionalNonNegInt(obj, "web_search_requests", "TokenUsage");
-  return {
-    input_tokens: requireNonNegInt(obj, "input_tokens", "TokenUsage"),
-    output_tokens: requireNonNegInt(obj, "output_tokens", "TokenUsage"),
-    cached_tokens: requireNonNegInt(obj, "cached_tokens", "TokenUsage"),
-    ...(web_search_requests !== undefined ? { web_search_requests } : {}),
+  const usage: TokenUsage = {
+    ...defined("input_tokens", optionalNonNegInt(obj, "input_tokens", "TokenUsage")),
+    ...defined("output_tokens", optionalNonNegInt(obj, "output_tokens", "TokenUsage")),
+    ...defined("cached_tokens", optionalNonNegInt(obj, "cached_tokens", "TokenUsage")),
+    ...defined("web_search_requests", optionalNonNegInt(obj, "web_search_requests", "TokenUsage")),
   };
+  if (Object.keys(usage).length === 0) {
+    throw LlmClientError.configuration("TokenUsage must have a count");
+  }
+  return usage;
 }
 
 const UPSTREAM_ROUTE_KEYS = new Set(["settled_cost_usd", "provider_receipt"]);
@@ -2082,10 +2088,12 @@ export function parseLlmResponse(value: unknown): LlmResponse {
     obj["upstream_route"] !== undefined && obj["upstream_route"] !== null
       ? parseUpstreamRoute(obj["upstream_route"])
       : undefined;
+  const usage =
+    obj["usage"] !== undefined && obj["usage"] !== null ? parseTokenUsage(obj["usage"]) : undefined;
   return {
     content: rawContent.map(parseContentBlock),
     finish_reason: parseFinishReason(obj["finish_reason"]),
-    usage: parseTokenUsage(obj["usage"]),
+    ...(usage !== undefined ? { usage } : {}),
     model_id: requireString(obj, "model_id", "LlmResponse"),
     ...(upstream_route !== undefined ? { upstream_route } : {}),
   };

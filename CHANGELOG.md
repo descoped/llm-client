@@ -30,7 +30,25 @@ All notable changes to `descoped/llm-client` are documented here.
   `list_models` or a stream event is classified like an HTTP error with that body, on every provider and in every
   operation. A `code` from `400` to `599` is read as the status on OpenAI's Responses API too. An `error` object was
   `parse` in `decide` and `list_models`, and one without a known code was `transient` `500` on Gemini; it is now
-  `status` `400`. A text that is too long for an embedding model is `context_exceeded` there as well.
+  `status`. A text that is too long for an embedding model is `context_exceeded` there as well.
+- **An error has a status only when the provider gives one.** The `status` of a `status` or `transient` error is
+  optional. An HTTP error always has it. An error after a `2xx` head has it when its object states a `code` from `400`
+  to `599`, or a `code` or `type` whose status the provider documents. The client put `400`, `500` or `529` there for
+  every other one, such as `server_error` on OpenAI and a failed response without an `error`. Those errors keep their
+  kind and print no number: `upstream error: <message>` and `transient upstream error: <detail>`. In Go the absent
+  status is `0`.
+- **More documented errors after a `2xx` head are recognised.** OpenAI's `slow_down` and `flex_unavailable` are
+  `rate_limited`, as they are on an HTTP `429`; they were `status`. Anthropic's `authentication_error`,
+  `permission_error`, `not_found_error`, `conflict_error` and `request_too_large` have the status that Anthropic
+  documents for them. Its `timeout_error` is `transient` without a status, because Anthropic sends it with several.
+- **A token count that the provider did not report is absent.** The counts of `TokenUsage` were `0` then. Each one is
+  now optional, and so is the `usage` of a response and of the event of a call: it is absent when the provider reported
+  no count at all, in `dispatch` and on a stream alike. A reported `0` stays `0`, and a cassette with a `0` still loads
+  with it. A cassette with a `usage` that has no count is refused. In Go the counts and `Usage` are pointers, and in
+  Java the counts are nullable `Long`s and `TokenUsage.ZERO` is gone.
+- **OpenTelemetry: a reported 0 is on the span.** `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` are set
+  when the event has the count, also when it is 0. The cache count and the counters still take only a count above 0, as
+  the conventions ask.
 - **Chat Completions drops nothing without a sign.** A `content` that is a number, a boolean or an object, a tool call
   that is not a function call, and a unary answer with empty `choices` are `parse`. They gave an answer with the content
   missing.

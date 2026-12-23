@@ -22,7 +22,7 @@ func refuseUpstreamError(kind ProviderKind, answer map[string]any, classify clas
 }
 
 // errorAfterHead is the error of an error object after a 2xx head: that of an answer with this body and the
-// status the object gives, without a delay hint.
+// status the object gives or is read by, without a delay hint.
 func errorAfterHead(kind ProviderKind, stated map[string]any, classify classifier) *LlmProviderError {
 	_, hasMessage := jsonString(stated, "message")
 	if !hasMessage {
@@ -31,13 +31,10 @@ func errorAfterHead(kind ProviderKind, stated map[string]any, classify classifie
 		}
 		stated["message"] = noErrorMessage
 	}
-	status := namedStatus(kind, stated)
+	status, known := namedStatus(kind, stated)
 	// Any other number counts as absent.
 	if code, ok := jsonUint64(stated, "code"); ok && code >= 400 && code <= 599 {
-		status = int(code)
-	}
-	if status == 0 {
-		status = http.StatusBadRequest
+		status, known = int(code), true
 	}
 	body, _ := marshalJSONNoEscape(map[string]any{"error": stated})
 	err := classify(errorResponse{status: status, body: body, kind: kind, afterHead: true})
@@ -45,53 +42,68 @@ func errorAfterHead(kind ProviderKind, stated map[string]any, classify classifie
 		// The provider sent no text.
 		err.Message = ""
 	}
+	if !known {
+		// The provider stated no status (spec §2.6).
+		err.Status = 0
+	}
 	return err
 }
 
-// namedStatus is the status that the code or the type of an error object names, 0 for none.
-func namedStatus(kind ProviderKind, stated map[string]any) int {
+// namedStatus is the status that the code or the type of an error object names, and true; or the one by whose rules the
+// object is read, and false (spec §7).
+func namedStatus(kind ProviderKind, stated map[string]any) (status int, known bool) {
 	code, _ := jsonString(stated, "code")
 	errType, _ := jsonString(stated, "type")
 	switch kind {
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter:
 		message, _ := jsonString(stated, "message")
-		if isOpenAIContextOverflow(code, errType, message) {
-			return http.StatusBadRequest
+		switch {
+		case isOpenAIContextOverflow(code, errType, message):
+			return http.StatusBadRequest, false
+		case code == "rate_limit_exceeded" || code == "slow_down" || code == "flex_unavailable" ||
+			errType == "rate_limit_error":
+			return http.StatusTooManyRequests, true
+		case code == "server_is_overloaded" || errType == "service_unavailable_error":
+			return http.StatusServiceUnavailable, true
+		case isServerFailure(code, errType):
+			return http.StatusInternalServerError, false
 		}
-		if code == "rate_limit_exceeded" || errType == "rate_limit_error" {
-			return http.StatusTooManyRequests
-		}
-		return openAITransientStatus(code, errType)
 	case ProviderKindAnthropic:
+		// The status that Anthropic documents for an error type, but for invalid_request_error, which it uses
+		// for several.
 		switch errType {
-		case "rate_limit_error":
-			return http.StatusTooManyRequests
+		case "authentication_error":
+			return http.StatusUnauthorized, true
 		case "billing_error":
-			return http.StatusPaymentRequired
+			return http.StatusPaymentRequired, true
+		case "permission_error":
+			return http.StatusForbidden, true
+		case "not_found_error":
+			return http.StatusNotFound, true
+		case "conflict_error":
+			return http.StatusConflict, true
+		case "request_too_large":
+			return http.StatusRequestEntityTooLarge, true
+		case "rate_limit_error":
+			return http.StatusTooManyRequests, true
 		case "overloaded_error":
-			return 529
+			return 529, true
 		case "api_error":
-			return http.StatusInternalServerError
+			return http.StatusInternalServerError, true
 		case "timeout_error":
-			return http.StatusGatewayTimeout
+			// Anthropic sends it with several statuses.
+			return http.StatusGatewayTimeout, false
 		}
 	case ProviderKindGemini, ProviderKindSystemOne:
 	}
-	return 0
+	return http.StatusBadRequest, false
 }
 
-// openAITransientStatus is the status of a server-side failure an OpenAI-family error object names by its code or its
-// type, 0 for any other error (spec §7).
-func openAITransientStatus(code, errType string) int {
-	switch {
-	case code == "overloaded" || errType == "overloaded_error":
-		return 529
-	case code == "server_is_overloaded" || errType == "service_unavailable_error":
-		return http.StatusServiceUnavailable
-	case code == "server_error" || errType == "server_error" || errType == "api_error":
-		return http.StatusInternalServerError
-	}
-	return 0
+// isServerFailure reports whether an error object of OpenAI's dialect names a failure of the server that has no
+// documented status (spec §7).
+func isServerFailure(code, errType string) bool {
+	return code == "overloaded" || code == "server_error" ||
+		errType == "overloaded_error" || errType == "server_error" || errType == "api_error"
 }
 
 // isOpenAIContextOverflow is the context-overflow rule of OpenAI's dialect (spec §7), for an error body and a

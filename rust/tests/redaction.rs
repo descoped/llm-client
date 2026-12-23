@@ -97,7 +97,7 @@ async fn neither_the_key_nor_an_mcp_token_reaches_the_error_or_the_limiter() {
     assert_eq!(
         error,
         LlmProviderError::Status {
-            status: 400,
+            status: Some(400),
             message: "invalid_request_error: key <redacted:api_key>, server token <redacted:oauth_bearer>"
                 .to_owned(),
         }

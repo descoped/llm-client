@@ -162,7 +162,7 @@ TypeScript exposes response projections as free functions over plain `LlmRespons
 | Finish reason | `FinishReason` | `FinishReason` | `FinishReason` | `FinishReason` | `FinishReason` |
 | Malformed output | `FinishReason::MalformedOutput` | `{ kind: "malformed_output" }` | `FinishReasonMalformedOutput` | `FinishReason.MalformedOutput` | `FinishReasonMalformedOutput` |
 | Safety category | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` |
-| Token usage | `TokenUsage` | `TokenUsage` | `TokenUsage` | `TokenUsage` | `TokenUsage` |
+| Token usage | `Option<TokenUsage>` | `TokenUsage` | `TokenUsage` | `TokenUsage` | `*TokenUsage` |
 | Upstream route metadata | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` |
 
 ## Streaming
@@ -401,6 +401,7 @@ live in `io.descoped.llm.client.error`.
 | --- | --- | --- | --- | --- | --- |
 | Provider call error | `LlmProviderError` | `LlmProviderError` / `LlmClientError` | `LlmProviderError` | `LlmProviderError` / `LlmProviderException` | `*LlmProviderError` |
 | Timeout phase enum | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` | `UpstreamTimeoutPhase` |
+| Status of a provider error | `Option<u16>` | `status?: number` | `int \| None` | `@Nullable Integer` | `uint16`, `0` for none |
 | Profile validation error | `ProfileError` | `ProfileError` / `ProfileValidationError` | `ProfileError` | `ProfileError` / `ProfileException` | `*ProfileError` |
 | Model routing error | `ModelRouteError` | `ModelRouteError` / `ModelRoutingError` | `ModelRouteError` | `ModelRouteError` / `ModelRouteException` | `*ModelRouteError` |
 | Stream aggregator error | `AggregatorError` | `AggregatorError` / `StreamAggregatorError` | `AggregatorError` | `AggregatorError` / `AggregatorException` | `*AggregatorError` |

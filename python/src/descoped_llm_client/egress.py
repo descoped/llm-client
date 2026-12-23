@@ -1444,7 +1444,7 @@ class HttpEgress:
         resp, permit, secrets = head.response, head.permit, head.secrets
         idle = self._options.stream_idle
         # The latest usage a chunk stated, reported to the limiter when the stream ends.
-        usage = items.no_usage
+        usage: TokenUsage | None = None
         # The initial chunks first, then each piece the decoder reads from the body.
         pending: Iterable[C] = initial_chunks
         ended = False

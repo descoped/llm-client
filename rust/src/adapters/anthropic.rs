@@ -245,7 +245,7 @@ impl Chat for Connection {
                     let val = json_object(raw_body, "Anthropic")?;
                     parse_anthropic_body(&val, model)
                 },
-                |response| Some(response.usage),
+                |response| response.usage,
             )
             .await
     }
@@ -811,35 +811,20 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     with_options(Value::Object(body), &request.provider_options)
 }
 
-fn parse_anthropic_usage(usage_val: Option<&Value>) -> TokenUsage {
-    let Some(u) = usage_val.and_then(Value::as_object) else {
-        return TokenUsage::default();
-    };
-    let base_in = u
-        .get("input_tokens")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let cache_create = u
-        .get("cache_creation_input_tokens")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let cache_read = u
-        .get("cache_read_input_tokens")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    let output_tokens = u
-        .get("output_tokens")
-        .and_then(super::token_count)
-        .unwrap_or(0);
-    TokenUsage {
-        input_tokens: super::token_sum(&[base_in, cache_create, cache_read]),
-        output_tokens,
-        cached_tokens: cache_read,
-        web_search_requests: u
-            .get("server_tool_use")
-            .and_then(|s| s.get("web_search_requests"))
-            .and_then(super::token_count),
-    }
+fn parse_anthropic_usage(usage: Option<&Value>) -> Option<TokenUsage> {
+    let usage = usage?;
+    let count = |path: &str| usage.pointer(path).and_then(super::token_count);
+    let cached_tokens = count("/cache_read_input_tokens");
+    super::reported(TokenUsage {
+        input_tokens: super::token_sum(&[
+            count("/input_tokens"),
+            count("/cache_creation_input_tokens"),
+            cached_tokens,
+        ]),
+        output_tokens: count("/output_tokens"),
+        cached_tokens,
+        web_search_requests: count("/server_tool_use/web_search_requests"),
+    })
 }
 
 /// A search result that backs a text, as a [`Citation`]; other kinds of location have no URL.
@@ -1307,13 +1292,11 @@ impl AnthropicStreamTranslator {
                 let stop_details = delta.and_then(|d| d.get("stop_details"));
                 let finish_reason =
                     stop_reason.map(|sr| map_anthropic_stop_reason(&sr, stop_details));
-                let stated = val.get("usage").and_then(Value::as_object);
-                if let Some(usage) = stated {
+                if let Some(usage) = val.get("usage").and_then(Value::as_object) {
                     merge_counts(&mut self.usage, usage);
                 }
                 // Without a new count those of `message_start` stand (spec §7).
-                let usage = (stated.is_some() || !self.usage.is_empty())
-                    .then(|| parse_anthropic_usage(Some(&Value::Object(self.usage.clone()))));
+                let usage = parse_anthropic_usage(Some(&Value::Object(self.usage.clone())));
                 chunks.push(StreamingChunk::MessageDelta {
                     finish_reason,
                     usage,

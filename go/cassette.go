@@ -599,7 +599,7 @@ func (p *ReplayProvider) Close() error {
 // given never reaches a recorded entry, a cassette or a later replay (docs/guide/cassettes.md).
 func cloneResponse(r LlmResponse) LlmResponse {
 	out := r
-	out.Usage.WebSearchRequests = clonePointer(r.Usage.WebSearchRequests)
+	out.Usage = cloneUsage(r.Usage)
 	if r.Content != nil {
 		out.Content = make([]ContentBlock, len(r.Content))
 		for i, block := range r.Content {
@@ -671,6 +671,19 @@ func cloneCitations(citations []Citation) []Citation {
 }
 
 func cloneString(s *string) *string { return clonePointer(s) }
+
+// cloneUsage deep-copies a usage, so the holders of two copies never see each other's changes.
+func cloneUsage(u *TokenUsage) *TokenUsage {
+	if u == nil {
+		return nil
+	}
+	return &TokenUsage{
+		InputTokens:       clonePointer(u.InputTokens),
+		OutputTokens:      clonePointer(u.OutputTokens),
+		CachedTokens:      clonePointer(u.CachedTokens),
+		WebSearchRequests: clonePointer(u.WebSearchRequests),
+	}
+}
 
 func clonePointer[T any](p *T) *T {
 	if p == nil {

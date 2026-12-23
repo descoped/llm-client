@@ -60,18 +60,39 @@ pub enum LlmProviderError {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
-    #[error("transient upstream error ({status}): {detail}")]
-    Transient { status: u16, detail: String },
+    #[error("transient upstream error{}: {detail}", in_parentheses(*status))]
+    Transient {
+        /// The HTTP status; `None` for an error inside a `2xx` answer or stream that states none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        detail: String,
+    },
     #[error("upstream timeout during {}", phase.as_str())]
     UpstreamTimeout { phase: UpstreamTimeoutPhase },
-    #[error("unexpected HTTP status {status}: {message}")]
-    Status { status: u16, message: String },
+    #[error("{}: {message}", status_text(*status))]
+    Status {
+        /// The HTTP status; `None` for an error inside a `2xx` answer or stream that states none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        message: String,
+    },
     #[error("parse error: {detail}")]
     Parse { detail: String },
     #[error("HTTP transport error: {detail}")]
     Http { detail: String },
     #[error("internal invariant error: {detail}")]
     Internal { detail: String },
+}
+
+fn in_parentheses(status: Option<u16>) -> String {
+    status.map_or_else(String::new, |status| format!(" ({status})"))
+}
+
+fn status_text(status: Option<u16>) -> String {
+    status.map_or_else(
+        || "upstream error".to_owned(),
+        |status| format!("unexpected HTTP status {status}"),
+    )
 }
 
 fn after_colon(message: Option<&str>) -> String {

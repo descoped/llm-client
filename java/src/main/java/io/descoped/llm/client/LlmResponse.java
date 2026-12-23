@@ -16,7 +16,7 @@ import org.jspecify.annotations.Nullable;
  *
  * @param content ordered content blocks preserving wire arrival order
  * @param finishReason completion termination reason
- * @param usage normalized token usage
+ * @param usage normalized token usage, or {@code null} when the provider reports no count
  * @param modelId wire-reported model ID (or requested model if absent)
  * @param upstreamRoute optional routing aggregator metadata (e.g. OpenRouter)
  */
@@ -24,7 +24,7 @@ import org.jspecify.annotations.Nullable;
 public record LlmResponse(
         List<ContentBlock> content,
         FinishReason finishReason,
-        TokenUsage usage,
+        @Nullable TokenUsage usage,
         String modelId,
         @Nullable UpstreamRoute upstreamRoute) {
 
@@ -35,7 +35,6 @@ public record LlmResponse(
     public LlmResponse {
         content = List.copyOf(Objects.requireNonNull(content, "content"));
         Objects.requireNonNull(finishReason, "finishReason");
-        Objects.requireNonNull(usage, "usage");
         Objects.requireNonNull(modelId, "modelId");
     }
 
@@ -214,9 +213,11 @@ public record LlmResponse(
         JsonValue.JsonObject.Builder b =
                 JsonValue.objectBuilder()
                         .put("content", JsonValue.array(blocks))
-                        .put("finish_reason", finishReason.toJson())
-                        .put("usage", usage.toJson())
-                        .put("model_id", modelId);
+                        .put("finish_reason", finishReason.toJson());
+        if (usage != null) {
+            b.put("usage", usage.toJson());
+        }
+        b.put("model_id", modelId);
         if (upstreamRoute != null) {
             b.put("upstream_route", upstreamRoute.toJson());
         }
@@ -262,10 +263,8 @@ public record LlmResponse(
         }
         FinishReason finishReason = FinishReason.fromJson(frVal);
         JsonValue usageVal = obj.get("usage");
-        if (usageVal == null || usageVal.isNull()) {
-            throw new LlmProviderError.Configuration("LlmResponse missing 'usage'").toException();
-        }
-        TokenUsage usage = TokenUsage.fromJson(usageVal);
+        TokenUsage usage =
+                usageVal == null || usageVal.isNull() ? null : TokenUsage.fromJson(usageVal);
         String modelId =
                 obj.getString("model_id")
                         .orElseThrow(

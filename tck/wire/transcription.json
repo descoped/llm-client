@@ -3353,8 +3353,7 @@
             "outcome": "ok",
             "usage": {
               "input_tokens": 100,
-              "output_tokens": 10,
-              "cached_tokens": 0
+              "output_tokens": 10
             }
           }
         }

@@ -109,8 +109,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -247,8 +246,7 @@
             "kind": "message_delta",
             "usage": {
               "input_tokens": 10,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         ],
@@ -264,8 +262,7 @@
           },
           "usage": {
             "input_tokens": 10,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6-luna"
         }
@@ -379,8 +376,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -632,8 +628,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -746,8 +741,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -864,8 +858,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -982,8 +975,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -1100,8 +1092,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -1218,8 +1209,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -1336,8 +1326,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -1478,8 +1467,7 @@
             "kind": "message_delta",
             "usage": {
               "input_tokens": 10,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         ],
@@ -1495,8 +1483,7 @@
           },
           "usage": {
             "input_tokens": 10,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6-luna"
         }
@@ -1658,8 +1645,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -1772,8 +1758,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -1884,8 +1869,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -1991,8 +1975,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -2152,8 +2135,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         },
@@ -2177,6 +2159,7 @@
           "call_end": {
             "operation": "dispatch",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 2
           }
         }
@@ -2316,8 +2299,7 @@
             "kind": "message_delta",
             "usage": {
               "input_tokens": 10,
-              "output_tokens": 2,
-              "cached_tokens": 0
+              "output_tokens": 2
             }
           }
         ],
@@ -2333,8 +2315,7 @@
           },
           "usage": {
             "input_tokens": 10,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gpt-6-luna"
         }
@@ -2445,8 +2426,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -2842,8 +2822,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }
@@ -3192,8 +3171,7 @@
           },
           "usage": {
             "input_tokens": 8,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "qwen3-coder"
         }

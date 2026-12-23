@@ -858,7 +858,7 @@ fn budget_param(params: &Value, name: &str, default: u32) -> u32 {
 
 /// An `LlmProviderError` from its TCK form `{kind, reason?, retry_after_seconds?, status?, phase?}`.
 fn error_from(v: &Value) -> LlmProviderError {
-    let status = || u16::try_from(v["status"].as_u64().unwrap_or(0)).unwrap();
+    let status = || v["status"].as_u64().map(|s| u16::try_from(s).unwrap());
     match v["kind"].as_str().unwrap() {
         "rate_limited" => LlmProviderError::RateLimited {
             reason: serde_json::from_value(v["reason"].clone()).unwrap(),
@@ -897,7 +897,9 @@ fn error_projection(e: &LlmProviderError) -> Value {
             }
         }
         LlmProviderError::Transient { status, .. } | LlmProviderError::Status { status, .. } => {
-            out["status"] = json!(status);
+            if let Some(s) = status {
+                out["status"] = json!(s);
+            }
         }
         LlmProviderError::UpstreamTimeout { phase } => out["phase"] = json!(phase),
         LlmProviderError::Cancelled
@@ -1656,6 +1658,15 @@ fn unstated<'a>(expected: &Value, actual: &Value, fields: &[&'a str]) -> Option<
         .find(|f| expected.get(f).is_none() && actual.get(f).is_some_and(|v| !v.is_null()))
 }
 
+/// Whether the event has exactly the `usage` that the case states, and none when it states neither that nor
+/// `has_usage`.
+fn has_usage_of(expected: &Value, call: &Value) -> bool {
+    match expected.get("usage") {
+        Some(usage) => call.get("usage") == Some(usage),
+        None => expected.get("has_usage").is_some() || call["has_usage"] == false,
+    }
+}
+
 fn check_observer(
     recorder: &Recorder,
     expected: &Value,
@@ -1709,6 +1720,7 @@ fn check_observer(
     call["has_usage"] = Value::Bool(calls[0].usage.is_some());
     if let Some(exp) = obs.get("call_end")
         && (unstated(exp, &call, &["error_kind", "timeout_phase"]).is_some()
+            || !has_usage_of(exp, &call)
             || !is_subset(exp, &call))
     {
         return Err(format!(
@@ -2524,10 +2536,9 @@ fn verify_expected_error(err: &LlmProviderError, exp_err: &Value) -> Result<(), 
             }
         }
         LlmProviderError::Transient { status, .. } | LlmProviderError::Status { status, .. } => {
-            if let Some(s) = exp_err.get("status").and_then(Value::as_u64)
-                && (*status as u64) != s
-            {
-                return Err(format!("status mismatch: got {status}, exp {s}"));
+            let expected = exp_err.get("status").and_then(Value::as_u64);
+            if status.map(u64::from) != expected {
+                return Err(format!("status mismatch: got {status:?}, exp {expected:?}"));
             }
             if let LlmProviderError::Transient { detail, .. } = err
                 && let Some(d) = exp_err.get("detail").and_then(Value::as_str)

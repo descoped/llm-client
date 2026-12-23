@@ -82,7 +82,9 @@ resp, err := llmclient.CollectStream(stream, func(chunk llmclient.StreamingChunk
 if err != nil {
 	return err
 }
-fmt.Printf("\nusage: in=%d out=%d\n", resp.Usage.InputTokens, resp.Usage.OutputTokens)
+if u := resp.Usage; u != nil && u.InputTokens != nil && u.OutputTokens != nil {
+	fmt.Printf("\nusage: in=%d out=%d\n", *u.InputTokens, *u.OutputTokens)
+}
 ```
 
 ### Multi-turn tool calling & verbatim replay

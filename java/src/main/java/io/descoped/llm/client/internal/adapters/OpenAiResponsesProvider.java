@@ -835,20 +835,15 @@ public final class OpenAiResponsesProvider implements Provider {
         }
     }
 
-    private static TokenUsage parseUsage(Optional<JsonValue> usageVal) {
-        Optional<JsonValue.JsonObject> uOpt = usageVal.flatMap(JsonValue::asObject);
-        if (uOpt.isEmpty()) {
-            return TokenUsage.ZERO;
-        }
-        JsonValue.JsonObject u = uOpt.get();
-        // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count.
-        long inputTokens = AdapterSupport.tokenCount(u, "input_tokens").orElse(0L);
-        long outputTokens = AdapterSupport.tokenCount(u, "output_tokens").orElse(0L);
-        long cachedTokens =
-                u.getObject("input_tokens_details")
-                        .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
-                        .orElse(0L);
-        return new TokenUsage(inputTokens, outputTokens, cachedTokens);
+    private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject usage) {
+        return AdapterSupport.reported(
+                new TokenUsage(
+                        AdapterSupport.tokenCount(usage, "input_tokens").orElse(null),
+                        // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count.
+                        AdapterSupport.tokenCount(usage, "output_tokens").orElse(null),
+                        usage.getObject("input_tokens_details")
+                                .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
+                                .orElse(null)));
     }
 
     /** The id of a call's item: its {@code call_id}, else its {@code id}, else a minted one (spec §7). */
@@ -1060,7 +1055,12 @@ public final class OpenAiResponsesProvider implements Provider {
         }
 
         String modelId = obj.getString("model").filter(s -> !s.isEmpty()).orElse(fallbackModel);
-        return new LlmResponse(content, finishReason, parseUsage(obj.optional("usage")), modelId, null);
+        return new LlmResponse(
+                content,
+                finishReason,
+                parseUsage(obj.getObject("usage").orElseGet(JsonValue::emptyObject)),
+                modelId,
+                null);
     }
 
     /**
@@ -1083,7 +1083,7 @@ public final class OpenAiResponsesProvider implements Provider {
     private static LlmProviderError failedResponseError(JsonValue.JsonObject response, String model) {
         return response.getObject("error")
                 .map(error -> errorObject(error, model))
-                .orElseGet(() -> new LlmProviderError.Transient(500, "response.failed"));
+                .orElseGet(() -> new LlmProviderError.Transient(null, "response.failed"));
     }
 
     private static FinishReason mapIncompleteReason(String reason) {
@@ -1245,9 +1245,7 @@ public final class OpenAiResponsesProvider implements Provider {
                         finishReason = FinishReason.END_TURN;
                     }
                     TokenUsage usage =
-                            resp.getObject("usage")
-                                    .map(u -> parseUsage(Optional.of(u)))
-                                    .orElse(null);
+                            parseUsage(resp.getObject("usage").orElseGet(JsonValue::emptyObject));
                     chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
                 }
                 case "error" -> {

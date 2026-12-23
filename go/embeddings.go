@@ -130,7 +130,7 @@ func embedCallUsage(resp *EmbeddingResponse) *TokenUsage {
 	if resp.Usage == nil {
 		return nil
 	}
-	return &TokenUsage{InputTokens: resp.Usage.InputTokens}
+	return &TokenUsage{InputTokens: clonePointer(&resp.Usage.InputTokens)}
 }
 
 // checkEmbeddingRequest runs the checks of the request before any HTTP call, in the spec's order.

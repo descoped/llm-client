@@ -125,8 +125,7 @@ pub struct CallEndEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
     /// With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens.
-    /// Absent for `list_models`, and when the provider reports no tokens for any
-    /// other call than chat.
+    /// Absent for `list_models`, and when the provider reports no count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
     /// `transcribe` only: the length of the recording, when the provider reports it.
@@ -445,7 +444,7 @@ impl Chat for ObservedChat {
                 self.inner.dispatch(request, cancel),
             )
             .await;
-        call.finish_result(&result, |response| Some(response.usage));
+        call.finish_result(&result, |response| response.usage);
         result
     }
 
@@ -624,7 +623,7 @@ impl<C: StreamItem> ObservedStream<C> {
             inner,
             call,
             first_output: None,
-            usage: C::NO_USAGE,
+            usage: None,
         }
     }
 }

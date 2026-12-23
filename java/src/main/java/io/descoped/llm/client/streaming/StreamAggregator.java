@@ -225,7 +225,7 @@ public final class StreamAggregator {
         return new LlmResponse(
                 List.copyOf(content),
                 fr,
-                usage == null ? TokenUsage.ZERO : usage,
+                usage,
                 modelId == null ? "" : modelId,
                 upstreamRoute);
     }

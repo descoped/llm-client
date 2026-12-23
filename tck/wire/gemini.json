@@ -306,6 +306,7 @@
           "call_end": {
             "operation": "dispatch",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 2
           }
         }
@@ -491,7 +492,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "It is sunny and 18C in Oslo." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 30, "output_tokens": 10, "cached_tokens": 0 },
+          "usage": { "input_tokens": 30, "output_tokens": 10 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -695,8 +696,7 @@
           },
           "usage": {
             "input_tokens": 30,
-            "output_tokens": 10,
-            "cached_tokens": 0
+            "output_tokens": 10
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -943,8 +943,7 @@
           },
           "usage": {
             "input_tokens": 30,
-            "output_tokens": 10,
-            "cached_tokens": 0
+            "output_tokens": 10
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -1088,8 +1087,7 @@
           },
           "usage": {
             "input_tokens": 20,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -1229,7 +1227,7 @@
           {"kind": "tool_use_delta", "partial_args": "{}"},
           {"kind": "tool_use_signature", "signature": "fc-sig-1"},
           {"kind": "tool_use_stop"},
-          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 9, "output_tokens": 7, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 9, "output_tokens": 7}}
         ],
         "response": {
           "content": [
@@ -1237,7 +1235,7 @@
             { "kind": "tool_use", "id": "fc-1", "name": "ping", "input": {}, "signature": "fc-sig-1" }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 9, "output_tokens": 7, "cached_tokens": 0 },
+          "usage": { "input_tokens": 9, "output_tokens": 7 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -1286,7 +1284,7 @@
         "response": {
           "content": [],
           "finish_reason": { "kind": "malformed_output" },
-          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -1369,12 +1367,12 @@
         "outcome": "ok",
         "chunks": [
           {"kind": "model_id", "model": "gemini-3.8-flash"},
-          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}, "usage": {"input_tokens": 7, "output_tokens": 0, "cached_tokens": 0}}
+          {"kind": "message_delta", "finish_reason": {"kind": "filtered", "reason": {"kind": "safety"}}, "usage": {"input_tokens": 7}}
         ],
         "response": {
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 7, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 7 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -1446,9 +1444,7 @@
             }
           },
           "usage": {
-            "input_tokens": 12,
-            "output_tokens": 0,
-            "cached_tokens": 0
+            "input_tokens": 12
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -1534,8 +1530,7 @@
           },
           "usage": {
             "input_tokens": 1,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": ".."
         }
@@ -1621,8 +1616,7 @@
           },
           "usage": {
             "input_tokens": 1,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "."
         }
@@ -1768,7 +1762,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Sunny, no news." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 40, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 40, "output_tokens": 5 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -2007,8 +2001,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -2166,7 +2159,7 @@
         "response": {
           "content": [{"kind": "text", "text": "Bergen."}],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -2223,7 +2216,7 @@
             { "kind": "text", "text": "Hello" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -2269,7 +2262,7 @@
             { "kind": "text", "text": "Hello" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         },
         "chunks": [
@@ -2285,7 +2278,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 5, "output_tokens": 9, "cached_tokens": 0 }
+            "usage": { "input_tokens": 5, "output_tokens": 9 }
           }
         ]
       }
@@ -2392,8 +2385,7 @@
           },
           "usage": {
             "input_tokens": 5,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -2476,8 +2468,7 @@
           },
           "usage": {
             "input_tokens": 5,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -2528,8 +2519,7 @@
             },
             "usage": {
               "input_tokens": 5,
-              "output_tokens": 9,
-              "cached_tokens": 0
+              "output_tokens": 9
             }
           }
         ]
@@ -2695,7 +2685,7 @@
             }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 12, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -2761,7 +2751,7 @@
             }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 12, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         },
         "chunks": [
@@ -2776,7 +2766,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 12, "output_tokens": 9, "cached_tokens": 0 }
+            "usage": { "input_tokens": 12, "output_tokens": 9 }
           }
         ]
       }
@@ -2869,8 +2859,7 @@
             },
             "usage": {
               "input_tokens": 6,
-              "output_tokens": 1,
-              "cached_tokens": 0
+              "output_tokens": 1
             }
           }
         ],
@@ -2886,8 +2875,7 @@
           },
           "usage": {
             "input_tokens": 6,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -2902,6 +2890,7 @@
           "call_end": {
             "operation": "dispatch_stream",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 1
           }
         }
@@ -2956,7 +2945,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Oslo" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 6, "output_tokens": 1, "cached_tokens": 0 },
+          "usage": { "input_tokens": 6, "output_tokens": 1 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -3027,7 +3016,7 @@
     },
     {
       "id": "wire/gemini/usage-counts-not-non-negative-integers-unreported",
-      "description": "A Gemini usage count that is negative or fractional counts as unreported (0) in each bucket of the sum",
+      "description": "A Gemini usage count that is negative or fractional counts as unreported in each bucket of a sum, and a sum without a count is absent",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
@@ -3106,9 +3095,7 @@
             "kind": "end_turn"
           },
           "usage": {
-            "input_tokens": 0,
-            "output_tokens": 5,
-            "cached_tokens": 0
+            "output_tokens": 5
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -3116,7 +3103,7 @@
     },
     {
       "id": "wire/gemini/usage-counts-written-with-fraction-or-exponent-unreported",
-      "description": "A Gemini usage count written with a fraction or an exponent (9.0, 1e1, 2.0) is not an integer and counts as unreported (0) in each bucket of the sum",
+      "description": "A Gemini usage count written with a fraction or an exponent (9.0, 1e1, 2.0) is not an integer and counts as unreported in each bucket of a sum, and a sum without a count is absent",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
@@ -3195,9 +3182,7 @@
             "kind": "end_turn"
           },
           "usage": {
-            "input_tokens": 0,
-            "output_tokens": 5,
-            "cached_tokens": 0
+            "output_tokens": 5
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -3284,9 +3269,7 @@
             "kind": "end_turn"
           },
           "usage": {
-            "input_tokens": 0,
-            "output_tokens": 9007199254740991,
-            "cached_tokens": 0
+            "output_tokens": 9007199254740991
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -3532,8 +3515,7 @@
           },
           "usage": {
             "input_tokens": 30,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -3645,8 +3627,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -4216,8 +4197,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -4580,8 +4560,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 2,
-            "cached_tokens": 0
+            "output_tokens": 2
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -5897,8 +5876,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -6006,8 +5984,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -6115,8 +6092,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -6348,7 +6324,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -6656,7 +6632,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "get_weather", "input": { "city": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -6813,7 +6789,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "find_places", "input": { "near": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -6929,7 +6905,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "{\"answer\":\"Sunny\"}" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -7195,8 +7171,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -7469,8 +7444,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -7601,8 +7575,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -7646,7 +7619,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "The first part" }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 5, "output_tokens": 2, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 2 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -7728,8 +7701,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -7760,7 +7732,6 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
               "output_tokens": 9
             }
@@ -7806,7 +7777,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "The first part" }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 5, "output_tokens": 2, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 2 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -7844,7 +7815,7 @@
         "response": {
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "recitation" } },
-          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -7923,8 +7894,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -7954,7 +7924,6 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
               "output_tokens": 9
             }
@@ -8047,8 +8016,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -8087,7 +8055,7 @@
         "response": {
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "blocklist" } },
-          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -8125,7 +8093,7 @@
         "response": {
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "prohibited_content" } },
-          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -8163,7 +8131,7 @@
         "response": {
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "sensitive_pii" } },
-          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -8201,7 +8169,7 @@
         "response": {
           "content": [],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "other", "reason": "TOO_MANY_TOOL_CALLS" } },
-          "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -8249,7 +8217,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 }
+            "usage": { "input_tokens": 4, "output_tokens": 2 }
           }
         ]
       }
@@ -8343,7 +8311,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "No" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -8618,8 +8586,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -8730,7 +8697,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 25, "cached_tokens": 0 },
+          "usage": { "input_tokens": 20, "output_tokens": 25 },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -8850,8 +8817,7 @@
           },
           "usage": {
             "input_tokens": 20,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -8947,7 +8913,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 20, "output_tokens": 25, "cached_tokens": 0 }
+            "usage": { "input_tokens": 20, "output_tokens": 25 }
           }
         ],
         "response": {
@@ -8989,7 +8955,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 25, "cached_tokens": 0 },
+          "usage": { "input_tokens": 20, "output_tokens": 25 },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -9155,8 +9121,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -9271,7 +9236,6 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
               "output_tokens": 9
             }
@@ -9494,8 +9458,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -9607,7 +9570,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 452, "output_tokens": 56, "cached_tokens": 0 },
+          "usage": { "input_tokens": 452, "output_tokens": 56 },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -9736,7 +9699,7 @@
             }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 72, "output_tokens": 32, "cached_tokens": 0 },
+          "usage": { "input_tokens": 72, "output_tokens": 32 },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -9839,7 +9802,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 72, "output_tokens": 32, "cached_tokens": 0 }
+            "usage": { "input_tokens": 72, "output_tokens": 32 }
           }
         ],
         "response": {
@@ -9877,7 +9840,7 @@
             }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 72, "output_tokens": 32, "cached_tokens": 0 },
+          "usage": { "input_tokens": 72, "output_tokens": 32 },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -10078,7 +10041,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Any time." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 200, "output_tokens": 3, "cached_tokens": 0 },
+          "usage": { "input_tokens": 200, "output_tokens": 3 },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -10246,8 +10209,7 @@
           },
           "usage": {
             "input_tokens": 1770,
-            "output_tokens": 441,
-            "cached_tokens": 0
+            "output_tokens": 441
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -10409,8 +10371,7 @@
             },
             "usage": {
               "input_tokens": 1770,
-              "output_tokens": 441,
-              "cached_tokens": 0
+              "output_tokens": 441
             }
           }
         ],
@@ -10460,8 +10421,7 @@
           },
           "usage": {
             "input_tokens": 1770,
-            "output_tokens": 441,
-            "cached_tokens": 0
+            "output_tokens": 441
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -10664,8 +10624,7 @@
           },
           "usage": {
             "input_tokens": 1770,
-            "output_tokens": 441,
-            "cached_tokens": 0
+            "output_tokens": 441
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -10873,8 +10832,7 @@
           },
           "usage": {
             "input_tokens": 1770,
-            "output_tokens": 441,
-            "cached_tokens": 0
+            "output_tokens": 441
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -11037,8 +10995,7 @@
           },
           "usage": {
             "input_tokens": 1310,
-            "output_tokens": 57,
-            "cached_tokens": 0
+            "output_tokens": 57
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -11168,8 +11125,7 @@
             },
             "usage": {
               "input_tokens": 1310,
-              "output_tokens": 57,
-              "cached_tokens": 0
+              "output_tokens": 57
             }
           }
         ],
@@ -11196,8 +11152,7 @@
           },
           "usage": {
             "input_tokens": 1310,
-            "output_tokens": 57,
-            "cached_tokens": 0
+            "output_tokens": 57
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -11399,8 +11354,7 @@
           },
           "usage": {
             "input_tokens": 1310,
-            "output_tokens": 57,
-            "cached_tokens": 0
+            "output_tokens": 57
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -11518,8 +11472,7 @@
           },
           "usage": {
             "input_tokens": 6,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -11715,8 +11668,7 @@
           },
           "usage": {
             "input_tokens": 5300,
-            "output_tokens": 126,
-            "cached_tokens": 0
+            "output_tokens": 126
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -11906,8 +11858,7 @@
           },
           "usage": {
             "input_tokens": 40,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -12461,8 +12412,7 @@
           },
           "usage": {
             "input_tokens": 6,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -12559,8 +12509,7 @@
           },
           "usage": {
             "input_tokens": 6,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -12646,8 +12595,7 @@
           },
           "usage": {
             "input_tokens": 6,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -12732,8 +12680,7 @@
           },
           "usage": {
             "input_tokens": 6,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -12835,8 +12782,7 @@
           },
           "usage": {
             "input_tokens": 6,
-            "output_tokens": 1120,
-            "cached_tokens": 0
+            "output_tokens": 1120
           },
           "model_id": "gemini-3-pro-image"
         }
@@ -12933,8 +12879,7 @@
           },
           "usage": {
             "input_tokens": 5,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -13006,7 +12951,7 @@
             { "kind": "text", "text": "After" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -13084,7 +13029,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 }
+            "usage": { "input_tokens": 10, "output_tokens": 5 }
           }
         ],
         "response": {
@@ -13108,7 +13053,7 @@
             { "kind": "text", "text": "After" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -13196,7 +13141,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Done" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -13252,7 +13197,7 @@
             { "kind": "tool_use", "id": "call_1", "name": "write_note", "input": { "body": "first" } }
           ],
           "finish_reason": { "kind": "malformed_output" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -13310,7 +13255,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "malformed_output" },
-            "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 }
+            "usage": { "input_tokens": 10, "output_tokens": 5 }
           }
         ],
         "response": {
@@ -13318,7 +13263,7 @@
             { "kind": "tool_use", "id": "call_1", "name": "write_note", "input": { "body": "first" } }
           ],
           "finish_reason": { "kind": "malformed_output" },
-          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "usage": { "input_tokens": 10, "output_tokens": 5 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -13516,7 +13461,7 @@
     },
     {
       "id": "wire/gemini/streaming-error-event-without-code",
-      "description": "An error without a code states no status: status 400",
+      "description": "An error without a code states no status: a status error without one",
       "mode": "stream",
       "profile": { "id": "gemini-tck", "kind": "gemini" },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
@@ -13554,12 +13499,12 @@
           { "kind": "model_id", "model": "gemini-3.8-flash" },
           { "kind": "text_delta", "text": "Po" }
         ],
-        "error": { "kind": "status", "status": 400, "message": "Something went wrong." }
+        "error": { "kind": "status", "message": "Something went wrong." }
       }
     },
     {
       "id": "wire/gemini/err-200-error-body-without-code",
-      "description": "An error without a code in a 200 body is status 400",
+      "description": "An error without a code in a 200 body is a status error without a status",
       "mode": "unary",
       "profile": { "id": "gemini-tck", "kind": "gemini" },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
@@ -13583,7 +13528,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "status", "status": 400, "message": "Something went wrong." }
+        "error": { "kind": "status", "message": "Something went wrong." }
       }
     }
   ]

@@ -404,7 +404,7 @@ final class FacadeErgonomicsTest {
                                 new StreamingChunk.TextDelta("Hello, "),
                                 new StreamingChunk.TextDelta("world!"),
                                 new StreamingChunk.MessageDelta(
-                                        FinishReason.END_TURN, new TokenUsage(3, 4, 0))),
+                                        FinishReason.END_TURN, new TokenUsage(3L, 4L, 0L))),
                         null);
         LlmResponse resp = happy.collect(seen::add);
         assertTrue(happy.closed.get(), "collect() must close stream on success");
@@ -599,7 +599,7 @@ final class FacadeErgonomicsTest {
                 new LlmResponse(
                         List.of(ContentBlock.text("   \n\t  ")),
                         FinishReason.END_TURN,
-                        TokenUsage.ZERO,
+                        null,
                         "m",
                         null);
         assertInstanceOf(
@@ -610,7 +610,7 @@ final class FacadeErgonomicsTest {
                 new LlmResponse(
                         List.of(ContentBlock.text("{\"a\":1} trailing")),
                         FinishReason.END_TURN,
-                        TokenUsage.ZERO,
+                        null,
                         "m",
                         null);
         assertInstanceOf(
@@ -621,7 +621,7 @@ final class FacadeErgonomicsTest {
                 new LlmResponse(
                         List.of(ContentBlock.text("42")),
                         FinishReason.END_TURN,
-                        TokenUsage.ZERO,
+                        null,
                         "m",
                         null);
         assertEquals(JsonValue.of(42L), primitiveResp.parseJson());

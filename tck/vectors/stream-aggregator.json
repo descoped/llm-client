@@ -118,7 +118,6 @@
             { "kind": "text", "text": "Answer" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -152,11 +151,6 @@
           "content": [],
           "finish_reason": {
             "kind": "end_turn"
-          },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -231,11 +225,6 @@
           "finish_reason": {
             "kind": "end_turn"
           },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
-          },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -261,7 +250,6 @@
             { "kind": "redacted_thinking", "data": "cmVkYWN0ZWQ=" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "claude-sonnet-4-5"
         }
       }
@@ -318,11 +306,6 @@
           "finish_reason": {
             "kind": "end_turn"
           },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
-          },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -366,11 +349,6 @@
           ],
           "finish_reason": {
             "kind": "end_turn"
-          },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -465,11 +443,6 @@
           "finish_reason": {
             "kind": "tool_use"
           },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
-          },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -520,11 +493,6 @@
           ],
           "finish_reason": {
             "kind": "end_turn"
-          },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -580,11 +548,6 @@
           ],
           "finish_reason": {
             "kind": "end_turn"
-          },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -650,11 +613,6 @@
           ],
           "finish_reason": {
             "kind": "end_turn"
-          },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -739,11 +697,6 @@
           ],
           "finish_reason": {
             "kind": "tool_use"
-          },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -845,7 +798,6 @@
             { "kind": "tool_use", "id": "call_empty", "name": "ping", "input": {} }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -867,7 +819,6 @@
             { "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "meta-llama/llama-3.3-70b-instruct"
         }
       }
@@ -887,7 +838,6 @@
         "response": {
           "content": [{ "kind": "text", "text": "Calling tool..." }],
           "finish_reason": { "kind": "max_tokens" },
-          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "claude-sonnet-4-5"
         }
       }
@@ -907,7 +857,6 @@
         "response": {
           "content": [{ "kind": "text", "text": "Calling tool..." }],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "claude-sonnet-4-5"
         }
       }
@@ -951,11 +900,6 @@
           ],
           "finish_reason": {
             "kind": "stop_sequence"
-          },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -1346,11 +1290,6 @@
           "finish_reason": {
             "kind": "end_turn"
           },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
-          },
           "model_id": "gpt-6.2-sol"
         }
       }
@@ -1426,11 +1365,6 @@
           ],
           "finish_reason": {
             "kind": "end_turn"
-          },
-          "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -1595,6 +1529,43 @@
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "f", "input": { "a": 1 } }],
           "finish_reason": { "kind": "malformed_output" },
           "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 },
+          "model_id": ""
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/usage-with-counts-left-out",
+      "description": "A count that the usage of the last message_delta leaves out is absent in the response, never 0",
+      "chunks": [
+        {
+          "kind": "text_delta",
+          "text": "ok"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "output_tokens": 5
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "output_tokens": 5
+          },
           "model_id": ""
         }
       }

@@ -81,7 +81,7 @@ public final class HttpEmbedder implements Embedder {
      */
     public static @Nullable TokenUsage callUsage(EmbeddingResponse response) {
         EmbeddingUsage usage = response.usage();
-        return usage == null ? null : new TokenUsage(usage.inputTokens(), 0L, 0L);
+        return usage == null ? null : new TokenUsage(usage.inputTokens(), null, null);
     }
 
     /** The checks of the request, in the spec's order. */

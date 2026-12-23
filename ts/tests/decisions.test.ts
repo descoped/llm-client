@@ -309,7 +309,7 @@ describe("a system_one provider", () => {
           provider_kind: "system_one",
           model: "m",
           outcome: "ok",
-          usage: { input_tokens: 7, output_tokens: 0, cached_tokens: 2 },
+          usage: { input_tokens: 7, cached_tokens: 2 },
         },
       ]);
     });

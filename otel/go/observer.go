@@ -207,18 +207,17 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 		attributes = append(attributes,
 			attribute.Float64("gen_ai.response.time_to_first_chunk", seconds(*event.TTFTMs)))
 	}
-	if event.Usage != nil {
-		for _, u := range []struct {
-			name  string
-			count uint64
-		}{
-			{"input_tokens", event.Usage.InputTokens},
-			{"output_tokens", event.Usage.OutputTokens},
-			{"cache_read.input_tokens", event.Usage.CachedTokens},
-		} {
-			if u.count > 0 {
-				attributes = append(attributes, attribute.Int64("gen_ai.usage."+u.name, int64(u.count)))
-			}
+	if usage := event.Usage; usage != nil {
+		if usage.InputTokens != nil {
+			attributes = append(attributes, attribute.Int64("gen_ai.usage.input_tokens", int64(*usage.InputTokens)))
+		}
+		if usage.OutputTokens != nil {
+			attributes = append(attributes, attribute.Int64("gen_ai.usage.output_tokens", int64(*usage.OutputTokens)))
+		}
+		// The conventions want this one only above 0.
+		if usage.CachedTokens != nil && *usage.CachedTokens > 0 {
+			attributes = append(attributes,
+				attribute.Int64("gen_ai.usage.cache_read.input_tokens", int64(*usage.CachedTokens)))
 		}
 	}
 	if event.AudioSeconds != nil {
@@ -250,8 +249,8 @@ func (o *Observer) measureEmbeddings(ctx context.Context, event llmclient.CallEn
 		attributes = with(attributes, attribute.String(attrErrorType, string(event.ErrorKind)))
 	}
 	var tokens int64
-	if event.Usage != nil {
-		tokens = int64(event.Usage.InputTokens)
+	if event.Usage != nil && event.Usage.InputTokens != nil {
+		tokens = int64(*event.Usage.InputTokens)
 	}
 	o.embeddingsDuration.Record(ctx, seconds(event.DurationMs), metric.WithAttributes(attributes...))
 	o.embeddingsTokens.Record(ctx, tokens, metric.WithAttributes(attributes...))
@@ -276,14 +275,14 @@ func (o *Observer) measure(ctx context.Context, event llmclient.CallEndEvent, at
 	tokens := metric.WithAttributes(with(attributes, attribute.String("gen_ai.token.modality", "unknown"))...)
 	for _, u := range []struct {
 		counter metric.Int64Counter
-		count   uint64
+		count   *uint64
 	}{
 		{o.inputTokens, event.Usage.InputTokens},
 		{o.outputTokens, event.Usage.OutputTokens},
 		{o.cachedTokens, event.Usage.CachedTokens},
 	} {
-		if u.count > 0 {
-			u.counter.Add(ctx, int64(u.count), tokens)
+		if u.count != nil && *u.count > 0 {
+			u.counter.Add(ctx, int64(*u.count), tokens)
 		}
 	}
 	if searches := event.Usage.WebSearchRequests; searches != nil && *searches > 0 {

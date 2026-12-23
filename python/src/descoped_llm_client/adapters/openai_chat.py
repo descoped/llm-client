@@ -15,8 +15,6 @@ from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     StreamBlocks,
     as_nonneg_int,
-    as_token_count,
-    as_token_count_or_none,
     citations_in,
     encode_path_segment,
     json_body,
@@ -29,12 +27,14 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
     read_answer,
     read_event,
+    reported,
     require_well_formed,
     set_options,
     tool_arguments,
     tool_result_output,
     typed_entry,
     url_citation,
+    usage_count,
     wire_domains,
     wire_location,
 )
@@ -1090,24 +1090,16 @@ class _ReasoningDetails:
         return _details_json(items)
 
 
-def _parse_chat_usage(usage_val: Any) -> TokenUsage:
-    if not isinstance(usage_val, dict):
-        return TokenUsage()
-    input_tokens = as_token_count(usage_val.get("prompt_tokens"))
-    output_tokens = as_token_count(usage_val.get("completion_tokens"))
-    details = usage_val.get("prompt_tokens_details")
-    cached_tokens = as_token_count(details.get("cached_tokens")) if isinstance(details, dict) else 0
-    calls = usage_val.get("server_tool_use_details")
-    web_search_requests = (
-        as_token_count_or_none(calls.get("web_search_requests"))
-        if isinstance(calls, dict)
-        else None
-    )
-    return TokenUsage(
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        cached_tokens=cached_tokens,
-        web_search_requests=web_search_requests,
+def _parse_chat_usage(usage: Any) -> TokenUsage | None:
+    return reported(
+        TokenUsage(
+            input_tokens=usage_count(usage, "prompt_tokens"),
+            output_tokens=usage_count(usage, "completion_tokens"),
+            cached_tokens=usage_count(usage, "prompt_tokens_details", "cached_tokens"),
+            web_search_requests=usage_count(
+                usage, "server_tool_use_details", "web_search_requests"
+            ),
+        )
     )
 
 
@@ -1501,7 +1493,8 @@ class _ChatStreamTranslator:
         if isinstance(usage_val, dict):
             self._usage = merge_counts(self._usage, usage_val)
             usage = _parse_chat_usage(self._usage)
-            chunks.append(MessageDeltaChunk(finish_reason=None, usage=usage))
+            if usage is not None:
+                chunks.append(MessageDeltaChunk(finish_reason=None, usage=usage))
         return chunks
 
     def _done(self) -> list[StreamingChunk]:

@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -62,7 +61,7 @@ final class VendorErrors {
 
     /**
      * The error of an error object after a {@code 2xx} head: that of an answer with this body and the
-     * status the object gives, without a delay hint.
+     * status the object gives or is read by, without a delay hint.
      */
     static LlmProviderError afterHead(
             ProviderKind kind, JsonValue.JsonObject stated, HttpEgress.ErrorClassifier classify) {
@@ -73,67 +72,106 @@ final class VendorErrors {
         }
         JsonValue.JsonObject error = new JsonValue.JsonObject(fields);
         // Any other number counts as absent.
-        int status =
+        StatusOf status =
                 error.getLong("code")
                         .filter(code -> code >= 400 && code <= 599)
-                        .map(Long::intValue)
-                        .orElseGet(() -> namedStatus(kind, error).orElse(400));
+                        .<StatusOf>map(code -> new StatusOf.Known(code.intValue()))
+                        .orElseGet(() -> namedStatus(kind, error));
         JsonValue body = JsonValue.objectBuilder().put("error", error).build();
         LlmProviderError classified =
                 classify.classify(
                         new HttpEgress.ErrorResponse(
-                                status,
+                                status.number(),
                                 NO_HEADERS,
                                 JsonCodec.stringify(body).getBytes(StandardCharsets.UTF_8),
                                 null,
                                 kind,
                                 true));
         // Without a message the provider sent no text.
-        return !hasMessage && classified instanceof LlmProviderError.RateLimited(var reason, var hint, _)
-                ? new LlmProviderError.RateLimited(reason, hint)
-                : classified;
+        if (!hasMessage && classified instanceof LlmProviderError.RateLimited(var reason, var hint, _)) {
+            return new LlmProviderError.RateLimited(reason, hint);
+        }
+        return switch (status) {
+            case StatusOf.Known _ -> classified;
+            case StatusOf.ReadAs _ -> withoutStatus(classified);
+        };
     }
 
-    /** The status that the {@code code} or the {@code type} of an error object names. */
-    private static OptionalInt namedStatus(ProviderKind kind, JsonValue.JsonObject error) {
+    /** The error without the status that the provider did not state (spec §2.6). */
+    private static LlmProviderError withoutStatus(LlmProviderError error) {
+        if (error instanceof LlmProviderError.Status(_, var message)) {
+            return new LlmProviderError.Status(null, message);
+        }
+        if (error instanceof LlmProviderError.Transient(_, var detail)) {
+            return new LlmProviderError.Transient(null, detail);
+        }
+        return error;
+    }
+
+    /** The status of an error object after a {@code 2xx} head ({@code spec/v0.3.md} §7). */
+    private sealed interface StatusOf {
+        int number();
+
+        /** The object states it, or names an error whose status the provider documents. */
+        record Known(int number) implements StatusOf {}
+
+        /** The provider states none: the object is read by the rules of this one. */
+        record ReadAs(int number) implements StatusOf {}
+    }
+
+    /**
+     * The status that the {@code code} or the {@code type} of an error object names, or the one by whose
+     * rules the object is read.
+     */
+    private static StatusOf namedStatus(ProviderKind kind, JsonValue.JsonObject error) {
         String code = AdapterSupport.nonEmpty(error, "code").orElse(null);
         String type = AdapterSupport.nonEmpty(error, "type").orElse(null);
         return switch (kind) {
             case OPENAI, OPENAI_COMPATIBLE, OPENROUTER -> {
                 if (isContextOverflow(code, type, error.getString("message").orElse(""))) {
-                    yield OptionalInt.of(400);
+                    yield new StatusOf.ReadAs(400);
                 }
-                yield "rate_limit_exceeded".equals(code) || "rate_limit_error".equals(type)
-                        ? OptionalInt.of(429)
-                        : openAiTransientStatus(code, type);
+                if ("rate_limit_exceeded".equals(code)
+                        || "slow_down".equals(code)
+                        || "flex_unavailable".equals(code)
+                        || "rate_limit_error".equals(type)) {
+                    yield new StatusOf.Known(429);
+                }
+                if ("server_is_overloaded".equals(code) || "service_unavailable_error".equals(type)) {
+                    yield new StatusOf.Known(503);
+                }
+                yield new StatusOf.ReadAs(isServerFailure(code, type) ? 500 : 400);
             }
+            // The statuses that Anthropic documents for the types that are not a mistake in the request.
             case ANTHROPIC ->
                     switch (type) {
-                        case "rate_limit_error" -> OptionalInt.of(429);
-                        case "billing_error" -> OptionalInt.of(402);
-                        case "overloaded_error" -> OptionalInt.of(529);
-                        case "api_error" -> OptionalInt.of(500);
-                        case "timeout_error" -> OptionalInt.of(504);
-                        case null, default -> OptionalInt.empty();
+                        case "authentication_error" -> new StatusOf.Known(401);
+                        case "billing_error" -> new StatusOf.Known(402);
+                        case "permission_error" -> new StatusOf.Known(403);
+                        case "not_found_error" -> new StatusOf.Known(404);
+                        case "conflict_error" -> new StatusOf.Known(409);
+                        case "request_too_large" -> new StatusOf.Known(413);
+                        case "rate_limit_error" -> new StatusOf.Known(429);
+                        case "overloaded_error" -> new StatusOf.Known(529);
+                        case "api_error" -> new StatusOf.Known(500);
+                        // Anthropic sends it with several statuses.
+                        case "timeout_error" -> new StatusOf.ReadAs(504);
+                        case null, default -> new StatusOf.ReadAs(400);
                     };
-            case GEMINI, SYSTEM_ONE -> OptionalInt.empty();
+            case GEMINI, SYSTEM_ONE -> new StatusOf.ReadAs(400);
         };
     }
 
     /**
-     * The status of a server-side failure an OpenAI-family error object names by its code or its type,
-     * and empty for any other error ({@code spec/v0.3.md} §7).
+     * Whether an error object of OpenAI's dialect names a failure of the server that has no documented
+     * status ({@code spec/v0.3.md} §7).
      */
-    private static OptionalInt openAiTransientStatus(@Nullable String code, @Nullable String type) {
-        if ("overloaded".equals(code) || "overloaded_error".equals(type)) {
-            return OptionalInt.of(529);
-        }
-        if ("server_is_overloaded".equals(code) || "service_unavailable_error".equals(type)) {
-            return OptionalInt.of(503);
-        }
-        return "server_error".equals(code) || "server_error".equals(type) || "api_error".equals(type)
-                ? OptionalInt.of(500)
-                : OptionalInt.empty();
+    private static boolean isServerFailure(@Nullable String code, @Nullable String type) {
+        return "overloaded".equals(code)
+                || "server_error".equals(code)
+                || "overloaded_error".equals(type)
+                || "server_error".equals(type)
+                || "api_error".equals(type);
     }
 
     /**
@@ -194,7 +232,7 @@ final class VendorErrors {
         return resp.afterHead()
                         && code == null
                         && type != null
-                        && generic instanceof LlmProviderError.Transient(int status, String detail)
+                        && generic instanceof LlmProviderError.Transient(var status, var detail)
                 ? new LlmProviderError.Transient(status, type + ": " + detail)
                 : generic;
     }

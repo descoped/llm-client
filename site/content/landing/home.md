@@ -128,10 +128,9 @@ async def main() -> None:
         ))
     print("text:", reply.text)
     print("thinking:", reply.thinking)
-    print(
-        "finish:", reply.finish_reason.kind,
-        "out:", reply.usage.output_tokens,
-    )
+    print("finish:", reply.finish_reason.kind)
+    if reply.usage is not None:
+        print("out:", reply.usage.output_tokens)
     next_msg = reply.to_assistant_message()
     print("replay blocks:", len(next_msg.content))
 
@@ -142,7 +141,8 @@ asyncio.run(main())
 ```text
 text: Hello!
 thinking: Short greeting.
-finish: end_turn out: 42
+finish: end_turn
+out: 42
 replay blocks: 2
 ```
 

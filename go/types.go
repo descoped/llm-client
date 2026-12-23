@@ -3,6 +3,7 @@ package llmclient
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -1756,27 +1757,14 @@ func UnmarshalFinishReason(data []byte) (FinishReason, error) {
 	}
 }
 
-// TokenUsage holds normalized token accounting for a model response.
+// TokenUsage is what the provider counted for one call; a field is nil when the provider does not report it, never 0.
 type TokenUsage struct {
-	InputTokens  uint64
-	OutputTokens uint64
-	CachedTokens uint64
-	// WebSearchRequests is the number of searches the provider reports, nil when it reports none.
-	WebSearchRequests *uint64
-}
-
-func (u TokenUsage) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
-		InputTokens       uint64  `json:"input_tokens"`
-		OutputTokens      uint64  `json:"output_tokens"`
-		CachedTokens      uint64  `json:"cached_tokens"`
-		WebSearchRequests *uint64 `json:"web_search_requests,omitempty"`
-	}{
-		InputTokens:       u.InputTokens,
-		OutputTokens:      u.OutputTokens,
-		CachedTokens:      u.CachedTokens,
-		WebSearchRequests: u.WebSearchRequests,
-	})
+	InputTokens  *uint64 `json:"input_tokens,omitempty"`
+	OutputTokens *uint64 `json:"output_tokens,omitempty"`
+	// CachedTokens is the part of InputTokens read from the provider's cache.
+	CachedTokens *uint64 `json:"cached_tokens,omitempty"`
+	// WebSearchRequests is the number of searches the provider reports.
+	WebSearchRequests *uint64 `json:"web_search_requests,omitempty"`
 }
 
 func (u *TokenUsage) UnmarshalJSON(data []byte) error {
@@ -1785,29 +1773,20 @@ func (u *TokenUsage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var out TokenUsage
-	inRaw, ok := raw["input_tokens"]
-	if !ok || isJSONNull(inRaw) {
-		return fmt.Errorf("token usage missing required field \"input_tokens\"")
-	}
-	if err := json.Unmarshal(inRaw, &out.InputTokens); err != nil {
+	if out.InputTokens, err = decodeOptional[uint64](raw, "input_tokens"); err != nil {
 		return err
 	}
-	outRaw, ok := raw["output_tokens"]
-	if !ok || isJSONNull(outRaw) {
-		return fmt.Errorf("token usage missing required field \"output_tokens\"")
-	}
-	if err := json.Unmarshal(outRaw, &out.OutputTokens); err != nil {
+	if out.OutputTokens, err = decodeOptional[uint64](raw, "output_tokens"); err != nil {
 		return err
 	}
-	cachedRaw, ok := raw["cached_tokens"]
-	if !ok || isJSONNull(cachedRaw) {
-		return fmt.Errorf("token usage missing required field \"cached_tokens\"")
-	}
-	if err := json.Unmarshal(cachedRaw, &out.CachedTokens); err != nil {
+	if out.CachedTokens, err = decodeOptional[uint64](raw, "cached_tokens"); err != nil {
 		return err
 	}
 	if out.WebSearchRequests, err = decodeOptional[uint64](raw, "web_search_requests"); err != nil {
 		return err
+	}
+	if out == (TokenUsage{}) {
+		return errors.New("TokenUsage must have a count")
 	}
 	*u = out
 	return nil
@@ -1855,9 +1834,10 @@ func (r *UpstreamRoute) UnmarshalJSON(data []byte) error {
 
 // LlmResponse is the normalized response returned by unary Dispatch or finalized from StreamAggregator.
 type LlmResponse struct {
-	Content       []ContentBlock
-	FinishReason  FinishReason
-	Usage         TokenUsage
+	Content      []ContentBlock
+	FinishReason FinishReason
+	// Usage is nil when the provider reports no count.
+	Usage         *TokenUsage
 	ModelID       string
 	UpstreamRoute *UpstreamRoute
 }
@@ -1986,7 +1966,7 @@ func (r LlmResponse) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Content       []ContentBlock `json:"content"`
 		FinishReason  FinishReason   `json:"finish_reason"`
-		Usage         TokenUsage     `json:"usage"`
+		Usage         *TokenUsage    `json:"usage,omitempty"`
 		ModelID       string         `json:"model_id"`
 		UpstreamRoute *UpstreamRoute `json:"upstream_route,omitempty"`
 	}{
@@ -2036,12 +2016,8 @@ func (r *LlmResponse) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	usageRaw, ok := raw["usage"]
-	if !ok {
-		return fmt.Errorf("response missing required field \"usage\"")
-	}
-	var usage TokenUsage
-	if err := json.Unmarshal(usageRaw, &usage); err != nil {
+	usage, err := decodeOptional[TokenUsage](raw, "usage")
+	if err != nil {
 		return err
 	}
 	modelRaw, ok := raw["model_id"]

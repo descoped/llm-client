@@ -100,7 +100,7 @@ public final class CallObservation {
      * Ends the call successfully. Only the first of the {@code end*} methods reports.
      *
      * @param usage the usage of the response the call produced, or {@code null} for {@code
-     *     list_models}
+     *     list_models} and when the provider reports no count
      */
     void endOk(TokenUsage usage) {
         end(CallOutcome.OK, usage, null, null);

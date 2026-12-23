@@ -80,7 +80,7 @@ def counted_tokens(
     usage = response.usage
     if usage is None or (usage.input_tokens is None and usage.output_tokens is None):
         return None
-    return TokenUsage(usage.input_tokens or 0, usage.output_tokens or 0)
+    return TokenUsage(usage.input_tokens, usage.output_tokens)
 
 
 C = TypeVar("C")
@@ -90,8 +90,6 @@ C = TypeVar("C")
 class StreamItem(Generic[C]):
     """What the egress and the observer read of the chunks of a stream, whatever it carries."""
 
-    #: The usage of a stream before any chunk has stated one.
-    no_usage: TokenUsage | None
     #: Whether a chunk is output, for the time to the first one (spec §6.5 `ttft_ms`).
     is_output: Callable[[C], bool]
     #: The usage a chunk states; the last one stated is the stream's.
@@ -155,9 +153,9 @@ def _end_usage(chunk: SpeechChunk) -> TokenUsage | None:
 
 
 #: The chunks of `dispatch_stream`.
-CHAT_CHUNKS: StreamItem[StreamingChunk] = StreamItem(TokenUsage(), _is_output, _delta_usage)
+CHAT_CHUNKS: StreamItem[StreamingChunk] = StreamItem(_is_output, _delta_usage)
 #: The chunks of `generate_speech_stream`: output is audio, and the usage is the end chunk's.
-SPEECH_CHUNKS: StreamItem[SpeechChunk] = StreamItem(None, _is_audio, _end_usage)
+SPEECH_CHUNKS: StreamItem[SpeechChunk] = StreamItem(_is_audio, _end_usage)
 
 
 def _model_of(
@@ -193,7 +191,7 @@ class ObservedStream(AsyncIterator[C], Generic[C]):
         self._ttft: float | None = None
         self._closing = False
         #: The latest usage a chunk stated.
-        self._usage = items.no_usage
+        self._usage: TokenUsage | None = None
 
     def __aiter__(self) -> Self:
         return self

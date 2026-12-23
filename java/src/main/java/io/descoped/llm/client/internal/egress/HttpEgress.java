@@ -1788,7 +1788,7 @@ public final class HttpEgress implements AutoCloseable {
     private static final class SseDecoder implements StreamDecoder<StreamingChunk> {
         private final SseParser parser = new SseParser();
         private final Function<SseEvent, List<StreamingChunk>> translator;
-        private TokenUsage usage = TokenUsage.ZERO;
+        private @Nullable TokenUsage usage;
 
         SseDecoder(Function<SseEvent, List<StreamingChunk>> translator) {
             this.translator = translator;
@@ -1817,7 +1817,7 @@ public final class HttpEgress implements AutoCloseable {
         }
 
         @Override
-        public TokenUsage usage() {
+        public @Nullable TokenUsage usage() {
             return usage;
         }
 

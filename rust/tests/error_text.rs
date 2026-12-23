@@ -1,7 +1,7 @@
 //! Error text must never echo caller-supplied URLs or identifiers (`user:password@` userinfo, a key pasted
 //! into a reference field).
 
-use descoped_llm_client::{ProviderKind, ProviderProfile, ProviderProfileParams};
+use descoped_llm_client::{LlmProviderError, ProviderKind, ProviderProfile, ProviderProfileParams};
 
 const CANARY: &str = "pw-canary-4711";
 
@@ -57,5 +57,34 @@ async fn transport_error_does_not_echo_the_request_url() {
     assert!(
         text.to_lowercase().contains("refused"),
         "the error does not say what went wrong: {text}"
+    );
+}
+
+#[test]
+fn an_error_without_a_status_prints_no_number() {
+    let text = |status| {
+        [
+            LlmProviderError::Status {
+                status,
+                message: "boom".into(),
+            }
+            .to_string(),
+            LlmProviderError::Transient {
+                status,
+                detail: "busy".into(),
+            }
+            .to_string(),
+        ]
+    };
+    assert_eq!(
+        text(None),
+        ["upstream error: boom", "transient upstream error: busy"]
+    );
+    assert_eq!(
+        text(Some(503)),
+        [
+            "unexpected HTTP status 503: boom",
+            "transient upstream error (503): busy"
+        ]
     );
 }

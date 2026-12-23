@@ -238,8 +238,9 @@
     },
     "TokenUsage": {
       "type": "object",
+      "description": "Spec §2.4: a count the provider does not report is absent.",
       "additionalProperties": false,
-      "required": ["input_tokens", "output_tokens", "cached_tokens"],
+      "minProperties": 1,
       "properties": {
         "input_tokens": { "type": "integer", "minimum": 0 },
         "output_tokens": { "type": "integer", "minimum": 0 },

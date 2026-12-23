@@ -198,14 +198,15 @@ export class OpenTelemetryObserver implements LlmObserver {
     if (event.ttft_ms !== undefined) {
       attributes["gen_ai.response.time_to_first_chunk"] = event.ttft_ms / 1000;
     }
-    for (const [name, count] of [
-      ["input_tokens", event.usage?.input_tokens],
-      ["output_tokens", event.usage?.output_tokens],
-      ["cache_read.input_tokens", event.usage?.cached_tokens],
-    ] as const) {
-      if (count !== undefined && count > 0) {
-        attributes[`gen_ai.usage.${name}`] = count;
-      }
+    if (event.usage?.input_tokens !== undefined) {
+      attributes["gen_ai.usage.input_tokens"] = event.usage.input_tokens;
+    }
+    if (event.usage?.output_tokens !== undefined) {
+      attributes["gen_ai.usage.output_tokens"] = event.usage.output_tokens;
+    }
+    // The conventions want this one only above 0.
+    if (event.usage?.cached_tokens) {
+      attributes["gen_ai.usage.cache_read.input_tokens"] = event.usage.cached_tokens;
     }
     if (event.audio_seconds !== undefined) {
       attributes[`${OWN}audio_seconds`] = event.audio_seconds;
@@ -257,7 +258,7 @@ export class OpenTelemetryObserver implements LlmObserver {
       [this.#outputTokens, event.usage.output_tokens],
       [this.#cachedTokens, event.usage.cached_tokens],
     ] as const) {
-      if (count > 0) {
+      if (count) {
         counter.add(count, tokens);
       }
     }

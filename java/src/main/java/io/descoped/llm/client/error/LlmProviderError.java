@@ -171,12 +171,15 @@ public sealed interface LlmProviderError
     }
 
     /**
-     * Vendor returned a retryable transient status (5xx or 408).
+     * Vendor returned a retryable transient status (5xx or 408), or an error that names a failure of
+     * the server.
      *
-     * @param status HTTP status code
+     * @param status HTTP status code, or {@code null} for an error inside a {@code 2xx} answer or
+     *     stream that states none
      * @param detail diagnostic detail
      */
-    record Transient(int status, String detail) implements LlmProviderError {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record Transient(@Nullable Integer status, String detail) implements LlmProviderError {
         /** Compact constructor checking non-null detail. */
         public Transient {
             Objects.requireNonNull(detail, "detail");
@@ -196,12 +199,14 @@ public sealed interface LlmProviderError
     }
 
     /**
-     * Non-2xx HTTP status not classified into a more specific variant.
+     * Error of the vendor not classified into a more specific variant.
      *
-     * @param status HTTP status code
+     * @param status HTTP status code, or {@code null} for an error inside a {@code 2xx} answer or
+     *     stream that states none
      * @param message diagnostic message
      */
-    record Status(int status, String message) implements LlmProviderError {
+    @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
+    record Status(@Nullable Integer status, String message) implements LlmProviderError {
         /** Compact constructor checking non-null message. */
         public Status {
             Objects.requireNonNull(message, "message");

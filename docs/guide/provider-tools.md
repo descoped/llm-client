@@ -74,7 +74,9 @@ async def main() -> None:
                 print(f"tool: {data['type']}")
             case _:
                 pass
-    print(f"finish={reply.finish_reason.kind} searches={reply.usage.web_search_requests}")
+    print(f"finish={reply.finish_reason.kind}")
+    if reply.usage is not None:
+        print(f"searches={reply.usage.web_search_requests}")
 
 
 asyncio.run(main())
@@ -87,7 +89,8 @@ The newest stable release appears to be Rust 1.100.1, a point release published 
 tool: server_tool_use
 tool: web_search_tool_result
 source: https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/
-finish=end_turn searches=1
+finish=end_turn
+searches=1
 ```
 
 ## Code execution

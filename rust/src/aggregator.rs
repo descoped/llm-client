@@ -216,7 +216,7 @@ impl StreamAggregator {
         Ok(LlmResponse {
             content: self.content,
             finish_reason,
-            usage: self.usage.unwrap_or_default(),
+            usage: self.usage,
             model_id: self.model_id.unwrap_or_default(),
             upstream_route: self.upstream_route,
         })

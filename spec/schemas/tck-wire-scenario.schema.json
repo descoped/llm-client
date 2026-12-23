@@ -274,7 +274,7 @@
             },
             "error": {
               "type": "object",
-              "description": "Spec §8.2: the error's kind and the fields a runner compares, each one required for its kind except the `message` of a `configuration` error, and the `retry_after_seconds` and `message` of a `rate_limited` one, which the error must not have when they are not stated; any other key, or one the kind does not have, is refused so it cannot pass unchecked.",
+              "description": "Spec §8.2: the error's kind and the fields a runner compares, each one required for its kind except the `message` of a `configuration` error, and the `status` of a `status` or `transient` error and the `retry_after_seconds` and `message` of a `rate_limited` one, which the error must not have when they are not stated; any other key, or one the kind does not have, is refused so it cannot pass unchecked.",
               "additionalProperties": false,
               "required": ["kind"],
               "properties": {
@@ -301,11 +301,11 @@
               "allOf": [
                 {
                   "if": { "properties": { "kind": { "const": "status" } } },
-                  "then": { "required": ["status", "message"] }
+                  "then": { "required": ["message"] }
                 },
                 {
                   "if": { "properties": { "kind": { "const": "transient" } } },
-                  "then": { "required": ["status", "detail"] }
+                  "then": { "required": ["detail"] }
                 },
                 {
                   "if": { "properties": { "kind": { "const": "rate_limited" } } },
@@ -374,7 +374,7 @@
             "observer": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Spec §6.5. `attempts`: exactly this many attempt events, each a subset match of the event (`duration_ms` is never compared), except that a stated `safe_headers` must equal the event's exactly. `call_end`: a subset match of the call event, with `has_ttft` (boolean) standing in for `ttft_ms` and `has_usage` (boolean) for whether `usage` is present.",
+              "description": "Spec §6.5. `attempts`: exactly this many attempt events, each a subset match of the event (`duration_ms` is never compared), except that a stated `safe_headers` must equal the event's exactly. `call_end`: a subset match of the call event, with `has_ttft` (boolean) standing in for `ttft_ms` and `has_usage` (boolean) for whether `usage` is present. A stated `usage` must equal the event's exactly, and an event must have no `usage` when neither is stated.",
               "properties": {
                 "attempts": {
                   "type": "array",

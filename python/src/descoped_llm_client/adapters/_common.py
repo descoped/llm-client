@@ -46,6 +46,7 @@ from descoped_llm_client.types import (
     ThinkingEncryptedChunk,
     ThinkingSignatureChunk,
     ThinkingStopChunk,
+    TokenUsage,
     ToolResultBlock,
     ToolUseBlock,
     ToolUseDeltaChunk,
@@ -254,15 +255,24 @@ def as_token_count_or_none(val: Any) -> int | None:
     return None
 
 
-def as_token_count(val: Any) -> int:
-    """A vendor usage count, 0 when unreported (spec §7)."""
-    n = as_token_count_or_none(val)
-    return 0 if n is None else n
+def usage_count(usage: Any, *path: str) -> int | None:
+    """The count at this path of a ``usage``, or None when it is unreported (spec §7)."""
+    for name in path:
+        usage = usage.get(name) if isinstance(usage, dict) else None
+    return as_token_count_or_none(usage)
 
 
-def sum_token_counts(*counts: int) -> int:
-    """A total of vendor usage counts, at most MAX_TOKEN_COUNT (spec §7)."""
-    return min(sum(counts), MAX_TOKEN_COUNT)
+def sum_of(usage: Any, *names: str) -> int | None:
+    """The total of the named counts that are reported, at most MAX_TOKEN_COUNT; None when none of
+    them is (spec §2.4, §7)."""
+    found = [usage_count(usage, name) for name in names]
+    present = [count for count in found if count is not None]
+    return min(sum(present), MAX_TOKEN_COUNT) if present else None
+
+
+def reported(usage: TokenUsage) -> TokenUsage | None:
+    """The ``usage``, or None when it has no count (spec §7)."""
+    return None if usage == TokenUsage() else usage
 
 
 def merge_counts(held: Mapping[str, Any], later: Mapping[str, Any]) -> dict[str, Any]:
@@ -606,20 +616,12 @@ def decode_base64(data: str) -> bytes | None:
     return decoded if decoded and base64.b64encode(decoded).decode() == data else None
 
 
-def _sum_of(counts: Mapping[str, Any], *names: str) -> int | None:
-    """The sum of the named counts, or None when there is none of them."""
-    found = [as_token_count_or_none(counts.get(name)) for name in names]
-    present = [count for count in found if count is not None]
-    return sum_token_counts(*present) if present else None
-
-
 def gemini_token_counts(val: Mapping[str, Any]) -> tuple[int | None, int | None]:
     """The input and output tokens of a Gemini answer (spec §8)."""
-    metadata = val.get("usageMetadata")
-    counts = metadata if isinstance(metadata, dict) else {}
+    counts = val.get("usageMetadata")
     return (
-        _sum_of(counts, "promptTokenCount", "toolUsePromptTokenCount"),
-        _sum_of(counts, "candidatesTokenCount", "thoughtsTokenCount"),
+        sum_of(counts, "promptTokenCount", "toolUsePromptTokenCount"),
+        sum_of(counts, "candidatesTokenCount", "thoughtsTokenCount"),
     )
 
 

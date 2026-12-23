@@ -189,13 +189,13 @@ class OpenTelemetryObserver:
         if event.ttft_ms is not None:
             attributes["gen_ai.response.time_to_first_chunk"] = event.ttft_ms / 1000
         if event.usage is not None:
-            for name, count in (
-                ("input_tokens", event.usage.input_tokens),
-                ("output_tokens", event.usage.output_tokens),
-                ("cache_read.input_tokens", event.usage.cached_tokens),
-            ):
-                if count > 0:
-                    attributes["gen_ai.usage." + name] = count
+            if event.usage.input_tokens is not None:
+                attributes["gen_ai.usage.input_tokens"] = event.usage.input_tokens
+            if event.usage.output_tokens is not None:
+                attributes["gen_ai.usage.output_tokens"] = event.usage.output_tokens
+            # The conventions want this one only above 0.
+            if event.usage.cached_tokens:
+                attributes["gen_ai.usage.cache_read.input_tokens"] = event.usage.cached_tokens
         if event.audio_seconds is not None:
             attributes[_OWN + "audio_seconds"] = event.audio_seconds
         if event.error_kind is not None:
@@ -219,7 +219,7 @@ class OpenTelemetryObserver:
             attributes[_ERROR_TYPE] = event.error_kind
         self._embeddings_duration.record(event.duration_ms / 1000, attributes)
         self._embeddings_tokens.record(
-            0 if event.usage is None else event.usage.input_tokens, attributes
+            0 if event.usage is None else event.usage.input_tokens or 0, attributes
         )
 
     def _measure(self, event: CallEndEvent, attributes: _Attributes) -> None:
@@ -240,7 +240,7 @@ class OpenTelemetryObserver:
             (self._output_tokens, event.usage.output_tokens),
             (self._cached_tokens, event.usage.cached_tokens),
         ):
-            if count > 0:
+            if count:
                 counter.add(count, tokens)
         if event.usage.web_search_requests:
             self._web_searches.add(event.usage.web_search_requests, attributes)

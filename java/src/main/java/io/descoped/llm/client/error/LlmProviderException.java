@@ -50,11 +50,16 @@ public final class LlmProviderException extends RuntimeException {
             case LlmProviderError.RateLimited(var reason, _, var text) ->
                     "rate limited (" + reason.wireValue() + ")" + (text == null ? "" : ": " + text);
             case LlmProviderError.Transient(var status, var detail) ->
-                    "transient upstream error (" + status + "): " + detail;
+                    "transient upstream error"
+                            + (status == null ? "" : " (" + status + ")")
+                            + ": "
+                            + detail;
             case LlmProviderError.UpstreamTimeout(var phase) ->
                     "upstream timeout during " + phase.wireValue();
             case LlmProviderError.Status(var status, var msg) ->
-                    "unexpected HTTP status " + status + ": " + msg;
+                    (status == null ? "upstream error" : "unexpected HTTP status " + status)
+                            + ": "
+                            + msg;
             case LlmProviderError.Parse(var detail) -> "parse error: " + detail;
             case LlmProviderError.Http(var detail) -> "HTTP transport error: " + detail;
             case LlmProviderError.Internal(var detail) -> "internal invariant error: " + detail;

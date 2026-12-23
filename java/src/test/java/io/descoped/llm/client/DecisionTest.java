@@ -164,9 +164,9 @@ class DecisionTest {
     }
 
     @Test
-    void usageReportsAbsentCountsAsZeroToTheObserver() {
+    void usageLeavesAbsentCountsOutForTheObserver() {
         TokenUsage usage = new DecisionUsage(7L, null, 2L, JsonValue.JsonObject.EMPTY).toTokenUsage();
-        assertEquals(new TokenUsage(7L, 0L, 2L), usage);
+        assertEquals(new TokenUsage(7L, null, 2L), usage);
     }
 
     @Test

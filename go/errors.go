@@ -109,8 +109,10 @@ type LlmProviderError struct {
 	// RateLimitReason is set on rate_limited only (its spec field reason; Reason is filtered's).
 	RateLimitReason   RateLimitReason
 	RetryAfterSeconds *uint64
-	Status            uint16
-	Phase             UpstreamTimeoutPhase
+	// Status is the HTTP status of a status or a transient error, 0 for an error inside a 2xx answer or stream that
+	// states none.
+	Status uint16
+	Phase  UpstreamTimeoutPhase
 }
 
 func NewCancelledError() *LlmProviderError {
@@ -151,6 +153,7 @@ func NewRateLimitedErrorWithReason(reason RateLimitReason, retryAfterSeconds *ui
 	return &LlmProviderError{Kind: ErrKindRateLimited, RateLimitReason: reason, RetryAfterSeconds: retryAfterSeconds}
 }
 
+// NewTransientError is a transient error; status 0 is none.
 func NewTransientError(status uint16, detail string) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindTransient, Status: status, Message: detail}
 }
@@ -159,6 +162,7 @@ func NewUpstreamTimeoutError(phase UpstreamTimeoutPhase) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindUpstreamTimeout, Phase: phase}
 }
 
+// NewStatusError is a status error; status 0 is none.
 func NewStatusError(status uint16, message string) *LlmProviderError {
 	return &LlmProviderError{Kind: ErrKindStatus, Status: status, Message: message}
 }
@@ -204,10 +208,16 @@ func (e *LlmProviderError) Error() string {
 		}
 		return fmt.Sprintf("rate limited (%s)", e.RateLimitReason)
 	case ErrKindTransient:
+		if e.Status == 0 {
+			return fmt.Sprintf("transient upstream error: %s", e.Message)
+		}
 		return fmt.Sprintf("transient upstream error (%d): %s", e.Status, e.Message)
 	case ErrKindUpstreamTimeout:
 		return fmt.Sprintf("upstream timeout during %s", e.Phase)
 	case ErrKindStatus:
+		if e.Status == 0 {
+			return fmt.Sprintf("upstream error: %s", e.Message)
+		}
 		return fmt.Sprintf("unexpected HTTP status %d: %s", e.Status, e.Message)
 	case ErrKindParse:
 		return fmt.Sprintf("parse error: %s", e.Message)
@@ -240,12 +250,16 @@ func (e *LlmProviderError) MarshalJSON() ([]byte, error) {
 			m["message"] = e.Message
 		}
 	case ErrKindTransient:
-		m["status"] = e.Status
+		if e.Status != 0 {
+			m["status"] = e.Status
+		}
 		m["detail"] = e.Message
 	case ErrKindUpstreamTimeout:
 		m["phase"] = string(e.Phase)
 	case ErrKindStatus:
-		m["status"] = e.Status
+		if e.Status != 0 {
+			m["status"] = e.Status
+		}
 		m["message"] = e.Message
 	case ErrKindParse:
 		m["detail"] = e.Message

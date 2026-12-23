@@ -415,11 +415,11 @@ class DecisionUsage:
     vendor: dict[str, Any] = field(default_factory=dict)
 
     def to_token_usage(self) -> TokenUsage:
-        """The observer's and the limiter's usage (spec §6.5): a count not reported is 0 there."""
+        """The observer's and the limiter's usage (spec §6.5)."""
         return TokenUsage(
             input_tokens=self.input_tokens,
-            output_tokens=self.output_tokens or 0,
-            cached_tokens=self.cached_input_tokens or 0,
+            output_tokens=self.output_tokens,
+            cached_tokens=self.cached_input_tokens,
         )
 
 

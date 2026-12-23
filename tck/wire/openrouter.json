@@ -78,7 +78,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Routed ok" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 11, "output_tokens": 4, "cached_tokens": 0 },
+          "usage": { "input_tokens": 11, "output_tokens": 4 },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
             "settled_cost_usd": "0.000125",
@@ -222,8 +222,7 @@
           },
           "usage": {
             "input_tokens": 3,
-            "output_tokens": 1,
-            "cached_tokens": 0
+            "output_tokens": 1
           },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
@@ -250,6 +249,7 @@
           "call_end": {
             "operation": "dispatch",
             "outcome": "ok",
+            "has_usage": true,
             "attempts": 2
           }
         }
@@ -749,7 +749,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Cheap" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 3, "output_tokens": 1, "cached_tokens": 0 },
+          "usage": { "input_tokens": 3, "output_tokens": 1 },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
             "settled_cost_usd": "0.0000002",
@@ -813,12 +813,12 @@
           {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}},
           {"kind": "model_id", "model": "openai/gpt-6.2-sol"},
           {"kind": "upstream_route", "route": {"settled_cost_usd": "0.00000011", "provider_receipt": "gen-or-cheap"}},
-          {"kind": "message_delta", "usage": {"input_tokens": 3, "output_tokens": 1, "cached_tokens": 0}}
+          {"kind": "message_delta", "usage": {"input_tokens": 3, "output_tokens": 1}}
         ],
         "response": {
           "content": [{ "kind": "text", "text": "Cheap" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 3, "output_tokens": 1, "cached_tokens": 0 },
+          "usage": { "input_tokens": 3, "output_tokens": 1 },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
             "settled_cost_usd": "0.00000011",
@@ -1054,7 +1054,7 @@
           {"kind": "message_delta", "finish_reason": {"kind": "tool_use"}},
           {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-g"}},
-          {"kind": "message_delta", "usage": {"input_tokens": 60, "output_tokens": 40, "cached_tokens": 0}}
+          {"kind": "message_delta", "usage": {"input_tokens": 60, "output_tokens": 40}}
         ],
         "response": {
           "content": [
@@ -1086,8 +1086,7 @@
           },
           "usage": {
             "input_tokens": 60,
-            "output_tokens": 40,
-            "cached_tokens": 0
+            "output_tokens": 40
           },
           "model_id": "google/gemini-3.5-flash-lite",
           "upstream_route": {
@@ -1264,8 +1263,7 @@
           },
           "usage": {
             "input_tokens": 60,
-            "output_tokens": 40,
-            "cached_tokens": 0
+            "output_tokens": 40
           },
           "model_id": "google/gemini-3.5-flash-lite",
           "upstream_route": {
@@ -1459,8 +1457,7 @@
           },
           "usage": {
             "input_tokens": 90,
-            "output_tokens": 8,
-            "cached_tokens": 0
+            "output_tokens": 8
           },
           "model_id": "google/gemini-3.5-flash-lite",
           "upstream_route": {
@@ -1563,7 +1560,7 @@
           {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}},
           {"kind": "model_id", "model": "anthropic/claude-haiku-4.5"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-c"}},
-          {"kind": "message_delta", "usage": {"input_tokens": 12, "output_tokens": 9, "cached_tokens": 0}}
+          {"kind": "message_delta", "usage": {"input_tokens": 12, "output_tokens": 9}}
         ],
         "response": {
           "content": [
@@ -1579,8 +1576,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "anthropic/claude-haiku-4.5",
           "upstream_route": {
@@ -1687,8 +1683,7 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
@@ -1800,7 +1795,6 @@
           {
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
               "output_tokens": 9
             }
@@ -1878,7 +1872,6 @@
             { "kind": "text", "text": "Bye." }
           ],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "google/gemini-3.5-flash-lite",
           "upstream_route": { "provider_receipt": "gen-or-r" }
         }
@@ -2011,8 +2004,7 @@
           },
           "usage": {
             "input_tokens": 90,
-            "output_tokens": 8,
-            "cached_tokens": 0
+            "output_tokens": 8
           },
           "model_id": "deepseek/deepseek-v4.1-flash",
           "upstream_route": {
@@ -2108,8 +2100,7 @@
           },
           "usage": {
             "input_tokens": 90,
-            "output_tokens": 8,
-            "cached_tokens": 0
+            "output_tokens": 8
           },
           "model_id": "deepseek/deepseek-v4.1-flash",
           "upstream_route": {
@@ -2241,7 +2232,7 @@
           {"kind": "message_delta", "finish_reason": {"kind": "max_tokens"}},
           {"kind": "model_id", "model": "google/gemini-3.5-flash-lite"},
           {"kind": "upstream_route", "route": {"provider_receipt": "gen-or-t"}},
-          {"kind": "message_delta", "usage": {"input_tokens": 60, "output_tokens": 40, "cached_tokens": 0}}
+          {"kind": "message_delta", "usage": {"input_tokens": 60, "output_tokens": 40}}
         ],
         "response": {
           "content": [
@@ -2261,8 +2252,7 @@
           },
           "usage": {
             "input_tokens": 60,
-            "output_tokens": 40,
-            "cached_tokens": 0
+            "output_tokens": 40
           },
           "model_id": "google/gemini-3.5-flash-lite",
           "upstream_route": {
@@ -2424,8 +2414,7 @@
           },
           "usage": {
             "input_tokens": 60,
-            "output_tokens": 40,
-            "cached_tokens": 0
+            "output_tokens": 40
           },
           "model_id": "google/gemini-3.5-flash-lite",
           "upstream_route": {
@@ -3355,7 +3344,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_1", "name": "find_places", "input": { "near": "Oslo" } }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": { "provider_receipt": "gen-or-req" }
         }
@@ -3483,7 +3472,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "{\"answer\":\"Sunny\"}" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": { "provider_receipt": "gen-or-req" }
         }
@@ -3594,8 +3583,7 @@
           },
           "usage": {
             "input_tokens": 9,
-            "output_tokens": 3,
-            "cached_tokens": 0
+            "output_tokens": 3
           },
           "model_id": "anthropic/claude-haiku-4.5",
           "upstream_route": {
@@ -3863,8 +3851,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
@@ -3999,8 +3986,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
@@ -4520,7 +4506,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 222, "output_tokens": 9 },
           "model_id": "meta-llama/llama-3.3-70b-instruct",
           "upstream_route": { "provider_receipt": "gen-or-null" }
         }
@@ -4578,7 +4564,7 @@
         "response": {
           "content": [{ "kind": "tool_use", "id": "call_null", "name": "server_time", "input": {} }],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 222, "output_tokens": 9 },
           "model_id": "meta-llama/llama-3.3-70b-instruct",
           "upstream_route": { "provider_receipt": "gen-or-null" }
         },
@@ -4597,7 +4583,7 @@
           { "kind": "model_id", "model": "meta-llama/llama-3.3-70b-instruct" },
           { "kind": "upstream_route", "route": { "provider_receipt": "gen-or-null" } },
           { "kind": "message_delta", "finish_reason": { "kind": "tool_use" } },
-          { "kind": "message_delta", "usage": { "input_tokens": 222, "output_tokens": 9, "cached_tokens": 0 } }
+          { "kind": "message_delta", "usage": { "input_tokens": 222, "output_tokens": 9 } }
         ]
       }
     },
@@ -4650,7 +4636,7 @@
           { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
           { "kind": "model_id", "model": "openai/gpt-6.2-sol" },
           { "kind": "upstream_route", "route": { "provider_receipt": "g" } },
-          { "kind": "message_delta", "usage": { "input_tokens": 4, "output_tokens": 2, "cached_tokens": 0 } }
+          { "kind": "message_delta", "usage": { "input_tokens": 4, "output_tokens": 2 } }
         ]
       }
     },
@@ -4754,7 +4740,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "No" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 50, "output_tokens": 9, "cached_tokens": 0 },
+          "usage": { "input_tokens": 50, "output_tokens": 9 },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": { "provider_receipt": "gen-or-req" }
         }
@@ -5012,8 +4998,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
@@ -5147,7 +5132,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 8573, "output_tokens": 82, "cached_tokens": 0, "web_search_requests": 1 },
+          "usage": { "input_tokens": 8573, "output_tokens": 82, "web_search_requests": 1 },
           "model_id": "openai/gpt-6-luna",
           "upstream_route": { "settled_cost_usd": "0.01049708", "provider_receipt": "gen-ws" }
         }
@@ -5261,7 +5246,7 @@
           { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
           {
             "kind": "message_delta",
-            "usage": { "input_tokens": 8573, "output_tokens": 82, "cached_tokens": 0, "web_search_requests": 1 }
+            "usage": { "input_tokens": 8573, "output_tokens": 82, "web_search_requests": 1 }
           }
         ],
         "response": {
@@ -5280,7 +5265,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 8573, "output_tokens": 82, "cached_tokens": 0, "web_search_requests": 1 },
+          "usage": { "input_tokens": 8573, "output_tokens": 82, "web_search_requests": 1 },
           "model_id": "openai/gpt-6-luna",
           "upstream_route": { "settled_cost_usd": "0.01049708", "provider_receipt": "gen-ws" }
         }
@@ -5418,8 +5403,7 @@
           },
           "usage": {
             "input_tokens": 11,
-            "output_tokens": 4,
-            "cached_tokens": 0
+            "output_tokens": 4
           },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
@@ -5632,8 +5616,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "local-model",
           "upstream_route": {
@@ -5845,8 +5828,7 @@
           },
           "usage": {
             "input_tokens": 50,
-            "output_tokens": 9,
-            "cached_tokens": 0
+            "output_tokens": 9
           },
           "model_id": "local-model",
           "upstream_route": {
@@ -5953,7 +5935,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 30 },
           "model_id": "mistral-large-4-0",
           "upstream_route": { "provider_receipt": "c1" }
         }
@@ -6019,7 +6001,7 @@
           { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
           { "kind": "model_id", "model": "mistral-large-4-0" },
           { "kind": "upstream_route", "route": { "provider_receipt": "c1" } },
-          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 } }
+          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30 } }
         ],
         "response": {
           "content": [
@@ -6037,7 +6019,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 30 },
           "model_id": "mistral-large-4-0",
           "upstream_route": { "provider_receipt": "c1" }
         }
@@ -6135,7 +6117,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "He is 13 then." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "usage": { "input_tokens": 12, "output_tokens": 30 },
           "model_id": "mistral-large-4-0",
           "upstream_route": { "provider_receipt": "c1" }
         }
@@ -6236,9 +6218,126 @@
         "response": {
           "content": [{ "kind": "text", "text": "En bot." }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 3, "cached_tokens": 0 },
+          "usage": { "input_tokens": 5, "output_tokens": 3 },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": { "provider_receipt": "gen-1" }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/usage-zero-cached-tokens",
+      "description": "A cached_tokens of 0 is a count that OpenRouter reported: it stays 0, in the response and in the call event",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "openai/gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-or-zero",
+              "object": "chat.completion",
+              "created": 1765000000,
+              "model": "openai/gpt-6.2-sol",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 4,
+                "total_tokens": 14,
+                "prompt_tokens_details": {
+                  "cached_tokens": 0
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 0
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 4,
+            "cached_tokens": 0
+          },
+          "model_id": "openai/gpt-6.2-sol",
+          "upstream_route": {
+            "provider_receipt": "gen-or-zero"
+          }
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 10,
+              "output_tokens": 4,
+              "cached_tokens": 0
+            }
+          }
         }
       }
     }

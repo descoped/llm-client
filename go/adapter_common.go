@@ -327,8 +327,8 @@ func addOpenRouterFacts(info *ModelInfo, obj map[string]any) {
 	topProvider, _ := jsonMap(obj, "top_provider")
 	architecture, _ := jsonMap(obj, "architecture")
 	reasoning, _ := jsonMap(obj, "reasoning")
-	info.ContextWindow = publishedLimit(obj, "context_length")
-	info.MaxOutput = publishedLimit(topProvider, "max_completion_tokens")
+	info.ContextWindow = tokenCount(obj, "context_length")
+	info.MaxOutput = tokenCount(topProvider, "max_completion_tokens")
 	info.InputModalities = openRouterModalities(architecture, "input_modalities")
 	info.OutputModalities = openRouterModalities(architecture, "output_modalities")
 	if levels, ok := jsonSlice(reasoning, "supported_efforts"); ok {
@@ -367,10 +367,10 @@ func openRouterModalities(architecture map[string]any, key string) []string {
 	return names
 }
 
-// publishedLimit reads a published token limit as jsonTokenCount does, nil when not published.
-func publishedLimit(obj map[string]any, key string) *uint64 {
-	if limit, ok := jsonTokenCount(obj, key); ok {
-		return &limit
+// tokenCount reads a count or a published token limit as jsonTokenCount does, nil when it is not there.
+func tokenCount(obj map[string]any, key string) *uint64 {
+	if n, ok := jsonTokenCount(obj, key); ok {
+		return &n
 	}
 	return nil
 }
@@ -924,10 +924,9 @@ func parseModelsPage(kind ProviderKind, vendor string, classify classifier) func
 	}
 }
 
-// responseUsage is the usage of a dispatch's response, reported to the limiter.
+// responseUsage is the usage of a dispatch's response as an event and a limiter get it.
 func responseUsage(resp *LlmResponse) *TokenUsage {
-	u := resp.Usage
-	return &u
+	return cloneUsage(resp.Usage)
 }
 
 // decodeJSONMap decodes a vendor's JSON object. The text must be well-formed Unicode, which encoding/json does not
@@ -1098,18 +1097,6 @@ func jsonTokenCount(m map[string]any, key string) (uint64, bool) {
 	return n, true
 }
 
-// sumTokenCounts totals vendor usage counts, at most maxTokenCount (spec §7).
-func sumTokenCounts(counts ...uint64) uint64 {
-	var sum uint64
-	for _, n := range counts {
-		if n > maxTokenCount-sum {
-			return maxTokenCount
-		}
-		sum += n
-	}
-	return sum
-}
-
 // mintUUIDv7 generates an RFC 9562 UUIDv7 string using stdlib crypto/rand.
 func mintUUIDv7() string {
 	var b [16]byte
@@ -1170,13 +1157,13 @@ func jsonObjects(m map[string]any, key string) []map[string]any {
 	return objects
 }
 
-// tokenCountSum is the sum of the counts that are there, nil when none is.
+// tokenCountSum is the sum of the counts that are there, at most maxTokenCount; nil when none is (spec §2.4, §7).
 func tokenCountSum(usage map[string]any, keys ...string) *uint64 {
 	var sum *uint64
 	for _, key := range keys {
 		if n, ok := jsonTokenCount(usage, key); ok {
 			if sum != nil {
-				n = sumTokenCounts(*sum, n)
+				n = min(n+*sum, maxTokenCount)
 			}
 			sum = &n
 		}
@@ -1184,19 +1171,17 @@ func tokenCountSum(usage map[string]any, keys ...string) *uint64 {
 	return sum
 }
 
-// countedTokens is the tokens as an event and a limiter get them, nil when the provider reports none.
-func countedTokens(inputTokens, outputTokens *uint64) *TokenUsage {
-	if inputTokens == nil && outputTokens == nil {
+// reportedUsage is the usage, nil when it has no count (spec §7).
+func reportedUsage(usage TokenUsage) *TokenUsage {
+	if usage == (TokenUsage{}) {
 		return nil
 	}
-	usage := &TokenUsage{}
-	if inputTokens != nil {
-		usage.InputTokens = *inputTokens
-	}
-	if outputTokens != nil {
-		usage.OutputTokens = *outputTokens
-	}
-	return usage
+	return &usage
+}
+
+// countedTokens is the tokens as an event and a limiter get them, nil when the provider reports none.
+func countedTokens(inputTokens, outputTokens *uint64) *TokenUsage {
+	return reportedUsage(TokenUsage{InputTokens: inputTokens, OutputTokens: outputTokens})
 }
 
 // decodeBase64 is the bytes, or false when there are none or the text is not base64.

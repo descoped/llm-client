@@ -16,7 +16,7 @@ final class ObservedSpeechStream extends ObservedStream<SpeechChunk> implements 
     private final SpeechStream inner;
 
     ObservedSpeechStream(SpeechStream inner, CallObservation call) {
-        super(call, null);
+        super(call);
         this.inner = Objects.requireNonNull(inner, "inner");
     }
 

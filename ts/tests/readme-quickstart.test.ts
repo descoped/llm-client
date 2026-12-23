@@ -107,7 +107,6 @@ describe("ts/README.md quickstart snippets", () => {
         expect(response.usage).toEqual({
           input_tokens: 12,
           output_tokens: 9,
-          cached_tokens: 0,
         });
       },
     );

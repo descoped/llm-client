@@ -151,8 +151,6 @@ type chunkItem[C any] struct {
 
 // chunkKind is what the egress and the observer read of the chunks of one kind of stream.
 type chunkKind[C any] struct {
-	// noUsage is the usage of a stream before any chunk has stated one.
-	noUsage func() *TokenUsage
 	// isOutput is whether a chunk is output, for the time to the first one.
 	isOutput func(C) bool
 	// usage is the usage a chunk states, nil when it states none; the last one stated is the stream's.
@@ -160,14 +158,12 @@ type chunkKind[C any] struct {
 }
 
 // chatChunks is the kind of DispatchStream: its usage is that of the latest message_delta chunk with one, what
-// StreamAggregator keeps, and zero when none states one.
+// StreamAggregator keeps.
 var chatChunks = chunkKind[StreamingChunk]{
-	noUsage:  func() *TokenUsage { return &TokenUsage{} },
 	isOutput: isOutputChunk,
 	usage: func(chunk StreamingChunk) *TokenUsage {
 		if delta, ok := chunk.(MessageDeltaChunk); ok && delta.Usage != nil {
-			usage := *delta.Usage
-			return &usage
+			return cloneUsage(delta.Usage)
 		}
 		return nil
 	},
@@ -260,7 +256,7 @@ func failedSeq[C any](err error) iter.Seq2[C, error] {
 
 // observe reports the stream's call to call's observer: once, when it ends, fails, or is closed early.
 func (s *chunkReader[C]) observe(call *observedCall) {
-	s.watch = &streamWatch{call: call, usage: s.kind.noUsage()}
+	s.watch = &streamWatch{call: call}
 }
 
 // receive takes the next item, biased towards the caller's cancellation: once the caller's context is done, it

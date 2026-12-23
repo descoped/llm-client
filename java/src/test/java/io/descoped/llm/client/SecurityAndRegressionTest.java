@@ -1064,7 +1064,7 @@ final class SecurityAndRegressionTest {
                         new StreamingChunk.ToolUseDelta("{}"),
                         new StreamingChunk.ToolUseSignature("sig"),
                         StreamingChunk.TOOL_USE_STOP,
-                        new StreamingChunk.MessageDelta(FinishReason.END_TURN, TokenUsage.ZERO),
+                        new StreamingChunk.MessageDelta(FinishReason.END_TURN, null),
                         new StreamingChunk.ModelId("m"),
                         new StreamingChunk.UpstreamRouteChunk(new UpstreamRoute("0.01", "id")));
         assertEquals(17, chunks.size());

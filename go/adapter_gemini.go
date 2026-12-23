@@ -476,8 +476,8 @@ func geminiModelInfo(item any) (ModelInfo, error) {
 	return ModelInfo{
 		ID:            id,
 		DisplayName:   nonEmptyString(obj, "displayName"),
-		ContextWindow: publishedLimit(obj, "inputTokenLimit"),
-		MaxOutput:     publishedLimit(obj, "outputTokenLimit"),
+		ContextWindow: tokenCount(obj, "inputTokenLimit"),
+		MaxOutput:     tokenCount(obj, "outputTokenLimit"),
 	}, nil
 }
 
@@ -882,20 +882,14 @@ func mapGeminiFinishReason(raw string) FinishReason {
 	}
 }
 
-func parseGeminiUsage(usageVal map[string]any) TokenUsage {
-	if usageVal == nil {
-		return TokenUsage{}
-	}
-	prompt, _ := jsonTokenCount(usageVal, "promptTokenCount")
-	toolUsePrompt, _ := jsonTokenCount(usageVal, "toolUsePromptTokenCount")
-	cand, _ := jsonTokenCount(usageVal, "candidatesTokenCount")
-	thoughts, _ := jsonTokenCount(usageVal, "thoughtsTokenCount")
-	cachedTokens, _ := jsonTokenCount(usageVal, "cachedContentTokenCount")
-	return TokenUsage{
-		InputTokens:  sumTokenCounts(prompt, toolUsePrompt),
-		OutputTokens: sumTokenCounts(cand, thoughts),
-		CachedTokens: cachedTokens,
-	}
+func parseGeminiUsage(answer map[string]any) *TokenUsage {
+	usage, _ := jsonMap(answer, "usageMetadata")
+	inputTokens, outputTokens := geminiTokenCounts(answer)
+	return reportedUsage(TokenUsage{
+		InputTokens:  inputTokens,
+		OutputTokens: outputTokens,
+		CachedTokens: tokenCount(usage, "cachedContentTokenCount"),
+	})
 }
 
 // geminiMCPServers is one tools entry with every MCP server, the token as a bearer header (spec §7).
@@ -980,8 +974,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	if !ok || modelID == "" {
 		modelID = fallbackModel
 	}
-	usageMap, _ := jsonMap(val, "usageMetadata")
-	usage := parseGeminiUsage(usageMap)
+	usage := parseGeminiUsage(val)
 
 	cand, _ := geminiFirstCandidate(val)
 	if cand == nil {
@@ -1238,8 +1231,7 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 	var usage *TokenUsage
 	if uMap, ok := jsonMap(val, "usageMetadata"); ok {
 		t.usage = mergeCounts(t.usage, uMap)
-		u := parseGeminiUsage(t.usage)
-		usage = &u
+		usage = parseGeminiUsage(map[string]any{"usageMetadata": t.usage})
 	}
 
 	if finishReason != nil || usage != nil {

@@ -284,7 +284,9 @@ try (var provider = LlmProviders.anthropic(
                     ContentBlock.Thinking _, ContentBlock.RedactedThinking _ -> {}
         }
     }
-    System.out.println("searches=" + reply.usage().webSearchRequests());
+    if (reply.usage() != null) {
+        System.out.println("searches=" + reply.usage().webSearchRequests());
+    }
 }
 ```
 
@@ -654,8 +656,10 @@ try (var stream = chat.dispatchStream(request)) {
         }
     });
     System.out.println();
-    System.out.println("assembled=" + reply.text()
-            + " out=" + reply.usage().outputTokens());
+    System.out.println("assembled=" + reply.text());
+    if (reply.usage() != null) {
+        System.out.println("out=" + reply.usage().outputTokens());
+    }
 }
 ```
 
@@ -663,7 +667,8 @@ Output recorded against the local loopback test server (`tck/server`).
 
 ```text
 PONG
-assembled=PONG out=2
+assembled=PONG
+out=2
 ```
 
 When pulling frames manually with `stream.next()`, feed each frame into `StreamAggregator` and finish with
@@ -688,7 +693,7 @@ See [Errors](errors.md) for the closed error variants and retry classification.
 
 Error types live in `io.descoped.llm.client.error`. Provider operations throw unchecked `LlmProviderException`, which
 wraps the sealed interface `LlmProviderError`. Switch on `e.error()` without a `default` branch so the compiler checks
-every variant.
+every variant. `status()` of `Status` and `Transient` is an `Integer`, and `null` when the provider states none.
 
 ```java
 import io.descoped.llm.client.error.*;
@@ -705,9 +710,10 @@ try {
         case LlmProviderError.RateLimited(var reason, var after, var text) ->
                 "rate limited " + reason + ", retry after " + after + ": " + text;
         case LlmProviderError.Transient(var status, var detail) ->
-                "transient " + status + ": " + detail;
+                "transient " + (status == null ? "without a status" : status) + ": " + detail;
         case LlmProviderError.UpstreamTimeout(var phase) -> "timeout: " + phase;
-        case LlmProviderError.Status(var status, var msg) -> "status " + status + ": " + msg;
+        case LlmProviderError.Status(var status, var msg) ->
+                "status " + (status == null ? "unknown" : status) + ": " + msg;
         case LlmProviderError.Parse(var detail) -> "parse: " + detail;
         case LlmProviderError.Http(var detail) -> "http: " + detail;
         case LlmProviderError.Internal(var detail) -> "internal: " + detail;
@@ -878,7 +884,7 @@ Output recorded against the local loopback test server (`tck/server`).
 
 ```text
 attempt={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","attempt":1,"http_status":200,"duration_ms":21,"safe_headers":{}}
-call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":115,"attempts":1,"usage":{"input_tokens":3,"output_tokens":2,"cached_tokens":0}}
+call={"call_id":1,"operation":"dispatch","provider":"openai","provider_kind":"openai","model":"gpt-6-luna","outcome":"ok","duration_ms":115,"attempts":1,"usage":{"input_tokens":3,"output_tokens":2}}
 replayed=PONG
 ```
 
@@ -972,9 +978,9 @@ fun formatError(e: LlmProviderException): String = when (val err = e.error()) {
     is LlmProviderError.ContextExceeded -> "context exceeded: ${err.model()}"
     is LlmProviderError.Filtered -> "filtered: ${err.reason()}"
     is LlmProviderError.RateLimited -> "rate limited ${err.reason()}: ${err.providerMessage()}"
-    is LlmProviderError.Transient -> "transient ${err.status()}: ${err.detail()}"
+    is LlmProviderError.Transient -> "transient ${err.status() ?: "without a status"}: ${err.detail()}"
     is LlmProviderError.UpstreamTimeout -> "timeout: ${err.phase()}"
-    is LlmProviderError.Status -> "status ${err.status()}: ${err.message()}"
+    is LlmProviderError.Status -> "status ${err.status() ?: "unknown"}: ${err.message()}"
     is LlmProviderError.Parse -> "parse: ${err.detail()}"
     is LlmProviderError.Http -> "http: ${err.detail()}"
     is LlmProviderError.Internal -> "internal: ${err.detail()}"

@@ -246,7 +246,7 @@ class StreamAggregator:
         return LlmResponse(
             content=tuple(self._content),
             finish_reason=finish_reason,
-            usage=self._usage if self._usage is not None else TokenUsage(),
+            usage=self._usage,
             model_id=self._model_id if self._model_id is not None else "",
             upstream_route=self._upstream_route,
         )

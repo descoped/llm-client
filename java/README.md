@@ -102,7 +102,10 @@ LlmResponse assembled =
                                 System.out.print(delta);
                             }
                         });
-System.out.println("\nTokens: " + assembled.usage().outputTokens());
+TokenUsage usage = assembled.usage();
+if (usage != null && usage.outputTokens() != null) {
+    System.out.println("\nTokens: " + usage.outputTokens());
+}
 ```
 
 ### 3. Multi-Turn Tool Calling
@@ -417,9 +420,9 @@ fun formatError(e: LlmProviderException): String = when (val err = e.error()) {
     is LlmProviderError.ContextExceeded -> "context exceeded: ${err.model()}"
     is LlmProviderError.Filtered -> "filtered: ${err.reason()}"
     is LlmProviderError.RateLimited -> "rate limited (${err.reason()}): ${err.providerMessage()}"
-    is LlmProviderError.Transient -> "transient ${err.status()}: ${err.detail()}"
+    is LlmProviderError.Transient -> "transient ${err.status() ?: "without a status"}: ${err.detail()}"
     is LlmProviderError.UpstreamTimeout -> "timeout: ${err.phase()}"
-    is LlmProviderError.Status -> "status ${err.status()}: ${err.message()}"
+    is LlmProviderError.Status -> "status ${err.status() ?: "unknown"}: ${err.message()}"
     is LlmProviderError.Parse -> "parse: ${err.detail()}"
     is LlmProviderError.Http -> "http: ${err.detail()}"
     is LlmProviderError.Internal -> "internal: ${err.detail()}"

@@ -235,9 +235,13 @@ impl OpenTelemetryObserver {
             for (name, count) in [
                 ("gen_ai.usage.input_tokens", usage.input_tokens),
                 ("gen_ai.usage.output_tokens", usage.output_tokens),
-                ("gen_ai.usage.cache_read.input_tokens", usage.cached_tokens),
+                // The conventions want this one only above 0.
+                (
+                    "gen_ai.usage.cache_read.input_tokens",
+                    usage.cached_tokens.filter(|&n| n > 0),
+                ),
             ] {
-                if count > 0 {
+                if let Some(count) = count {
                     attributes.push(KeyValue::new(
                         name,
                         i64::try_from(count).unwrap_or(i64::MAX),
@@ -284,7 +288,10 @@ impl OpenTelemetryObserver {
         }
         self.embeddings_duration
             .record(seconds(event.duration_ms), &attributes);
-        let tokens = event.usage.map_or(0, |usage| usage.input_tokens);
+        let tokens = event
+            .usage
+            .and_then(|usage| usage.input_tokens)
+            .unwrap_or(0);
         self.embeddings_tokens.record(tokens, &attributes);
     }
 
@@ -315,7 +322,7 @@ impl OpenTelemetryObserver {
             (&self.output_tokens, usage.output_tokens),
             (&self.cached_tokens, usage.cached_tokens),
         ] {
-            if count > 0 {
+            if let Some(count) = count.filter(|&n| n > 0) {
                 counter.add(count, &tokens);
             }
         }
