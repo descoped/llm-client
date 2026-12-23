@@ -1338,14 +1338,14 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         "anthropic",
         False,
         '{"content":[{"type":"tool_use","id":"t","name":"f","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}',
-        "ok max_tokens 0/0 [tool_use t]",
+        "ok max_tokens 0/0 [tool_use t, provider_tool]",
     ),
     (
         "a call before a block of an unknown kind, cut off after it, in a stream",
         "anthropic",
         True,
         '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"other"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
-        "ok max_tokens 0/0 [tool_use t]",
+        "ok max_tokens 0/0 [tool_use t, provider_tool]",
     ),
     (
         "a server tool's call before an empty text, cut off after it",
@@ -1366,14 +1366,140 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         "anthropic",
         False,
         '{"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}},{"type":"other"}],"stop_reason":"max_tokens"}',
-        "ok max_tokens 0/0 [provider_tool]",
+        "ok max_tokens 0/0 [provider_tool, provider_tool]",
     ),
     (
         "a server tool's call before a block of an unknown kind, cut off after it, in a stream",
         "anthropic",
         True,
         '{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s","name":"web_search","input":{"x":1}}}\n{"type":"content_block_stop","index":0}\n{"type":"content_block_start","index":1,"content_block":{"type":"other"}}\n{"type":"content_block_stop","index":1}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
-        "ok max_tokens 0/0 [provider_tool]",
+        "ok max_tokens 0/0 [provider_tool, provider_tool]",
+    ),
+    (
+        "a block without a type",
+        "anthropic",
+        False,
+        '{"content":[{"text":"a"}],"stop_reason":"end_turn"}',
+        "parse",
+    ),
+    (
+        "a block without a type, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"text":"a"}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "parse",
+    ),
+    (
+        "a block that is null",
+        "anthropic",
+        False,
+        '{"content":[null],"stop_reason":"end_turn"}',
+        "parse",
+    ),
+    (
+        "a block that is null, in a stream",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":null}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "parse",
+    ),
+    (
+        "a text delta for a block of an unknown kind",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"other"}}\n{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a"}}\n{"type":"content_block_stop","index":0}\n{"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        "parse",
+    ),
+    (
+        "a block of an unknown kind that never ends, cut off",
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"other"}}\n{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
+        "ok max_tokens 0/0 []",
+    ),
+    (
+        "an output item without a type",
+        "openai",
+        False,
+        '{"output":[{"id":"x"}]}',
+        "parse",
+    ),
+    (
+        "an output item without a type, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"id":"x"}}\n{"type":"response.completed","response":{"status":"completed","output":[]}}',
+        "parse",
+    ),
+    (
+        "an output item that is null",
+        "openai",
+        False,
+        '{"output":[null]}',
+        "parse",
+    ),
+    (
+        "an output item that is null, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":null}\n{"type":"response.completed","response":{"status":"completed","output":[]}}',
+        "parse",
+    ),
+    (
+        "a message part without a type",
+        "openai",
+        False,
+        '{"output":[{"type":"message","content":[{"text":"a"}]}]}',
+        "parse",
+    ),
+    (
+        "a message part without a type, in a stream",
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"text":"a"}]}}\n{"type":"response.completed","response":{"status":"completed","output":[]}}',
+        "parse",
+    ),
+    (
+        "a part that is null",
+        "gemini",
+        False,
+        '{"candidates":[{"content":{"parts":[null]},"finishReason":"STOP"}]}',
+        "parse",
+    ),
+    (
+        "a part that is null, in a stream",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[null]},"finishReason":"STOP"}]}',
+        "parse",
+    ),
+    (
+        "a part with only a signature",
+        "gemini",
+        False,
+        '{"candidates":[{"content":{"parts":[{"thoughtSignature":"s"}]},"finishReason":"STOP"}]}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a part with only a signature, in a stream",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"thoughtSignature":"s"}]},"finishReason":"STOP"}]}',
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a thought that is a call",
+        "gemini",
+        False,
+        '{"candidates":[{"content":{"parts":[{"thought":true,"functionCall":{"name":"f"}}]},"finishReason":"STOP"}]}',
+        "ok end_turn 0/0 [provider_tool]",
+    ),
+    (
+        "a thought that is a call, in a stream",
+        "gemini",
+        True,
+        '{"candidates":[{"content":{"parts":[{"thought":true,"functionCall":{"name":"f"}}]},"finishReason":"STOP"}]}',
+        "ok end_turn 0/0 [provider_tool]",
     ),
     (
         "a response.incomplete without a status, in a stream",
@@ -1468,6 +1594,48 @@ async def test_answer(kind: str, stream: bool, body: str, expected: str) -> None
             return _describe_error(error)
 
     assert await _answered(kind, stream, body, call) == expected
+
+
+# Kind, whether it is a stream, the body or one event a line, and the types the error names.
+UNKNOWN_TYPES: list[tuple[str, bool, str, tuple[str, ...]]] = [
+    (
+        "anthropic",
+        True,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"invented_type","body":"quoted"}}\n{"type":"content_block_delta","index":0,"delta":{"type":"invented_delta","body":"quoted"}}',
+        ("invented_type", "invented_delta"),
+    ),
+    (
+        "openai",
+        False,
+        '{"output":[{"type":"message","content":[{"type":"invented_part","body":"quoted"}]}]}',
+        ("invented_part",),
+    ),
+    (
+        "openai",
+        True,
+        '{"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"invented_part","body":"quoted"}]}}',
+        ("invented_part",),
+    ),
+]
+
+
+async def test_an_error_names_the_unknown_type_and_quotes_nothing_else() -> None:
+    for kind, stream, body, types in UNKNOWN_TYPES:
+
+        async def call(provider: Provider, stream: bool = stream) -> str:
+            chat = provider.chat()
+            assert chat is not None
+            with pytest.raises(LlmProviderError) as caught:
+                if stream:
+                    await collect_stream(await chat.dispatch_stream(_REQUEST))
+                else:
+                    await chat.dispatch(_REQUEST)
+            assert isinstance(caught.value.detail, ParseErrorDetail)
+            return caught.value.detail.detail
+
+        detail = await _answered(kind, stream, body, call)
+        assert all(name in detail for name in types), detail
+        assert "quoted" not in detail
 
 
 # Such inputs too: what the reader of a chat stream or of a speech stream gets, chunk by chunk, and

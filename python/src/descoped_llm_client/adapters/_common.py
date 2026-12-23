@@ -21,6 +21,7 @@ from descoped_llm_client.types import (
     DocumentBlock,
     FinishReason,
     FinishReasonFiltered,
+    FinishReasonMalformedOutput,
     FinishReasonMaxTokens,
     ImageBlock,
     LlmRequest,
@@ -694,6 +695,22 @@ def no_answer(what: str, field: str) -> LlmProviderError:
     return LlmProviderError.parse(f"the {what} answer has no {field}")
 
 
+def json_entry(entry: Any, what: str) -> dict[str, Any]:
+    """One entry of an answer's content, as ``what`` calls it: the object it must be (spec §7)."""
+    if not isinstance(entry, dict):
+        raise LlmProviderError.parse(f"{what} is not a JSON object")
+    return entry
+
+
+def typed_entry(entry: Any, what: str) -> tuple[dict[str, Any], str]:
+    """An entry that must state its type, and that type."""
+    obj = json_entry(entry, what)
+    kind = non_empty_str(obj.get("type"))
+    if kind is None:
+        raise LlmProviderError.parse(f"{what} has no type")
+    return obj, kind
+
+
 def entries(value: Any) -> list[dict[str, Any]]:
     """The objects of a list; another entry is an object without fields, so what it lacks is
     refused."""
@@ -747,6 +764,8 @@ def read_gemini_candidate(
         raise LlmProviderError.filtered(finish.reason)
     if isinstance(finish, FinishReasonMaxTokens):
         raise LlmProviderError.parse(f"the {what} answer is cut off at the model's output limit")
+    if isinstance(finish, FinishReasonMalformedOutput):
+        raise LlmProviderError.parse(f"Gemini says that the {what} answer is malformed")
     if not candidates:
         raise no_answer(what, "candidate")
     return candidates[0], finish is not None
