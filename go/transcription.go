@@ -62,10 +62,10 @@ func (r *TranscriptionRequest) UnmarshalJSON(data []byte) (err error) {
 	if out.Audio, err = UnmarshalMediaSource(audioRaw); err != nil {
 		return err
 	}
-	if out.Languages, err = decodeOptionalStrings(raw, "languages"); err != nil {
+	if out.Languages, err = decodeStringsOrNil(raw, "languages"); err != nil {
 		return err
 	}
-	if out.Vocabulary, err = decodeOptionalStrings(raw, "vocabulary"); err != nil {
+	if out.Vocabulary, err = decodeStringsOrNil(raw, "vocabulary"); err != nil {
 		return err
 	}
 	if out.Prompt, err = decodeOptionalString(raw, "prompt"); err != nil {
@@ -97,6 +97,33 @@ type TranscriptSegment struct {
 	Language *string `json:"language,omitempty"`
 }
 
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (s *TranscriptSegment) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("TranscriptSegment", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("text", "start", "end", "speaker", "language"))
+	if err != nil {
+		return err
+	}
+	var out TranscriptSegment
+	if out.Text, err = decodeRequired[string](raw, "text"); err != nil {
+		return err
+	}
+	if out.Start, err = decodeOptional[float64](raw, "start"); err != nil {
+		return err
+	}
+	if out.End, err = decodeOptional[float64](raw, "end"); err != nil {
+		return err
+	}
+	if out.Speaker, err = decodeOptionalString(raw, "speaker"); err != nil {
+		return err
+	}
+	if out.Language, err = decodeOptionalString(raw, "language"); err != nil {
+		return err
+	}
+	*s = out
+	return nil
+}
+
 // TranscriptWord is one word and when it is said, in seconds from the start of the recording.
 type TranscriptWord struct {
 	Text    string  `json:"text"`
@@ -105,12 +132,60 @@ type TranscriptWord struct {
 	Speaker *string `json:"speaker,omitempty"`
 }
 
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (w *TranscriptWord) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("TranscriptWord", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("text", "start", "end", "speaker"))
+	if err != nil {
+		return err
+	}
+	var out TranscriptWord
+	if out.Text, err = decodeRequired[string](raw, "text"); err != nil {
+		return err
+	}
+	if out.Start, err = decodeRequired[float64](raw, "start"); err != nil {
+		return err
+	}
+	if out.End, err = decodeRequired[float64](raw, "end"); err != nil {
+		return err
+	}
+	if out.Speaker, err = decodeOptionalString(raw, "speaker"); err != nil {
+		return err
+	}
+	*w = out
+	return nil
+}
+
 // TranscriptionUsage is what the provider counted for one Transcribe call, in seconds or in tokens; a field is
 // nil when the provider does not report it.
 type TranscriptionUsage struct {
 	AudioSeconds *float64 `json:"audio_seconds,omitempty"`
 	InputTokens  *uint64  `json:"input_tokens,omitempty"`
 	OutputTokens *uint64  `json:"output_tokens,omitempty"`
+}
+
+// UnmarshalJSON strictly decodes the JSON form, at least one count; a refusal is a configuration error (spec §1.5).
+func (u *TranscriptionUsage) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("TranscriptionUsage", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("audio_seconds", "input_tokens", "output_tokens"))
+	if err != nil {
+		return err
+	}
+	var out TranscriptionUsage
+	if out.AudioSeconds, err = decodeOptional[float64](raw, "audio_seconds"); err != nil {
+		return err
+	}
+	if out.InputTokens, err = decodeOptional[uint64](raw, "input_tokens"); err != nil {
+		return err
+	}
+	if out.OutputTokens, err = decodeOptional[uint64](raw, "output_tokens"); err != nil {
+		return err
+	}
+	if out == (TranscriptionUsage{}) {
+		return errUsageWithoutCount
+	}
+	*u = out
+	return nil
 }
 
 // TranscriptionResponse is the transcript of a TranscriptionRequest.
@@ -128,6 +203,49 @@ type TranscriptionResponse struct {
 	// Usage is nil when the provider reports no count.
 	Usage         *TranscriptionUsage `json:"usage,omitempty"`
 	UpstreamRoute *UpstreamRoute      `json:"upstream_route,omitempty"`
+}
+
+// MarshalJSON writes the JSON form.
+func (r TranscriptionResponse) MarshalJSON() ([]byte, error) {
+	type form TranscriptionResponse
+	r.Languages = listOrEmpty(r.Languages)
+	r.Segments = listOrEmpty(r.Segments)
+	r.Words = listOrEmpty(r.Words)
+	return json.Marshal(form(r))
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *TranscriptionResponse) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("TranscriptionResponse", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("text", "languages", "segments", "words", "model", "usage",
+		"upstream_route"))
+	if err != nil {
+		return err
+	}
+	var out TranscriptionResponse
+	if out.Text, err = decodeRequired[string](raw, "text"); err != nil {
+		return err
+	}
+	if out.Languages, err = decodeStringsOrEmpty(raw, "languages"); err != nil {
+		return err
+	}
+	if out.Segments, err = decodeListOrEmpty[TranscriptSegment](raw, "segments"); err != nil {
+		return err
+	}
+	if out.Words, err = decodeListOrEmpty[TranscriptWord](raw, "words"); err != nil {
+		return err
+	}
+	if out.Model, err = decodeOptionalString(raw, "model"); err != nil {
+		return err
+	}
+	if out.Usage, err = decodeOptional[TranscriptionUsage](raw, "usage"); err != nil {
+		return err
+	}
+	if out.UpstreamRoute, err = decodeOptional[UpstreamRoute](raw, "upstream_route"); err != nil {
+		return err
+	}
+	*r = out
+	return nil
 }
 
 // recording is the audio of a request after the pre-flight: its bytes, or only a URL.

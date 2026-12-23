@@ -89,6 +89,13 @@ func (r *DecisionRequest) UnmarshalJSON(data []byte) (err error) {
 	return nil
 }
 
+// MarshalJSON writes the JSON form.
+func (r DecisionRequest) MarshalJSON() ([]byte, error) {
+	type form DecisionRequest
+	r.Questions = listOrEmpty(r.Questions)
+	return json.Marshal(form(r))
+}
+
 // DecisionState is what the questions are about: a closed sum type (TextState, JSONState, PartsState) sealed by an
 // unexported marker method.
 type DecisionState interface {
@@ -139,7 +146,7 @@ func (s PartsState) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Kind  string      `json:"kind"`
 		Parts []StatePart `json:"parts"`
-	}{Kind: "parts", Parts: s.Parts})
+	}{Kind: "parts", Parts: listOrEmpty(s.Parts)})
 }
 
 // StatePart is one part of a PartsState: a closed sum type (TextPart, JSONPart, ImagePart) sealed by an unexported
@@ -423,7 +430,7 @@ func (q ChoiceQuestion) MarshalJSON() ([]byte, error) {
 		ID           string         `json:"id"`
 		Instructions string         `json:"instructions"`
 		Options      []ChoiceOption `json:"options"`
-	}{Kind: "choice", ID: q.ID, Instructions: q.Instructions, Options: q.Options})
+	}{Kind: "choice", ID: q.ID, Instructions: q.Instructions, Options: listOrEmpty(q.Options)})
 }
 
 // ScoreQuestion asks for a level on a scale, lowest first. A level is known by its index, 0 to len(Levels)-1.
@@ -443,7 +450,7 @@ func (q ScoreQuestion) MarshalJSON() ([]byte, error) {
 		ID           string   `json:"id"`
 		Instructions string   `json:"instructions"`
 		Levels       []string `json:"levels"`
-	}{Kind: "score", ID: q.ID, Instructions: q.Instructions, Levels: q.Levels})
+	}{Kind: "score", ID: q.ID, Instructions: q.Instructions, Levels: listOrEmpty(q.Levels)})
 }
 
 // ChoiceOption is an option of a choice question.
@@ -617,6 +624,49 @@ type DecisionResponse struct {
 	Vendor map[string]any `json:"vendor,omitempty"`
 }
 
+// MarshalJSON writes the JSON form.
+func (r DecisionResponse) MarshalJSON() ([]byte, error) {
+	type form DecisionResponse
+	r.Answers = listOrEmpty(r.Answers)
+	return json.Marshal(form(r))
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *DecisionResponse) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("DecisionResponse", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("model", "answers", "usage", "upstream_route", "vendor"))
+	if err != nil {
+		return err
+	}
+	var out DecisionResponse
+	if out.Model, err = decodeOptionalString(raw, "model"); err != nil {
+		return err
+	}
+	items, err := decodeRequired[[]json.RawMessage](raw, "answers")
+	if err != nil {
+		return err
+	}
+	out.Answers = make([]Answer, 0, len(items))
+	for _, item := range items {
+		answer, err := UnmarshalAnswer(item)
+		if err != nil {
+			return err
+		}
+		out.Answers = append(out.Answers, answer)
+	}
+	if out.Usage, err = decodeOptional[DecisionUsage](raw, "usage"); err != nil {
+		return err
+	}
+	if out.UpstreamRoute, err = decodeOptional[UpstreamRoute](raw, "upstream_route"); err != nil {
+		return err
+	}
+	if out.Vendor, err = decodeOptionalObject(raw, "vendor"); err != nil {
+		return err
+	}
+	*r = out
+	return nil
+}
+
 // Answer returns the answer to the question id, or false when there is none.
 func (r DecisionResponse) Answer(id string) (Answer, bool) {
 	for _, answer := range r.Answers {
@@ -635,6 +685,30 @@ type DecisionUsage struct {
 	// Vendor holds the fields of the provider's usage that no count here names, as received (a cost, for one);
 	// numbers keep their digits. Empty when there are none.
 	Vendor map[string]any `json:"vendor,omitempty"`
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (u *DecisionUsage) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("DecisionUsage", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("input_tokens", "output_tokens", "cached_input_tokens", "vendor"))
+	if err != nil {
+		return err
+	}
+	var out DecisionUsage
+	if out.InputTokens, err = decodeRequired[uint64](raw, "input_tokens"); err != nil {
+		return err
+	}
+	if out.OutputTokens, err = decodeOptional[uint64](raw, "output_tokens"); err != nil {
+		return err
+	}
+	if out.CachedInputTokens, err = decodeOptional[uint64](raw, "cached_input_tokens"); err != nil {
+		return err
+	}
+	if out.Vendor, err = decodeOptionalObject(raw, "vendor"); err != nil {
+		return err
+	}
+	*u = out
+	return nil
 }
 
 // decideCallUsage is the usage of a Decide call as an event and a limiter get it (spec §6.5), nil without a usage.
@@ -700,7 +774,7 @@ func (a ChoiceAnswer) MarshalJSON() ([]byte, error) {
 		Kind          string              `json:"kind"`
 		ID            string              `json:"id"`
 		Choice        *string             `json:"choice,omitempty"`
-		Probabilities []ChoiceProbability `json:"probabilities,omitempty"`
+		Probabilities []ChoiceProbability `json:"probabilities,omitzero"`
 		Confidence    *float64            `json:"confidence,omitempty"`
 		Vendor        map[string]any      `json:"vendor,omitempty"`
 	}{Kind: "choice", ID: a.ID, Choice: a.Choice, Probabilities: a.Probabilities, Confidence: a.Confidence,
@@ -711,6 +785,24 @@ func (a ChoiceAnswer) MarshalJSON() ([]byte, error) {
 type ChoiceProbability struct {
 	Name        string  `json:"name"`
 	Probability float64 `json:"probability"`
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (p *ChoiceProbability) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ChoiceProbability", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("name", "probability"))
+	if err != nil {
+		return err
+	}
+	var out ChoiceProbability
+	if out.Name, err = decodeRequired[string](raw, "name"); err != nil {
+		return err
+	}
+	if out.Probability, err = decodeRequired[float64](raw, "probability"); err != nil {
+		return err
+	}
+	*p = out
+	return nil
 }
 
 // ScoreAnswer is the provider's score, from 0 to the last level's index and possibly between two levels, the
@@ -732,7 +824,7 @@ func (a ScoreAnswer) MarshalJSON() ([]byte, error) {
 		Kind          string         `json:"kind"`
 		ID            string         `json:"id"`
 		Score         *float64       `json:"score,omitempty"`
-		Probabilities []float64      `json:"probabilities,omitempty"`
+		Probabilities []float64      `json:"probabilities,omitzero"`
 		Confidence    *float64       `json:"confidence,omitempty"`
 		Vendor        map[string]any `json:"vendor,omitempty"`
 	}{Kind: "score", ID: a.ID, Score: a.Score, Probabilities: a.Probabilities, Confidence: a.Confidence,
@@ -755,6 +847,98 @@ func (a RefusedAnswer) MarshalJSON() ([]byte, error) {
 		ID     string         `json:"id"`
 		Vendor map[string]any `json:"vendor,omitempty"`
 	}{Kind: "refused", ID: a.ID, Vendor: a.Vendor})
+}
+
+// UnmarshalAnswer strictly decodes a tagged Answer JSON object; a refusal is a configuration error (spec §1.5).
+func UnmarshalAnswer(data []byte) (answer Answer, err error) {
+	defer refuseAsConfiguration("Answer", &err)
+	kind, raw, err := decodeTaggedObject(data)
+	if err != nil {
+		return nil, err
+	}
+	switch kind {
+	case "yes_no":
+		return unmarshalYesNoAnswer(raw)
+	case "choice":
+		return unmarshalChoiceAnswer(raw)
+	case "score":
+		return unmarshalScoreAnswer(raw)
+	case "refused":
+		id, vendor, err := answerHead(raw)
+		if err != nil {
+			return nil, err
+		}
+		return RefusedAnswer{ID: id, Vendor: vendor}, nil
+	default:
+		return nil, fmt.Errorf("unknown answer kind %q", kind)
+	}
+}
+
+// answerHead decodes the fields every answer has, id and vendor, after refusing a key outside keys.
+func answerHead(raw map[string]json.RawMessage, keys ...string) (id string, vendor map[string]any, err error) {
+	if err := checkAllowedKeys(raw, allowedKeys(append([]string{"kind", "id", "vendor"}, keys...)...)); err != nil {
+		return "", nil, err
+	}
+	if id, err = decodeRequired[string](raw, "id"); err != nil {
+		return "", nil, err
+	}
+	vendor, err = decodeOptionalObject(raw, "vendor")
+	return id, vendor, err
+}
+
+func unmarshalYesNoAnswer(raw map[string]json.RawMessage) (Answer, error) {
+	id, vendor, err := answerHead(raw, "probability", "confidence")
+	if err != nil {
+		return nil, err
+	}
+	a := YesNoAnswer{ID: id, Vendor: vendor}
+	if a.Probability, err = decodeOptional[float64](raw, "probability"); err != nil {
+		return nil, err
+	}
+	if a.Confidence, err = decodeOptional[float64](raw, "confidence"); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func unmarshalChoiceAnswer(raw map[string]json.RawMessage) (Answer, error) {
+	id, vendor, err := answerHead(raw, "choice", "probabilities", "confidence")
+	if err != nil {
+		return nil, err
+	}
+	a := ChoiceAnswer{ID: id, Vendor: vendor}
+	if a.Choice, err = decodeOptionalString(raw, "choice"); err != nil {
+		return nil, err
+	}
+	probabilities, err := decodeOptional[[]ChoiceProbability](raw, "probabilities")
+	if err != nil {
+		return nil, err
+	}
+	if probabilities != nil {
+		a.Probabilities = *probabilities
+	}
+	if a.Confidence, err = decodeOptional[float64](raw, "confidence"); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func unmarshalScoreAnswer(raw map[string]json.RawMessage) (Answer, error) {
+	id, vendor, err := answerHead(raw, "score", "probabilities", "confidence")
+	if err != nil {
+		return nil, err
+	}
+	a := ScoreAnswer{ID: id, Vendor: vendor}
+	if a.Score, err = decodeOptional[float64](raw, "score"); err != nil {
+		return nil, err
+	}
+	if a.Probabilities, err = decodeOptionalNumbers(raw, "probabilities"); err != nil {
+		return nil, err
+	}
+	if a.Confidence, err = decodeOptional[float64](raw, "confidence"); err != nil {
+		return nil, err
+	}
+	return a, nil
 }
 
 // CheckDecisionRequest runs the rules of a decision request, steps 1 to 4 of its pre-flight (spec §7.6): a break,

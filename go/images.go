@@ -184,6 +184,31 @@ type GeneratedImage struct {
 	Data []byte `json:"data"`
 }
 
+// MarshalJSON writes the JSON form, with the bytes as base64.
+func (i GeneratedImage) MarshalJSON() ([]byte, error) {
+	type form GeneratedImage
+	i.Data = listOrEmpty(i.Data)
+	return json.Marshal(form(i))
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (i *GeneratedImage) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("GeneratedImage", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("media_type", "data"))
+	if err != nil {
+		return err
+	}
+	var out GeneratedImage
+	if out.MediaType, err = decodeRequired[string](raw, "media_type"); err != nil {
+		return err
+	}
+	if out.Data, err = decodeBytes(raw, "data"); err != nil {
+		return err
+	}
+	*i = out
+	return nil
+}
+
 func (i GeneratedImage) String() string {
 	return fmt.Sprintf("{%s <%d bytes>}", i.MediaType, len(i.Data))
 }
@@ -195,6 +220,17 @@ type ImageUsage struct {
 	OutputTokens *uint64 `json:"output_tokens,omitempty"`
 }
 
+// UnmarshalJSON strictly decodes the JSON form, at least one count; a refusal is a configuration error (spec §1.5).
+func (u *ImageUsage) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ImageUsage", &err)
+	in, out, err := decodeInputAndOutputTokens(data)
+	if err != nil {
+		return err
+	}
+	*u = ImageUsage{InputTokens: in, OutputTokens: out}
+	return nil
+}
+
 // ImageResponse is the images of an ImageRequest.
 type ImageResponse struct {
 	// Images holds at least one.
@@ -204,6 +240,37 @@ type ImageResponse struct {
 	// Usage is nil when the provider reports no count.
 	Usage         *ImageUsage    `json:"usage,omitempty"`
 	UpstreamRoute *UpstreamRoute `json:"upstream_route,omitempty"`
+}
+
+// MarshalJSON writes the JSON form.
+func (r ImageResponse) MarshalJSON() ([]byte, error) {
+	type form ImageResponse
+	r.Images = listOrEmpty(r.Images)
+	return json.Marshal(form(r))
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *ImageResponse) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("ImageResponse", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("images", "model", "usage", "upstream_route"))
+	if err != nil {
+		return err
+	}
+	var out ImageResponse
+	if out.Images, err = decodeRequired[[]GeneratedImage](raw, "images"); err != nil {
+		return err
+	}
+	if out.Model, err = decodeOptionalString(raw, "model"); err != nil {
+		return err
+	}
+	if out.Usage, err = decodeOptional[ImageUsage](raw, "usage"); err != nil {
+		return err
+	}
+	if out.UpstreamRoute, err = decodeOptional[UpstreamRoute](raw, "upstream_route"); err != nil {
+		return err
+	}
+	*r = out
+	return nil
 }
 
 // httpImageGenerator is the image generator of every adapter that has one. It reaches into its provider, which

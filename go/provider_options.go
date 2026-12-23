@@ -115,17 +115,5 @@ func takenByLibrary(key string) error {
 
 // decodeProviderOptions reads provider_options of a request's JSON form; numbers keep their digits.
 func decodeProviderOptions(raw map[string]json.RawMessage) (map[string]any, error) {
-	value, ok := raw["provider_options"]
-	if !ok || isJSONNull(value) {
-		return nil, nil
-	}
-	decoded, err := decodeAnyPreserveNumbers(value)
-	if err != nil {
-		return nil, err
-	}
-	options, ok := decoded.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("field \"provider_options\" must be an object")
-	}
-	return options, nil
+	return decodeOptionalObject(raw, "provider_options")
 }

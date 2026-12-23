@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 )
 
-const OpenRouterDefaultBaseURL = "https://openrouter.ai/api/v1"
+const openRouterDefaultBaseURL = "https://openrouter.ai/api/v1"
 
 type chatDialect uint8
 
@@ -234,7 +234,7 @@ func (p *OpenAIChatProvider) endpointURL(operation string) (string, error) {
 		}
 		return *p.profile.BaseURL() + "/v1/" + operation, nil
 	case chatDialectOpenRouter:
-		base := OpenRouterDefaultBaseURL
+		base := openRouterDefaultBaseURL
 		if p.profile.BaseURL() != nil {
 			base = *p.profile.BaseURL()
 		}
@@ -265,7 +265,7 @@ func (p *OpenAIChatProvider) modelsURL() (string, error) {
 		}
 		return *p.profile.BaseURL() + "/v1/models", nil
 	case chatDialectOpenRouter:
-		base := OpenRouterDefaultBaseURL
+		base := openRouterDefaultBaseURL
 		if p.profile.BaseURL() != nil {
 			base = *p.profile.BaseURL()
 		}

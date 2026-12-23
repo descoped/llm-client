@@ -938,7 +938,7 @@ func checkMCPServerAccess(kind ProviderKind, server MCPServer) error {
 			return NewConfigurationError("Gemini has no field for an MCP server's allowed tools")
 		}
 	}
-	if auth := server.Authorization; auth != nil && (auth.AuthMode() != AuthModeOAuthBearer || auth.isClosed()) {
+	if auth := server.Authorization; auth != nil && (auth.AuthMode() != AuthModeOAuthBearer || auth.IsClosed()) {
 		return NewConfigurationError(fmt.Sprintf(
 			"the authorization of MCP server %q must be an oauth_bearer credential that is not closed", server.Name))
 	}

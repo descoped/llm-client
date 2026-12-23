@@ -23,7 +23,7 @@ import (
 // same protocol, so the openrouter decider writes its body and reads its answer here, and the openai decider reads
 // its answers with the readers here.
 
-const SystemOneDefaultBaseURL = "https://api.typesafe.ai"
+const systemOneDefaultBaseURL = "https://api.typesafe.ai"
 
 // decisionSumTolerance is how far the probabilities of one answer may add up away from 1: servers round each of
 // them.
@@ -148,7 +148,7 @@ func (p *SystemOneProvider) MarshalText() ([]byte, error) {
 }
 
 func (p *SystemOneProvider) url(path string) string {
-	base := SystemOneDefaultBaseURL
+	base := systemOneDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	AnthropicDefaultBaseURL = "https://api.anthropic.com"
+	anthropicDefaultBaseURL = "https://api.anthropic.com"
 	AnthropicVersion        = "2026-10-21"
 	AnthropicOAuthBeta      = "oauth-2025-04-20"
 	// AnthropicMCPBeta is the beta of Anthropic's MCP connector, sent when a request has MCP servers
@@ -142,7 +142,7 @@ func (p *AnthropicProvider) MarshalText() ([]byte, error) {
 }
 
 func (p *AnthropicProvider) endpointURL() string {
-	base := AnthropicDefaultBaseURL
+	base := anthropicDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}
@@ -150,7 +150,7 @@ func (p *AnthropicProvider) endpointURL() string {
 }
 
 func (p *AnthropicProvider) modelsURL(afterID string) string {
-	base := AnthropicDefaultBaseURL
+	base := anthropicDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}

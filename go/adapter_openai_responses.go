@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-const OpenAIDefaultBaseURL = "https://api.openai.com"
+const openAIDefaultBaseURL = "https://api.openai.com"
 
 // OpenAIResponsesProvider implements the vendor OpenAI Responses API (/v1/responses).
 type OpenAIResponsesProvider struct {
@@ -122,7 +122,7 @@ func (p *OpenAIResponsesProvider) MarshalText() ([]byte, error) {
 }
 
 func (p *OpenAIResponsesProvider) endpointURL() string {
-	base := OpenAIDefaultBaseURL
+	base := openAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}
@@ -130,7 +130,7 @@ func (p *OpenAIResponsesProvider) endpointURL() string {
 }
 
 func (p *OpenAIResponsesProvider) modelsURL() string {
-	base := OpenAIDefaultBaseURL
+	base := openAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}
@@ -138,7 +138,7 @@ func (p *OpenAIResponsesProvider) modelsURL() string {
 }
 
 func (p *OpenAIResponsesProvider) transcriptionsURL(string) (string, error) {
-	base := OpenAIDefaultBaseURL
+	base := openAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}
@@ -146,7 +146,7 @@ func (p *OpenAIResponsesProvider) transcriptionsURL(string) (string, error) {
 }
 
 func (p *OpenAIResponsesProvider) imageURL(req ImageRequest) (string, error) {
-	base := OpenAIDefaultBaseURL
+	base := openAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}
@@ -157,7 +157,7 @@ func (p *OpenAIResponsesProvider) imageURL(req ImageRequest) (string, error) {
 }
 
 func (p *OpenAIResponsesProvider) embeddingsURL(string) (string, error) {
-	base := OpenAIDefaultBaseURL
+	base := openAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}
@@ -165,7 +165,7 @@ func (p *OpenAIResponsesProvider) embeddingsURL(string) (string, error) {
 }
 
 func (p *OpenAIResponsesProvider) decisionsURL() (string, error) {
-	base := OpenAIDefaultBaseURL
+	base := openAIDefaultBaseURL
 	if p.profile.BaseURL() != nil {
 		base = *p.profile.BaseURL()
 	}

@@ -67,9 +67,31 @@ func (r *EmbeddingRequest) UnmarshalJSON(data []byte) (err error) {
 	return nil
 }
 
+// MarshalJSON writes the JSON form.
+func (r EmbeddingRequest) MarshalJSON() ([]byte, error) {
+	type form EmbeddingRequest
+	r.Inputs = listOrEmpty(r.Inputs)
+	return json.Marshal(form(r))
+}
+
 // EmbeddingUsage is the token count of one Embed call, which has no output tokens.
 type EmbeddingUsage struct {
 	InputTokens uint64 `json:"input_tokens"`
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (u *EmbeddingUsage) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("EmbeddingUsage", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("input_tokens"))
+	if err != nil {
+		return err
+	}
+	inputTokens, err := decodeRequired[uint64](raw, "input_tokens")
+	if err != nil {
+		return err
+	}
+	*u = EmbeddingUsage{InputTokens: inputTokens}
+	return nil
 }
 
 // EmbeddingResponse holds the vectors of an EmbeddingRequest.
@@ -81,6 +103,45 @@ type EmbeddingResponse struct {
 	// Usage is one count for the whole call, nil when the provider reports none.
 	Usage         *EmbeddingUsage `json:"usage,omitempty"`
 	UpstreamRoute *UpstreamRoute  `json:"upstream_route,omitempty"`
+}
+
+// MarshalJSON writes the JSON form, each number with the fewest digits that read back as the same float32.
+func (r EmbeddingResponse) MarshalJSON() ([]byte, error) {
+	type form EmbeddingResponse
+	vectors := make([][]float32, 0, len(r.Embeddings))
+	for _, vector := range r.Embeddings {
+		vectors = append(vectors, listOrEmpty(vector))
+	}
+	r.Embeddings = vectors
+	return json.Marshal(form(r))
+}
+
+// UnmarshalJSON strictly decodes the JSON form; a refusal is a configuration error (spec §1.5).
+func (r *EmbeddingResponse) UnmarshalJSON(data []byte) (err error) {
+	defer refuseAsConfiguration("EmbeddingResponse", &err)
+	raw, err := decodeStrictObject(data, allowedKeys("embeddings", "model", "usage", "upstream_route"))
+	if err != nil {
+		return err
+	}
+	vectors, err := decodeRequired[[]float32s](raw, "embeddings")
+	if err != nil {
+		return err
+	}
+	out := EmbeddingResponse{Embeddings: make([][]float32, 0, len(vectors))}
+	for _, vector := range vectors {
+		out.Embeddings = append(out.Embeddings, vector)
+	}
+	if out.Model, err = decodeOptionalString(raw, "model"); err != nil {
+		return err
+	}
+	if out.Usage, err = decodeOptional[EmbeddingUsage](raw, "usage"); err != nil {
+		return err
+	}
+	if out.UpstreamRoute, err = decodeOptional[UpstreamRoute](raw, "upstream_route"); err != nil {
+		return err
+	}
+	*r = out
+	return nil
 }
 
 // httpEmbedder is the embedder of every adapter that has one. It reaches into its provider, which keeps
