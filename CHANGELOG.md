@@ -37,8 +37,11 @@ All notable changes to `descoped/llm-client` are documented here.
   from anywhere in `messages` and sent it as the instructions for the whole conversation, so "from now on" became "from
   the start". Now only an opening message, one before the first `user` or `assistant` message, goes there. A later one is
   sent in its place on `openai` and `anthropic`, and there can be several. Anthropic takes it only on newer models and
-  after a `user` turn or a paused answer; its `400` comes back as `status`. Gemini has no role for it, so a later one is
-  refused as `configuration` before any call. `openai_compatible` and `openrouter` already sent each in its place.
+  after a `user` turn or a paused answer; its `400` comes back as `status`. `openai_compatible` and `openrouter` already
+  sent each in its place. The new chat capability `later_system_message` says whether the provider's API has a place for
+  one. Every chat advertises it but Gemini's, which has no role for it. Without it a later message is
+  `capability_unsupported` before any call, and `chat_capabilities_override` can take it away for a local server whose
+  chat template takes only an opening message.
 - **Gemini on Vertex AI no longer advertises `mcp`.** It has no MCP servers there, so a request with them is
   `capability_unsupported` instead of `configuration`.
 - **Gemini images take `count: 1`.** Gemini makes one image a call; a higher `count` is still refused.
