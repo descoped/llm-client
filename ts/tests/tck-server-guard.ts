@@ -42,7 +42,12 @@ export class TckServerGuard {
 
     const url = await new Promise<string>((resolveUrl, rejectUrl) => {
       const rl = createInterface({ input: stdout });
+      const timer = setTimeout(() => {
+        cleanup();
+        rejectUrl(new Error("tck-server printed no startup line within 20 seconds"));
+      }, 20_000);
       const cleanup = (): void => {
+        clearTimeout(timer);
         rl.close();
         child.off("exit", onExit);
         child.off("error", onError);
