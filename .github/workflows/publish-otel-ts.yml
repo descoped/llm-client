@@ -135,12 +135,12 @@ jobs:
               exit 1
             fi
           done
-          # The client is a peer dependency with a lowest version, never a dependency of its own.
+          # The client is a peer dependency on one minor (from 1.0 on, major) version, never a dependency of its own.
           tar -xzOf "$pack" package/package.json | node -e '
             const manifest = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
             const peer = manifest.peerDependencies?.["@descoped/llm-client"];
-            if (!/^>=\d+\.\d+\.\d+$/.test(peer ?? "") || manifest.dependencies?.["@descoped/llm-client"]) {
-              console.log("::error::the tarball must name @descoped/llm-client as a peer dependency >=<version>, was " + peer);
+            if (!/^\^\d+\.\d+\.\d+$/.test(peer ?? "") || manifest.dependencies?.["@descoped/llm-client"]) {
+              console.log("::error::the tarball must name @descoped/llm-client as a peer dependency ^<version>, was " + peer);
               process.exit(1);
             }
             console.log("Peer dependency @descoped/llm-client " + peer);
