@@ -60,7 +60,8 @@ func namedStatus(kind ProviderKind, stated map[string]any) (status int, known bo
 		switch {
 		case isOpenAIContextOverflow(code, errType, message):
 			return http.StatusBadRequest, false
-		case code == "rate_limit_exceeded" || errType == "rate_limit_error":
+		case code == "rate_limit_exceeded" || code == "slow_down" || code == "flex_unavailable" ||
+			errType == "rate_limit_error":
 			return http.StatusTooManyRequests, true
 		case code == "server_is_overloaded" || errType == "service_unavailable_error":
 			return http.StatusServiceUnavailable, true
@@ -68,18 +69,30 @@ func namedStatus(kind ProviderKind, stated map[string]any) (status int, known bo
 			return http.StatusInternalServerError, false
 		}
 	case ProviderKindAnthropic:
-		// The statuses that Anthropic documents for the types that are not a mistake in the request.
+		// The status that Anthropic documents for an error type, but for invalid_request_error, which it uses
+		// for several.
 		switch errType {
-		case "rate_limit_error":
-			return http.StatusTooManyRequests, true
+		case "authentication_error":
+			return http.StatusUnauthorized, true
 		case "billing_error":
 			return http.StatusPaymentRequired, true
+		case "permission_error":
+			return http.StatusForbidden, true
+		case "not_found_error":
+			return http.StatusNotFound, true
+		case "conflict_error":
+			return http.StatusConflict, true
+		case "request_too_large":
+			return http.StatusRequestEntityTooLarge, true
+		case "rate_limit_error":
+			return http.StatusTooManyRequests, true
 		case "overloaded_error":
 			return 529, true
 		case "api_error":
 			return http.StatusInternalServerError, true
 		case "timeout_error":
-			return http.StatusGatewayTimeout, true
+			// Anthropic sends it with several statuses.
+			return http.StatusGatewayTimeout, false
 		}
 	case ProviderKindGemini, ProviderKindSystemOne:
 	}

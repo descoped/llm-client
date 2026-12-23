@@ -85,7 +85,12 @@ function namedStatus(kind: ProviderKind, error: Record<string, unknown>): Status
       if (isContextOverflow(code, type, message)) {
         return readAs(400);
       }
-      if (code === "rate_limit_exceeded" || type === "rate_limit_error") {
+      if (
+        code === "rate_limit_exceeded" ||
+        code === "slow_down" ||
+        code === "flex_unavailable" ||
+        type === "rate_limit_error"
+      ) {
         return known(429);
       }
       if (code === "server_is_overloaded" || type === "service_unavailable_error") {
@@ -94,16 +99,27 @@ function namedStatus(kind: ProviderKind, error: Record<string, unknown>): Status
       return readAs(isServerFailure(code, type) ? 500 : 400);
     case "anthropic":
       switch (type) {
-        case "rate_limit_error":
-          return known(429);
+        case "authentication_error":
+          return known(401);
         case "billing_error":
           return known(402);
+        case "permission_error":
+          return known(403);
+        case "not_found_error":
+          return known(404);
+        case "conflict_error":
+          return known(409);
+        case "request_too_large":
+          return known(413);
+        case "rate_limit_error":
+          return known(429);
         case "overloaded_error":
           return known(529);
         case "api_error":
           return known(500);
         case "timeout_error":
-          return known(504);
+          // Anthropic sends it with several statuses.
+          return readAs(504);
         default:
           return readAs(400);
       }

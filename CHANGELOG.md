@@ -37,6 +37,10 @@ All notable changes to `descoped/llm-client` are documented here.
   every other one, such as `server_error` on OpenAI and a failed response without an `error`. Those errors keep their
   kind and print no number: `upstream error: <message>` and `transient upstream error: <detail>`. In Go the absent
   status is `0`.
+- **More documented errors after a `2xx` head are recognised.** OpenAI's `slow_down` and `flex_unavailable` are
+  `rate_limited`, as they are on an HTTP `429`; they were `status`. Anthropic's `authentication_error`,
+  `permission_error`, `not_found_error`, `conflict_error` and `request_too_large` have the status that Anthropic
+  documents for them. Its `timeout_error` is `transient` without a status, because Anthropic sends it with several.
 - **A token count that the provider did not report is absent.** The counts of `TokenUsage` were `0` then. Each one is
   now optional, and so is the `usage` of a response and of the event of a call: it is absent when the provider reported
   no count at all, in `dispatch` and on a stream alike. A reported `0` stays `0`, and a cassette with a `0` still loads

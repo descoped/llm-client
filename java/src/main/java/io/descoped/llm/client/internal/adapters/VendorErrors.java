@@ -131,7 +131,10 @@ final class VendorErrors {
                 if (isContextOverflow(code, type, error.getString("message").orElse(""))) {
                     yield new StatusOf.ReadAs(400);
                 }
-                if ("rate_limit_exceeded".equals(code) || "rate_limit_error".equals(type)) {
+                if ("rate_limit_exceeded".equals(code)
+                        || "slow_down".equals(code)
+                        || "flex_unavailable".equals(code)
+                        || "rate_limit_error".equals(type)) {
                     yield new StatusOf.Known(429);
                 }
                 if ("server_is_overloaded".equals(code) || "service_unavailable_error".equals(type)) {
@@ -142,11 +145,17 @@ final class VendorErrors {
             // The statuses that Anthropic documents for the types that are not a mistake in the request.
             case ANTHROPIC ->
                     switch (type) {
-                        case "rate_limit_error" -> new StatusOf.Known(429);
+                        case "authentication_error" -> new StatusOf.Known(401);
                         case "billing_error" -> new StatusOf.Known(402);
+                        case "permission_error" -> new StatusOf.Known(403);
+                        case "not_found_error" -> new StatusOf.Known(404);
+                        case "conflict_error" -> new StatusOf.Known(409);
+                        case "request_too_large" -> new StatusOf.Known(413);
+                        case "rate_limit_error" -> new StatusOf.Known(429);
                         case "overloaded_error" -> new StatusOf.Known(529);
                         case "api_error" -> new StatusOf.Known(500);
-                        case "timeout_error" -> new StatusOf.Known(504);
+                        // Anthropic sends it with several statuses.
+                        case "timeout_error" -> new StatusOf.ReadAs(504);
                         case null, default -> new StatusOf.ReadAs(400);
                     };
             case GEMINI, SYSTEM_ONE -> new StatusOf.ReadAs(400);

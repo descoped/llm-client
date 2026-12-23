@@ -946,7 +946,7 @@
     { "section": "2.4", "digest": "aacddac9fc02", "text": "| Anthropic | `usage.input_tokens + usage.cache_creation_input_tokens + usage.ca", "rules": [
       {"rule": "`usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens`", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage"]}
     ] },
-    { "section": "2.4", "digest": "08944973040e", "text": "A sum adds the counts that are reported, and is absent when none of them is. A m", "rules": [
+    { "section": "2.4", "digest": "ad4a1b9d2952", "text": "A sum adds the counts that are reported, and is absent when none of them is. A m", "rules": [
       {"rule": "A sum adds the counts that are reported, and is absent when none of them is.", "cases": ["wire/gemini/usage-counts-not-non-negative-integers-unreported", "wire/gemini/usage-counts-written-with-fraction-or-exponent-unreported"]}
     ] },
     { "section": "2.4", "digest": "b92edb20f3eb", "text": "`web_search_requests` is `usage.server_tool_use.web_search_requests` on Anthropi", "rules": [
@@ -2645,8 +2645,8 @@
     { "section": "7", "digest": "f81b9e5c69ab", "text": "  - `context_exceeded`: the context-overflow rule below fits it.", "rules": [
       {"rule": "the context-overflow rule below fits it", "cases": ["wire/openai-responses/err-stream-error-event-context-exceeded", "wire/openai-responses/err-stream-error-event-context-exceeded-by-message", "wire/openai-chat/err-stream-llama-cpp-exceed-context-size"]}
     ] },
-    { "section": "7", "digest": "bcc87981cb11", "text": "  - `429`: `code` `rate_limit_exceeded` or `type` `rate_limit_error` ([OpenAI](h", "rules": [
-      {"rule": "`code` `rate_limit_exceeded` or `type` `rate_limit_error`", "cases": ["wire/openai-chat/err-stream-rate-limit-exceeded", "wire/openai-responses/err-stream-error-event-rate-limit"]}
+    { "section": "7", "digest": "07cb8a5cfe8a", "text": "  - `429`: `code` `rate_limit_exceeded`, `slow_down` or `flex_unavailable`, or `", "rules": [
+      {"rule": "`code` `rate_limit_exceeded`, `slow_down` or `flex_unavailable`, or `type` `rate_limit_error`", "cases": ["wire/openai-chat/err-stream-rate-limit-exceeded", "wire/openai-responses/err-stream-error-event-rate-limit", "wire/openai-responses/err-stream-error-event-slow-down", "wire/openai-responses/err-stream-error-event-flex-unavailable"]}
     ] },
     { "section": "7", "digest": "23a321b85615", "text": "  - `503`: `code` `server_is_overloaded` or `type` `service_unavailable_error` (", "rules": [
       {"rule": "`503`: `code` `server_is_overloaded` or `type` `service_unavailable_error`", "cases": ["wire/openai-responses/err-stream-error-event-server-is-overloaded", "wire/openai-chat/err-200-error-body-server-is-overloaded-transient"]}
@@ -2906,10 +2906,13 @@
     { "section": "7", "digest": "a82321925a34", "text": "- In a stream, a count that the `usage` of `message_delta` carries replaces the ", "rules": [
       {"rule": "replaces the one from `message_start`: the searches of the answer", "cases": ["wire/anthropic/web-search-stream", "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored"]}
     ] },
-    { "section": "7", "digest": "465f224f9915", "text": "- A mid-stream SSE `error` event (`event: error` / `{\"type\":\"error\",\"error\":{...", "rules": [
-      {"rule": "`overloaded_error` `529`, `api_error` `500` and `timeout_error` `504`", "cases": ["wire/anthropic/streaming-midstream-overloaded-error", "wire/anthropic/streaming-error-event-api-error", "wire/anthropic/streaming-error-event-timeout"]},
-      {"rule": "`rate_limit_error` `429` (with the `reason` of §6.2.4), `billing_error` `402`", "cases": ["wire/anthropic/streaming-error-event-rate-limit", "wire/anthropic/streaming-error-event-spend-limit-quota", "wire/anthropic/streaming-error-event-billing-error", "wire/anthropic/err-200-error-body-billing-error"]},
-      {"rule": "Any other type gives none", "cases": ["wire/anthropic/streaming-error-event-context-exceeded", "wire/anthropic/streaming-error-event-permission-error"]}
+    { "section": "7", "digest": "4df73638ec95", "text": "- A mid-stream SSE `error` event (`event: error` / `{\"type\":\"error\",\"error\":{...", "rules": [
+      {"rule": "`overloaded_error` `529` and `api_error` `500`", "cases": ["wire/anthropic/streaming-midstream-overloaded-error", "wire/anthropic/streaming-error-event-api-error"]},
+      {"rule": "a `timeout_error` is `transient` without a `status`", "cases": ["wire/anthropic/streaming-error-event-timeout"]},
+      {"rule": "`rate_limit_error` `429` (with the `reason` of §6.2.4)", "cases": ["wire/anthropic/streaming-error-event-rate-limit", "wire/anthropic/streaming-error-event-spend-limit-quota"]},
+      {"rule": "`authentication_error` `401`, `billing_error` `402`", "cases": ["wire/anthropic/streaming-error-event-authentication-error", "wire/anthropic/streaming-error-event-billing-error", "wire/anthropic/err-200-error-body-billing-error"]},
+      {"rule": "`permission_error` `403`, `not_found_error` `404`, `conflict_error` `409`, `request_too_large` `413`", "cases": ["wire/anthropic/streaming-error-event-permission-error", "wire/anthropic/streaming-error-event-not-found-error", "wire/anthropic/streaming-error-event-conflict-error", "wire/anthropic/streaming-error-event-request-too-large"]},
+      {"rule": "Any other type gives none", "cases": ["wire/anthropic/streaming-error-event-context-exceeded", "wire/anthropic/streaming-error-event-invalid-request"]}
     ] },
     { "section": "7", "digest": "c8e7bc3f20d0", "text": "- Context overflow (`400`): classified as `LlmProviderError.context_exceeded` wh", "rules": [
       {"rule": "message starts with `\"prompt is too long\"`, `\"input is too", "cases": ["wire/anthropic/err-context-exceeded-input-and-max-tokens", "wire/anthropic/err-context-exceeded-prompt-too-long", "wire/anthropic/streaming-error-event-context-exceeded"]},

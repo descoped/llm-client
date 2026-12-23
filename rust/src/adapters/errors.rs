@@ -92,7 +92,11 @@ fn named_status(kind: ProviderKind, error: &Map<String, Value>) -> StatusOf {
             let message = error.get("message").and_then(Value::as_str);
             if is_openai_context_overflow(code, ty, message.unwrap_or_default()) {
                 StatusOf::ReadAs(400)
-            } else if code == Some("rate_limit_exceeded") || ty == Some("rate_limit_error") {
+            } else if matches!(
+                code,
+                Some("rate_limit_exceeded" | "slow_down" | "flex_unavailable")
+            ) || ty == Some("rate_limit_error")
+            {
                 StatusOf::Known(429)
             } else if code == Some("server_is_overloaded")
                 || ty == Some("service_unavailable_error")
@@ -107,11 +111,17 @@ fn named_status(kind: ProviderKind, error: &Map<String, Value>) -> StatusOf {
             }
         }
         ProviderKind::Anthropic => match ty {
-            Some("rate_limit_error") => StatusOf::Known(429),
+            Some("authentication_error") => StatusOf::Known(401),
             Some("billing_error") => StatusOf::Known(402),
+            Some("permission_error") => StatusOf::Known(403),
+            Some("not_found_error") => StatusOf::Known(404),
+            Some("conflict_error") => StatusOf::Known(409),
+            Some("request_too_large") => StatusOf::Known(413),
+            Some("rate_limit_error") => StatusOf::Known(429),
             Some("overloaded_error") => StatusOf::Known(529),
             Some("api_error") => StatusOf::Known(500),
-            Some("timeout_error") => StatusOf::Known(504),
+            // Anthropic sends it with several statuses.
+            Some("timeout_error") => StatusOf::ReadAs(504),
             _ => StatusOf::ReadAs(400),
         },
         ProviderKind::Gemini | ProviderKind::SystemOne => StatusOf::ReadAs(400),

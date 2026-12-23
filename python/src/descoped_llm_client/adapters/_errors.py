@@ -73,12 +73,15 @@ def _named_status(kind: ProviderKind, error: Mapping[str, Any]) -> tuple[int, bo
         case ProviderKind.OPENAI | ProviderKind.OPENAI_COMPATIBLE | ProviderKind.OPENROUTER:
             if _is_context_overflow(code, error_type, error["message"]):
                 return 400, False
-            if code == "rate_limit_exceeded" or error_type == "rate_limit_error":
+            if code in _OPENAI_RATE_CODES or error_type == "rate_limit_error":
                 return 429, True
             if code == "server_is_overloaded" or error_type == "service_unavailable_error":
                 return 503, True
             return 500 if _is_server_failure(code, error_type) else 400, False
         case ProviderKind.ANTHROPIC:
+            if error_type == "timeout_error":
+                # Anthropic sends it with several statuses.
+                return 504, False
             status = _ANTHROPIC_STATUSES.get(error_type or "")
             return (400, False) if status is None else (status, True)
         case ProviderKind.GEMINI | ProviderKind.SYSTEM_ONE:
@@ -87,14 +90,21 @@ def _named_status(kind: ProviderKind, error: Mapping[str, Any]) -> tuple[int, bo
             assert_never(kind)
 
 
-#: The HTTP status that Anthropic documents for the error types that are not a mistake in the
-#: request.
+#: The codes that OpenAI documents for a 429 of the request rate or of the capacity.
+_OPENAI_RATE_CODES = ("rate_limit_exceeded", "slow_down", "flex_unavailable")
+
+#: The HTTP status that Anthropic documents for an error type, but for ``invalid_request_error``,
+#: which it uses for several.
 _ANTHROPIC_STATUSES: Mapping[str, int] = {
-    "rate_limit_error": 429,
+    "authentication_error": 401,
     "billing_error": 402,
+    "permission_error": 403,
+    "not_found_error": 404,
+    "conflict_error": 409,
+    "request_too_large": 413,
+    "rate_limit_error": 429,
     "overloaded_error": 529,
     "api_error": 500,
-    "timeout_error": 504,
 }
 
 
