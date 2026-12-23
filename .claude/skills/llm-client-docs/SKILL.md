@@ -98,7 +98,7 @@ Writing the same call in five languages on every page makes the docs long and hi
   Under about 150 lines.
 - **A language page** (`docs/guide/rust.md`, `typescript.md`, `python.md`, `java.md`, `go.md`) holds that language's
   idioms and its examples, one short section per concept page, each opening with a link to that concept. It explains
-  nothing the concept page already says. It covers installation from source, building a provider, a call, streaming,
+  nothing the concept page already says. It covers installation, building a provider, a call, streaming,
   errors, cancellation, closing and the observer in that language's own names.
 - **`names.md`** is the one table that maps each concept to its name in each language. Add a row there before using a
   new name on any page; read the code for the spelling.

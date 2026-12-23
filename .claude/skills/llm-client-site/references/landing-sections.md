@@ -140,6 +140,6 @@ without its place in the code or a run.
 ## 16 Add it to your project (row-wide, code)
 
 - **Question**: How do I start?
-- **About**: nothing is published to a registry yet; show the from-source install for each language and the first call,
-  then links to the guide, the per-language pages and the specification. Rewritten in each release's follow-up change.
+- **About**: the registries that publish the packages and the install command for each language, then links to Getting
+  started, the per-language pages and the specification. No llm-client version, so a release does not change it.
 - **Code**: each language's README and manifest.
