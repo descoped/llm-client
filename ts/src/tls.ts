@@ -228,14 +228,14 @@ export function tlsAgent(
 const ownDefaultAgents = new WeakMap<https.Agent, https.Agent>();
 
 /**
- * The agent of a provider without a TLS option: `undefined` for the global one, whose options win over those of a
+ * The agent of a provider without a TLS option: the global one, whose options win over those of a
  * request. When the application turned off verification there, it is one of the library that verifies.
  */
-export function defaultAgent(): https.Agent | undefined {
+export function defaultAgent(): https.Agent {
   const { options } = https.globalAgent;
   // Node reads a key that is there but undefined as the setting of NODE_TLS_REJECT_UNAUTHORIZED.
   if (!("rejectUnauthorized" in options) || options.rejectUnauthorized === true) {
-    return undefined;
+    return https.globalAgent;
   }
   let own = ownDefaultAgents.get(https.globalAgent);
   if (own === undefined) {

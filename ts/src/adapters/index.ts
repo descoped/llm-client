@@ -83,7 +83,7 @@ export function parseDecision(
     case "openai_compatible":
     case "gemini":
     case "anthropic":
-      throw LlmClientError.configuration(`a ${kind} provider has no decider`);
+      throw LlmClientError.configuration(`provider kind ${kind} has no decider`);
     default:
       return assertNever(kind, "unhandled ProviderKind");
   }

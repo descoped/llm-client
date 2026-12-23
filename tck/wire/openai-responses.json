@@ -8677,6 +8677,99 @@
       }
     },
     {
+      "id": "wire/openai-responses/err-stream-error-object-without-type",
+      "description": "An event that is only an error object, without a type, is the error it names",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hel\"}\n\n"
+              },
+              {
+                "data": "data: {\"error\":{\"type\":\"rate_limit_error\",\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6.2-sol"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ],
+        "error": {
+          "kind": "rate_limited",
+          "reason": "rate",
+          "message": "rate_limit_exceeded: Rate limit reached"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "error_kind": "rate_limited"
+          }
+        }
+      },
+      "client_options": {
+        "retry_policy": {
+          "kind": "resilient"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/err-stream-error-event-server-is-overloaded",
       "description": "A mid-stream error event with code server_is_overloaded is transient 503, the status OpenAI documents for it",
       "mode": "stream",

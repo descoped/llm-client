@@ -231,6 +231,11 @@ jobs:
           # a caller can turn preserve_order off
           cargo clippy --all-targets --no-default-features -- -D warnings
           cargo test --locked --lib --no-default-features
+          # the published crate holds every file its own tests need
+          rm -rf target/package
+          cargo package --locked --no-verify
+          tar -xzf target/package/*.crate -C target/package
+          CARGO_TARGET_DIR=target cargo test --locked --no-run --manifest-path target/package/descoped-llm-client-*/Cargo.toml
 
       - name: Verify 100% TCK parity report (Draft 2020-12)
         run: |

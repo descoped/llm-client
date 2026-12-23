@@ -1217,15 +1217,13 @@ func parseChatBody(val map[string]any, fallbackModel string, kind ProviderKind) 
 	firstChoice := chatFirstChoice(val)
 	frRaw, _ := jsonString(firstChoice, "finish_reason")
 
-	content := []ContentBlock{}
-	sawRefusal := false
-	sawToolCall := false
-	if msg, ok := jsonMap(firstChoice, "message"); ok {
-		var err error
-		content, sawRefusal, sawToolCall, err = parseChatMessage(msg, frRaw, kind)
-		if err != nil {
-			return nil, err
-		}
+	msg, ok := jsonMap(firstChoice, "message")
+	if !ok {
+		return nil, noAnswer("Chat Completions", "message")
+	}
+	content, sawRefusal, sawToolCall, err := parseChatMessage(msg, frRaw, kind)
+	if err != nil {
+		return nil, err
 	}
 
 	var finishReason FinishReason

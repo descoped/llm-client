@@ -599,7 +599,7 @@ pub fn parse_decision(
         ProviderKind::Openai => crate::adapters::openai_decisions::parse_answer(request, body),
         ProviderKind::OpenaiCompatible | ProviderKind::Gemini | ProviderKind::Anthropic => {
             Err(LlmProviderError::configuration(format!(
-                "a {} provider has no decider",
+                "provider kind {} has no decider",
                 kind.catalog_provider()
             )))
         }

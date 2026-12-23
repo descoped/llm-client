@@ -17,6 +17,7 @@ import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -29,6 +30,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -102,37 +104,80 @@ class TransportOptionsTest {
     @Test
     void theHostNameIsCheckedAlsoWhenAJvmPropertyTurnsThatOff() throws Exception {
         TckSession session = new TckSession("wire/transport/err-other-host");
-        String classPath =
-                Stream.of("jdk.module.path", "java.class.path")
-                        .map(System::getProperty)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.joining(File.pathSeparator));
-        String testClasses =
-                Path.of(getClass().getProtectionDomain().getCodeSource().getLocation().toURI())
-                        .toString();
-        Process child =
-                new ProcessBuilder(
-                                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                                "-Djdk.internal.httpclient.disableHostnameVerification=true",
-                                "-cp",
-                                testClasses + File.pathSeparator + classPath,
-                                Dispatch.class.getName(),
-                                session.baseUrl,
-                                TckConformanceTest.tlsFile("authority.pem"))
-                        .redirectErrorStream(true)
-                        .start();
-        assertTimeoutPreemptively(
-                Duration.ofSeconds(30),
-                () -> {
-                    String printed = new String(child.getInputStream().readAllBytes(), UTF_8);
-                    assertEquals("Http", printed.strip());
-                });
+        assertEquals(
+                "Http",
+                dispatchInAJvmWith(
+                        List.of("-Djdk.internal.httpclient.disableHostnameVerification=true"),
+                        session.baseUrl,
+                        TckConformanceTest.tlsFile("authority.pem")));
     }
 
-    /** Makes one call to {@code args[0]}, trusting {@code args[1]}, and prints how it ended. */
+    /** The JDK reads its default trust store once too. */
+    @Test
+    void trustAnchorsReplaceTheDefaultRoots(@TempDir Path dir) throws Exception {
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(null, null);
+        byte[] authority = TckConformanceTest.tlsFile("authority.pem").getBytes(UTF_8);
+        store.setCertificateEntry(
+                "authority",
+                CertificateFactory.getInstance("X.509")
+                        .generateCertificate(new ByteArrayInputStream(authority)));
+        Path file = dir.resolve("roots.p12");
+        try (var out = Files.newOutputStream(file)) {
+            store.store(out, "changeit".toCharArray());
+        }
+        List<String> trustsTheAuthority =
+                List.of(
+                        "-Djavax.net.ssl.trustStore=" + file,
+                        "-Djavax.net.ssl.trustStorePassword=changeit");
+        String baseUrl = new TckSession("wire/transport/trust-anchor").baseUrl;
+        assertEquals("Hi from local!", dispatchInAJvmWith(trustsTheAuthority, baseUrl));
+        assertEquals(
+                "Http",
+                dispatchInAJvmWith(
+                        trustsTheAuthority,
+                        baseUrl,
+                        TckConformanceTest.tlsFile("other-authority.pem")));
+    }
+
+    /** What {@link Dispatch} prints in a JVM of its own. */
+    private static String dispatchInAJvmWith(List<String> properties, String... args)
+            throws Exception {
+        String testClasses =
+                Path.of(
+                                TransportOptionsTest.class
+                                        .getProtectionDomain()
+                                        .getCodeSource()
+                                        .getLocation()
+                                        .toURI())
+                        .toString();
+        List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        command.addAll(properties);
+        command.add("-cp");
+        command.add(
+                Stream.of(
+                                testClasses,
+                                System.getProperty("jdk.module.path"),
+                                System.getProperty("java.class.path"))
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.joining(File.pathSeparator)));
+        command.add(Dispatch.class.getName());
+        command.addAll(List.of(args));
+        Process child = new ProcessBuilder(command).redirectErrorStream(true).start();
+        return assertTimeoutPreemptively(
+                Duration.ofSeconds(30),
+                () -> new String(child.getInputStream().readAllBytes(), UTF_8).strip());
+    }
+
+    /** Makes one call to {@code args[0]}, trusting {@code args[1]} if given, and prints how it ended. */
     static final class Dispatch {
         public static void main(String[] args) {
-            ClientOptions options = ClientOptions.builder().trustAnchorsPem(args[1]).build();
+            ClientOptions.Builder builder = ClientOptions.builder();
+            if (args.length > 1) {
+                builder.trustAnchorsPem(args[1]);
+            }
+            ClientOptions options = builder.build();
             try (Provider provider = LlmProviders.openaiCompatible(args[0], "key", options)) {
                 System.out.println(provider.chat().orElseThrow().dispatch(PING).text());
             } catch (LlmProviderException ex) {

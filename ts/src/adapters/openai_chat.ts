@@ -1202,8 +1202,11 @@ function parseChatBody(
   const choice = asRecord(choices[0]);
   const rawFinishReason = asNonEmptyString(choice?.["finish_reason"]);
   const msg = asRecord(choice?.["message"]);
-  const content = msg === undefined ? [] : chatMessageContent(msg, rawFinishReason, kind);
-  const sawRefusal = msg !== undefined && asNonEmptyString(msg["refusal"]) !== undefined;
+  if (msg === undefined) {
+    throw noAnswer("Chat Completions", "message");
+  }
+  const content = chatMessageContent(msg, rawFinishReason, kind);
+  const sawRefusal = asNonEmptyString(msg["refusal"]) !== undefined;
   const sawToolCall = content.some((block) => block.kind === "tool_use");
 
   let finishReason: FinishReason = sawRefusal

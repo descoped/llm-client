@@ -968,7 +968,11 @@ func parseAnthropicContentBlock(raw any) (ContentBlock, error) {
 	}
 	switch ty {
 	case "text":
-		if t, ok := jsonString(b, "text"); ok && t != "" {
+		t, ok := jsonString(b, "text")
+		if !ok {
+			return nil, NewParseError("an Anthropic text block has no string text")
+		}
+		if t != "" {
 			return TextBlock{
 				Text:      t,
 				Citations: citationsIn(b, "citations", parseAnthropicCitation),
@@ -1033,8 +1037,14 @@ func endsInAnthropicCall(blocks []any) bool {
 		return false
 	}
 	last, _ := blocks[len(blocks)-1].(map[string]any)
+	switch last["type"] {
+	case "text", "thinking", "redacted_thinking":
+		return false
+	case "tool_use":
+		return true
+	}
 	_, hasInput := last["input"]
-	return hasInput || last["type"] == "tool_use"
+	return hasInput
 }
 
 // anthropicOpenBlock is an open tool_use block, or one that is kept whole: as it started, and the joined pieces of
@@ -1120,6 +1130,9 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Anthropic SSE JSON: %v", err))
 	}
+	if err := refuseUpstreamError(ProviderKindAnthropic, val, t.classify); err != nil {
+		return nil, err
+	}
 	ty, _ := jsonString(val, "type")
 	if ty == "" && ev.Event != nil {
 		ty = *ev.Event
@@ -1127,6 +1140,10 @@ func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 	chunks, err := t.translateEvent(ty, val)
 	block, _ := jsonUint64(val, "index")
 	return t.blocks.after(chunks, block), err
+}
+
+func (t *anthropicStreamTranslator) classify(r errorResponse) *LlmProviderError {
+	return classifyAnthropicError(r, t.model)
 }
 
 func (t *anthropicStreamTranslator) translateEvent(ty string, val map[string]any) ([]StreamingChunk, error) {
@@ -1142,10 +1159,7 @@ func (t *anthropicStreamTranslator) translateEvent(ty string, val map[string]any
 	case "message_delta":
 		return t.messageDelta(val), nil
 	case "error":
-		errObj, _ := jsonMap(val, "error")
-		return nil, errorAfterHead(ProviderKindAnthropic, errObj, func(r errorResponse) *LlmProviderError {
-			return classifyAnthropicError(r, t.model)
-		})
+		return nil, errorAfterHead(ProviderKindAnthropic, nil, t.classify)
 	}
 	return nil, nil
 }

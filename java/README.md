@@ -207,7 +207,7 @@ try (Provider provider = LlmProviders.gemini(System.getenv("GEMINI_API_KEY"))) {
 
 ### Observing calls (`ClientOptions.observer`)
 
-Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and pass it with `ClientOptions.builder().observer(...)`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose, and with a limiter the time the attempt queued); `onCallEnd` fires once per `dispatch`, `dispatchStream` and `listModels` call (outcome, attempts, time to first output chunk, error kind). A `Throwable` thrown by a callback, other than a `VirtualMachineError`, is contained and never changes the call.
+Implement `io.descoped.llm.client.observer.LlmObserver` (both methods default to no-ops) and pass it with `ClientOptions.builder().observer(...)`. `onAttemptEnd` fires after every HTTP attempt (status, safe headers, duration, the wait the retry policy chose, and with a limiter the time the attempt queued); `onCallEnd` fires once per call: `dispatch`, `dispatchStream`, `listModels`, and the calls of the other interfaces a provider gives out, `decide` among them (outcome, attempts, time to first output chunk, error kind). A `Throwable` thrown by a callback, other than a `VirtualMachineError`, is contained and never changes the call.
 
 ### Retry policy and limiter (`ClientOptions.retryPolicy`, `ClientOptions.limiter`)
 

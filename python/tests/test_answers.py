@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from decimal import localcontext
 
 import pytest
 
@@ -31,6 +32,7 @@ from descoped_llm_client import (
     create_provider,
 )
 from descoped_llm_client.adapters._common import merge_counts
+from descoped_llm_client.adapters.openai_chat import _format_decimal_cost
 from descoped_llm_client.error import ParseErrorDetail, StatusErrorDetail, TransientErrorDetail
 
 # Name, kind, whether it is a stream, the body or one event a line, and what the call gives.
@@ -231,6 +233,20 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         "transient 500 api_error: upstream stream error",
     ),
     (
+        "an error object without a type, in a stream",
+        "openai",
+        True,
+        '{"error":{"type":"server_error","message":"busy"}}',
+        "transient - server_error: busy",
+    ),
+    (
+        "an error object without a type, in a stream",
+        "anthropic",
+        True,
+        '{"error":{"type":"overloaded_error","message":"busy"}}',
+        "transient 529 overloaded_error: busy",
+    ),
+    (
         "an error code that is no error status",
         "openai_compatible",
         False,
@@ -356,6 +372,97 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         False,
         '{"content":[],"stop_reason":"end_turn"}',
         "ok end_turn -/- []",
+    ),
+    (
+        "a cut-off answer whose text has an input",
+        "anthropic",
+        False,
+        '{"content":[{"type":"text","text":"a","input":null}],"stop_reason":"max_tokens"}',
+        "ok max_tokens -/- [text]",
+    ),
+    (
+        "a cut-off answer whose empty text has an input",
+        "anthropic",
+        False,
+        '{"content":[{"type":"text","text":"a"},{"type":"text","text":"","input":{}}],"stop_reason":"max_tokens"}',
+        "ok max_tokens -/- [text]",
+    ),
+    (
+        "a cut-off answer that is an empty text with an input",
+        "anthropic",
+        False,
+        '{"content":[{"type":"text","text":"","input":{}}],"stop_reason":"max_tokens"}',
+        "ok max_tokens -/- []",
+    ),
+    (
+        "a choice that is null",
+        "openai_compatible",
+        False,
+        '{"choices":[null]}',
+        "parse",
+    ),
+    (
+        "a choice without a message",
+        "openai_compatible",
+        False,
+        '{"choices":[{"finish_reason":"stop"}]}',
+        "parse",
+    ),
+    (
+        "a choice whose message is null",
+        "openai_compatible",
+        False,
+        '{"choices":[{"message":null,"finish_reason":"stop"}]}',
+        "parse",
+    ),
+    (
+        "a choice that is null",
+        "openrouter",
+        False,
+        '{"choices":[null]}',
+        "parse",
+    ),
+    (
+        "a choice without a message",
+        "openrouter",
+        False,
+        '{"choices":[{"finish_reason":"stop"}]}',
+        "parse",
+    ),
+    (
+        "a choice whose message is null",
+        "openrouter",
+        False,
+        '{"choices":[{"message":null,"finish_reason":"stop"}]}',
+        "parse",
+    ),
+    (
+        "a text part without a text",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"message","content":[{"type":"output_text"}]}]}',
+        "parse",
+    ),
+    (
+        "a text part whose text is an object",
+        "openai",
+        False,
+        '{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":{"value":"a"}}]}]}',
+        "parse",
+    ),
+    (
+        "a text block without a text",
+        "anthropic",
+        False,
+        '{"content":[{"type":"text"}],"stop_reason":"end_turn"}',
+        "parse",
+    ),
+    (
+        "a text block whose text is an object",
+        "anthropic",
+        False,
+        '{"content":[{"type":"text","text":{"value":"a"}}],"stop_reason":"end_turn"}',
+        "parse",
     ),
     ("a prompt feedback without candidates", "gemini", False, '{"promptFeedback":{}}', "parse"),
     (
@@ -1373,7 +1480,7 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         "a cost of '0.01'",
         "openrouter",
         False,
-        '{"choices":[{}],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":"0.01"}}',
+        '{"choices":[{"message":{}}],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":"0.01"}}',
         "ok end_turn 5/1 [] cost 0.01",
     ),
     (
@@ -1387,7 +1494,7 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         "a cost of 0.5",
         "openrouter",
         False,
-        '{"choices":[{}],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.5}}',
+        '{"choices":[{"message":{}}],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.5}}',
         "ok end_turn 5/1 [] cost 0.5",
     ),
     (
@@ -1401,7 +1508,7 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         "a cost of ''",
         "openrouter",
         False,
-        '{"choices":[{}],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":""}}',
+        '{"choices":[{"message":{}}],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":""}}',
         "ok end_turn 5/1 []",
     ),
     (
@@ -1415,7 +1522,7 @@ CASES: list[tuple[str, str, bool, str, str]] = [
         "a cost of None",
         "openrouter",
         False,
-        '{"choices":[{}],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}',
+        '{"choices":[{"message":{}}],"usage":{"prompt_tokens":5,"completion_tokens":1,"cost":null}}',
         "ok end_turn 5/1 []",
     ),
     (
@@ -2279,3 +2386,8 @@ def test_usage_nested_too_deeply_is_a_parse_error() -> None:
     with pytest.raises(LlmProviderError) as raised:
         merge_counts({}, usage)
     assert isinstance(raised.value.detail, ParseErrorDetail)
+
+
+def test_a_cost_is_not_rounded_by_the_decimal_context_of_the_caller() -> None:
+    with localcontext(prec=6):
+        assert _format_decimal_cost(0.0123456789) == "0.0123456789"

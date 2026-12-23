@@ -104,7 +104,7 @@ public final class Decisions {
             case OPENROUTER -> OpenAiChatProvider.parseDecisionAnswer(request, body);
             case OPENAI -> OpenAiResponsesProvider.parseDecisionAnswer(request, body);
             case OPENAI_COMPATIBLE, GEMINI, ANTHROPIC ->
-                    throw refused("a " + kind.wireValue() + " provider has no decider");
+                    throw refused("provider kind " + kind.wireValue() + " has no decider");
         };
     }
 

@@ -1423,6 +1423,79 @@
       "expected_sha256_hex": "a26e8841fac55b73d3958ca195748c081da6ff5b25d555b2a6ac3b36311b0ce7"
     },
     {
+      "id": "vectors/cassette/jcs-opaque-values-request",
+      "description": "The signatures of a text, a thinking block and a tool use, an encrypted value, and the provider they belong to are part of the digest",
+      "request": {
+        "model": "claude-haiku-5-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "I look it up.",
+                "signature": "c2lnLWE=",
+                "provider": "anthropic"
+              },
+              {
+                "kind": "thinking",
+                "text": "",
+                "encrypted": "ZW5jLWI=",
+                "provider": "openai"
+              },
+              {
+                "kind": "redacted_thinking",
+                "data": "cmVkYWN0ZWQ="
+              },
+              {
+                "kind": "text",
+                "text": "One moment.",
+                "signature": "c2lnLWM="
+              },
+              {
+                "kind": "tool_use",
+                "id": "call_1",
+                "name": "get_weather",
+                "input": {
+                  "city": "Oslo"
+                },
+                "signature": "c2lnLWQ=",
+                "namespace": "weather"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "tool_result",
+                "tool_use_id": "call_1",
+                "output": "Sunny",
+                "is_error": false
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "expected_canonical_json": "{\"max_tokens\":64,\"messages\":[{\"content\":[{\"kind\":\"text\",\"text\":\"Weather in Oslo?\"}],\"role\":\"user\"},{\"content\":[{\"kind\":\"thinking\",\"provider\":\"anthropic\",\"signature\":\"c2lnLWE=\",\"text\":\"I look it up.\"},{\"encrypted\":\"ZW5jLWI=\",\"kind\":\"thinking\",\"provider\":\"openai\",\"text\":\"\"},{\"data\":\"cmVkYWN0ZWQ=\",\"kind\":\"redacted_thinking\"},{\"kind\":\"text\",\"signature\":\"c2lnLWM=\",\"text\":\"One moment.\"},{\"id\":\"call_1\",\"input\":{\"city\":\"Oslo\"},\"kind\":\"tool_use\",\"name\":\"get_weather\",\"namespace\":\"weather\",\"signature\":\"c2lnLWQ=\"}],\"role\":\"assistant\"},{\"content\":[{\"is_error\":false,\"kind\":\"tool_result\",\"output\":\"Sunny\",\"tool_use_id\":\"call_1\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-5-5\",\"response_format\":{\"kind\":\"auto\"},\"sampling\":{},\"tools\":[]}",
+      "expected_sha256_hex": "170b534db7d42dba41d90a7a269a035e0cce735c7f87e4a679e7d37b09a2a4fd"
+    },
+    {
       "id": "vectors/cassette/jcs-tool-result-media-request",
       "description": "The media of a tool result is part of the digest",
       "request": {

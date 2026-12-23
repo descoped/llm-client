@@ -890,7 +890,11 @@ func (o *responsesOutput) addMessage(item map[string]any) error {
 		}
 		switch pt {
 		case "output_text":
-			if t, ok := jsonString(p, "text"); ok && t != "" {
+			t, ok := jsonString(p, "text")
+			if !ok {
+				return NewParseError("an OpenAI output_text part has no string text")
+			}
+			if t != "" {
 				o.content = append(o.content, TextBlock{
 					Text:      t,
 					Citations: citationsIn(p, "annotations", parseResponsesAnnotation),
@@ -1126,6 +1130,9 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid Responses SSE JSON: %v", err))
 	}
+	if err := refuseOpenAIDialectError(ProviderKindOpenAI, val, t.model); err != nil {
+		return nil, err
+	}
 	var eventName string
 	if ev.Event != nil && *ev.Event != "" {
 		eventName = *ev.Event
@@ -1143,12 +1150,9 @@ func (t *responsesStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, er
 func (t *responsesStreamTranslator) translateEvent(eventName string, val map[string]any) ([]StreamingChunk, error) {
 	switch eventName {
 	case "error":
-		errObj, ok := jsonMap(val, "error")
-		if !ok {
-			// The event is the error object; its own type is no error type.
-			errObj = maps.Clone(val)
-			delete(errObj, "type")
-		}
+		// The event is the error object; its own type is no error type.
+		errObj := maps.Clone(val)
+		delete(errObj, "type")
 		return nil, openAIErrorObject(errObj, t.model)
 	case "response.created":
 		resp, _ := jsonMap(val, "response")

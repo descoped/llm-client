@@ -83,7 +83,7 @@ import {
   typedEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
-import { errorAfterHead, openAiDialectError } from "./errors.js";
+import { errorAfterHead, openAiDialectError, refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
 import { HttpEmbedder, openAiEmbeddingBody, openAiEmbeddingError } from "./embeddings.js";
 import { HttpImageGenerator, openAiImageBody } from "./images.js";
@@ -811,8 +811,11 @@ class ResponsesOutput {
     for (const rawPart of parts) {
       const [p, type] = typedEntry(rawPart, "a part of an OpenAI message");
       if (type === "output_text") {
-        const t = asNonEmptyString(p["text"]);
-        if (t !== undefined) {
+        const t = asString(p["text"]);
+        if (t === undefined) {
+          throw LlmClientError.parse("an OpenAI output_text part has no string text");
+        }
+        if (t !== "") {
           this.content.push(citedText(t, citationsIn(p["annotations"], parseAnnotation), phase));
         }
       } else if (type === "refusal") {
@@ -1040,6 +1043,7 @@ class ResponsesStreamTranslator {
       return [];
     }
     const root = eventObject(data, "Responses");
+    refuseUpstreamError("openai", root["error"], (resp) => openAiDialectError(resp, this.#model));
 
     const eventName = ev.event ?? asString(root["type"]);
     if (eventName === undefined) {
@@ -1093,9 +1097,9 @@ class ResponsesStreamTranslator {
         this.#responseEnded(eventName, root, chunks);
         break;
       case "error": {
-        // Without an `error` object the event is one, and its own type is no error type.
+        // The event is the error object, and its own type is no error type.
         const { type: _event, ...stated } = root;
-        throw errorObject(asRecord(root["error"]) ?? stated, this.#model);
+        throw errorObject(stated, this.#model);
       }
       default:
         break;

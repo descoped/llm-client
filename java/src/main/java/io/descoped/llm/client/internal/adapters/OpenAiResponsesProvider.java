@@ -876,20 +876,20 @@ public final class OpenAiResponsesProvider implements Provider {
             JsonValue.JsonObject part = AdapterSupport.jsonEntry(value, A_PART);
             String type = AdapterSupport.entryType(part, A_PART);
             switch (type) {
-                case "output_text" ->
-                        AdapterSupport.nonEmpty(part, "text")
-                                .ifPresent(
-                                        text ->
-                                                content.add(
-                                                        new ContentBlock.Text(
-                                                                text,
-                                                                AdapterSupport.citations(
-                                                                        part,
-                                                                        "annotations",
-                                                                        OpenAiResponsesProvider
-                                                                                ::parseAnnotation),
-                                                                phase,
-                                                                null)));
+                case "output_text" -> {
+                    String text = AdapterSupport.stringText(part, "an OpenAI output_text part");
+                    if (!text.isEmpty()) {
+                        content.add(
+                                new ContentBlock.Text(
+                                        text,
+                                        AdapterSupport.citations(
+                                                part,
+                                                "annotations",
+                                                OpenAiResponsesProvider::parseAnnotation),
+                                        phase,
+                                        null));
+                    }
+                }
                 case "refusal" -> {
                     refused = true;
                     addRefusal(part, phase, content);
@@ -1166,6 +1166,8 @@ public final class OpenAiResponsesProvider implements Provider {
                 return List.of();
             }
             JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Responses");
+            VendorErrors.refuse(
+                    ProviderKind.OPENAI, val, resp -> VendorErrors.openAiDialect(resp, requestedModel));
 
             String eventName =
                     (ev.event() != null && !ev.event().isEmpty())
@@ -1248,12 +1250,7 @@ public final class OpenAiResponsesProvider implements Provider {
                             parseUsage(resp.getObject("usage").orElseGet(JsonValue::emptyObject));
                     chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
                 }
-                case "error" -> {
-                    throw errorObject(
-                                    val.getObject("error").orElseGet(() -> withoutType(val)),
-                                    requestedModel)
-                            .toException();
-                }
+                case "error" -> throw errorObject(withoutType(val), requestedModel).toException();
                 default -> {}
             }
             blocks.after(chunks, outputIndex(val));

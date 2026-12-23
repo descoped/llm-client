@@ -50,8 +50,24 @@ All notable changes to `descoped/llm-client` are documented here.
   when the event has the count, also when it is 0. The cache count and the counters still take only a count above 0, as
   the conventions ask.
 - **Chat Completions drops nothing without a sign.** A `content` that is a number, a boolean or an object, a tool call
-  that is not a function call, and a unary answer with empty `choices` are `parse`. They gave an answer with the content
-  missing.
+  that is not a function call, and a unary answer with empty `choices` or without a `message` are `parse`. They gave an
+  answer with the content missing.
+- **A text without a string is `parse`.** An Anthropic `text` block and an OpenAI `output_text` part whose `text` is no
+  string were left out of the answer of `dispatch`. Chat Completions already refused such a part.
+- **`dispatch` keeps the text of a cut-off Anthropic answer.** At the token limit the last block is left out when it is
+  a call. The client took a text or thinking block with an extra `input` for one, and Python, Java and Go threw or
+  panicked when such a block was empty.
+- **TypeScript: a stalled proxy no longer holds a call.** When a proxy did not open the tunnel, or its far end stayed
+  silent, neither the signal nor a timeout ended the call, and it kept its limiter permit. Now each of them does, and
+  `connectTimeoutMs` includes the tunnel and its TLS handshake. A server that answers `101 Switching Protocols` fails
+  the call with `http` at once.
+- **TypeScript: the digest of a request with signed text or thinking.** `requestToJson` left out the `signature` of a
+  text and the `provider` of a thinking block. A cassette recorded in another language did not match such a request.
+- **Python: the cost of an OpenRouter answer is not rounded** when the application lowers the precision of its `decimal`
+  context.
+- **Go: a cassette keeps its own copy of a text's signature.** A caller who changed it in a response changed it in the
+  cassette too.
+- **Rust: the tests in the published crate compile.** Some of them read files that the crate does not hold.
 - **A conversation the provider cannot take is `configuration`.** Empty `messages` and a block in a message of the wrong
   role are refused on every provider before any call. More than one `system` message where the provider takes one, an
   unknown `tool_use_id` on Gemini, and an Anthropic conversation that ends on the wrong turn were `internal`.

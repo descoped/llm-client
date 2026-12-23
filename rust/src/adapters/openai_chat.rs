@@ -1478,7 +1478,6 @@ fn parse_chat_body(
     let is_openrouter = kind == ProviderKind::Openrouter;
     let mut content = Vec::new();
     let mut saw_refusal = false;
-    let mut saw_tool_call = false;
 
     let choice = val
         .get("choices")
@@ -1491,36 +1490,35 @@ fn parse_chat_body(
         .filter(|s| !s.is_empty());
     let is_cut_off = raw_finish_reason.is_some_and(ends_mid_call);
 
-    if let Some(msg) = choice.get("message") {
-        if let Some(text) = reasoning_text(msg) {
-            content.push(ContentBlock::Thinking {
-                text: text.to_string(),
-                signature: None,
-                encrypted: None,
-                provider: None,
-            });
-        }
-        if let Some(refusal) = msg.get("refusal").and_then(Value::as_str)
-            && !refusal.is_empty()
-        {
-            saw_refusal = true;
-            content.push(ContentBlock::text(refusal));
-        }
-        push_content(
-            &mut content,
-            message_content(msg)?,
-            kind,
-            annotations(msg).collect(),
-        );
-        let calls = message_tool_calls(msg, is_cut_off)?;
-        saw_tool_call = !calls.is_empty();
-        content.extend(calls);
+    let msg = choice
+        .get("message")
+        .filter(|message| message.is_object())
+        .ok_or_else(|| no_answer("Chat Completions", "message"))?;
+    if let Some(text) = reasoning_text(msg) {
+        content.push(ContentBlock::Thinking {
+            text: text.to_string(),
+            signature: None,
+            encrypted: None,
+            provider: None,
+        });
     }
-
-    if is_openrouter
-        && let Some(msg) = choice.get("message")
-        && let Some(replay) = ReasoningDetails::from_message(msg).take()?
+    if let Some(refusal) = msg.get("refusal").and_then(Value::as_str)
+        && !refusal.is_empty()
     {
+        saw_refusal = true;
+        content.push(ContentBlock::text(refusal));
+    }
+    push_content(
+        &mut content,
+        message_content(msg)?,
+        kind,
+        annotations(msg).collect(),
+    );
+    let calls = message_tool_calls(msg, is_cut_off)?;
+    let saw_tool_call = !calls.is_empty();
+    content.extend(calls);
+
+    if is_openrouter && let Some(replay) = ReasoningDetails::from_message(msg).take()? {
         // As the aggregator does: an encrypted value joins the thinking block it follows, and a
         // tool call ends that block even when it is dropped as truncated.
         let called = msg

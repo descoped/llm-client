@@ -1742,6 +1742,53 @@ fn tls_file(name: &Value) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
+/// `SSL_CERT_FILE` names the default roots on Linux; macOS and Windows verify with the system's own store. A process
+/// of its own has the variable from its start.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn trust_anchors_replace_the_default_roots() {
+    let name = "trust_anchors_replace_the_default_roots";
+    let authority = repo_root().join("tck/tls/authority.pem");
+    if std::env::var_os("SSL_CERT_FILE").as_deref() != Some(authority.as_os_str()) {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env("SSL_CERT_FILE", &authority)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let server = TckServerGuard::start(&repo_root());
+    let http = reqwest::Client::new();
+    let (_, base_url) = begin_session(&http, &server.base_url, "wire/transport/trust-anchor")
+        .await
+        .unwrap();
+    for anchors in [None, Some("other-authority.pem")] {
+        let options = ClientOptions {
+            trust_anchors_pem: anchors.map(|file| tls_file(&json!(file))),
+            ..ClientOptions::default()
+        };
+        let provider = descoped_llm_client::adapters::openai_compatible_with(
+            &base_url,
+            Some("key".into()),
+            options,
+        )
+        .unwrap();
+        let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
+        let answer = provider
+            .chat()
+            .unwrap()
+            .dispatch(request, &CancellationToken::new())
+            .await;
+        if anchors.is_none() {
+            answer.unwrap();
+        } else {
+            let error = answer.unwrap_err();
+            assert!(matches!(error, LlmProviderError::Http { .. }), "{error:?}");
+        }
+    }
+}
+
 /// Answers the `trace_context` callback from the scenario, one item for each attempt (spec §6.7).
 #[derive(Debug)]
 struct ScriptedTraceContext {
