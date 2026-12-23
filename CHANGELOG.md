@@ -11,7 +11,7 @@ All notable changes to `descoped/llm-client` are documented here.
 - **`rate_limited` carries the provider's error text.** The new optional field `message` has it for `rate` and `quota`,
   in the form of the `message` of `status` and with every credential redacted. The printed error shows it. It is absent
   for `limiter` and when the provider sent no text, and the observer does not receive it. In Java it is
-  `providerMessage`.
+  `providerMessage`. A pattern in Rust or Java that lists the fields of `RateLimited` has this one more.
 - **Chat Completions reads and sends `content` as a list of parts.** An answer whose `content` was a list, as Mistral
   sends for reasoning and citations, came back empty. On `openai_compatible` and `openrouter`, in `dispatch` and on a
   stream, a `text` part is now text, a `thinking` part is a `thinking` block with its `signature`, and any other part is
