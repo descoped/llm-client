@@ -5067,6 +5067,153 @@
           }
         ]
       }
+    },
+    {
+      "id": "wire/speech/err-gemini-malformed-response",
+      "description": "An answer that Gemini calls malformed is parse and not a refusal",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "wav"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "finishReason": "MALFORMED_RESPONSE",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 4,
+                "totalTokenCount": 4,
+                "candidatesTokenCount": 0,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 4
+                  }
+                ],
+                "candidatesTokensDetails": [
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 0
+                  }
+                ]
+              },
+              "modelVersion": "gemini-3.8-flash-lite-tts",
+              "responseId": "iDMoa87gCuGLkdUPhIHEgAQ"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-stream-gemini-malformed-response",
+      "description": "An answer that Gemini calls malformed is parse and not a refusal",
+      "mode": "generate_speech_stream",
+      "profile": {
+        "id": "gemini-speech",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.8-flash-lite-tts",
+        "input": "Hello there.",
+        "format": "pcm"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            },
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck",
+              "accept-encoding": "identity"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "Hello there."
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "responseModalities": [
+                  "AUDIO"
+                ],
+                "responseFormat": {
+                  "audio": {
+                    "mimeType": "AUDIO_L16"
+                  }
+                }
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16; rate=24000; channels=1\",\"data\":\"EAABAPP/\"}}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"totalTokenCount\":4},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"\"}]},\"finishReason\":\"MALFORMED_RESPONSE\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":30,\"totalTokenCount\":34},\"modelVersion\":\"gemini-3.8-flash-lite-tts\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "speech_chunks": [
+          {
+            "type": "audio",
+            "data": "EAABAPP/",
+            "media_type": "audio/l16; rate=24000; channels=1"
+          }
+        ],
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

@@ -194,7 +194,6 @@
                 "blocklist",
                 "prohibited_content",
                 "sensitive_pii",
-                "malformed_tool_call",
                 "cyber",
                 "bio",
                 "frontier_llm",
@@ -222,7 +221,7 @@
           "required": ["kind"],
           "properties": {
             "kind": {
-              "enum": ["end_turn", "max_tokens", "stop_sequence", "tool_use", "paused"]
+              "enum": ["end_turn", "max_tokens", "stop_sequence", "tool_use", "paused", "malformed_output"]
             }
           }
         },

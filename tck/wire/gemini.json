@@ -1245,8 +1245,8 @@
       }
     },
     {
-      "id": "wire/gemini/malformed-function-call-filtered",
-      "description": "Gemini MALFORMED_FUNCTION_CALL maps to FinishReason.filtered { reason: malformed_tool_call }",
+      "id": "wire/gemini/malformed-function-call",
+      "description": "Gemini MALFORMED_FUNCTION_CALL maps to FinishReason.malformed_output",
       "mode": "unary",
       "profile": {
         "id": "gemini-tck",
@@ -1287,7 +1287,7 @@
         "outcome": "ok",
         "response": {
           "content": [],
-          "finish_reason": { "kind": "filtered", "reason": { "kind": "malformed_tool_call" } },
+          "finish_reason": { "kind": "malformed_output" },
           "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
@@ -8017,7 +8017,7 @@
     },
     {
       "id": "wire/gemini/finish-reason-other",
-      "description": "finishReason UNEXPECTED_TOOL_CALL maps to filtered: other, with the name kept",
+      "description": "finishReason TOO_MANY_TOOL_CALLS maps to filtered: other, with the name kept",
       "mode": "unary",
       "profile": { "id": "gemini-tck", "kind": "gemini" },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
@@ -8037,7 +8037,7 @@
             "headers": { "content-type": "application/json" },
             "body_json": {
               "modelVersion": "gemini-3.8-flash",
-              "candidates": [{ "content": { "role": "model", "parts": [] }, "finishReason": "UNEXPECTED_TOOL_CALL" }],
+              "candidates": [{ "content": { "role": "model", "parts": [] }, "finishReason": "TOO_MANY_TOOL_CALLS" }],
               "usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 0 }
             }
           }
@@ -8047,7 +8047,7 @@
         "outcome": "ok",
         "response": {
           "content": [],
-          "finish_reason": { "kind": "filtered", "reason": { "kind": "other", "reason": "UNEXPECTED_TOOL_CALL" } },
+          "finish_reason": { "kind": "filtered", "reason": { "kind": "other", "reason": "TOO_MANY_TOOL_CALLS" } },
           "usage": { "input_tokens": 5, "output_tokens": 0, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
@@ -12783,6 +12783,389 @@
             "output_tokens": 9,
             "cached_tokens": 0
           },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/unknown-parts-unary",
+      "description": "A part without a kind of its own, one Google documents or a new one, and a thought that is a picture are provider_tool blocks in their place, whole",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Go on" }] }],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-3.8-flash:generateContent" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      { "thought": true, "inlineData": { "mimeType": "image/png", "data": "iVBORw0KGgo=" } },
+                      { "text": "Before" },
+                      { "fileData": { "mimeType": "image/png", "fileUri": "https://files.example.com/a.png" } },
+                      { "inventedPart": { "facts": [{ "n": 1.5, "seen": null }] }, "thoughtSignature": "sig-1" },
+                      { "text": "After" },
+                      { "text": null, "thoughtSignature": "" }
+                    ]
+                  },
+                  "finishReason": "STOP"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 10, "candidatesTokenCount": 5 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": { "thought": true, "inlineData": { "mimeType": "image/png", "data": "iVBORw0KGgo=" } }
+            },
+            { "kind": "text", "text": "Before" },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": { "fileData": { "mimeType": "image/png", "fileUri": "https://files.example.com/a.png" } }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": { "inventedPart": { "facts": [{ "n": 1.5, "seen": null }] }, "thoughtSignature": "sig-1" }
+            },
+            { "kind": "text", "text": "After" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/unknown-parts-stream",
+      "description": "The same parts in a stream",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Go on" }] }],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBORw0KGgo=\"}}]}}]}\n\n"
+              },
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Before\"},{\"fileData\":{\"mimeType\":\"image/png\",\"fileUri\":\"https://files.example.com/a.png\"}}]}}]}\n\n"
+              },
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"inventedPart\":{\"facts\":[{\"n\":1.5,\"seen\":null}]},\"thoughtSignature\":\"sig-1\"}]}}]}\n\n"
+              },
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"After\"}]}}]}\n\n"
+              },
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":null,\"thoughtSignature\":\"\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": { "thought": true, "inlineData": { "mimeType": "image/png", "data": "iVBORw0KGgo=" } }
+          },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "text_delta", "text": "Before" },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": { "fileData": { "mimeType": "image/png", "fileUri": "https://files.example.com/a.png" } }
+          },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          {
+            "kind": "provider_tool",
+            "provider": "gemini",
+            "data": { "inventedPart": { "facts": [{ "n": 1.5, "seen": null }] }, "thoughtSignature": "sig-1" }
+          },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "text_delta", "text": "After" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": { "thought": true, "inlineData": { "mimeType": "image/png", "data": "iVBORw0KGgo=" } }
+            },
+            { "kind": "text", "text": "Before" },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": { "fileData": { "mimeType": "image/png", "fileUri": "https://files.example.com/a.png" } }
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "gemini",
+              "data": { "inventedPart": { "facts": [{ "n": 1.5, "seen": null }] }, "thoughtSignature": "sig-1" }
+            },
+            { "kind": "text", "text": "After" }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/unknown-parts-replayed",
+      "description": "Such parts go back unchanged in their place, and the metadata of the answer does not",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "Go on" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": { "thought": true, "inlineData": { "mimeType": "image/png", "data": "iVBORw0KGgo=" } }
+              },
+              { "kind": "text", "text": "Before" },
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": {
+                  "inventedPart": { "facts": [{ "n": 1.5, "seen": null }] },
+                  "thoughtSignature": "sig-1"
+                }
+              },
+              { "kind": "provider_tool", "provider": "openai", "data": { "type": "invented_item" } },
+              { "kind": "text", "text": "After" },
+              {
+                "kind": "provider_tool",
+                "provider": "gemini",
+                "data": { "urlContextMetadata": { "urlMetadata": [] } }
+              }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "And then?" }] }
+        ],
+        "max_tokens": 256,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:generateContent",
+            "body": {
+              "contents": [
+                { "role": "user", "parts": [{ "text": "Go on" }] },
+                {
+                  "role": "model",
+                  "parts": [
+                    { "thought": true, "inlineData": { "mimeType": "image/png", "data": "iVBORw0KGgo=" } },
+                    { "text": "Before" },
+                    { "inventedPart": { "facts": [{ "n": 1.5, "seen": null }] }, "thoughtSignature": "sig-1" },
+                    { "text": "After" }
+                  ]
+                },
+                { "role": "user", "parts": [{ "text": "And then?" }] }
+              ],
+              "generationConfig": { "maxOutputTokens": 256 }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                { "content": { "role": "model", "parts": [{ "text": "Done" }] }, "finishReason": "STOP" }
+              ],
+              "usageMetadata": { "promptTokenCount": 10, "candidatesTokenCount": 5 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "Done" }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/unexpected-tool-call-unary",
+      "description": "UNEXPECTED_TOOL_CALL is malformed_output, and the call in the answer does not turn it into tool_use",
+      "mode": "unary",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Go on" }] }],
+        "max_tokens": 256,
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write note",
+            "input_schema": { "type": "object", "properties": { "body": { "type": "string" } } }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-3.8-flash:generateContent" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "modelVersion": "gemini-3.8-flash",
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      { "functionCall": { "id": "call_1", "name": "write_note", "args": { "body": "first" } } }
+                    ]
+                  },
+                  "finishReason": "UNEXPECTED_TOOL_CALL"
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 10, "candidatesTokenCount": 5 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "tool_use", "id": "call_1", "name": "write_note", "input": { "body": "first" } }
+          ],
+          "finish_reason": { "kind": "malformed_output" },
+          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
+          "model_id": "gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/malformed-response-stream",
+      "description": "MALFORMED_RESPONSE is malformed_output, on a stream with a call before it too",
+      "mode": "stream",
+      "profile": { "id": "gemini-tck", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Go on" }] }],
+        "max_tokens": 256,
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write note",
+            "input_schema": { "type": "object", "properties": { "body": { "type": "string" } } }
+          }
+        ],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+            "query": { "alt": "sse" }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"call_1\",\"name\":\"write_note\",\"args\":{\"body\":\"first\"}}}]}}]}\n\n"
+              },
+              {
+                "data": "data: {\"modelVersion\":\"gemini-3.8-flash\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[]},\"finishReason\":\"MALFORMED_RESPONSE\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          { "kind": "tool_use_start", "id": "call_1", "name": "write_note" },
+          { "kind": "tool_use_delta", "partial_args": "{\"body\":\"first\"}" },
+          { "kind": "tool_use_stop" },
+          { "kind": "model_id", "model": "gemini-3.8-flash" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "malformed_output" },
+            "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            { "kind": "tool_use", "id": "call_1", "name": "write_note", "input": { "body": "first" } }
+          ],
+          "finish_reason": { "kind": "malformed_output" },
+          "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
           "model_id": "gemini-3.8-flash"
         }
       }
