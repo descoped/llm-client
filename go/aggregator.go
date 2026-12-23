@@ -230,8 +230,7 @@ func (a *StreamAggregator) applyMessageDelta(c MessageDeltaChunk) error {
 		a.finishReason = c.FinishReason
 	}
 	if c.Usage != nil {
-		u := *c.Usage
-		a.usage = &u
+		a.usage = cloneUsage(c.Usage)
 	}
 	return nil
 }
@@ -271,10 +270,6 @@ func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
 		}
 	}
 
-	var usage TokenUsage
-	if a.usage != nil {
-		usage = *a.usage
-	}
 	modelID := ""
 	if a.modelID != nil {
 		modelID = *a.modelID
@@ -283,7 +278,7 @@ func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
 	return &LlmResponse{
 		Content:       a.content,
 		FinishReason:  finishReason,
-		Usage:         usage,
+		Usage:         a.usage,
 		ModelID:       modelID,
 		UpstreamRoute: a.upstreamRoute,
 	}, nil

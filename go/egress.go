@@ -1468,7 +1468,6 @@ func spawnStream[C any](
 		idle:         e.options.StreamIdle,
 		outCh:        make(chan chunkItem[C], 32),
 		consumerDone: make(chan struct{}),
-		usage:        kind.noUsage(),
 	}
 	producerDone := make(chan struct{})
 

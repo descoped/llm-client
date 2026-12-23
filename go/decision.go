@@ -637,20 +637,16 @@ type DecisionUsage struct {
 	Vendor map[string]any `json:"vendor,omitempty"`
 }
 
-// decideCallUsage is the usage of a Decide call as an event and a limiter get it (spec §6.5): a count the
-// provider does not report is 0 there, and there is none without a usage.
+// decideCallUsage is the usage of a Decide call as an event and a limiter get it (spec §6.5), nil without a usage.
 func decideCallUsage(resp *DecisionResponse) *TokenUsage {
 	if resp.Usage == nil {
 		return nil
 	}
-	usage := &TokenUsage{InputTokens: resp.Usage.InputTokens}
-	if resp.Usage.OutputTokens != nil {
-		usage.OutputTokens = *resp.Usage.OutputTokens
-	}
-	if resp.Usage.CachedInputTokens != nil {
-		usage.CachedTokens = *resp.Usage.CachedInputTokens
-	}
-	return usage
+	return cloneUsage(&TokenUsage{
+		InputTokens:  &resp.Usage.InputTokens,
+		OutputTokens: resp.Usage.OutputTokens,
+		CachedTokens: resp.Usage.CachedInputTokens,
+	})
 }
 
 // Answer is the provider's answer to one question: a closed sum type (YesNoAnswer, ChoiceAnswer, ScoreAnswer,

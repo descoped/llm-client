@@ -2266,8 +2266,16 @@ func checkObserver(rec *recordingObserver, exp map[string]any, secret string) er
 	}
 	call["has_ttft"] = calls[0].TTFTMs != nil
 	call["has_usage"] = calls[0].Usage != nil
-	if expCall, ok := obs["call_end"]; ok && (hasUnstated(expCall, call, "error_kind", "timeout_phase") || !isSubset(expCall, call)) {
-		return fmt.Errorf("observer: call_end mismatch\ngot: %v\nexp: %v", call, expCall)
+	if expCall, ok := obs["call_end"]; ok {
+		// A stated usage is compared exactly, and one that the case states in no way fails it.
+		expObj, _ := expCall.(map[string]any)
+		expUsage, statesUsage := expObj["usage"]
+		_, statesHas := expObj["has_usage"]
+		usageDiffers := statesUsage && !canonicalEqual(call["usage"], expUsage) ||
+			!statesUsage && !statesHas && calls[0].Usage != nil
+		if usageDiffers || hasUnstated(expCall, call, "error_kind", "timeout_phase") || !isSubset(expCall, call) {
+			return fmt.Errorf("observer: call_end mismatch\ngot: %v\nexp: %v", call, expCall)
+		}
 	}
 	if secret != "" {
 		all, _ := json.Marshal([]any{attempts, calls})
@@ -2381,9 +2389,9 @@ func sameExpectedErrorString(expErr map[string]any, key, got string) error {
 	return nil
 }
 
-// sameExpectedErrorStatus compares an error's HTTP status with expErr.status when the case states it.
+// sameExpectedErrorStatus compares an error's HTTP status with expErr.status; a case that states none expects none.
 func sameExpectedErrorStatus(expErr map[string]any, got uint16) error {
-	if want, ok := jsonUint64(expErr, "status"); ok && uint64(got) != want {
+	if want, _ := jsonUint64(expErr, "status"); uint64(got) != want {
 		return fmt.Errorf("status mismatch: got %d, exp %d", got, want)
 	}
 	return nil

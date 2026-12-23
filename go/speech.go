@@ -70,7 +70,6 @@ func (c SpeechEndChunk) MarshalJSON() ([]byte, error) {
 
 // speechChunks is the kind of GenerateSpeechStream: its output is the audio, and its usage that of the end chunk.
 var speechChunks = chunkKind[SpeechChunk]{
-	noUsage: func() *TokenUsage { return nil },
 	isOutput: func(chunk SpeechChunk) bool {
 		switch chunk.(type) {
 		case SpeechAudioChunk:

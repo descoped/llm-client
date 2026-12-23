@@ -157,10 +157,10 @@ func TestDecisionRequestRefusesWhatIsNoValue(t *testing.T) {
 	}
 }
 
-func TestDecideCallUsageReportsAbsentCountsAsZero(t *testing.T) {
+func TestDecideCallUsageLeavesAbsentCountsOut(t *testing.T) {
 	cached := uint64(2)
 	usage := decideCallUsage(&DecisionResponse{Usage: &DecisionUsage{InputTokens: 7, CachedInputTokens: &cached}})
-	if usage.InputTokens != 7 || usage.OutputTokens != 0 || usage.CachedTokens != 2 {
+	if *usage.InputTokens != 7 || usage.OutputTokens != nil || *usage.CachedTokens != 2 {
 		t.Fatalf("%+v", usage)
 	}
 	if decideCallUsage(&DecisionResponse{}) != nil {

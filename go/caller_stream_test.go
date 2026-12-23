@@ -105,7 +105,7 @@ func TestCallerChunkStreamCollects(t *testing.T) {
 		llmclient.TextDeltaChunk{Text: "NG"},
 		llmclient.MessageDeltaChunk{
 			FinishReason: llmclient.FinishReasonEndTurn{},
-			Usage:        &llmclient.TokenUsage{InputTokens: 3, OutputTokens: 1},
+			Usage:        &llmclient.TokenUsage{InputTokens: new(uint64(3)), OutputTokens: new(uint64(1))},
 		},
 	}
 	var provider llmclient.Provider = &doubleProvider{chunks: func(yield func(llmclient.StreamingChunk, error) bool) {
@@ -128,7 +128,7 @@ func TestCallerChunkStreamCollects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CollectStream: %v", err)
 	}
-	if reply.Text() != "PONG" || reply.ModelID != model || reply.Usage.OutputTokens != 1 {
+	if reply.Text() != "PONG" || reply.ModelID != model || *reply.Usage.OutputTokens != 1 {
 		t.Errorf("unexpected reply: %+v", reply)
 	}
 	if _, ok := reply.FinishReason.(llmclient.FinishReasonEndTurn); !ok {

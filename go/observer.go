@@ -89,9 +89,8 @@ type CallEndEvent struct {
 	Attempts int `json:"attempts"`
 	// TTFTMs is streaming only: start of the call to the first output chunk.
 	TTFTMs *uint64 `json:"ttft_ms,omitempty"`
-	// Usage is the usage of the response the call produced; for embed, its input tokens; for decide, its counts,
-	// one it does not report as 0. Present only when Outcome is ok, never for list_models, nor for another call
-	// that is no chat when its provider reports no tokens.
+	// Usage is the usage of the response the call produced; for embed, its input tokens. Present only when
+	// Outcome is ok and the provider reports a count, never for list_models.
 	Usage *TokenUsage `json:"usage,omitempty"`
 	// AudioSeconds is transcribe only: the length of the recording, nil when the provider does not report it.
 	AudioSeconds *float64             `json:"audio_seconds,omitempty"`
@@ -246,8 +245,7 @@ func (w *streamWatch) finish(outcome CallOutcome, err error) {
 	ttft := w.firstOutput
 	var usage *TokenUsage
 	if outcome == CallOutcomeOK && w.usage != nil {
-		u := *w.usage
-		usage = &u
+		usage = cloneUsage(w.usage)
 	}
 	w.mu.Unlock()
 	w.call.finish(outcome, err, ttft, usage)
@@ -329,8 +327,7 @@ func (c *observedChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 	resp, err := c.inner.Dispatch(ctx, req)
 	var usage *TokenUsage
 	if err == nil {
-		u := resp.Usage
-		usage = &u
+		usage = responseUsage(resp)
 	}
 	call.finishResult(err, usage)
 	return resp, err

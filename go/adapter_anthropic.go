@@ -377,8 +377,8 @@ func anthropicModelInfo(item any) (ModelInfo, error) {
 	return ModelInfo{
 		ID:                id,
 		DisplayName:       nonEmptyString(obj, "display_name"),
-		ContextWindow:     publishedLimit(obj, "max_input_tokens"),
-		MaxOutput:         publishedLimit(obj, "max_tokens"),
+		ContextWindow:     tokenCount(obj, "max_input_tokens"),
+		MaxOutput:         tokenCount(obj, "max_tokens"),
 		InputModalities:   publishedInput(capabilities),
 		ReasoningEfforts:  publishedEfforts(capabilities),
 		StructuredOutputs: capabilitySupported(capabilities, "structured_outputs"),
@@ -837,28 +837,15 @@ func anthropicThinking(level ReasoningEffort) (thinking map[string]any, effort s
 	return nil, ""
 }
 
-func parseAnthropicUsage(usageVal map[string]any) TokenUsage {
-	if usageVal == nil {
-		return TokenUsage{}
-	}
-	baseIn, _ := jsonTokenCount(usageVal, "input_tokens")
-	cacheCreate, _ := jsonTokenCount(usageVal, "cache_creation_input_tokens")
-	cacheRead, _ := jsonTokenCount(usageVal, "cache_read_input_tokens")
-	outputTokens, _ := jsonTokenCount(usageVal, "output_tokens")
-	return TokenUsage{
-		InputTokens:       sumTokenCounts(baseIn, cacheCreate, cacheRead),
-		OutputTokens:      outputTokens,
-		CachedTokens:      cacheRead,
-		WebSearchRequests: anthropicWebSearches(usageVal),
-	}
-}
-
-func anthropicWebSearches(usageVal map[string]any) *uint64 {
-	calls, _ := jsonMap(usageVal, "server_tool_use")
-	if n, ok := jsonTokenCount(calls, "web_search_requests"); ok {
-		return &n
-	}
-	return nil
+func parseAnthropicUsage(usageVal map[string]any) *TokenUsage {
+	searches, _ := jsonMap(usageVal, "server_tool_use")
+	return reportedUsage(TokenUsage{
+		InputTokens: tokenCountSum(
+			usageVal, "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"),
+		OutputTokens:      tokenCount(usageVal, "output_tokens"),
+		CachedTokens:      tokenCount(usageVal, "cache_read_input_tokens"),
+		WebSearchRequests: tokenCount(searches, "web_search_requests"),
+	})
 }
 
 // parseAnthropicCitation reads a search result that backs a text; other kinds of location have no URL.
@@ -1310,17 +1297,12 @@ func (t *anthropicStreamTranslator) messageDelta(val map[string]any) []Streaming
 		stopDetails, _ := jsonMap(delta, "stop_details")
 		finishReason = mapAnthropicStopReason(sr, stopDetails)
 	}
-	var usage *TokenUsage
-	uMap, stated := jsonMap(val, "usage")
-	t.usage = mergeCounts(t.usage, uMap)
+	uMap, _ := jsonMap(val, "usage")
 	// Without a new count those of message_start stand (spec §7).
-	if stated || len(t.usage) > 0 {
-		combined := parseAnthropicUsage(t.usage)
-		usage = &combined
-	}
+	t.usage = mergeCounts(t.usage, uMap)
 	return append(chunks, MessageDeltaChunk{
 		FinishReason: finishReason,
-		Usage:        usage,
+		Usage:        parseAnthropicUsage(t.usage),
 	})
 }
 

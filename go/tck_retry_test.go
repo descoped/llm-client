@@ -148,7 +148,9 @@ func errorProjection(e *LlmProviderError) map[string]any {
 			out["retry_after_seconds"] = *e.RetryAfterSeconds
 		}
 	case ErrKindTransient, ErrKindStatus:
-		out["status"] = e.Status
+		if e.Status != 0 {
+			out["status"] = e.Status
+		}
 	case ErrKindUpstreamTimeout:
 		out["phase"] = string(e.Phase)
 	case ErrKindCancelled, ErrKindConfiguration, ErrKindCapabilityUnsupported, ErrKindContextExceeded,

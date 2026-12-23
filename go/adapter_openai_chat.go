@@ -1141,26 +1141,15 @@ func sameField(a, b map[string]any, key string) bool {
 	return inA == inB && reflect.DeepEqual(va, vb)
 }
 
-func parseChatUsage(usageVal map[string]any) TokenUsage {
-	if usageVal == nil {
-		return TokenUsage{}
-	}
-	inputTokens, _ := jsonTokenCount(usageVal, "prompt_tokens")
-	outputTokens, _ := jsonTokenCount(usageVal, "completion_tokens")
-	var cachedTokens uint64
-	if details, ok := jsonMap(usageVal, "prompt_tokens_details"); ok {
-		cachedTokens, _ = jsonTokenCount(details, "cached_tokens")
-	}
-	var webSearches *uint64
-	if calls, ok := jsonMap(usageVal, "server_tool_use_details"); ok {
-		webSearches = publishedLimit(calls, "web_search_requests")
-	}
-	return TokenUsage{
-		InputTokens:       inputTokens,
-		OutputTokens:      outputTokens,
-		CachedTokens:      cachedTokens,
-		WebSearchRequests: webSearches,
-	}
+func parseChatUsage(usageVal map[string]any) *TokenUsage {
+	details, _ := jsonMap(usageVal, "prompt_tokens_details")
+	searches, _ := jsonMap(usageVal, "server_tool_use_details")
+	return reportedUsage(TokenUsage{
+		InputTokens:       tokenCount(usageVal, "prompt_tokens"),
+		OutputTokens:      tokenCount(usageVal, "completion_tokens"),
+		CachedTokens:      tokenCount(details, "cached_tokens"),
+		WebSearchRequests: tokenCount(searches, "web_search_requests"),
+	})
 }
 
 func parseOpenRouterRoute(val map[string]any) (*UpstreamRoute, error) {
@@ -1503,8 +1492,9 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 
 	if uMap, ok := jsonMap(val, "usage"); ok {
 		t.usage = mergeCounts(t.usage, uMap)
-		u := parseChatUsage(t.usage)
-		chunks = append(chunks, MessageDeltaChunk{Usage: &u})
+		if usage := parseChatUsage(t.usage); usage != nil {
+			chunks = append(chunks, MessageDeltaChunk{Usage: usage})
+		}
 	}
 
 	return chunks, nil
