@@ -19,7 +19,8 @@ All notable changes to `descoped/llm-client` are documented here.
   parts.
 - **A prompt refused by the content policy is `filtered` in every operation.** The codes `moderation_blocked`,
   `content_policy_violation` and `contentFilter` gave `filtered` only for images. They do so now in chat, embeddings,
-  transcription, speech and decisions too, together with Azure's `content_filter`.
+  transcription, speech and decisions too, together with Azure's `content_filter` and OpenAI's
+  `image_content_policy_violation`, which a failed response can carry.
 - **`408` is `transient` on every provider.** Only OpenRouter's was. `ResilientRetry` therefore retries it everywhere.
 - **An error after a `2xx` head gives the same error as over HTTP.** An `error` object in a `2xx` body, a page of
   `list_models` or a stream event is classified like an HTTP error with that body, on every provider and in every
