@@ -736,28 +736,9 @@ public final class AdapterSupport {
                                             new LlmProviderError.Parse(
                                                             "models list entry missing non-empty 'id'")
                                                     .toException());
-            models.add(includeOpenRouterFields ? openRouterModel(id, obj) : serverModel(id, obj));
+            models.add(includeOpenRouterFields ? openRouterModel(id, obj) : new ModelInfo(id));
         }
         return List.copyOf(models);
-    }
-
-    /**
-     * What a server of an OpenAI API publishes about a model: vLLM and SGLang the length they serve
-     * it with ({@code spec/v0.3.md} §7.1).
-     */
-    private static ModelInfo serverModel(String id, JsonValue.JsonObject model) {
-        return new ModelInfo(
-                id,
-                null,
-                publishedLimit(model, "max_model_len"),
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null);
     }
 
     /** The facts OpenRouter publishes about a model ({@code spec/v0.3.md} §7.1). */

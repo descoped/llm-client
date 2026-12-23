@@ -5114,7 +5114,7 @@
     },
     {
       "id": "wire/openai-responses/unary-reasoning-text",
-      "description": "A server of an open model sends the thinking itself in content, as reasoning_text, and an empty summary (vLLM)",
+      "description": "The thinking itself comes in content, as reasoning_text, with an empty summary",
       "mode": "unary",
       "profile": { "id": "openai-tck", "kind": "openai" },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },
@@ -5247,7 +5247,7 @@
     },
     {
       "id": "wire/openai-responses/streaming-reasoning-text",
-      "description": "response.reasoning_text.delta brings the thinking of a server that sends it in content (vLLM)",
+      "description": "response.reasoning_text.delta brings the thinking that comes in content",
       "mode": "stream",
       "profile": { "id": "openai-tck", "kind": "openai" },
       "credential": { "kind": "api_key", "key": "sk-tck-openai" },

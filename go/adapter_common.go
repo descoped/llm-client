@@ -314,9 +314,6 @@ func parseOpenAIModelsList(
 		info := ModelInfo{ID: id}
 		if includeOpenRouterFields {
 			addOpenRouterFacts(&info, obj)
-		} else {
-			// vLLM and SGLang publish the length they serve the model with.
-			info.ContextWindow = publishedLimit(obj, "max_model_len")
 		}
 		models = append(models, info)
 	}

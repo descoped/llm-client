@@ -1423,8 +1423,6 @@
         "wire/list-models/openai-single-page",
         "wire/list-models/err-content-encoded",
         "wire/list-models/openai-compat-loopback-keyless",
-        "wire/list-models/openai-compat-context-window",
-        "wire/list-models/openai-context-window",
         "wire/list-models/err-compat-data-null",
         "wire/list-models/azure-models",
         "wire/list-models/openrouter-models",
