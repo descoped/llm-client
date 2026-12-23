@@ -945,6 +945,9 @@ class HttpEgress:
         self._provider = profile.id
         self._kind = profile.kind
         self._credential = credential
+        # `_send_once` bounds the connect and the attempt as a whole. The timeout of httpx bounds
+        # each step of the connect, should a later httpcore name its trace events differently.
+        timeout = httpx.Timeout(None, connect=options.connect_timeout)
         # Plain http:// reaches only loopback (spec §2.3) and never goes through a proxy
         # (spec §6.1): the `None` mount sends it direct whatever HTTP_PROXY or ALL_PROXY say.
         # No client-side connection cap (httpx defaults to 100): a call past it would wait for a
@@ -952,7 +955,7 @@ class HttpEgress:
         # Every request asks for a body as it is, and no cookie is stored or sent (spec §6.1).
         self._client = httpx.AsyncClient(
             verify=verify,
-            timeout=None,  # `_send_once` bounds the connect and the attempt as a whole.
+            timeout=timeout,
             headers={"accept-encoding": "identity"},
             cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
             follow_redirects=False,
