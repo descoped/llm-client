@@ -296,21 +296,6 @@ describe("trustAnchorsPem and clientIdentity", () => {
     expect(tunnels).toEqual([baseUrl.slice(8), baseUrl.slice(8)]);
   });
 
-  it("takes the proxy of a global agent that the application replaced", async () => {
-    const original = https.globalAgent;
-    onTestFinished(() => {
-      https.globalAgent = original;
-    });
-    const baseUrl = await serveTls(answer);
-    const provider = build(baseUrl, {});
-    for (const proxy of [await serveProxy(), await serveProxy()]) {
-      // The key without a value leaves verification to the environment, so the library uses an agent of its own.
-      https.globalAgent = new https.Agent({ proxyEnv: { HTTPS_PROXY: proxy.url }, rejectUnauthorized: undefined });
-      expect((await failure(() => provider.chat!.dispatch(REQUEST))).kind).toBe("http");
-      expect(proxy.tunnels).toEqual([baseUrl.slice(8)]);
-    }
-  });
-
   // Both settings are those of the whole process, so a process of its own has them. A plain request of that process
   // shows that verification is off.
   it("verifies the server also when the process turned verification off", async () => {
@@ -323,11 +308,16 @@ describe("trustAnchorsPem and clientIdentity", () => {
       join(scratch, "child.js"),
       `import https from "node:https";
 import { createRequest, openaiCompatible, userMessage } from "./dist/index.js";
-const [baseUrl, trustAnchorsPem] = process.argv.slice(2);
+const [baseUrl, trustAnchorsPem, ...proxies] = process.argv.slice(2);
 const status = await new Promise((resolve, reject) => {
   https.get(baseUrl, (res) => resolve(res.resume().statusCode)).on("error", reject);
 });
 const outcomes = [status];
+async function call(options) {
+  using provider = openaiCompatible(baseUrl, "key", options);
+  const request = createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16 });
+  outcomes.push(await provider.chat.dispatch(request).then(() => "ok", (err) => err.kind));
+}
 for (const [options, agentOptions] of [
   [{}, {}],
   [{ trustAnchorsPem }, {}],
@@ -335,9 +325,12 @@ for (const [options, agentOptions] of [
   [{}, { rejectUnauthorized: false }],
 ]) {
   Object.assign(https.globalAgent.options, agentOptions);
-  using provider = openaiCompatible(baseUrl, "key", options);
-  const request = createRequest({ model: "m", messages: [userMessage("hi")], max_tokens: 16 });
-  outcomes.push(await provider.chat.dispatch(request).then(() => "ok", (err) => err.kind));
+  await call(options);
+}
+// An application may replace the agent: the proxy is that of the present one.
+for (const proxy of proxies) {
+  https.globalAgent = new https.Agent({ proxyEnv: { HTTPS_PROXY: proxy }, rejectUnauthorized: false });
+  await call({});
 }
 console.log(JSON.stringify(outcomes));
 `,
@@ -347,7 +340,9 @@ console.log(JSON.stringify(outcomes));
       requests += 1;
       answer(req, res);
     });
-    const child = spawn(process.execPath, [join(scratch, "child.js"), baseUrl, pem("other-authority.pem")], {
+    const proxies = [await serveProxy(), await serveProxy()];
+    const args = [join(scratch, "child.js"), baseUrl, pem("other-authority.pem"), ...proxies.map(({ url }) => url)];
+    const child = spawn(process.execPath, args, {
       env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0" },
       stdio: ["ignore", "pipe", "inherit"],
     });
@@ -355,8 +350,9 @@ console.log(JSON.stringify(outcomes));
     let printed = "";
     child.stdout.setEncoding("utf8").on("data", (text: string) => (printed += text));
     await new Promise((resolve) => child.once("close", resolve));
-    expect(JSON.parse(printed)).toEqual([200, "http", "http", "http", "http"]);
+    expect(JSON.parse(printed)).toEqual([200, "http", "http", "http", "http", "http", "http"]);
     expect(requests).toBe(1);
+    expect(proxies.map(({ tunnels }) => tunnels)).toEqual([[baseUrl.slice(8)], [baseUrl.slice(8)]]);
   });
 });
 
