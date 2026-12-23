@@ -24,6 +24,8 @@ from descoped_llm_client.limiter import Limiter
 from descoped_llm_client.observer import LlmObserver
 from descoped_llm_client.profile import WHITE_SPACE, _is_blank
 from descoped_llm_client.retry import RateLimitRetry, RetryPolicy
+from descoped_llm_client.tls import ClientIdentity
+from descoped_llm_client.trace_context import TraceContext
 from descoped_llm_client.types import (
     MAX_COUNT,
     Base64Source,
@@ -147,11 +149,22 @@ class ClientOptions:
     openrouter_title: str | None = None
     openrouter_provider_preferences: dict[str, Any] | None = None
     observer: LlmObserver | None = None
+    #: PEM text with the only authorities the provider trusts (spec §6.6); None means httpx's
+    #: default roots.
+    trust_anchors_pem: str | None = None
+    #: What the provider presents to a server that asks for a client certificate (spec §6.6). The
+    #: provider reads it once, when it is built.
+    client_identity: ClientIdentity | None = None
+    #: Called before each HTTP attempt, on the caller's task, for the `traceparent` and
+    #: `tracestate` it sends (spec §6.7). It must not block, and an exception inside it is
+    #: contained.
+    trace_context: Callable[[], TraceContext | None] | None = None
 
     def __post_init__(self) -> None:
         # Refuse unusable options before any provider or network exists (spec §6.1).
         self._check_timeouts()
         self._check_hooks()
+        self._check_tls()
         self._check_openrouter_headers()
 
     def _check_timeouts(self) -> None:
@@ -165,7 +178,7 @@ class ClientOptions:
 
     def _check_hooks(self) -> None:
         """The retry policy, the limiter and the observer implement their protocols (spec §6.2,
-        §6.5)."""
+        §6.5), and the trace context can be called (spec §6.7)."""
         if not isinstance(self.retry_policy, RetryPolicy):
             raise LlmProviderError.configuration("ClientOptions.retry_policy must implement decide")
         if hasattr(self.retry_policy, "on_success") and (
@@ -180,6 +193,20 @@ class ClientOptions:
         if self.observer is not None and not isinstance(self.observer, LlmObserver):
             raise LlmProviderError.configuration(
                 "ClientOptions.observer must implement on_attempt_end and on_call_end"
+            )
+        if self.trace_context is not None and not callable(self.trace_context):
+            raise LlmProviderError.configuration("ClientOptions.trace_context must be callable")
+
+    def _check_tls(self) -> None:
+        """The types of the TLS options (spec §6.6); the provider reads the anchors when it is
+        built."""
+        if self.trust_anchors_pem is not None and not isinstance(self.trust_anchors_pem, str):
+            raise LlmProviderError.configuration("ClientOptions.trust_anchors_pem must be a string")
+        if self.client_identity is not None and not isinstance(
+            self.client_identity, ClientIdentity
+        ):
+            raise LlmProviderError.configuration(
+                "ClientOptions.client_identity must be a ClientIdentity"
             )
 
     def _check_openrouter_headers(self) -> None:

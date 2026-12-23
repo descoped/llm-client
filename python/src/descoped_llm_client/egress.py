@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import math
 import re
+import ssl
 import threading
 import time
 from collections.abc import (
@@ -17,7 +18,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import TYPE_CHECKING, Any, Generic, NoReturn, Protocol, Self, TypeVar, assert_never
@@ -37,6 +38,8 @@ from descoped_llm_client.retry import (
     RetryDecisionStop,
 )
 from descoped_llm_client.sse import SseEvent, SseParseError, SseParser
+from descoped_llm_client.tls import verification
+from descoped_llm_client.trace_context import trace_headers
 from descoped_llm_client.types import (
     CodeExecution,
     FileSearch,
@@ -798,7 +801,12 @@ class SseDecoder(Generic[C]):
             yield from self._translate(event)
 
 
-def _transport_error_text(exc: httpx.HTTPError) -> str:
+#: A failure of the connection. The alert of a server that refuses the client's certificate arrives
+#: with the first read, after the handshake of TLS 1.3, and httpx passes it on as it is.
+_TRANSPORT_ERRORS = (httpx.HTTPError, ssl.SSLError)
+
+
+def _transport_error_text(exc: httpx.HTTPError | ssl.SSLError) -> str:
     """Message for a transport failure.
 
     h11 puts a rejected header value (which can be the API key) into its exception text, and httpx
@@ -847,7 +855,9 @@ class HttpEgress:
             raise LlmProviderError.configuration(
                 "ClientOptions.observer is honoured by create_provider only"
             )
-        self._options = options
+        verify = verification(profile.base_url, options.trust_anchors_pem, options.client_identity)
+        # Read once, here: the options the provider keeps hold neither (spec §6.6).
+        self._options = replace(options, trust_anchors_pem=None, client_identity=None)
         self._provider = profile.id
         self._kind = profile.kind
         self._credential = credential
@@ -859,6 +869,7 @@ class HttpEgress:
         # free connection and fail as upstream_timeout without being sent.
         # Every request asks for a body as it is, and no cookie is stored or sent (spec §6.1).
         self._client = httpx.AsyncClient(
+            verify=verify,
             timeout=timeout,
             headers={"accept-encoding": "identity"},
             cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
@@ -1013,7 +1024,7 @@ class HttpEgress:
                 return bytes(buf)
         except (TimeoutError, httpx.TimeoutException):
             error = LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.REQUEST_DEADLINE)
-        except httpx.HTTPError as exc:
+        except _TRANSPORT_ERRORS as exc:
             error = LlmProviderError.http(_transport_error_text(exc))
         # Raised outside the handler, so the httpx error, which holds the request with its
         # Authorization header and body, is neither its cause nor its context.
@@ -1046,14 +1057,19 @@ class HttpEgress:
         permit: PermitGuard,
         build_request: Callable[[httpx.AsyncClient], httpx.Request],
     ) -> httpx.Request:
-        """Builds the request only once admitted (spec §6.2.1, step 2): a provider closed while
-        the call waited for a retry or a place fails like any call on a closed provider, and
-        sends nothing. A build that fails releases the permit with its error."""
+        """Builds the request, with its trace context, only once admitted (spec §6.2.1, step 2): a
+        provider closed while the call waited for a retry or a place, or by the trace context's
+        own callback, fails like any call on a closed provider, and sends nothing. A build that
+        fails releases the permit with its error."""
         url_error: str | None = None
         try:
             if self._closing.is_cancelled:
                 raise LlmProviderError.configuration(_PROVIDER_CLOSED)
-            return build_request(self._client)
+            request = build_request(self._client)
+            request.headers.update(trace_headers(self._options.trace_context))
+            if self._closing.is_cancelled:
+                raise LlmProviderError.configuration(_PROVIDER_CLOSED)
+            return request
         except (httpx.InvalidURL, UnicodeError) as exc:
             # A URL httpx refuses (a bad IPv6 literal, an xn-- label that is not IDNA); nothing is
             # sent. The body is encoded by the adapters (json_body). Raised outside the handler so
@@ -1377,7 +1393,7 @@ class HttpEgress:
                 return await self._client.send(req, stream=True)
         except (TimeoutError, httpx.TimeoutException):
             error = LlmProviderError.upstream_timeout(timeout_phase)
-        except httpx.HTTPError as exc:
+        except _TRANSPORT_ERRORS as exc:
             error = LlmProviderError.http(_transport_error_text(exc))
         raise error  # outside the handler, so nothing holding the request is chained
 
@@ -1390,7 +1406,7 @@ class HttpEgress:
         if _is_content_encoded(resp.headers):
             return b""
         buf = bytearray()
-        with contextlib.suppress(TimeoutError, httpx.HTTPError):
+        with contextlib.suppress(TimeoutError, *_TRANSPORT_ERRORS):
             async with asyncio.timeout(max(timeout_s, 0.0)):
                 async for chunk in resp.aiter_raw():
                     buf.extend(chunk[: MAX_ERROR_BODY_BYTES - len(buf)])
@@ -1517,6 +1533,6 @@ class HttpEgress:
             return None
         except (TimeoutError, httpx.TimeoutException):
             error = LlmProviderError.upstream_timeout(UpstreamTimeoutPhase.STREAM_IDLE)
-        except httpx.HTTPError as exc:
+        except _TRANSPORT_ERRORS as exc:
             error = LlmProviderError.http(_transport_error_text(exc))
         raise error  # outside the handler, so nothing holding the request is chained

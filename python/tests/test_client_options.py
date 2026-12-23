@@ -45,6 +45,9 @@ from descoped_llm_client.error import ConfigurationErrorDetail, InsecureBaseUrlE
         {"openrouter_referer": "   "},
         {"openrouter_title": "a\nb"},
         {"openrouter_title": "café"},
+        {"trust_anchors_pem": b"-----BEGIN CERTIFICATE-----"},
+        {"client_identity": ("chain.pem", "key.pem")},
+        {"trace_context": {"traceparent": "00"}},
     ],
 )
 def test_unusable_options_are_refused(kwargs: dict[str, Any]) -> None:

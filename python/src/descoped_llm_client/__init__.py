@@ -227,6 +227,8 @@ from descoped_llm_client.sse import (
     SseParseErrorDetail,
     SseParser,
 )
+from descoped_llm_client.tls import ClientIdentity
+from descoped_llm_client.trace_context import TraceContext
 from descoped_llm_client.types import (
     Base64Source,
     ChatCapability,
@@ -421,6 +423,7 @@ __all__ = [
     "ChunkStream",
     "Citation",
     "CitationChunk",
+    "ClientIdentity",
     "ClientOptions",
     "CodeExecution",
     "CoercionError",
@@ -606,6 +609,7 @@ __all__ = [
     "ToolUseSignatureChunk",
     "ToolUseStartChunk",
     "ToolUseStopChunk",
+    "TraceContext",
     "Transcriber",
     "TranscriptSegment",
     "TranscriptWord",
