@@ -1,5 +1,7 @@
 #[macro_use]
 mod names;
+#[macro_use]
+mod object_form;
 
 pub mod adapters;
 pub mod aggregator;

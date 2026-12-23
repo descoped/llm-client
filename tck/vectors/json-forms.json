@@ -1992,6 +1992,136 @@
       "expected": { "ok": false }
     },
     {
+      "id": "vectors/json-forms/err-llm-request-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "llm_request",
+      "json": ["m", [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }], 64],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-request-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "embedding_request",
+      "json": ["m", ["a"]],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-request-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "transcription_request",
+      "json": ["m", { "kind": "base64", "media_type": "audio/wav", "data": "AAEC" }],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-request-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "image_request",
+      "json": ["m", "A cat"],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-request-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "speech_request",
+      "json": ["m", "Hi", "wav"],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-request-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "decision_request",
+      "json": [
+        "m",
+        { "kind": "text", "text": "a" },
+        [{ "kind": "yes_no", "id": "q1", "instructions": "Is it?" }]
+      ],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "llm_response",
+      "json": [[{ "kind": "text", "text": "Hi" }], { "kind": "end_turn" }, { "input_tokens": 1 }, "m"],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "embedding_response",
+      "json": [[[0.5]], "m"],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "transcription_response",
+      "json": ["a", ["en"]],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "image_response",
+      "json": [[{ "media_type": "image/png", "data": "AA==" }], "m"],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-response-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "speech_response",
+      "json": ["AAEC", "audio/wav"],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "decision_response",
+      "json": ["m", [{ "kind": "refused", "id": "q1" }]],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "streaming_chunk",
+      "json": ["text_delta", "Hi"],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-chunk-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "speech_chunk",
+      "json": ["audio", "AAEC", "audio/mpeg"],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "model_spec",
+      "json": ["openai", "m", [], "M", 1000, 100, ["streaming"], []],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-as-list",
+      "description": "A list of the values, in the order of the fields, is refused",
+      "type": "model_info",
+      "json": ["m", "M", 1000, 100],
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-request-as-text",
+      "description": "A string is refused",
+      "type": "llm_request",
+      "json": "m",
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-as-null",
+      "description": "A null is refused",
+      "type": "llm_response",
+      "json": null,
+      "expected": { "ok": false }
+    },
+    {
       "id": "vectors/json-forms/llm-provider-error-cancelled",
       "description": "The error cancelled, which is only written",
       "type": "llm_provider_error",

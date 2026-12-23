@@ -6,7 +6,6 @@ use crate::provider::{
     check_request_depth,
 };
 use crate::types::{ChatCapability, LlmRequest, LlmResponse, ModelInfo};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -154,20 +153,24 @@ pub fn request_digest(request: &LlmRequest) -> Result<String, LlmProviderError> 
     Ok(hex::encode(digest))
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CassetteEntry {
-    pub request_digest: String,
-    pub response: LlmResponse,
-}
+object_form!("CassetteEntry", {
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    pub struct CassetteEntry {
+        pub request_digest: String,
+        pub response: LlmResponse,
+    }
+});
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LlmCassette {
-    pub scenario: String,
-    pub capabilities: BTreeSet<ChatCapability>,
-    pub entries: Vec<CassetteEntry>,
-}
+object_form!("LlmCassette", {
+    #[derive(Debug, Clone, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    pub struct LlmCassette {
+        pub scenario: String,
+        pub capabilities: BTreeSet<ChatCapability>,
+        pub entries: Vec<CassetteEntry>,
+    }
+});
 
 /// Wraps a provider and records the successful unary `dispatch` responses of its chat as cassette entries
 /// (`spec/v0.3.md` §6.4). It gives out what the inner provider gives out; only the chat's calls are recorded.

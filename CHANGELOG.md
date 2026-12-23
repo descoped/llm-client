@@ -185,6 +185,8 @@ All notable changes to `descoped/llm-client` are documented here.
   `parseEmbeddingResponse`, Python `to_dict` and `from_dict`, Java `toJson` and `fromJson`. Go wrote `ModelSpec` and
   `ModelInfo` with its own field names, and a list that was `nil` as `null`. Go reads a speech chunk with
   `UnmarshalSpeechChunk`. Readers of responses are as strict as those of requests, and a refusal is `configuration`.
+- **Rust: a list is refused wherever the JSON form is an object,** also as the whole value of a request, a response, a
+  chunk, a `ModelSpec`, a `ModelInfo` or a cassette. A list of the fields' values in their order was read.
 - **A speech chunk is tagged by `kind`,** as every other union: `{ kind: "audio" }` and `{ kind: "end" }`. It was `type`
   in TypeScript and in the JSON of the other languages.
 - **The parameters of a retry policy, `AimdCore` and `AimdLimiter` can be read back in every language,** the defaults

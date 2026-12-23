@@ -1159,6 +1159,48 @@
       "expected_refused": true
     },
     {
+      "id": "vectors/cassette/err-cassette-as-list",
+      "description": "A cassette given as a list of its fields' values is refused at load (§1.5)",
+      "provider_kind": "openai",
+      "cassette": [
+        "tck-replay",
+        [
+          "streaming"
+        ],
+        []
+      ],
+      "expected_refused": true
+    },
+    {
+      "id": "vectors/cassette/err-entry-as-list",
+      "description": "An entry given as a list of its fields' values is refused at load (§1.5)",
+      "provider_kind": "openai",
+      "cassette": {
+        "scenario": "tck-replay",
+        "capabilities": [
+          "streaming"
+        ],
+        "entries": [
+          [
+            "66b8377cbacf3c04a99cad3fdec2c001828140cae0d7a9ca6b6717b688c8ac50",
+            {
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "answer"
+                }
+              ],
+              "finish_reason": {
+                "kind": "end_turn"
+              },
+              "model_id": "gpt-6.2-sol"
+            }
+          ]
+        ]
+      },
+      "expected_refused": true
+    },
+    {
       "id": "vectors/cassette/err-unknown-key-in-response",
       "description": "An unknown key on an entry's LlmResponse is refused at load (§1.5)",
       "provider_kind": "openai",

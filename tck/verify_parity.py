@@ -252,6 +252,8 @@ def validate_cassette_digests(path: pathlib.Path, doc: dict[str, Any]) -> list[s
 
 def _validate_replay_case(where: str, case: dict[str, Any]) -> list[str]:
     """A replay case: every step expected to replay a response must hit a recorded digest."""
+    if case.get("expected_refused"):
+        return []
     recorded = {e.get("request_digest") for e in case["cassette"].get("entries", [])}
     errors: list[str] = []
     for i, step in enumerate(case.get("steps", [])):
