@@ -91,6 +91,7 @@ impl OpenAiChatProvider {
                     ChatCapability::Streaming,
                     ChatCapability::ToolUse,
                     ChatCapability::StructuredOutputs,
+                    ChatCapability::LaterSystemMessage,
                 ])
             });
         let egress = HttpEgress::new(options, &profile, credential.as_ref())?;
@@ -129,6 +130,7 @@ impl OpenAiChatProvider {
                     ChatCapability::StructuredOutputs,
                     ChatCapability::WebSearch,
                     ChatCapability::WebFetch,
+                    ChatCapability::LaterSystemMessage,
                 ])
             });
         let egress = HttpEgress::new(options, &profile, Some(&cred))?;

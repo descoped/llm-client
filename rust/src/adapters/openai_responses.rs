@@ -77,6 +77,7 @@ impl OpenAiResponsesProvider {
                     ChatCapability::ToolSearch,
                     ChatCapability::ComputerUse,
                     ChatCapability::FileSearch,
+                    ChatCapability::LaterSystemMessage,
                 ])
             });
         let egress = HttpEgress::new(options, &profile, Some(&cred))?;

@@ -77,6 +77,7 @@ impl AnthropicProvider {
                     ChatCapability::Mcp,
                     ChatCapability::ToolSearch,
                     ChatCapability::ComputerUse,
+                    ChatCapability::LaterSystemMessage,
                 ])
             });
         let egress = HttpEgress::new(options, &profile, Some(&cred))?;

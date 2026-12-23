@@ -714,12 +714,11 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
     let mut contents: Vec<Value> = Vec::new();
     for msg in conversation {
         let role = match msg.role {
-            // Never moved to `systemInstruction`, which holds from the start (spec §7).
+            // Refused pre-flight (spec §2.5 step 5): `contents` has no role for a later one.
             Role::System => {
-                return Err(LlmProviderError::configuration(
-                    "Gemini takes a system message only before the first user or assistant message: \
-                     contents has only the roles user and model",
-                ));
+                return Err(LlmProviderError::CapabilityUnsupported {
+                    capability: ChatCapability::LaterSystemMessage,
+                });
             }
             Role::User => "user",
             Role::Assistant => "model",
