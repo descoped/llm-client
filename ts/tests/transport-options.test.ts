@@ -296,6 +296,20 @@ describe("trustAnchorsPem and clientIdentity", () => {
     expect(tunnels).toEqual([baseUrl.slice(8), baseUrl.slice(8)]);
   });
 
+  it("takes the proxy of a global agent that the application replaced", async () => {
+    const original = https.globalAgent;
+    onTestFinished(() => {
+      https.globalAgent = original;
+    });
+    const baseUrl = await serveTls(answer);
+    const provider = build(baseUrl, {});
+    for (const proxy of [await serveProxy(), await serveProxy()]) {
+      https.globalAgent = new https.Agent({ proxyEnv: { HTTPS_PROXY: proxy.url }, rejectUnauthorized: false });
+      expect((await failure(() => provider.chat!.dispatch(REQUEST))).kind).toBe("http");
+      expect(proxy.tunnels).toEqual([baseUrl.slice(8)]);
+    }
+  });
+
   // Both settings are those of the whole process, so a process of its own has them. A plain request of that process
   // shows that verification is off.
   it("verifies the server also when the process turned verification off", async () => {

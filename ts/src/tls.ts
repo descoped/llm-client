@@ -224,7 +224,8 @@ export function tlsAgent(
   return verifyingAgent({ secureContext });
 }
 
-let ownDefaultAgent: https.Agent | undefined;
+/** The library's own default agent for each global agent, which an application may replace. */
+const ownDefaultAgents = new WeakMap<https.Agent, https.Agent>();
 
 /**
  * The agent of a provider without a TLS option: `undefined` for the global one, whose options win over those of a
@@ -236,7 +237,12 @@ export function defaultAgent(): https.Agent | undefined {
   if (!("rejectUnauthorized" in options) || options.rejectUnauthorized === true) {
     return undefined;
   }
-  return (ownDefaultAgent ??= verifyingAgent({}));
+  let own = ownDefaultAgents.get(https.globalAgent);
+  if (own === undefined) {
+    own = verifyingAgent({});
+    ownDefaultAgents.set(https.globalAgent, own);
+  }
+  return own;
 }
 
 /** An agent that verifies the server and is in all else as the global one, its proxy included. */
