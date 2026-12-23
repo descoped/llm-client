@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from typing import Any, assert_never
+from typing import Any, Literal, assert_never
 
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
@@ -918,14 +918,13 @@ class _ResponseOutput:
             self.content.append(TextBlock(text=text, phase=phase))
 
     def _reasoning(self, item: dict[str, Any]) -> None:
-        summary_text = "\n".join(
-            s["text"] for s in entries(item.get("summary")) if isinstance(s.get("text"), str)
-        )
+        """The text is the item's ``content``, or its ``summary`` when that has none (spec §7)."""
+        text = _joined_parts(item.get("content")) or _joined_parts(item.get("summary"))
         encrypted = non_empty_str(item.get("encrypted_content"))
-        if summary_text or encrypted is not None:
+        if text or encrypted is not None:
             self.content.append(
                 ThinkingBlock(
-                    text=summary_text,
+                    text=text,
                     encrypted=encrypted,
                     provider=None if encrypted is None else ProviderKind.OPENAI,
                 )
@@ -975,6 +974,15 @@ def _check_ended(status: Any) -> None:
     status has (spec §7)."""
     if non_empty_str(status) is not None and status not in ("completed", "incomplete"):
         raise LlmProviderError.parse(f"the Responses answer is not final: its status is {status}")
+
+
+#: The two forms of a ``reasoning`` item's text: the model's own, and a summary of it.
+_ThinkingForm = Literal["content", "summary"]
+
+
+def _joined_parts(parts: Any) -> str:
+    """The parts of a ``reasoning`` item's text, joined with a line break."""
+    return "\n".join(p["text"] for p in entries(parts) if isinstance(p.get("text"), str))
 
 
 def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
@@ -1064,10 +1072,14 @@ class _ResponsesStreamTranslator:
         self._phases: dict[int, str | None] = {}
         # The joined argument deltas of each open function_call, by output index.
         self._call_args: dict[int, list[str]] = {}
-        # The output indexes of the open items whose text or summary came in deltas.
+        # The output indexes of the open items whose text came in deltas.
         self._streamed: set[int] = set()
-        # The line breaks between the parts of a summary that are held back, by output index: they
-        # go before the next delta of the item, and are dropped when no delta came (spec §7).
+        # The form of each open reasoning item's first delta, by output index: the other is not
+        # read.
+        self._thinking_forms: dict[int, _ThinkingForm] = {}
+        # The line breaks between the parts of a reasoning text that are held back, by output
+        # index: they go before the next delta of the item, and are dropped when no delta came
+        # (spec §7).
         self._held_breaks: dict[int, list[StreamingChunk]] = {}
         self._saw_refusal: bool = False
         self._saw_tool_call: bool = False
@@ -1109,19 +1121,16 @@ class _ResponsesStreamTranslator:
                 self._function_call_arguments_delta(val, chunks)
             case "response.function_call_arguments.done":
                 self._function_call_arguments_done(val, chunks)
+            case "response.content_part.added":
+                part = val.get("part")
+                if isinstance(part, dict) and part.get("type") == "reasoning_text":
+                    self._thinking_part(val, "content_index", "content")
+            case "response.reasoning_text.delta":
+                self._thinking_delta(val, "content", chunks)
             case "response.reasoning_summary_part.added":
-                # Unary joins the parts of a summary with a line break; so does the stream
-                # (spec §7).
-                if as_nonneg_int(val.get("summary_index")) > 0:
-                    held = self._held_breaks.setdefault(as_nonneg_int(val.get("output_index")), [])
-                    held.append(ThinkingDeltaChunk(text="\n"))
+                self._thinking_part(val, "summary_index", "summary")
             case "response.reasoning_summary_text.delta":
-                delta = non_empty_str(val.get("delta"))
-                if delta is not None:
-                    idx = as_nonneg_int(val.get("output_index"))
-                    self._streamed.add(idx)
-                    chunks.extend(self._held_breaks.pop(idx, []))
-                    chunks.append(ThinkingDeltaChunk(text=delta))
+                self._thinking_delta(val, "summary", chunks)
             case "response.completed" | "response.incomplete" | "response.failed":
                 self._response_finished(event_name, val, chunks)
             case _:
@@ -1129,6 +1138,24 @@ class _ResponsesStreamTranslator:
                 pass
         self._blocks.after(chunks, as_nonneg_int(val.get("output_index")))
         return chunks
+
+    def _thinking_part(self, val: dict[str, Any], index: str, form: _ThinkingForm) -> None:
+        """The next part of a reasoning text begins. Unary joins the parts with a line break; so
+        does the stream (spec §7)."""
+        idx = as_nonneg_int(val.get("output_index"))
+        if self._thinking_forms.get(idx, form) == form and as_nonneg_int(val.get(index)) > 0:
+            self._held_breaks.setdefault(idx, []).append(ThinkingDeltaChunk(text="\n"))
+
+    def _thinking_delta(
+        self, val: dict[str, Any], form: _ThinkingForm, chunks: list[StreamingChunk]
+    ) -> None:
+        """A piece of a reasoning text."""
+        delta = non_empty_str(val.get("delta"))
+        idx = as_nonneg_int(val.get("output_index"))
+        if delta is not None and self._thinking_forms.setdefault(idx, form) == form:
+            self._streamed.add(idx)
+            chunks.extend(self._held_breaks.pop(idx, []))
+            chunks.append(ThinkingDeltaChunk(text=delta))
 
     def _response_created(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         resp = val.get("response")
@@ -1160,6 +1187,7 @@ class _ResponsesStreamTranslator:
         kind = self._open_items.pop(idx, None) or item.get("type")
         is_streamed = idx in self._streamed
         self._streamed.discard(idx)
+        self._thinking_forms.pop(idx, None)
         self._phases.pop(idx, None)
         breaks = self._held_breaks.pop(idx, [])
         if is_streamed:

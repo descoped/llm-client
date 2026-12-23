@@ -936,21 +936,26 @@ public final class OpenAiResponsesProvider implements Provider {
                 .ifPresent(text -> content.add(new ContentBlock.Text(text, List.of(), phase, null)));
     }
 
+    /** The text of an item's parts in a field, joined with a line break. */
+    private static String joinedParts(JsonValue.JsonObject item, String field) {
+        return item.getArray(field).map(JsonValue.JsonArray::elements).orElse(List.of()).stream()
+                .flatMap(part -> part.asObject().flatMap(p -> p.getString("text")).stream())
+                .collect(Collectors.joining("\n"));
+    }
+
     /**
-     * A reasoning item: its summary parts joined with a line break, and its encrypted value; empty
-     * when it has neither.
+     * A reasoning item: its text, which is its {@code content}, or its {@code summary} when that has
+     * none (spec §7), and its encrypted value; empty when it has neither.
      */
     private static Optional<ContentBlock.Thinking> reasoning(JsonValue.JsonObject item) {
-        String summary =
-                item.getArray("summary").map(JsonValue.JsonArray::elements).orElse(List.of()).stream()
-                        .flatMap(part -> part.asObject().flatMap(p -> p.getString("text")).stream())
-                        .collect(Collectors.joining("\n"));
+        String content = joinedParts(item, "content");
+        String text = content.isEmpty() ? joinedParts(item, "summary") : content;
         String encrypted = AdapterSupport.nonEmpty(item, "encrypted_content").orElse(null);
-        return summary.isEmpty() && encrypted == null
+        return text.isEmpty() && encrypted == null
                 ? Optional.empty()
                 : Optional.of(
                         new ContentBlock.Thinking(
-                                summary,
+                                text,
                                 null,
                                 encrypted,
                                 encrypted == null ? null : ProviderKind.OPENAI));
@@ -1158,12 +1163,24 @@ public final class OpenAiResponsesProvider implements Provider {
         /** The {@code phase} of each open message, by output index. */
         private final Map<Long, String> phases = new HashMap<>();
 
-        /** The output indexes of the open items whose text or summary came in deltas. */
+        /** The output indexes of the open items whose text came in deltas. */
         private final Set<Long> streamed = new HashSet<>();
 
+        /** The two forms of a reasoning item's text: the model's own, and a summary of it. */
+        private enum ThinkingForm {
+            CONTENT,
+            SUMMARY
+        }
+
         /**
-         * How many line breaks between the parts of a summary are held back, by output index: they
-         * go before the next delta of the item, and are dropped when no delta came (spec §7).
+         * The form of each open reasoning item's first delta, by output index: the other is not
+         * read.
+         */
+        private final Map<Long, ThinkingForm> thinkingForms = new HashMap<>();
+
+        /**
+         * How many line breaks between the parts of a reasoning text are held back, by output index:
+         * they go before the next delta of the item, and are dropped when no delta came (spec §7).
          */
         private final Map<Long, Integer> heldBreaks = new HashMap<>();
 
@@ -1229,21 +1246,20 @@ public final class OpenAiResponsesProvider implements Provider {
                 }
                 case "response.function_call_arguments.delta" -> argumentsDelta(val, chunks);
                 case "response.function_call_arguments.done" -> argumentsDone(val, chunks);
-                // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
-                case "response.reasoning_summary_part.added" -> {
-                    if (val.getLong("summary_index").orElse(0L) > 0) {
-                        heldBreaks.merge(outputIndex(val), 1, Integer::sum);
+                case "response.content_part.added" -> {
+                    if (val.getObject("part")
+                            .flatMap(part -> part.getString("type"))
+                            .filter("reasoning_text"::equals)
+                            .isPresent()) {
+                        thinkingPart(val, "content_index", ThinkingForm.CONTENT);
                     }
                 }
+                case "response.reasoning_text.delta" ->
+                        thinkingDelta(val, ThinkingForm.CONTENT, chunks);
+                case "response.reasoning_summary_part.added" ->
+                        thinkingPart(val, "summary_index", ThinkingForm.SUMMARY);
                 case "response.reasoning_summary_text.delta" ->
-                        val.getString("delta")
-                                .filter(s -> !s.isEmpty())
-                                .ifPresent(
-                                        d -> {
-                                            streamed.add(outputIndex(val));
-                                            sendBreaks(outputIndex(val), chunks);
-                                            chunks.add(new StreamingChunk.ThinkingDelta(d));
-                                        });
+                        thinkingDelta(val, ThinkingForm.SUMMARY, chunks);
                 case "response.completed", "response.incomplete", "response.failed" -> {
                     JsonValue.JsonObject resp = val.getObject("response").orElse(val);
                     String status = resp.getString("status").orElse("");
@@ -1318,6 +1334,7 @@ public final class OpenAiResponsesProvider implements Provider {
         private void itemDone(long idx, JsonValue.JsonObject item, List<StreamingChunk> chunks) {
             String opened = openItems.remove(idx);
             boolean isStreamed = streamed.remove(idx);
+            thinkingForms.remove(idx);
             phases.remove(idx);
             if (isStreamed) {
                 sendBreaks(idx, chunks);
@@ -1394,6 +1411,31 @@ public final class OpenAiResponsesProvider implements Provider {
             }
         }
 
+        /**
+         * The next part of a reasoning text begins. Unary joins the parts with a line break; so does
+         * the stream (spec §7).
+         */
+        private void thinkingPart(JsonValue.JsonObject val, String index, ThinkingForm form) {
+            long idx = outputIndex(val);
+            if (thinkingForms.getOrDefault(idx, form) == form
+                    && val.getLong(index).orElse(0L) > 0) {
+                heldBreaks.merge(idx, 1, Integer::sum);
+            }
+        }
+
+        /** A piece of a reasoning text. */
+        private void thinkingDelta(
+                JsonValue.JsonObject val, ThinkingForm form, List<StreamingChunk> chunks) {
+            String delta = val.getString("delta").orElse("");
+            long idx = outputIndex(val);
+            if (!delta.isEmpty() && thinkingForms.getOrDefault(idx, form) == form) {
+                thinkingForms.put(idx, form);
+                streamed.add(idx);
+                sendBreaks(idx, chunks);
+                chunks.add(new StreamingChunk.ThinkingDelta(delta));
+            }
+        }
+
         /** Sends the line breaks held back for an item. */
         private void sendBreaks(long idx, List<StreamingChunk> chunks) {
             Integer held = heldBreaks.remove(idx);
@@ -1403,7 +1445,7 @@ public final class OpenAiResponsesProvider implements Provider {
             }
         }
 
-        /** A reasoning item ends: its summary when no delta came, and its encrypted value. */
+        /** A reasoning item ends: its text when no delta came, and its encrypted value. */
         private static void reasoningDone(
                 ContentBlock.Thinking block, boolean isStreamed, List<StreamingChunk> chunks) {
             if (!isStreamed && !block.text().isEmpty()) {

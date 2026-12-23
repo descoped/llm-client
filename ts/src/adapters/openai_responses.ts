@@ -867,25 +867,17 @@ class ResponsesOutput {
     }
   }
 
-  /** A `reasoning` item: its summary's parts joined with a line break, and its encrypted value. */
+  /**
+   * A `reasoning` item: its text, which is its `content`, or its `summary` when that has none
+   * (spec §7), and its encrypted value.
+   */
   #reasoning(item: Record<string, unknown>): void {
-    let summaryText = "";
-    const summary = item["summary"];
-    if (Array.isArray(summary)) {
-      const texts: string[] = [];
-      for (const s of summary) {
-        const t = asString(asRecord(s)?.["text"]);
-        if (t !== undefined) {
-          texts.push(t);
-        }
-      }
-      summaryText = texts.join("\n");
-    }
+    const text = joinedParts(item["content"]) || joinedParts(item["summary"]);
     const encrypted = asNonEmptyString(item["encrypted_content"]);
-    if (summaryText.length > 0 || encrypted !== undefined) {
+    if (text.length > 0 || encrypted !== undefined) {
       this.content.push({
         kind: "thinking",
-        text: summaryText,
+        text,
         ...(encrypted !== undefined ? { encrypted, provider: "openai" } : {}),
       });
     }
@@ -1043,13 +1035,28 @@ function functionCallStart(item: Record<string, unknown>): StreamingChunk {
   };
 }
 
+/** The parts of a `reasoning` item's text, joined with a line break. */
+function joinedParts(parts: unknown): string {
+  return Array.isArray(parts)
+    ? parts
+        .map((part) => asString(asRecord(part)?.["text"]))
+        .filter((text) => text !== undefined)
+        .join("\n")
+    : "";
+}
+
+/** The two forms of a `reasoning` item's text: the model's own, and a summary of it. */
+type ThinkingForm = "content" | "summary";
+
 class ResponsesStreamTranslator {
   readonly #model: string;
   readonly #openItems = new Map<number, { kind: string; args: string; phase: string | undefined }>();
-  /** The output indexes of the open items whose text or summary came in deltas. */
+  /** The output indexes of the open items whose text came in deltas. */
   readonly #streamed = new Set<number>();
+  /** The form of each open `reasoning` item's first delta, by output index: the other is not read. */
+  readonly #thinkingForms = new Map<number, ThinkingForm>();
   /**
-   * How many line breaks between the parts of a summary are held back, by output index: they go before the
+   * How many line breaks between the parts of a reasoning text are held back, by output index: they go before the
    * next delta of the item, and are dropped when no delta came (spec §7).
    */
   readonly #heldBreaks = new Map<number, number>();
@@ -1101,15 +1108,19 @@ class ResponsesStreamTranslator {
       case "response.function_call_arguments.done":
         this.#argumentsDone(root, chunks);
         break;
-      // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
-      case "response.reasoning_summary_part.added":
-        if ((nonNegIntField(root, "summary_index") ?? 0) > 0) {
-          const idx = nonNegIntField(root, "output_index") ?? 0;
-          this.#heldBreaks.set(idx, (this.#heldBreaks.get(idx) ?? 0) + 1);
+      case "response.content_part.added":
+        if (asRecord(root["part"])?.["type"] === "reasoning_text") {
+          this.#thinkingPart(root, "content_index", "content");
         }
         break;
+      case "response.reasoning_text.delta":
+        this.#thinkingDelta(root, "content", chunks);
+        break;
+      case "response.reasoning_summary_part.added":
+        this.#thinkingPart(root, "summary_index", "summary");
+        break;
       case "response.reasoning_summary_text.delta":
-        this.#summaryTextDelta(root, chunks);
+        this.#thinkingDelta(root, "summary", chunks);
         break;
       case "response.completed":
       case "response.incomplete":
@@ -1159,6 +1170,7 @@ class ResponsesStreamTranslator {
     const open = this.#openItems.get(idx);
     this.#openItems.delete(idx);
     const isStreamed = this.#streamed.delete(idx);
+    this.#thinkingForms.delete(idx);
     if (isStreamed) {
       this.#sendBreaks(idx, chunks);
     }
@@ -1297,11 +1309,23 @@ class ResponsesStreamTranslator {
     return open;
   }
 
-  /** `response.reasoning_summary_text.delta`: a piece of the reasoning summary. */
-  #summaryTextDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
+  /**
+   * The next part of a reasoning text begins. Unary joins the parts with a line break; so does the
+   * stream (spec §7).
+   */
+  #thinkingPart(root: Record<string, unknown>, index: string, form: ThinkingForm): void {
+    const idx = nonNegIntField(root, "output_index") ?? 0;
+    if ((this.#thinkingForms.get(idx) ?? form) === form && (nonNegIntField(root, index) ?? 0) > 0) {
+      this.#heldBreaks.set(idx, (this.#heldBreaks.get(idx) ?? 0) + 1);
+    }
+  }
+
+  /** A piece of a reasoning text. */
+  #thinkingDelta(root: Record<string, unknown>, form: ThinkingForm, chunks: StreamingChunk[]): void {
     const delta = asNonEmptyString(root["delta"]);
-    if (delta !== undefined) {
-      const idx = nonNegIntField(root, "output_index") ?? 0;
+    const idx = nonNegIntField(root, "output_index") ?? 0;
+    if (delta !== undefined && (this.#thinkingForms.get(idx) ?? form) === form) {
+      this.#thinkingForms.set(idx, form);
       this.#streamed.add(idx);
       this.#sendBreaks(idx, chunks);
       chunks.push({ kind: "thinking_delta", text: delta });

@@ -2365,12 +2365,15 @@
     { "section": "7", "digest": "58e8119d9a11", "text": "- A `tool_result` with `is_error: true` wraps its output as `{\"error\": output}`.", "rules": [
       {"rule": "A `tool_result` with `is_error: true` wraps its output as `{\"error\":", "cases": ["wire/openai-responses/request-named-tool-after-tool-results", "wire/openai-responses/replay-tool-arguments-canonical-json"]}
     ] },
-    { "section": "7", "digest": "94dbcd47f0c9", "text": "- `thinking` blocks map to and from `{ type: \"reasoning\", summary: text.isEmpty ", "rules": [
+    { "section": "7", "digest": "725e6e7d2cac", "text": "- A `thinking` block is sent as `{ type: \"reasoning\", summary: text.isEmpty ? []", "rules": [
+      {"rule": "its text is the text of `content` (`reasoning_text` parts,", "cases": ["wire/openai-responses/unary-reasoning-text", "wire/openai-responses/unary-reasoning-text-parts-and-summary"]},
       {"rule": "the adapter MUST still emit `\"summary\": []`. A block with", "cases": ["wire/openai-responses/replay-empty-thinking-summary-array", "wire/openai-responses/replay-thinking-without-content", "wire/openai-responses/reasoning-and-search-replayed-in-place"]},
-      {"rule": "Several `summary` parts are one `thinking` text, joined with `\\n`:", "cases": ["wire/openai-responses/unary-reasoning-summary-parts", "wire/openai-responses/streaming-reasoning-summary-parts"]},
+      {"rule": "Several `summary` parts are one `thinking` text, joined with `\\n`, and so are several `content` parts:", "cases": ["wire/openai-responses/unary-reasoning-summary-parts", "wire/openai-responses/streaming-reasoning-summary-parts", "wire/openai-responses/unary-reasoning-text-parts-and-summary", "wire/openai-responses/streaming-reasoning-text-parts-and-summary"]},
+      {"rule": "`response.reasoning_text.delta` brings the text of `content` and", "cases": ["wire/openai-responses/streaming-reasoning-text", "wire/openai-responses/streaming-reasoning-text-only-in-the-item"]},
+      {"rule": "the form that comes first is its text and the other is not read", "cases": ["wire/openai-responses/streaming-reasoning-text-parts-and-summary"]},
       {"rule": "A block with neither holds nothing the provider can read", "cases": ["wire/openai-responses/unary-adjacent-reasoning-items", "wire/openai-responses/streaming-adjacent-reasoning-items"]}
     ] },
-    { "section": "7", "digest": "6b710cca6a2b", "text": "- **Items on a stream:** `response.output_item.done` holds the whole item, and a", "rules": [
+    { "section": "7", "digest": "1f63fc0f2fe9", "text": "- **Items on a stream:** `response.output_item.done` holds the whole item, and a", "rules": [
       {"rule": "are sent as one `tool_use_delta`, from `response.function_call_arguments.done` or else from", "cases": ["wire/openai-responses/streaming-arguments-without-deltas"]},
       {"rule": "for which no delta came are sent as `dispatch` reads them", "tests": ["answers"]},
       {"rule": "An item that no `response.output_item.added` announced is read in the", "tests": ["answers"]}

@@ -58,7 +58,8 @@ Reasoning output is represented by dedicated `ContentBlock` variants alongside `
   that can read them, which is there whenever one of them is. Anthropic populates `signature`, Gemini populates
   `signature` from `thoughtSignature`, OpenAI Responses populates `encrypted` from `encrypted_content`, and OpenRouter
   populates `encrypted` from `reasoning_details`. OpenAI-compatible servers return `text` only, from `reasoning_content`
-  or `reasoning`. `text` can be empty when a block holds only a signature or encrypted payload.
+  or `reasoning`. On `openai`, `text` is OpenAI's summary of the reasoning, or the reasoning itself from a server that
+  sends it. `text` can be empty when a block holds only a signature or encrypted payload.
 - `redacted_thinking` carries an opaque `data` string emitted by Anthropic when safety filters redact a thinking block.
 
 Later Claude models leave the `text` of a `thinking` block empty unless the request asks for it. Ask with

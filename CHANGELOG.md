@@ -4,6 +4,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+- **Thinking that comes as `reasoning_text` on the `openai` provider.** A `reasoning` item of the Responses API has a
+  `summary` and a `content`. The client read only the `summary`, so thinking that a server sends in `content` was
+  missing, in `dispatch` and on a stream. It is now the text of the `thinking` block.
+
 ## 0.3.2 - 2026-12-23
 
 Published: Rust, TypeScript, Python, Java, Go

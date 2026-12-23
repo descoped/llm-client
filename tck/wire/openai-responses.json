@@ -5113,6 +5113,361 @@
       }
     },
     {
+      "id": "wire/openai-responses/unary-reasoning-text",
+      "description": "The thinking itself comes in content, as reasoning_text, with an empty summary",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "qwen3-1.7b",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is 2+2?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "model": "qwen3-1.7b",
+              "status": "completed",
+              "output": [
+                {
+                  "id": "rs_1",
+                  "summary": [],
+                  "type": "reasoning",
+                  "content": [{ "type": "reasoning_text", "text": "Okay, the user asks for 2+2. That is 4." }],
+                  "encrypted_content": null,
+                  "status": null
+                },
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "role": "assistant",
+                  "status": "completed",
+                  "content": [{ "type": "output_text", "text": "2 + 2 = 4.", "annotations": [], "logprobs": null }]
+                }
+              ],
+              "usage": {
+                "input_tokens": 19,
+                "input_tokens_details": { "cached_tokens": 0 },
+                "output_tokens": 40,
+                "output_tokens_details": { "reasoning_tokens": 30 }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Okay, the user asks for 2+2. That is 4." },
+            { "kind": "text", "text": "2 + 2 = 4." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "model_id": "qwen3-1.7b"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/unary-reasoning-text-parts-and-summary",
+      "description": "The parts of content are one thinking text, joined with a line break, and are read before a summary beside them",
+      "mode": "unary",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "qwen3-1.7b",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is 2+2?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "model": "qwen3-1.7b",
+              "status": "completed",
+              "output": [
+                {
+                  "id": "rs_1",
+                  "summary": [{ "type": "summary_text", "text": "Adding two numbers" }],
+                  "type": "reasoning",
+                  "content": [
+                    { "type": "reasoning_text", "text": "Okay, the user asks for 2+2. That is 4." },
+                    { "type": "reasoning_text", "text": "Let me check once more. Yes." }
+                  ],
+                  "encrypted_content": null,
+                  "status": null
+                },
+                {
+                  "id": "msg_1",
+                  "type": "message",
+                  "role": "assistant",
+                  "status": "completed",
+                  "content": [{ "type": "output_text", "text": "2 + 2 = 4.", "annotations": [], "logprobs": null }]
+                }
+              ],
+              "usage": {
+                "input_tokens": 19,
+                "input_tokens_details": { "cached_tokens": 0 },
+                "output_tokens": 40,
+                "output_tokens_details": { "reasoning_tokens": 30 }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Okay, the user asks for 2+2. That is 4.\nLet me check once more. Yes." },
+            { "kind": "text", "text": "2 + 2 = 4." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "model_id": "qwen3-1.7b"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-reasoning-text",
+      "description": "response.reasoning_text.delta brings the thinking that comes in content",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "qwen3-1.7b",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is 2+2?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"summary\":[],\"type\":\"reasoning\",\"content\":null,\"encrypted_content\":null,\"status\":\"in_progress\"}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"reasoning_text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Okay, the user asks for 2+2.\"}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":0,\"delta\":\" That is 4.\"}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_text.done\ndata: {\"type\":\"response.reasoning_text.done\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":0,\"text\":\"Okay, the user asks for 2+2. That is 4.\"}\n\n"
+              },
+              {
+                "data": "event: response.content_part.done\ndata: {\"type\":\"response.content_part.done\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"reasoning_text\",\"text\":\"Okay, the user asks for 2+2. That is 4.\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"summary\":[],\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"Okay, the user asks for 2+2. That is 4.\"}],\"encrypted_content\":null,\"status\":null}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"2 + 2 = 4.\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"model\":\"qwen3-1.7b\",\"status\":\"completed\",\"output\":[{\"id\":\"rs_1\",\"summary\":[],\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"Okay, the user asks for 2+2. That is 4.\"}],\"encrypted_content\":null,\"status\":null},{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"2 + 2 = 4.\",\"annotations\":[],\"logprobs\":null}]}],\"usage\":{\"input_tokens\":19,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":40,\"output_tokens_details\":{\"reasoning_tokens\":30}}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "qwen3-1.7b" },
+          { "kind": "thinking_delta", "text": "Okay, the user asks for 2+2." },
+          { "kind": "thinking_delta", "text": " That is 4." },
+          { "kind": "text_delta", "text": "2 + 2 = 4." },
+          { "kind": "model_id", "model": "qwen3-1.7b" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Okay, the user asks for 2+2. That is 4." },
+            { "kind": "text", "text": "2 + 2 = 4." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "model_id": "qwen3-1.7b"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-reasoning-text-parts-and-summary",
+      "description": "A stream joins the parts of content as unary does, and reads no summary that follows them",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "qwen3-1.7b",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is 2+2?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"summary\":[],\"type\":\"reasoning\",\"content\":null,\"encrypted_content\":null,\"status\":\"in_progress\"}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"reasoning_text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Okay, the user asks for 2+2. That is 4.\"}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":1,\"part\":{\"type\":\"reasoning_text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_text.delta\ndata: {\"type\":\"response.reasoning_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"content_index\":1,\"delta\":\"Let me check once more. Yes.\"}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_summary_part.added\ndata: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"delta\":\"Adding two numbers\"}\n\n"
+              },
+              {
+                "data": "event: response.reasoning_summary_part.added\ndata: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":1,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Adding two numbers\"}],\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"Okay, the user asks for 2+2. That is 4.\"},{\"type\":\"reasoning_text\",\"text\":\"Let me check once more. Yes.\"}],\"encrypted_content\":null,\"status\":null}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"2 + 2 = 4.\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"model\":\"qwen3-1.7b\",\"status\":\"completed\",\"output\":[{\"id\":\"rs_1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Adding two numbers\"}],\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"Okay, the user asks for 2+2. That is 4.\"},{\"type\":\"reasoning_text\",\"text\":\"Let me check once more. Yes.\"}],\"encrypted_content\":null,\"status\":null},{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"2 + 2 = 4.\",\"annotations\":[],\"logprobs\":null}]}],\"usage\":{\"input_tokens\":19,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":40,\"output_tokens_details\":{\"reasoning_tokens\":30}}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "qwen3-1.7b" },
+          { "kind": "thinking_delta", "text": "Okay, the user asks for 2+2. That is 4." },
+          { "kind": "thinking_delta", "text": "\n" },
+          { "kind": "thinking_delta", "text": "Let me check once more. Yes." },
+          { "kind": "text_delta", "text": "2 + 2 = 4." },
+          { "kind": "model_id", "model": "qwen3-1.7b" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Okay, the user asks for 2+2. That is 4.\nLet me check once more. Yes." },
+            { "kind": "text", "text": "2 + 2 = 4." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "model_id": "qwen3-1.7b"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/streaming-reasoning-text-only-in-the-item",
+      "description": "Thinking in content for which no delta came is read from the item",
+      "mode": "stream",
+      "profile": { "id": "openai-tck", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": {
+        "model": "qwen3-1.7b",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "What is 2+2?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/responses" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"summary\":[],\"type\":\"reasoning\",\"content\":null,\"encrypted_content\":null,\"status\":\"in_progress\"}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"summary\":[],\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"Okay, the user asks for 2+2. That is 4.\"}],\"encrypted_content\":null,\"status\":null}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"2 + 2 = 4.\"}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"model\":\"qwen3-1.7b\",\"status\":\"completed\",\"output\":[{\"id\":\"rs_1\",\"summary\":[],\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"Okay, the user asks for 2+2. That is 4.\"}],\"encrypted_content\":null,\"status\":null},{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"2 + 2 = 4.\",\"annotations\":[],\"logprobs\":null}]}],\"usage\":{\"input_tokens\":19,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":40,\"output_tokens_details\":{\"reasoning_tokens\":30}}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "qwen3-1.7b" },
+          { "kind": "thinking_delta", "text": "Okay, the user asks for 2+2. That is 4." },
+          { "kind": "text_delta", "text": "2 + 2 = 4." },
+          { "kind": "model_id", "model": "qwen3-1.7b" },
+          {
+            "kind": "message_delta",
+            "finish_reason": { "kind": "end_turn" },
+            "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 }
+          }
+        ],
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Okay, the user asks for 2+2. That is 4." },
+            { "kind": "text", "text": "2 + 2 = 4." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "model_id": "qwen3-1.7b"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/err-redirect-302-not-followed",
       "description": "HTTP 302 redirect is never followed so credentials cannot leak across origins or schemes",
       "mode": "unary",

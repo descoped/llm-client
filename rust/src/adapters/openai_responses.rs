@@ -928,15 +928,24 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
     refusal
 }
 
-/// The parts of a `reasoning` item's summary, joined with a line break.
-fn summary_text(item: &Value) -> String {
-    let parts = item.get("summary").and_then(Value::as_array);
-    parts
-        .into_iter()
-        .flatten()
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .collect::<Vec<_>>()
-        .join("\n")
+/// The text of a `reasoning` item: its `content`, or its `summary` when that has none (spec §7). The
+/// parts are joined with a line break.
+fn thinking_text(item: &Value) -> String {
+    let joined = |field: &str| {
+        let parts = item.get(field).and_then(Value::as_array);
+        parts
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let content = joined("content");
+    if content.is_empty() {
+        joined("summary")
+    } else {
+        content
+    }
 }
 
 /// A `refusal` item's text, when it has one.
@@ -1019,12 +1028,12 @@ fn parse_responses_body(
         match ty {
             "message" => saw_refusal |= message_content(item, &mut content),
             "reasoning" => {
-                let summary_text = summary_text(item);
+                let text = thinking_text(item);
                 let encrypted = non_empty(item, "encrypted_content");
-                if !summary_text.is_empty() || encrypted.is_some() {
+                if !text.is_empty() || encrypted.is_some() {
                     content.push(ContentBlock::Thinking {
                         provider: encrypted.is_some().then_some(ProviderKind::Openai),
-                        text: summary_text,
+                        text,
                         signature: None,
                         encrypted,
                     });
@@ -1203,7 +1212,16 @@ fn map_incomplete_reason(reason: Option<&str>) -> FinishReason {
     }
 }
 
-/// The line breaks before the next part of a reasoning summary.
+/// The two forms of a `reasoning` item's text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThinkingForm {
+    /// The model's own text, in `content`.
+    Content,
+    /// A summary of it, in `summary`.
+    Summary,
+}
+
+/// The line breaks before the next part of a reasoning item's text.
 fn push_breaks(chunks: &mut Vec<StreamingChunk>, breaks: usize) {
     chunks.extend((0..breaks).map(|_| StreamingChunk::ThinkingDelta { text: "\n".into() }));
 }
@@ -1216,9 +1234,11 @@ struct ResponsesStreamTranslator {
     phases: BTreeMap<u64, String>,
     /// The joined argument deltas of each open `function_call`, by output index.
     call_args: BTreeMap<u64, String>,
-    /// The output indexes of the open items whose text or summary came in deltas.
+    /// The output indexes of the open items whose text came in deltas.
     streamed: BTreeSet<u64>,
-    /// How many line breaks between the parts of a summary are held back, by output index: they go
+    /// The form of each open `reasoning` item's first delta, by output index: the other is not read.
+    thinking_forms: BTreeMap<u64, ThinkingForm>,
+    /// How many line breaks between the parts of a reasoning text are held back, by output index: they go
     /// before the next delta of the item, and are dropped when no delta came (spec §7).
     held_breaks: BTreeMap<u64, usize>,
     saw_refusal: bool,
@@ -1287,6 +1307,7 @@ impl ResponsesStreamTranslator {
         let opened = self.open_items.remove(&idx).filter(|ty| !ty.is_empty());
         let is_streamed = self.streamed.remove(&idx);
         self.phases.remove(&idx);
+        self.thinking_forms.remove(&idx);
         let breaks = self.held_breaks.remove(&idx).unwrap_or(0);
         if is_streamed {
             push_breaks(chunks, breaks);
@@ -1315,7 +1336,7 @@ impl ResponsesStreamTranslator {
                 }
             }
             "reasoning" => {
-                let text = summary_text(item);
+                let text = thinking_text(item);
                 if !is_streamed && !text.is_empty() {
                     chunks.push(StreamingChunk::ThinkingDelta { text });
                 }
@@ -1402,6 +1423,34 @@ impl ResponsesStreamTranslator {
                         .map(|citation| StreamingChunk::Citation { citation }),
                 );
             }
+        }
+    }
+
+    /// The next part of a reasoning text begins. Unary joins the parts with a line break; so does the
+    /// stream (spec §7).
+    fn thinking_part(&mut self, val: &Value, index: &str, form: ThinkingForm) {
+        let idx = output_index(val);
+        if self.thinking_forms.get(&idx).is_none_or(|f| *f == form)
+            && val.get(index).and_then(Value::as_u64).unwrap_or(0) > 0
+        {
+            *self.held_breaks.entry(idx).or_default() += 1;
+        }
+    }
+
+    /// A piece of a reasoning text.
+    fn thinking_delta(
+        &mut self,
+        val: &Value,
+        form: ThinkingForm,
+        chunks: &mut Vec<StreamingChunk>,
+    ) {
+        let idx = output_index(val);
+        if let Some(text) = non_empty(val, "delta")
+            && *self.thinking_forms.entry(idx).or_insert(form) == form
+        {
+            self.streamed.insert(idx);
+            push_breaks(chunks, self.held_breaks.remove(&idx).unwrap_or(0));
+            chunks.push(StreamingChunk::ThinkingDelta { text });
         }
     }
 
@@ -1535,28 +1584,19 @@ impl ResponsesStreamTranslator {
             "response.function_call_arguments.done" => {
                 self.arguments_done(&val, &mut chunks)?;
             }
-            // Unary joins the parts of a summary with a line break; so does the stream (spec §7).
+            "response.content_part.added"
+                if val.pointer("/part/type").and_then(Value::as_str) == Some("reasoning_text") =>
+            {
+                self.thinking_part(&val, "content_index", ThinkingForm::Content);
+            }
+            "response.reasoning_text.delta" => {
+                self.thinking_delta(&val, ThinkingForm::Content, &mut chunks);
+            }
             "response.reasoning_summary_part.added" => {
-                if val
-                    .get("summary_index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-                    > 0
-                {
-                    *self.held_breaks.entry(output_index(&val)).or_default() += 1;
-                }
+                self.thinking_part(&val, "summary_index", ThinkingForm::Summary);
             }
             "response.reasoning_summary_text.delta" => {
-                if let Some(delta) = val.get("delta").and_then(Value::as_str)
-                    && !delta.is_empty()
-                {
-                    let idx = output_index(&val);
-                    self.streamed.insert(idx);
-                    push_breaks(&mut chunks, self.held_breaks.remove(&idx).unwrap_or(0));
-                    chunks.push(StreamingChunk::ThinkingDelta {
-                        text: delta.to_string(),
-                    });
-                }
+                self.thinking_delta(&val, ThinkingForm::Summary, &mut chunks);
             }
             "response.completed" | "response.incomplete" | "response.failed" => {
                 self.finish(event_name, &val, &mut chunks)?;
