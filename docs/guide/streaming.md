@@ -142,5 +142,6 @@ Cancelling a stream discards undelivered chunks.
 `collect_stream` closes the stream in a `finally` block even when `on_chunk` or the aggregator raises. In Python,
 `dispatch_stream` returns a `ChunkStream` (typed as `AsyncIterator[StreamingChunk]` on `Chat`) supporting
 `aclose()` and `async with`. When iterating manually and stopping early, close the stream explicitly so any attached
-[observer](observer.md) records the outcome as `abandoned`. A read that waits in another task, thread or goroutine when
-the stream is closed fails as `cancelled`; a read after the close finds the end.
+[observer](observer.md) records the outcome as `abandoned`, with the
+[token counts the provider had stated by then](observer.md#usage-of-a-call-that-did-not-finish). A read that waits in
+another task, thread or goroutine when the stream is closed fails as `cancelled`; a read after the close finds the end.
