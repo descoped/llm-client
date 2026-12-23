@@ -288,9 +288,16 @@ public final class OpenTelemetryObserver implements LlmObserver {
         }
         TokenUsage usage = event.usage();
         if (usage != null) {
-            putCount(attributes, INPUT_TOKENS, usage.inputTokens());
-            putCount(attributes, OUTPUT_TOKENS, usage.outputTokens());
-            putCount(attributes, CACHED_TOKENS, usage.cachedTokens());
+            if (usage.inputTokens() != null) {
+                attributes.put(INPUT_TOKENS, usage.inputTokens());
+            }
+            if (usage.outputTokens() != null) {
+                attributes.put(OUTPUT_TOKENS, usage.outputTokens());
+            }
+            // The conventions want this one only above 0.
+            if (usage.cachedTokens() != null && usage.cachedTokens() > 0) {
+                attributes.put(CACHED_TOKENS, usage.cachedTokens());
+            }
         }
         if (event.audioSeconds() != null) {
             attributes.put(AUDIO_SECONDS, event.audioSeconds());
@@ -322,7 +329,8 @@ public final class OpenTelemetryObserver implements LlmObserver {
                         : common.toBuilder().put(ERROR_TYPE, event.errorKind()).build();
         embeddingsDuration.record(seconds(event.durationMs()), attributes);
         TokenUsage usage = event.usage();
-        embeddingsTokens.record(usage == null ? 0L : usage.inputTokens(), attributes);
+        embeddingsTokens.record(
+                usage == null || usage.inputTokens() == null ? 0L : usage.inputTokens(), attributes);
     }
 
     private void measure(CallEndEvent event, Attributes attributes) {
@@ -347,19 +355,11 @@ public final class OpenTelemetryObserver implements LlmObserver {
         add(inputTokens, usage.inputTokens(), tokens);
         add(outputTokens, usage.outputTokens(), tokens);
         add(cachedTokens, usage.cachedTokens(), tokens);
-        if (usage.webSearchRequests() != null) {
-            add(webSearches, usage.webSearchRequests(), attributes);
-        }
+        add(webSearches, usage.webSearchRequests(), attributes);
     }
 
-    private static void putCount(AttributesBuilder attributes, AttributeKey<Long> key, long count) {
-        if (count > 0) {
-            attributes.put(key, count);
-        }
-    }
-
-    private static void add(LongCounter counter, long count, Attributes attributes) {
-        if (count > 0) {
+    private static void add(LongCounter counter, Long count, Attributes attributes) {
+        if (count != null && count > 0) {
             counter.add(count, attributes);
         }
     }

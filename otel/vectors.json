@@ -127,8 +127,8 @@
       }
     },
     {
-      "id": "usage-all-zero",
-      "description": "A provider that reported no usage: no token count on the span, and no counter is touched.",
+      "id": "usage-reported-as-zero",
+      "description": "A provider that reported 0: the span has the counts of the call, the conventions want a cache count only above 0, and no counter is touched.",
       "events": [
         {
           "call_end": {
@@ -160,6 +160,8 @@
               "gen_ai.provider.name": "openai",
               "gen_ai.request.model": "gpt-6-luna",
               "io.descoped.llm_client.profile": "openai",
+              "gen_ai.usage.input_tokens": 0,
+              "gen_ai.usage.output_tokens": 0,
               "io.descoped.llm_client.outcome": "ok",
               "io.descoped.llm_client.attempts": 1
             }
@@ -176,6 +178,111 @@
               "gen_ai.provider.name": "openai",
               "gen_ai.request.model": "gpt-6-luna",
               "io.descoped.llm_client.profile": "openai"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "usage-left-out",
+      "description": "A provider that reported no usage, then one that reported only its output: what is not reported is not on the span, and no counter is touched for it.",
+      "events": [
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "dispatch",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "gpt-6-luna",
+            "outcome": "ok",
+            "duration_ms": 1000,
+            "attempts": 1
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 2,
+            "operation": "dispatch",
+            "provider": "openai",
+            "provider_kind": "openai",
+            "model": "gpt-6-luna",
+            "outcome": "ok",
+            "duration_ms": 1000,
+            "attempts": 1,
+            "usage": {
+              "output_tokens": 80
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "chat gpt-6-luna",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6-luna",
+              "io.descoped.llm_client.profile": "openai",
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          },
+          {
+            "name": "chat gpt-6-luna",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6-luna",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.usage.output_tokens": 80,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6-luna",
+              "io.descoped.llm_client.profile": "openai"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6-luna",
+              "io.descoped.llm_client.profile": "openai"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 80,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "openai",
+              "gen_ai.request.model": "gpt-6-luna",
+              "io.descoped.llm_client.profile": "openai",
+              "gen_ai.token.modality": "unknown"
             }
           }
         ]
@@ -724,9 +831,7 @@
             "duration_ms": 250,
             "attempts": 1,
             "usage": {
-              "input_tokens": 1500,
-              "output_tokens": 0,
-              "cached_tokens": 0
+              "input_tokens": 1500
             }
           }
         }
@@ -1077,8 +1182,7 @@
             "attempts": 1,
             "usage": {
               "input_tokens": 64,
-              "output_tokens": 12,
-              "cached_tokens": 0
+              "output_tokens": 12
             }
           }
         }
@@ -1265,8 +1369,7 @@
             "attempts": 1,
             "usage": {
               "input_tokens": 14,
-              "output_tokens": 196,
-              "cached_tokens": 0
+              "output_tokens": 196
             }
           }
         }
@@ -1374,8 +1477,7 @@
             "attempts": 1,
             "usage": {
               "input_tokens": 9,
-              "output_tokens": 1290,
-              "cached_tokens": 0
+              "output_tokens": 1290
             }
           }
         }
@@ -1559,8 +1661,7 @@
             "attempts": 1,
             "usage": {
               "input_tokens": 4,
-              "output_tokens": 32,
-              "cached_tokens": 0
+              "output_tokens": 32
             }
           }
         }
@@ -1641,7 +1742,7 @@
     },
     {
       "id": "decide-on-system-one",
-      "description": "A decision is an inference, with a name of our own, and counts its input tokens. A decision model writes no output tokens, so none are counted.",
+      "description": "A decision is an inference, with a name of our own, and counts its input tokens. A decision model writes no output tokens: its 0 is on the span, and no counter is touched.",
       "events": [
         {
           "attempt_end": {
@@ -1670,8 +1771,7 @@
             "attempts": 1,
             "usage": {
               "input_tokens": 130,
-              "output_tokens": 0,
-              "cached_tokens": 0
+              "output_tokens": 0
             }
           }
         }
@@ -1689,6 +1789,7 @@
               "gen_ai.request.model": "jev-latest",
               "io.descoped.llm_client.profile": "system-one",
               "gen_ai.usage.input_tokens": 130,
+              "gen_ai.usage.output_tokens": 0,
               "io.descoped.llm_client.outcome": "ok",
               "io.descoped.llm_client.attempts": 1
             }
@@ -1985,8 +2086,7 @@
             "attempts": 1,
             "usage": {
               "input_tokens": 6,
-              "output_tokens": 32,
-              "cached_tokens": 0
+              "output_tokens": 32
             },
             "ttft_ms": 400
           }
