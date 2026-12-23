@@ -262,17 +262,18 @@ func (e *ReasoningEffort) UnmarshalJSON(data []byte) error {
 type ChatCapability string
 
 const (
-	CapabilityStreaming         ChatCapability = "streaming"
-	CapabilityToolUse           ChatCapability = "tool_use"
-	CapabilityStructuredOutputs ChatCapability = "structured_outputs"
-	CapabilityPromptCaching     ChatCapability = "prompt_caching"
-	CapabilityWebSearch         ChatCapability = "web_search"
-	CapabilityWebFetch          ChatCapability = "web_fetch"
-	CapabilityCodeExecution     ChatCapability = "code_execution"
-	CapabilityFileSearch        ChatCapability = "file_search"
-	CapabilityMCP               ChatCapability = "mcp"
-	CapabilityToolSearch        ChatCapability = "tool_search"
-	CapabilityComputerUse       ChatCapability = "computer_use"
+	CapabilityStreaming          ChatCapability = "streaming"
+	CapabilityToolUse            ChatCapability = "tool_use"
+	CapabilityStructuredOutputs  ChatCapability = "structured_outputs"
+	CapabilityPromptCaching      ChatCapability = "prompt_caching"
+	CapabilityWebSearch          ChatCapability = "web_search"
+	CapabilityWebFetch           ChatCapability = "web_fetch"
+	CapabilityCodeExecution      ChatCapability = "code_execution"
+	CapabilityFileSearch         ChatCapability = "file_search"
+	CapabilityMCP                ChatCapability = "mcp"
+	CapabilityToolSearch         ChatCapability = "tool_search"
+	CapabilityComputerUse        ChatCapability = "computer_use"
+	CapabilityLaterSystemMessage ChatCapability = "later_system_message"
 )
 
 // AllChatCapabilities returns every ChatCapability, in the order of spec §2.5.
@@ -289,6 +290,7 @@ func AllChatCapabilities() []ChatCapability {
 		CapabilityMCP,
 		CapabilityToolSearch,
 		CapabilityComputerUse,
+		CapabilityLaterSystemMessage,
 	}
 }
 
@@ -304,7 +306,8 @@ func (c ChatCapability) IsValid() bool {
 		CapabilityFileSearch,
 		CapabilityMCP,
 		CapabilityToolSearch,
-		CapabilityComputerUse:
+		CapabilityComputerUse,
+		CapabilityLaterSystemMessage:
 		return true
 	}
 	return false

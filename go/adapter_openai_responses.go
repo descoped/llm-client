@@ -55,6 +55,7 @@ func NewOpenAIResponsesProvider(
 		CapabilityToolSearch,
 		CapabilityComputerUse,
 		CapabilityFileSearch,
+		CapabilityLaterSystemMessage,
 	)
 
 	return &OpenAIResponsesProvider{

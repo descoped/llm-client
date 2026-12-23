@@ -100,6 +100,7 @@ func NewOpenAICompatibleProvider(
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
+		CapabilityLaterSystemMessage,
 	)
 
 	return &OpenAIChatProvider{
@@ -139,6 +140,7 @@ func NewOpenRouterProvider(
 		CapabilityStructuredOutputs,
 		CapabilityWebSearch,
 		CapabilityWebFetch,
+		CapabilityLaterSystemMessage,
 	)
 
 	return &OpenAIChatProvider{

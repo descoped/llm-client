@@ -12,13 +12,24 @@ import (
 // What the chat of each kind advertises when the caller says nothing (spec §2.5).
 func TestEveryKindAdvertisesItsOwnCapabilities(t *testing.T) {
 	every := "streaming tool_use structured_outputs"
-	for kind, more := range map[ProviderKind]string{
-		"openai":            "prompt_caching web_search code_execution file_search mcp tool_search computer_use",
-		"openai_compatible": "",
-		"gemini":            "prompt_caching web_search web_fetch code_execution file_search mcp computer_use",
-		"anthropic":         "prompt_caching web_search web_fetch code_execution mcp tool_search computer_use",
-		"openrouter":        "web_search web_fetch",
+	apiKey := func() (*ProviderCredential, error) { return NewAPIKeyCredential("k") }
+	token := "token"
+	vertex := func() (*ProviderCredential, error) { return NewGCPADCCredential("project", "global", &token) }
+	for _, tc := range []struct {
+		kind       ProviderKind
+		credential func() (*ProviderCredential, error)
+		more       string
+	}{
+		{"openai", apiKey, "prompt_caching web_search code_execution file_search mcp tool_search computer_use " +
+			"later_system_message"},
+		{"openai_compatible", apiKey, "later_system_message"},
+		{"gemini", apiKey, "prompt_caching web_search web_fetch code_execution file_search mcp computer_use"},
+		{"gemini", vertex, "prompt_caching web_search web_fetch code_execution file_search computer_use"},
+		{"anthropic", apiKey, "prompt_caching web_search web_fetch code_execution mcp tool_search computer_use " +
+			"later_system_message"},
+		{"openrouter", apiKey, "web_search web_fetch later_system_message"},
 	} {
+		kind := tc.kind
 		params := ProviderProfileParams{ID: "p", Kind: kind}
 		if kind == ProviderKindOpenAICompatible {
 			loopback := "http://127.0.0.1:1"
@@ -28,7 +39,7 @@ func TestEveryKindAdvertisesItsOwnCapabilities(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		credential, err := NewAPIKeyCredential("k")
+		credential, err := tc.credential()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,11 +51,11 @@ func TestEveryKindAdvertisesItsOwnCapabilities(t *testing.T) {
 		for capability := range maps.Keys(chatOf(t, provider).Capabilities()) {
 			got = append(got, string(capability))
 		}
-		want := strings.Fields(every + " " + more)
+		want := strings.Fields(every + " " + tc.more)
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
-			t.Errorf("%s advertises %q, want %q", kind, got, want)
+			t.Errorf("%s with %s advertises %q, want %q", kind, credential.AuthMode(), got, want)
 		}
 		provider.Close()
 	}

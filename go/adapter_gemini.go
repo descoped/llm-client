@@ -595,8 +595,8 @@ func geminiContents(messages []Message) ([]any, error) {
 	contents := make([]any, 0, len(messages))
 	for _, msg := range messages {
 		if msg.Role == RoleSystem {
-			// Never moved to systemInstruction, which holds from the start (spec §7).
-			return nil, NewConfigurationError("Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model")
+			// Refused pre-flight (spec §2.5 step 5): contents has no role for a later one.
+			return nil, NewCapabilityUnsupportedError(CapabilityLaterSystemMessage)
 		}
 		role := "user"
 		if msg.Role == RoleAssistant {

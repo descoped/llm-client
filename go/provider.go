@@ -622,7 +622,37 @@ func preflightCapabilities(
 	if req.ComputerUse != nil && !(caps.Has(CapabilityComputerUse) && hasComputerUse(kind)) {
 		return NewCapabilityUnsupportedError(CapabilityComputerUse)
 	}
+	if hasLaterSystemMessage(req.Messages) &&
+		!(caps.Has(CapabilityLaterSystemMessage) && takesLaterSystemMessage(kind)) {
+		return NewCapabilityUnsupportedError(CapabilityLaterSystemMessage)
+	}
 	return nil
+}
+
+// hasLaterSystemMessage reports whether a system message stands after the first user or assistant message
+// (spec §2.4).
+func hasLaterSystemMessage(messages []Message) bool {
+	conversation := false
+	for _, message := range messages {
+		if message.Role != RoleSystem {
+			conversation = true
+		} else if conversation {
+			return true
+		}
+	}
+	return false
+}
+
+// takesLaterSystemMessage reports whether the provider's wire has a form for a later system message, whatever
+// the caller's capabilities say. Gemini's contents has only the roles user and model.
+func takesLaterSystemMessage(kind ProviderKind) bool {
+	switch kind {
+	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindOpenRouter, ProviderKindAnthropic:
+		return true
+	case ProviderKindGemini, ProviderKindSystemOne:
+		return false
+	}
+	return false
 }
 
 // preflightSamplingAndReasoning refuses a sampling value that is not finite, top_k on OpenAI, any

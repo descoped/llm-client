@@ -73,6 +73,7 @@ func NewAnthropicProvider(
 		CapabilityMCP,
 		CapabilityToolSearch,
 		CapabilityComputerUse,
+		CapabilityLaterSystemMessage,
 	)
 
 	return &AnthropicProvider{
