@@ -13,6 +13,12 @@ import org.jspecify.annotations.Nullable;
 /** Strict reads of the fields of one JSON object, named {@code context} in the errors. */
 record JsonFields(JsonValue.JsonObject object, String context) {
 
+    /**
+     * The largest value of an integer that is not a count a caller sets: the largest that every JSON
+     * reader holds exactly (RFC 8259 §6, spec §1.5).
+     */
+    static final long MAX_INTEGER = (1L << 53) - 1;
+
     /** The fields of {@code value}, which must be an object with no field outside {@code known}. */
     static JsonFields of(JsonValue value, String context, Set<String> known) {
         JsonValue.JsonObject object =
@@ -63,8 +69,8 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         }
     }
 
-    /** A non-negative count no larger than {@code max}. */
-    @Nullable Long optionalCount(String key, long max) {
+    /** A non-negative integer no larger than {@code max}. */
+    private @Nullable Long optionalCount(String key, long max) {
         return optional(
                 key,
                 value ->
@@ -92,17 +98,17 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         return number;
     }
 
-    /** A non-negative count, which must be present. */
+    /** An integer from 0 to {@link #MAX_INTEGER}, which must be present. */
     long count(String key) {
         Long count = optionalCount(key);
         if (count == null) {
-            throw mustBe(key, "an integer from 0 to " + Long.MAX_VALUE);
+            throw mustBe(key, "an integer from 0 to " + MAX_INTEGER);
         }
         return count;
     }
 
     @Nullable Long optionalCount(String key) {
-        return optionalCount(key, Long.MAX_VALUE);
+        return optionalCount(key, MAX_INTEGER);
     }
 
     /** The bytes of base64 text as an encoder writes it, padding included. */
@@ -150,6 +156,7 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         }
     }
 
+    /** A count that a caller sets (spec §2.4). */
     @Nullable Integer optionalInt(String key) {
         Long count = optionalCount(key, Integer.MAX_VALUE);
         return count == null ? null : count.intValue();

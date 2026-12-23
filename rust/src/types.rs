@@ -15,22 +15,40 @@ pub(crate) fn no_fields<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Re
     NoFields::deserialize(deserializer).map(|_| ())
 }
 
-/// The largest value of a count in an [`LlmRequest`], the same in every language (`spec/v0.3.md` §2.4).
+/// The largest value of a count a caller sets, the same in every language (`spec/v0.3.md` §2.4).
 pub(crate) const MAX_COUNT: u32 = i32::MAX as u32;
 
-/// A count of a request: at most [`MAX_COUNT`].
-fn count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
-    match u32::deserialize(deserializer)? {
-        n if n > MAX_COUNT => Err(D::Error::custom(format!("{n} is above {MAX_COUNT}"))),
-        n => Ok(n),
+/// The largest value of any other integer: the largest that every JSON reader holds exactly (RFC 8259 §6,
+/// `spec/v0.3.md` §1.5).
+pub(crate) const MAX_INTEGER: u64 = (1 << 53) - 1;
+
+fn at_most<T: PartialOrd + std::fmt::Display, E: serde::de::Error>(n: T, max: T) -> Result<T, E> {
+    if n > max {
+        return Err(E::custom(format!("{n} is above {max}")));
     }
+    Ok(n)
+}
+
+/// A count a caller sets: at most [`MAX_COUNT`].
+fn count<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    at_most(u32::deserialize(d)?, MAX_COUNT)
 }
 
 /// An optional [`count`].
-fn optional_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
-    #[derive(Deserialize)]
-    struct Count(#[serde(deserialize_with = "count")] u32);
-    Ok(Option::<Count>::deserialize(deserializer)?.map(|Count(n)| n))
+fn optional_count<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let n: Option<u32> = Option::deserialize(d)?;
+    n.map(|n| at_most(n, MAX_COUNT)).transpose()
+}
+
+/// Any other integer: at most [`MAX_INTEGER`].
+pub(crate) fn integer<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    at_most(u64::deserialize(d)?, MAX_INTEGER)
+}
+
+/// An optional [`integer`].
+pub(crate) fn optional_integer<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    let n: Option<u64> = Option::deserialize(d)?;
+    n.map(|n| at_most(n, MAX_INTEGER)).transpose()
 }
 
 /// An optional `usage`, which has at least one count (`spec/v0.3.md` §1.5).
@@ -308,13 +326,25 @@ object_form!("Citation", {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub cited_text: Option<String>,
         /// Page of the source, as the provider counts it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub page: Option<u64>,
         /// Where the cited part of the block's text begins, counted in `char`s.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub start: Option<u64>,
         /// Where it ends, exclusive. `None`, as `start`, when the provider names no part.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub end: Option<u64>,
         /// Anthropic's opaque reference to the source, sent back with the block.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1020,15 +1050,31 @@ object_form!("TokenUsage", {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     #[serde(deny_unknown_fields)]
     pub struct TokenUsage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub input_tokens: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub output_tokens: Option<u64>,
         /// The part of `input_tokens` read from the provider's cache.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub cached_tokens: Option<u64>,
         /// Searches the provider reports.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub web_search_requests: Option<u64>,
     }
 });
@@ -1053,7 +1099,11 @@ object_form!("EmbeddingRequest", {
         /// The texts, one vector each. Nothing is split: the provider limits how many one call takes.
         pub inputs: Vec<String>,
         /// Length of the vectors, for a model that can shorten them.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_count"
+        )]
         pub dimensions: Option<u32>,
         /// What the texts are for, in the provider's own words (Gemini `RETRIEVAL_QUERY`, Cohere through
         /// OpenRouter `search_query`). Refused by providers without a field for it.
@@ -1108,6 +1158,7 @@ object_form!("EmbeddingUsage", {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[serde(deny_unknown_fields)]
     pub struct EmbeddingUsage {
+        #[serde(deserialize_with = "integer")]
         pub input_tokens: u64,
     }
 });
@@ -1290,9 +1341,17 @@ object_form!("TranscriptionUsage", {
     pub struct TranscriptionUsage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub audio_seconds: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub input_tokens: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub output_tokens: Option<u64>,
     }
 });
@@ -1347,7 +1406,9 @@ object_form!("ImageSize", {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[serde(deny_unknown_fields)]
     pub struct ImageSize {
+        #[serde(deserialize_with = "count")]
         pub width: u32,
+        #[serde(deserialize_with = "count")]
         pub height: u32,
     }
 });
@@ -1410,10 +1471,18 @@ object_form!("ImageRequest", {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub output_format: Option<ImageFormat>,
         /// How many images to make; the provider decides when it is left out.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_count"
+        )]
         pub count: Option<u32>,
         /// Asks for the same image again, where the server honours it. At most 2^53 − 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub seed: Option<u64>,
         /// Settings of the provider that the request has no field for, by its own names (`spec/v0.3.md` §7).
         #[serde(
@@ -1545,9 +1614,17 @@ object_form!("ImageUsage", {
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     #[serde(deny_unknown_fields)]
     pub struct ImageUsage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub input_tokens: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub output_tokens: Option<u64>,
     }
 });
@@ -1690,9 +1767,17 @@ object_form!("SpeechUsage", {
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     #[serde(deny_unknown_fields)]
     pub struct SpeechUsage {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub input_tokens: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub output_tokens: Option<u64>,
     }
 });
@@ -1996,7 +2081,9 @@ object_form!("ModelSpec", {
         pub aliases: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub display_name: Option<String>,
+        #[serde(deserialize_with = "integer")]
         pub context_window: u64,
+        #[serde(deserialize_with = "integer")]
         pub max_output: u64,
         pub capabilities: BTreeSet<ChatCapability>,
         #[serde(default, deserialize_with = "null_as_default")]
@@ -2014,9 +2101,17 @@ object_form!("ModelInfo", {
         pub id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub display_name: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub context_window: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
         pub max_output: Option<u64>,
         /// Kinds of data the model takes: `text`, `image`, `audio`, `video`, `document`, or the
         /// provider's own name for anything else.

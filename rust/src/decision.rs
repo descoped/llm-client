@@ -319,10 +319,19 @@ object_form!("DecisionUsage", {
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[serde(deny_unknown_fields)]
     pub struct DecisionUsage {
+        #[serde(deserialize_with = "crate::types::integer")]
         pub input_tokens: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::types::optional_integer"
+        )]
         pub output_tokens: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::types::optional_integer"
+        )]
         pub cached_input_tokens: Option<u64>,
         /// The fields of the provider's `usage` that no count here names, as received: a cost, for one.
         #[serde(

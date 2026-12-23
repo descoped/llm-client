@@ -28,11 +28,11 @@ func (s *ImageSize) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	width, err := decodeOptional[uint32](raw, "width")
+	width, err := decodeOptionalCount(raw, "width")
 	if err != nil {
 		return err
 	}
-	height, err := decodeOptional[uint32](raw, "height")
+	height, err := decodeOptionalCount(raw, "height")
 	if err != nil {
 		return err
 	}
@@ -163,10 +163,10 @@ func (r *ImageRequest) UnmarshalJSON(data []byte) (err error) {
 	if out.OutputFormat != nil && !out.OutputFormat.IsValid() {
 		return fmt.Errorf("unknown image format %q", *format)
 	}
-	if out.Count, err = decodeOptional[uint32](raw, "count"); err != nil {
+	if out.Count, err = decodeOptionalCount(raw, "count"); err != nil {
 		return err
 	}
-	if out.Seed, err = decodeOptional[uint64](raw, "seed"); err != nil {
+	if out.Seed, err = decodeOptionalInteger(raw, "seed"); err != nil {
 		return err
 	}
 	if out.ProviderOptions, err = decodeProviderOptions(raw); err != nil {
@@ -325,9 +325,6 @@ func imageCallUsage(resp *ImageResponse) *TokenUsage {
 	return countedTokens(resp.Usage.InputTokens, resp.Usage.OutputTokens)
 }
 
-// maxImageSeed is the largest integer that every JSON reader holds exactly (RFC 8259 §6).
-const maxImageSeed = 1<<53 - 1
-
 // checkImageRequest runs the checks of the request before any HTTP call, in the spec's order.
 func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 	for _, check := range []struct {
@@ -336,12 +333,15 @@ func checkImageRequest(kind ProviderKind, req ImageRequest) error {
 	}{
 		{strings.TrimSpace(req.Model) == "", "request.model must not be empty"},
 		{req.Prompt == "", "request.prompt must not be empty"},
-		{req.Size != nil && (req.Size.Width < 1 || req.Size.Height < 1), "request.size must be at least 1 pixel each way"},
+		{
+			req.Size != nil && (outsideCount(req.Size.Width) || outsideCount(req.Size.Height)),
+			fmt.Sprintf("request.size must be from 1 to %d pixels each way", maxCount),
+		},
 		{req.AspectRatio != nil && *req.AspectRatio == "", "request.aspect_ratio must not be empty"},
 		{req.Resolution != nil && *req.Resolution == "", "request.resolution must not be empty"},
 		{req.Quality != nil && *req.Quality == "", "request.quality must not be empty"},
-		{req.Count != nil && *req.Count < 1, "request.count must be at least 1"},
-		{req.Seed != nil && *req.Seed > maxImageSeed, fmt.Sprintf("request.seed must be from 0 to %d", uint64(maxImageSeed))},
+		{req.Count != nil && outsideCount(*req.Count), fmt.Sprintf("request.count must be from 1 to %d", maxCount)},
+		{req.Seed != nil && *req.Seed > maxInteger, fmt.Sprintf("request.seed must be from 0 to %d", uint64(maxInteger))},
 		{req.Background != nil && !req.Background.IsValid(), "request.background must be opaque or transparent"},
 		{req.OutputFormat != nil && !req.OutputFormat.IsValid(), "request.output_format must be png, jpeg or webp"},
 	} {

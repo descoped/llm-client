@@ -209,13 +209,6 @@ def _require_int(data: Mapping[str, Any], key: str, context: str) -> int:
     return val
 
 
-def _require_nonneg_int(data: Mapping[str, Any], key: str, context: str) -> int:
-    val = _require_int(data, key, context)
-    if val < 0:
-        raise _config_error(f"{context}.{key} must be non-negative")
-    return val
-
-
 def _optional_int(data: Mapping[str, Any], key: str, context: str) -> int | None:
     val = data.get(key)
     if val is None:
@@ -225,27 +218,35 @@ def _optional_int(data: Mapping[str, Any], key: str, context: str) -> int | None
     return val
 
 
-def _optional_nonneg_int(data: Mapping[str, Any], key: str, context: str) -> int | None:
-    val = _optional_int(data, key, context)
-    if val is not None and val < 0:
-        raise _config_error(f"{context}.{key} must be non-negative")
-    return val
-
-
-#: The largest value of a count in an ``LlmRequest``, the same in every language (spec §2.4).
+#: The largest value of a count a caller sets, the same in every language (spec §2.4).
 MAX_COUNT = 2**31 - 1
+#: The largest value of any other integer: the largest that every JSON reader holds exactly
+#: (RFC 8259 §6, spec §1.5).
+MAX_INTEGER = 2**53 - 1
 
 
-def _count(val: int, name: str) -> int:
-    """A count of a request: an integer from 0 to ``MAX_COUNT``."""
-    if not 0 <= val <= MAX_COUNT:
-        raise _config_error(f"{name} must be from 0 to {MAX_COUNT}")
+def _at_most(most: int, val: int, name: str) -> int:
+    if not 0 <= val <= most:
+        raise _config_error(f"{name} must be from 0 to {most}")
     return val
+
+
+def _require_nonneg_int(
+    data: Mapping[str, Any], key: str, context: str, most: int = MAX_INTEGER
+) -> int:
+    return _at_most(most, _require_int(data, key, context), f"{context}.{key}")
+
+
+def _optional_nonneg_int(
+    data: Mapping[str, Any], key: str, context: str, most: int = MAX_INTEGER
+) -> int | None:
+    val = _optional_int(data, key, context)
+    return None if val is None else _at_most(most, val, f"{context}.{key}")
 
 
 def _optional_count(data: Mapping[str, Any], key: str, context: str) -> int | None:
-    val = _optional_int(data, key, context)
-    return None if val is None else _count(val, f"{context}.{key}")
+    """A count a caller sets."""
+    return _optional_nonneg_int(data, key, context, MAX_COUNT)
 
 
 def _optional_list(data: Mapping[str, Any], key: str, context: str) -> Sequence[Any] | None:
@@ -1674,7 +1675,7 @@ class LlmRequest:
         if not isinstance(raw_msgs, Sequence) or isinstance(raw_msgs, (str, bytes)):
             raise _config_error("LlmRequest.messages must be a list of Message")
         messages = tuple(Message.from_dict(m) for m in raw_msgs)
-        max_tokens = _count(_require_int(data, "max_tokens", "LlmRequest"), "LlmRequest.max_tokens")
+        max_tokens = _require_nonneg_int(data, "max_tokens", "LlmRequest", MAX_COUNT)
 
         raw_tools = data.get("tools")
         if raw_tools is None:
@@ -1849,7 +1850,7 @@ class EmbeddingRequest:
         return cls(
             model=_require_str(data, "model", "EmbeddingRequest"),
             inputs=tuple(inputs),
-            dimensions=_optional_nonneg_int(data, "dimensions", "EmbeddingRequest"),
+            dimensions=_optional_count(data, "dimensions", "EmbeddingRequest"),
             input_type=_optional_str(data, "input_type", "EmbeddingRequest"),
             provider_options=_provider_options(data, "EmbeddingRequest"),
         )
@@ -2141,8 +2142,8 @@ class ImageSize:
         data = _require_mapping(value, "ImageSize")
         _check_unknown_keys(data, frozenset({"width", "height"}), "ImageSize")
         return cls(
-            width=_require_nonneg_int(data, "width", "ImageSize"),
-            height=_require_nonneg_int(data, "height", "ImageSize"),
+            width=_require_nonneg_int(data, "width", "ImageSize", MAX_COUNT),
+            height=_require_nonneg_int(data, "height", "ImageSize", MAX_COUNT),
         )
 
 
@@ -2222,7 +2223,7 @@ class ImageRequest:
                 quality=_optional_str(data, "quality", context),
                 background=None if background is None else ImageBackground(background),
                 output_format=None if output_format is None else ImageFormat(output_format),
-                count=_optional_nonneg_int(data, "count", context),
+                count=_optional_count(data, "count", context),
                 seed=_optional_nonneg_int(data, "seed", context),
                 provider_options=_provider_options(data, context),
             )

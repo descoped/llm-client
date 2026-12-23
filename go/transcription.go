@@ -175,10 +175,10 @@ func (u *TranscriptionUsage) UnmarshalJSON(data []byte) (err error) {
 	if out.AudioSeconds, err = decodeOptional[float64](raw, "audio_seconds"); err != nil {
 		return err
 	}
-	if out.InputTokens, err = decodeOptional[uint64](raw, "input_tokens"); err != nil {
+	if out.InputTokens, err = decodeOptionalInteger(raw, "input_tokens"); err != nil {
 		return err
 	}
-	if out.OutputTokens, err = decodeOptional[uint64](raw, "output_tokens"); err != nil {
+	if out.OutputTokens, err = decodeOptionalInteger(raw, "output_tokens"); err != nil {
 		return err
 	}
 	if out == (TranscriptionUsage{}) {

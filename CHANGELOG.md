@@ -187,6 +187,12 @@ All notable changes to `descoped/llm-client` are documented here.
   `UnmarshalSpeechChunk`. Readers of responses are as strict as those of requests, and a refusal is `configuration`.
 - **Rust: a list is refused wherever the JSON form is an object,** also as the whole value of a request, a response, a
   chunk, a `ModelSpec`, a `ModelInfo` or a cassette. A list of the fields' values in their order was read.
+- **Every integer has one range in every language.** `dimensions` of an embedding request and `count`, `width` and
+  `height` of an image request go to 2147483647, as `max_tokens` does. The `page`, `start` and `end` of a citation, the
+  `seed` of an image request, `context_window` and `max_output`, and the counts of a `usage` go to 2^53 - 1. A value
+  outside its range is `configuration` when it is read from JSON, and also before the call when code sets it in a
+  request. Each language had its own limits or none: TypeScript sent `dimensions` of `1e30`. Python also refuses a
+  count that is a `float` or a `bool`.
 - **A speech chunk is tagged by `kind`,** as every other union: `{ kind: "audio" }` and `{ kind: "end" }`. It was `type`
   in TypeScript and in the JSON of the other languages.
 - **The parameters of a retry policy, `AimdCore` and `AimdLimiter` can be read back in every language,** the defaults

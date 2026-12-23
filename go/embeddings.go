@@ -54,7 +54,7 @@ func (r *EmbeddingRequest) UnmarshalJSON(data []byte) (err error) {
 	if out.Inputs == nil {
 		return fmt.Errorf("embedding request missing required field \"inputs\"")
 	}
-	if out.Dimensions, err = decodeOptional[uint32](raw, "dimensions"); err != nil {
+	if out.Dimensions, err = decodeOptionalCount(raw, "dimensions"); err != nil {
 		return err
 	}
 	if out.InputType, err = decodeOptionalString(raw, "input_type"); err != nil {
@@ -86,7 +86,7 @@ func (u *EmbeddingUsage) UnmarshalJSON(data []byte) (err error) {
 	if err != nil {
 		return err
 	}
-	inputTokens, err := decodeRequired[uint64](raw, "input_tokens")
+	inputTokens, err := decodeInteger(raw, "input_tokens")
 	if err != nil {
 		return err
 	}
@@ -208,8 +208,8 @@ func checkEmbeddingRequest(kind ProviderKind, req EmbeddingRequest) error {
 			return NewConfigurationError("request.inputs must not hold an empty text")
 		}
 	}
-	if req.Dimensions != nil && *req.Dimensions < 1 {
-		return NewConfigurationError("request.dimensions must be at least 1")
+	if req.Dimensions != nil && outsideCount(*req.Dimensions) {
+		return NewConfigurationError(fmt.Sprintf("request.dimensions must be from 1 to %d", maxCount))
 	}
 	if req.InputType != nil {
 		if !hasEmbeddingInputType(kind) {

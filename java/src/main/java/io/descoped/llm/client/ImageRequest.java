@@ -271,7 +271,7 @@ public record ImageRequest(
                 fields.optionalMember("background", ImageBackground::fromWireValue),
                 fields.optionalMember("output_format", ImageFormat::fromWireValue),
                 fields.optionalInt("count"),
-                fields.optionalCount("seed", (1L << 53) - 1),
+                fields.optionalCount("seed"),
                 fields.objectOrEmpty("provider_options"));
     }
 

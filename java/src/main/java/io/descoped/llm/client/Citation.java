@@ -103,9 +103,9 @@ public record Citation(
                 fields.optionalString(CONTAINER_ID_KEY),
                 fields.optionalString(TITLE_KEY),
                 fields.optionalString(CITED_TEXT_KEY),
-                fields.optionalCount("page", Long.MAX_VALUE),
-                fields.optionalCount(START_KEY, Long.MAX_VALUE),
-                fields.optionalCount("end", Long.MAX_VALUE),
+                fields.optionalCount("page"),
+                fields.optionalCount(START_KEY),
+                fields.optionalCount("end"),
                 fields.optionalString(ENCRYPTED_KEY));
     }
 }

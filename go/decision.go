@@ -695,13 +695,13 @@ func (u *DecisionUsage) UnmarshalJSON(data []byte) (err error) {
 		return err
 	}
 	var out DecisionUsage
-	if out.InputTokens, err = decodeRequired[uint64](raw, "input_tokens"); err != nil {
+	if out.InputTokens, err = decodeInteger(raw, "input_tokens"); err != nil {
 		return err
 	}
-	if out.OutputTokens, err = decodeOptional[uint64](raw, "output_tokens"); err != nil {
+	if out.OutputTokens, err = decodeOptionalInteger(raw, "output_tokens"); err != nil {
 		return err
 	}
-	if out.CachedInputTokens, err = decodeOptional[uint64](raw, "cached_input_tokens"); err != nil {
+	if out.CachedInputTokens, err = decodeOptionalInteger(raw, "cached_input_tokens"); err != nil {
 		return err
 	}
 	if out.Vendor, err = decodeOptionalObject(raw, "vendor"); err != nil {

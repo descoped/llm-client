@@ -1783,16 +1783,16 @@ func (u *TokenUsage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var out TokenUsage
-	if out.InputTokens, err = decodeOptional[uint64](raw, "input_tokens"); err != nil {
+	if out.InputTokens, err = decodeOptionalInteger(raw, "input_tokens"); err != nil {
 		return err
 	}
-	if out.OutputTokens, err = decodeOptional[uint64](raw, "output_tokens"); err != nil {
+	if out.OutputTokens, err = decodeOptionalInteger(raw, "output_tokens"); err != nil {
 		return err
 	}
-	if out.CachedTokens, err = decodeOptional[uint64](raw, "cached_tokens"); err != nil {
+	if out.CachedTokens, err = decodeOptionalInteger(raw, "cached_tokens"); err != nil {
 		return err
 	}
-	if out.WebSearchRequests, err = decodeOptional[uint64](raw, "web_search_requests"); err != nil {
+	if out.WebSearchRequests, err = decodeOptionalInteger(raw, "web_search_requests"); err != nil {
 		return err
 	}
 	if out == (TokenUsage{}) {
@@ -2109,10 +2109,10 @@ func (m *ModelSpec) UnmarshalJSON(data []byte) (err error) {
 	if out.DisplayName, err = decodeOptionalString(raw, "display_name"); err != nil {
 		return err
 	}
-	if out.ContextWindow, err = decodeRequired[uint64](raw, "context_window"); err != nil {
+	if out.ContextWindow, err = decodeInteger(raw, "context_window"); err != nil {
 		return err
 	}
-	if out.MaxOutput, err = decodeRequired[uint64](raw, "max_output"); err != nil {
+	if out.MaxOutput, err = decodeInteger(raw, "max_output"); err != nil {
 		return err
 	}
 	if out.Capabilities, err = decodeRequired[ChatCapabilitySet](raw, "capabilities"); err != nil {
@@ -2165,7 +2165,7 @@ func (m *ModelInfo) UnmarshalJSON(data []byte) (err error) {
 		return err
 	}
 	for key, target := range map[string]**uint64{"context_window": &out.ContextWindow, "max_output": &out.MaxOutput} {
-		if *target, err = decodeOptional[uint64](raw, key); err != nil {
+		if *target, err = decodeOptionalInteger(raw, key); err != nil {
 			return err
 		}
 	}

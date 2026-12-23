@@ -29,6 +29,7 @@ from descoped_llm_client.tls import ClientIdentity
 from descoped_llm_client.trace_context import TraceContext
 from descoped_llm_client.types import (
     MAX_COUNT,
+    MAX_INTEGER,
     Base64Source,
     ChatCapability,
     CodeExecution,
@@ -475,8 +476,12 @@ def preflight_check(
     _check_result_data(kind, request)
 
 
+def _is_int(value: object, least: int, most: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and least <= value <= most
+
+
 def _check_counts(request: LlmRequest) -> None:
-    """Refuses a count that is negative or above the largest every language can hold (spec §2.5,
+    """Refuses an integer that is negative or above the largest every language can hold (spec §2.5,
     step 3)."""
     counts = [("max_tokens", request.max_tokens), ("sampling.top_k", request.sampling.top_k)]
     for tool in request.provider_tools:
@@ -493,10 +498,18 @@ def _check_counts(request: LlmRequest) -> None:
             case _:
                 assert_never(tool)
     for name, value in counts:
-        if value is not None and not 0 <= value <= MAX_COUNT:
+        if value is not None and not _is_int(value, 0, MAX_COUNT):
             raise LlmProviderError.configuration(
                 f"request.{name} must be an integer from 0 to {MAX_COUNT}"
             )
+    texts = [b for m in request.messages for b in m.content if isinstance(b, TextBlock)]
+    for citation in (c for text in texts for c in text.citations):
+        for value in (citation.page, citation.start, citation.end):
+            if value is not None and not _is_int(value, 0, MAX_INTEGER):
+                raise LlmProviderError.configuration(
+                    "the page, start and end of a citation must be integers"
+                    f" from 0 to {MAX_INTEGER}"
+                )
 
 
 def _check_tool_definitions(request: LlmRequest) -> None:

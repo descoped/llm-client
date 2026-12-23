@@ -23,6 +23,18 @@ func decodeRequired[T any](raw map[string]json.RawMessage, key string) (T, error
 	return *val, nil
 }
 
+// decodeInteger decodes an integer other than a count a caller sets, which must be there and must not be null.
+func decodeInteger(raw map[string]json.RawMessage, key string) (uint64, error) {
+	val, err := decodeOptionalInteger(raw, key)
+	if err != nil {
+		return 0, err
+	}
+	if val == nil {
+		return 0, fmt.Errorf("missing required field %q", key)
+	}
+	return *val, nil
+}
+
 // decodeListOrEmpty decodes a list of objects, empty when it is absent or null.
 func decodeListOrEmpty[T any](raw map[string]json.RawMessage, key string) ([]T, error) {
 	items, err := decodeOptional[[]T](raw, key)
@@ -114,10 +126,10 @@ func decodeInputAndOutputTokens(data []byte) (in, out *uint64, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if in, err = decodeOptional[uint64](raw, "input_tokens"); err != nil {
+	if in, err = decodeOptionalInteger(raw, "input_tokens"); err != nil {
 		return nil, nil, err
 	}
-	if out, err = decodeOptional[uint64](raw, "output_tokens"); err != nil {
+	if out, err = decodeOptionalInteger(raw, "output_tokens"); err != nil {
 		return nil, nil, err
 	}
 	if in == nil && out == nil {

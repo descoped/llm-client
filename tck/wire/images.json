@@ -4015,28 +4015,6 @@
       }
     },
     {
-      "id": "wire/images/err-seed-too-large",
-      "description": "A seed must be an integer that every language holds exactly",
-      "mode": "generate_image",
-      "profile": {
-        "id": "local-image",
-        "kind": "openai_compatible"
-      },
-      "request": {
-        "model": "tencent/HunyuanImage-3.0-Instruct",
-        "prompt": "a red circle on white",
-        "count": 3,
-        "seed": 9007199254740992
-      },
-      "exchanges": [],
-      "expected": {
-        "outcome": "error",
-        "error": {
-          "kind": "configuration"
-        }
-      }
-    },
-    {
       "id": "wire/images/err-compat-image-url",
       "description": "A form holds files, not addresses",
       "mode": "generate_image",

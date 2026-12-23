@@ -27,8 +27,9 @@ from descoped_llm_client.egress import (
 )
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import embed_call_usage
-from descoped_llm_client.provider import CancellationToken, Embedder, _is_blank
+from descoped_llm_client.provider import CancellationToken, Embedder, _is_blank, _is_int
 from descoped_llm_client.types import (
+    MAX_COUNT,
     EmbeddingRequest,
     EmbeddingResponse,
     EmbeddingUsage,
@@ -103,8 +104,10 @@ def _preflight(
         raise LlmProviderError.configuration("request.inputs must hold only texts")
     if not all(req.inputs):
         raise LlmProviderError.configuration("request.inputs must not hold an empty text")
-    if req.dimensions is not None and not (type(req.dimensions) is int and req.dimensions >= 1):
-        raise LlmProviderError.configuration("request.dimensions must be an integer of at least 1")
+    if req.dimensions is not None and not _is_int(req.dimensions, 1, MAX_COUNT):
+        raise LlmProviderError.configuration(
+            f"request.dimensions must be an integer from 1 to {MAX_COUNT}"
+        )
     if req.input_type is not None and not _has_input_type(connection.kind):
         raise LlmProviderError.configuration("this provider has no field for request.input_type")
     if req.input_type == "":

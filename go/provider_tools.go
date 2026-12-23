@@ -424,13 +424,13 @@ func (c *Citation) UnmarshalJSON(data []byte) error {
 	if out.CitedText, err = decodeOptional[string](raw, "cited_text"); err != nil {
 		return err
 	}
-	if out.Page, err = decodeOptional[uint64](raw, "page"); err != nil {
+	if out.Page, err = decodeOptionalInteger(raw, "page"); err != nil {
 		return err
 	}
-	if out.Start, err = decodeOptional[uint64](raw, "start"); err != nil {
+	if out.Start, err = decodeOptionalInteger(raw, "start"); err != nil {
 		return err
 	}
-	if out.End, err = decodeOptional[uint64](raw, "end"); err != nil {
+	if out.End, err = decodeOptionalInteger(raw, "end"); err != nil {
 		return err
 	}
 	if out.Encrypted, err = decodeOptional[string](raw, "encrypted"); err != nil {
@@ -453,16 +453,30 @@ func decodeOptional[T any](raw map[string]json.RawMessage, key string) (*T, erro
 	return &out, nil
 }
 
-// maxCount is the largest value of a count in an LlmRequest, the same in every language (spec §2.4).
-const maxCount = math.MaxInt32
+const (
+	// maxCount is the largest value of a count a caller sets, the same in every language (spec §2.4).
+	maxCount = math.MaxInt32
+	// maxInteger is the largest value of any other integer: the largest that every JSON reader holds exactly
+	// (RFC 8259 §6, spec §1.5).
+	maxInteger = 1<<53 - 1
+)
 
-// decodeOptionalCount decodes a count of a request, at most maxCount, nil when it is absent or null.
+// decodeOptionalCount decodes a count a caller sets, at most maxCount, nil when it is absent or null.
 func decodeOptionalCount(raw map[string]json.RawMessage, key string) (*uint32, error) {
-	count, err := decodeOptional[uint32](raw, key)
-	if err == nil && count != nil && *count > maxCount {
-		return nil, fmt.Errorf("field %q must not be above %d", key, maxCount)
+	return decodeOptionalAtMost[uint32](raw, key, maxCount)
+}
+
+// decodeOptionalInteger decodes any other integer, at most maxInteger, nil when it is absent or null.
+func decodeOptionalInteger(raw map[string]json.RawMessage, key string) (*uint64, error) {
+	return decodeOptionalAtMost[uint64](raw, key, maxInteger)
+}
+
+func decodeOptionalAtMost[T uint32 | uint64](raw map[string]json.RawMessage, key string, most T) (*T, error) {
+	val, err := decodeOptional[T](raw, key)
+	if err == nil && val != nil && *val > most {
+		return nil, fmt.Errorf("field %q must not be above %d", key, most)
 	}
-	return count, err
+	return val, err
 }
 
 // decodeOptionalString decodes a string, nil when it is absent or null.

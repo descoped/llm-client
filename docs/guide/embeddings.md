@@ -91,8 +91,8 @@ asyncio.run(main())
 | `usage` | `input_tokens` across the batch, when reported by the provider |
 | `upstream_route` | `openrouter` only: upstream host and cost metadata |
 
-Preflight rejects unknown keys, a blank `model`, empty `inputs`, any empty input string, `dimensions < 1`, and
-`input_type` on providers without that wire field with `configuration` before any network call.
+Preflight rejects unknown keys, a blank `model`, empty `inputs`, any empty input string, `dimensions` below 1 or
+above 2147483647, and `input_type` on providers without that wire field with `configuration` before any network call.
 
 Response parsing fails closed with `parse` on missing vectors, duplicate indices, or non-finite float values (`NaN`,
 `Infinity`).

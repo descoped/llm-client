@@ -1907,6 +1907,270 @@
       "expected": { "ok": false }
     },
     {
+      "id": "vectors/json-forms/model-spec-integers-at-bound",
+      "description": "context_window and max_output may be 2^53 - 1",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 9007199254740991,
+        "max_output": 9007199254740991,
+        "capabilities": [],
+        "aliases": [],
+        "supported_reasoning": []
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-context-window-above-bound",
+      "description": "A context_window of 2^53 is refused",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 9007199254740992,
+        "max_output": 100,
+        "capabilities": []
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-context-window-above-bound",
+      "description": "A context_window of 2^53 is refused",
+      "type": "model_info",
+      "json": { "id": "m", "context_window": 9007199254740992 },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-spec-max-output-above-bound",
+      "description": "A max_output of 2^53 is refused",
+      "type": "model_spec",
+      "json": {
+        "provider": "openai",
+        "id": "m",
+        "context_window": 1000,
+        "max_output": 9007199254740992,
+        "capabilities": []
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-model-info-max-output-above-bound",
+      "description": "A max_output of 2^53 is refused",
+      "type": "model_info",
+      "json": { "id": "m", "max_output": 9007199254740992 },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/model-info-integers-at-bound",
+      "description": "context_window and max_output may be 2^53 - 1",
+      "type": "model_info",
+      "json": { "id": "m", "context_window": 9007199254740991, "max_output": 9007199254740991 },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/embedding-response-usage-at-bound",
+      "description": "A count may be 2^53 - 1",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "usage": { "input_tokens": 9007199254740991 } },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-embedding-response-usage-input-tokens-above-bound",
+      "description": "A count of 2^53 in input_tokens is refused",
+      "type": "embedding_response",
+      "json": { "embeddings": [], "usage": { "input_tokens": 9007199254740992 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/transcription-response-usage-at-bound",
+      "description": "A count may be 2^53 - 1",
+      "type": "transcription_response",
+      "json": {
+        "text": "a",
+        "languages": [],
+        "segments": [],
+        "words": [],
+        "usage": { "input_tokens": 9007199254740991, "output_tokens": 9007199254740991 }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-usage-input-tokens-above-bound",
+      "description": "A count of 2^53 in input_tokens is refused",
+      "type": "transcription_response",
+      "json": {
+        "text": "a",
+        "languages": [],
+        "segments": [],
+        "words": [],
+        "usage": { "input_tokens": 9007199254740992 }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-transcription-response-usage-output-tokens-above-bound",
+      "description": "A count of 2^53 in output_tokens is refused",
+      "type": "transcription_response",
+      "json": {
+        "text": "a",
+        "languages": [],
+        "segments": [],
+        "words": [],
+        "usage": { "output_tokens": 9007199254740992 }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/image-response-usage-at-bound",
+      "description": "A count may be 2^53 - 1",
+      "type": "image_response",
+      "json": {
+        "images": [],
+        "usage": { "input_tokens": 9007199254740991, "output_tokens": 9007199254740991 }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-usage-input-tokens-above-bound",
+      "description": "A count of 2^53 in input_tokens is refused",
+      "type": "image_response",
+      "json": { "images": [], "usage": { "input_tokens": 9007199254740992 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-image-response-usage-output-tokens-above-bound",
+      "description": "A count of 2^53 in output_tokens is refused",
+      "type": "image_response",
+      "json": { "images": [], "usage": { "output_tokens": 9007199254740992 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/speech-response-usage-at-bound",
+      "description": "A count may be 2^53 - 1",
+      "type": "speech_response",
+      "json": {
+        "audio": "AA==",
+        "media_type": "audio/wav",
+        "usage": { "input_tokens": 9007199254740991, "output_tokens": 9007199254740991 }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-response-usage-input-tokens-above-bound",
+      "description": "A count of 2^53 in input_tokens is refused",
+      "type": "speech_response",
+      "json": { "audio": "AA==", "media_type": "audio/wav", "usage": { "input_tokens": 9007199254740992 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-speech-response-usage-output-tokens-above-bound",
+      "description": "A count of 2^53 in output_tokens is refused",
+      "type": "speech_response",
+      "json": { "audio": "AA==", "media_type": "audio/wav", "usage": { "output_tokens": 9007199254740992 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/decision-response-usage-at-bound",
+      "description": "A count may be 2^53 - 1",
+      "type": "decision_response",
+      "json": {
+        "answers": [],
+        "usage": {
+          "input_tokens": 9007199254740991,
+          "output_tokens": 9007199254740991,
+          "cached_input_tokens": 9007199254740991
+        }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-usage-input-tokens-above-bound",
+      "description": "A count of 2^53 in input_tokens is refused",
+      "type": "decision_response",
+      "json": { "answers": [], "usage": { "input_tokens": 9007199254740992 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-usage-output-tokens-above-bound",
+      "description": "A count of 2^53 in output_tokens is refused",
+      "type": "decision_response",
+      "json": { "answers": [], "usage": { "input_tokens": 1, "output_tokens": 9007199254740992 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-decision-response-usage-cached-input-tokens-above-bound",
+      "description": "A count of 2^53 in cached_input_tokens is refused",
+      "type": "decision_response",
+      "json": { "answers": [], "usage": { "input_tokens": 1, "cached_input_tokens": 9007199254740992 } },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-usage-at-bound",
+      "description": "A count may be 2^53 - 1",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": {
+          "input_tokens": 9007199254740991,
+          "output_tokens": 9007199254740991,
+          "cached_tokens": 9007199254740991,
+          "web_search_requests": 9007199254740991
+        }
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-input-tokens-above-bound",
+      "description": "A count of 2^53 in input_tokens is refused",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": { "input_tokens": 9007199254740992 }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-output-tokens-above-bound",
+      "description": "A count of 2^53 in output_tokens is refused",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": { "output_tokens": 9007199254740992 }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-cached-tokens-above-bound",
+      "description": "A count of 2^53 in cached_tokens is refused",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": { "cached_tokens": 9007199254740992 }
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-web-search-requests-above-bound",
+      "description": "A count of 2^53 in web_search_requests is refused",
+      "type": "llm_response",
+      "json": {
+        "content": [{ "kind": "text", "text": "Hi" }],
+        "finish_reason": { "kind": "end_turn" },
+        "model_id": "m",
+        "usage": { "web_search_requests": 9007199254740992 }
+      },
+      "expected": { "ok": false }
+    },
+    {
       "id": "vectors/json-forms/model-info",
       "description": "Every field of a ModelInfo",
       "type": "model_info",

@@ -10,6 +10,15 @@
         "go/retry_limiter_test.go::TestCancelledWaiterLeavesTheQueue"
       ]
     },
+    "an-integer-of-a-citation-an-embedding-or-an-image-outside-its-range-is-refused": {
+      "in": [
+        "rust/tests/preflight.rs::an_integer_of_a_citation_an_embedding_or_an_image_outside_its_range_is_refused",
+        "ts/tests/preflight.test.ts::an integer of a citation, an embedding or an image outside its range is refused",
+        "python/tests/test_preflight.py::test_an_integer_of_a_citation_an_embedding_or_an_image_outside_its_range_is_refused",
+        "java/src/test/java/io/descoped/llm/client/WellFormedTextTest.java::anIntegerOfACitationAnEmbeddingOrAnImageOutsideItsRangeIsRefused",
+        "go/well_formed_text_test.go::TestAnIntegerOfACitationAnEmbeddingOrAnImageOutsideItsRangeIsRefused"
+      ]
+    },
     "a-count-outside-its-range-is-refused-as-configuration": {
       "in": [
         "rust/tests/preflight.rs::a_count_above_the_bound_is_refused_as_configuration",
@@ -658,6 +667,9 @@
       {"rule": "written with the fewest digits that read back as the same one", "cases": ["vectors/json-forms/embedding-response", "vectors/json-forms/embedding-response-binary64-digits"]},
       {"rule": "A reader MUST refuse a number that is not finite as binary32.", "cases": ["vectors/json-forms/err-embedding-response-number-too-large"]}
     ] },
+    { "section": "1.5", "digest": "e797f1ff76bb", "text": "- An integer is from `0` to `2^53 - 1`, the largest that every JSON reader holds", "rules": [
+      {"rule": "A reader MUST refuse one outside its range.", "cases": ["vectors/json-forms/model-spec-integers-at-bound", "vectors/json-forms/err-model-spec-context-window-above-bound", "vectors/json-forms/err-model-info-context-window-above-bound", "vectors/json-forms/err-model-spec-max-output-above-bound", "vectors/json-forms/err-model-info-max-output-above-bound", "vectors/json-forms/model-info-integers-at-bound", "vectors/json-forms/embedding-response-usage-at-bound", "vectors/json-forms/err-embedding-response-usage-input-tokens-above-bound", "vectors/json-forms/transcription-response-usage-at-bound", "vectors/json-forms/err-transcription-response-usage-input-tokens-above-bound", "vectors/json-forms/err-transcription-response-usage-output-tokens-above-bound", "vectors/json-forms/image-response-usage-at-bound", "vectors/json-forms/err-image-response-usage-input-tokens-above-bound", "vectors/json-forms/err-image-response-usage-output-tokens-above-bound", "vectors/json-forms/speech-response-usage-at-bound", "vectors/json-forms/err-speech-response-usage-input-tokens-above-bound", "vectors/json-forms/err-speech-response-usage-output-tokens-above-bound", "vectors/json-forms/decision-response-usage-at-bound", "vectors/json-forms/err-decision-response-usage-input-tokens-above-bound", "vectors/json-forms/err-decision-response-usage-output-tokens-above-bound", "vectors/json-forms/err-decision-response-usage-cached-input-tokens-above-bound", "vectors/json-forms/llm-response-usage-at-bound", "vectors/json-forms/err-llm-response-usage-input-tokens-above-bound", "vectors/json-forms/err-llm-response-usage-output-tokens-above-bound", "vectors/json-forms/err-llm-response-usage-cached-tokens-above-bound", "vectors/json-forms/err-llm-response-usage-web-search-requests-above-bound"]}
+    ] },
     { "section": "1.5", "digest": "74d9effb0167", "text": "- The `capabilities` of a `ModelSpec` are a set: written as a list in the order ", "rules": [
       {"rule": "written as a list in the order of `ChatCapability` in §2.5, and read in any order", "cases": ["vectors/json-forms/model-spec-capabilities-in-order", "vectors/json-forms/model-spec"]}
     ] },
@@ -984,10 +996,10 @@
       {"rule": "Default `{}`, omitted from the JSON form (and so from the `request_digest`) when empty. Settings", "cases": ["vectors/cassette/jcs-minimal-request", "vectors/cassette/jcs-provider-options-request"]},
       {"rule": "| `provider_options` | `JsonObject` | Default `{}`, omitted from the", "cases": ["vectors/request/err-embedding-provider-options-not-an-object", "vectors/request/err-image-provider-options-not-an-object", "vectors/request/err-provider-options-not-an-object", "vectors/request/err-speech-provider-options-not-an-object", "vectors/request/err-transcription-provider-options-not-an-object"]}
     ] },
-    { "section": "2.4", "digest": "37c22c4b9e77", "text": "The integers of a request that say how many (`max_tokens`, `top_k`, `max_uses`, ", "rules": [
-      {"rule": "MUST NOT be negative or above `2147483647` (`2^31 - 1`),", "cases": ["vectors/request/err-file-search-max-results-above-bound", "vectors/request/err-max-tokens-above-bound", "vectors/request/err-top-k-above-bound", "vectors/request/err-web-fetch-max-content-tokens-above-bound", "vectors/request/err-web-fetch-max-uses-above-bound", "vectors/request/err-web-search-max-uses-above-bound", "vectors/request/ok-counts-at-bound"]},
-      {"rule": "The integers of a request that say how many (`max_tokens`,", "cases": ["vectors/request/err-max-tokens-negative"]},
-      {"rule": "both when the request is read from JSON (§1.5) and pre-flight", "tests": ["a-count-outside-its-range-is-refused-as-configuration"]}
+    { "section": "2.4", "digest": "49ef6b575d34", "text": "A count that a caller sets MUST NOT be negative or above `2147483647` (`2^31 - 1", "rules": [
+      {"rule": "A count that a caller sets MUST NOT be negative or above `2147483647` (`2^31 - 1`),", "cases": ["vectors/request/err-file-search-max-results-above-bound", "vectors/request/err-max-tokens-above-bound", "vectors/request/err-top-k-above-bound", "vectors/request/err-web-fetch-max-content-tokens-above-bound", "vectors/request/err-web-fetch-max-uses-above-bound", "vectors/request/err-web-search-max-uses-above-bound", "vectors/request/ok-counts-at-bound", "vectors/request/err-max-tokens-negative", "vectors/request/ok-embedding-dimensions-at-bound", "vectors/request/err-embedding-dimensions-above-bound", "vectors/request/err-embedding-dimensions-negative", "vectors/request/err-image-count-above-bound", "vectors/request/err-image-width-above-bound", "vectors/request/err-image-height-above-bound"]},
+      {"rule": "Any other integer a caller sets MUST NOT be negative or above `2^53 - 1`,", "cases": ["vectors/request/ok-citation-integers-at-bound", "vectors/request/err-citation-page-above-bound", "vectors/request/err-citation-start-above-bound", "vectors/request/err-citation-end-above-bound", "vectors/request/ok-image-integers-at-bound", "vectors/request/err-image-seed-above-bound", "vectors/request/err-image-seed-negative"]},
+      {"rule": "both when the request is read from JSON (§1.5) and pre-flight", "tests": ["a-count-outside-its-range-is-refused-as-configuration", "an-integer-of-a-citation-an-embedding-or-an-image-outside-its-range-is-refused"]}
     ] },
     { "section": "2.4", "digest": "f52ed9706bd3", "text": "`ProviderTool` is a closed union of six variants. Every field but `stores`, `ser", "rules": [
       {"rule": "`ProviderTool` is a closed union of six variants. Every field", "cases": ["vectors/request/err-unknown-provider-tool-kind", "vectors/request/ok-provider-tools-and-replayed-search", "vectors/request/ok-code-execution-and-file-search", "vectors/request/ok-mcp", "vectors/request/ok-tool-search"]},
@@ -3248,8 +3260,9 @@
       {"rule": "`base64` is the IEEE 754 binary32 values in little-endian order.", "cases": ["wire/embeddings/openai-base64-out-of-order", "wire/embeddings/err-base64-bits-left-over", "wire/embeddings/err-base64-not-whole-floats"]}
     ] },
     { "section": "7.2", "digest": "f4a5a17c7e61", "text": "- **Nothing is split.** More texts than the provider takes in one call is the pr" },
-    { "section": "7.2", "digest": "0477b1b143b0", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
-      {"rule": "for a blank `model` (step 3), an empty `inputs`, an", "cases": ["wire/embeddings/err-already-cancelled", "wire/embeddings/err-closed", "wire/embeddings/err-blank-model", "wire/embeddings/err-no-inputs", "wire/embeddings/err-empty-text", "wire/embeddings/err-dimensions-zero", "wire/embeddings/err-compat-input-type", "wire/embeddings/err-empty-input-type", "wire/embeddings/err-openai-input-type", "wire/embeddings/err-provider-options-gemini", "wire/embeddings/err-provider-options-stream"]}
+    { "section": "7.2", "digest": "ec18d9f35c35", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
+      {"rule": "for a blank `model` (step 3), an empty `inputs`, an", "cases": ["wire/embeddings/err-already-cancelled", "wire/embeddings/err-closed", "wire/embeddings/err-blank-model", "wire/embeddings/err-no-inputs", "wire/embeddings/err-empty-text", "wire/embeddings/err-dimensions-zero", "wire/embeddings/err-compat-input-type", "wire/embeddings/err-empty-input-type", "wire/embeddings/err-openai-input-type", "wire/embeddings/err-provider-options-gemini", "wire/embeddings/err-provider-options-stream"]},
+      {"rule": "`dimensions` below `1` or above its limit (§2.4),", "tests": ["an-integer-of-a-citation-an-embedding-or-an-image-outside-its-range-is-refused"]}
     ] },
     { "section": "7.2", "digest": "b754126da6c3", "text": "**A text that is too long** is `LlmProviderError.context_exceeded`. Besides the " },
     { "section": "7.2", "digest": "1d824382f87f", "text": "- in OpenAI's dialect, when `code` is absent (`null`, an empty string and a valu", "rules": [
@@ -3423,7 +3436,7 @@
       {"rule": "`\"png\" \\| \"jpeg\" \\| \"webp\"` (optional) | The file format.", "cases": ["vectors/request/err-image-unknown-format"]}
     ] },
     { "section": "7.4", "digest": "9a7ff78519d9", "text": "| `count` | `integer` (optional) | How many images to make. |" },
-    { "section": "7.4", "digest": "9c94dbc27c0f", "text": "| `seed` | `integer` (optional) | `0` to 2^53 − 1 (RFC 8259 §6). The same reques" },
+    { "section": "7.4", "digest": "99e825b98704", "text": "| `seed` | `integer` (optional) | `0` to `2^53 - 1` (§2.4). The same request wit" },
     { "section": "7.4", "digest": "edb1f5499587", "text": "| `provider_options` | `JsonObject` (optional) | Settings of the provider that t" },
     { "section": "7.4", "digest": "2fd90c47841d", "text": "An unknown key is refused as in `LlmRequest` (§1.5), in `size` too.", "rules": [
       {"rule": "An unknown key is refused as in `LlmRequest` (§1.5)", "cases": ["vectors/request/err-image-unknown-key", "vectors/request/err-image-size-unknown-key"]}
@@ -3496,8 +3509,9 @@
       {"rule": "a `count` of `1` asks for what it does and any other is refused", "cases": ["wire/images/gemini-count-of-one", "wire/images/err-gemini-count"]}
     ] },
     { "section": "7.4", "digest": "cce1aa19f7ab", "text": "- `seed` goes only where it has an effect. OpenAI's image API has no such field." },
-    { "section": "7.4", "digest": "51965724fa53", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
-      {"rule": "an empty `prompt`, a `width` or `height` below `1`, an", "cases": ["wire/images/err-already-cancelled", "wire/images/err-closed", "wire/images/err-blank-model", "wire/images/err-empty-aspect-ratio", "wire/images/err-empty-prompt", "wire/images/err-empty-quality", "wire/images/err-empty-resolution", "wire/images/err-count-zero", "wire/images/err-size-zero", "wire/images/err-width-zero", "wire/images/err-seed-too-large", "wire/images/err-image-blank-url", "wire/images/err-image-data-empty", "wire/images/err-image-data-unused-bits", "wire/images/err-image-not-image", "wire/images/err-provider-options-replace-a-field"]}
+    { "section": "7.4", "digest": "fe37fb1a40ef", "text": "**Pre-flight**, in this order and before any HTTP call: cancellation and a close", "rules": [
+      {"rule": "an empty `prompt`, a `width` or `height` below `1`", "cases": ["wire/images/err-already-cancelled", "wire/images/err-closed", "wire/images/err-blank-model", "wire/images/err-empty-aspect-ratio", "wire/images/err-empty-prompt", "wire/images/err-empty-quality", "wire/images/err-empty-resolution", "wire/images/err-count-zero", "wire/images/err-size-zero", "wire/images/err-width-zero", "wire/images/err-image-blank-url", "wire/images/err-image-data-empty", "wire/images/err-image-data-unused-bits", "wire/images/err-image-not-image", "wire/images/err-provider-options-replace-a-field"]},
+      {"rule": "a `count` below `1` or above its limit, a `seed` outside its range,", "tests": ["an-integer-of-a-citation-an-embedding-or-an-image-outside-its-range-is-refused"]}
     ] },
     { "section": "7.4", "digest": "2f7f2e92c0bc", "text": "**Reading the answer.** In OpenAI's dialect each entry of `data` is one image, w", "rules": [
       {"rule": "or else its `prompt_tokens` and `completion_tokens`. On Gemini each part", "cases": ["wire/images/openai-plain", "wire/images/openrouter-type-stated", "wire/images/compat-types-from-bytes"]},

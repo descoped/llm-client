@@ -105,7 +105,7 @@ function preflight(
   refuseCancelledOrClosed(signal, connection.isClosed());
   // A caller without types may pass anything.
   const request = parseImageRequest(unchecked);
-  const { model, prompt, images = [], size, count, seed } = request;
+  const { model, prompt, images = [], size, count } = request;
   if (isBlank(model)) {
     throw LlmClientError.configuration("request.model must not be empty");
   }
@@ -122,11 +122,6 @@ function preflight(
   }
   if (count !== undefined && count < 1) {
     throw LlmClientError.configuration("request.count must be at least 1");
-  }
-  if (seed !== undefined && !Number.isSafeInteger(seed)) {
-    throw LlmClientError.configuration(
-      `request.seed must be from 0 to ${Number.MAX_SAFE_INTEGER}`,
-    );
   }
   checkProviderFields(connection.kind, request);
   for (const image of images) {

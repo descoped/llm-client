@@ -127,7 +127,8 @@ stores the upstream response `id`, while the served model identifier always live
 ## JSON form
 
 Every request, response, stream chunk, `ModelSpec` and `ModelInfo` has one JSON form, the same in every language. A
-value written by one language is read by the others, for example from a queue or a database. See
+value written by one language is read by the others, for example from a queue or a database. An integer is from 0 to
+2^53 − 1, and a count of a request to 2147483647; a reader refuses any other with `configuration`. See
 [names](names.md#json-form) for the writer and the reader in each language.
 
 ```python
