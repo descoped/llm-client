@@ -1423,14 +1423,14 @@ const CASES: &[(&str, &str, bool, &str, &str)] = &[
         "anthropic",
         false,
         "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}",
-        "ok max_tokens 0/0 [tool_use t]",
+        "ok max_tokens 0/0 [tool_use t, provider_tool]",
     ),
     (
         "a call before a block of an unknown kind, cut off after it, in a stream",
         "anthropic",
         true,
         "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}",
-        "ok max_tokens 0/0 [tool_use t]",
+        "ok max_tokens 0/0 [tool_use t, provider_tool]",
     ),
     (
         "a server tool's call before an empty text, cut off after it",
@@ -1451,14 +1451,140 @@ const CASES: &[(&str, &str, bool, &str, &str)] = &[
         "anthropic",
         false,
         "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}",
-        "ok max_tokens 0/0 [provider_tool]",
+        "ok max_tokens 0/0 [provider_tool, provider_tool]",
     ),
     (
         "a server tool's call before a block of an unknown kind, cut off after it, in a stream",
         "anthropic",
         true,
         "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}",
-        "ok max_tokens 0/0 [provider_tool]",
+        "ok max_tokens 0/0 [provider_tool, provider_tool]",
+    ),
+    (
+        "a block without a type",
+        "anthropic",
+        false,
+        "{\"content\":[{\"text\":\"a\"}],\"stop_reason\":\"end_turn\"}",
+        "parse",
+    ),
+    (
+        "a block without a type, in a stream",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}",
+        "parse",
+    ),
+    (
+        "a block that is null",
+        "anthropic",
+        false,
+        "{\"content\":[null],\"stop_reason\":\"end_turn\"}",
+        "parse",
+    ),
+    (
+        "a block that is null, in a stream",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":null}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}",
+        "parse",
+    ),
+    (
+        "a text delta for a block of an unknown kind",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}",
+        "parse",
+    ),
+    (
+        "a block of an unknown kind that never ends, cut off",
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}",
+        "ok max_tokens 0/0 []",
+    ),
+    (
+        "an output item without a type",
+        "openai",
+        false,
+        "{\"output\":[{\"id\":\"x\"}]}",
+        "parse",
+    ),
+    (
+        "an output item without a type, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"x\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}",
+        "parse",
+    ),
+    (
+        "an output item that is null",
+        "openai",
+        false,
+        "{\"output\":[null]}",
+        "parse",
+    ),
+    (
+        "an output item that is null, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":null}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}",
+        "parse",
+    ),
+    (
+        "a message part without a type",
+        "openai",
+        false,
+        "{\"output\":[{\"type\":\"message\",\"content\":[{\"text\":\"a\"}]}]}",
+        "parse",
+    ),
+    (
+        "a message part without a type, in a stream",
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[{\"text\":\"a\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}",
+        "parse",
+    ),
+    (
+        "a part that is null",
+        "gemini",
+        false,
+        "{\"candidates\":[{\"content\":{\"parts\":[null]},\"finishReason\":\"STOP\"}]}",
+        "parse",
+    ),
+    (
+        "a part that is null, in a stream",
+        "gemini",
+        true,
+        "{\"candidates\":[{\"content\":{\"parts\":[null]},\"finishReason\":\"STOP\"}]}",
+        "parse",
+    ),
+    (
+        "a part with only a signature",
+        "gemini",
+        false,
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"thoughtSignature\":\"s\"}]},\"finishReason\":\"STOP\"}]}",
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a part with only a signature, in a stream",
+        "gemini",
+        true,
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"thoughtSignature\":\"s\"}]},\"finishReason\":\"STOP\"}]}",
+        "ok end_turn 0/0 []",
+    ),
+    (
+        "a thought that is a call",
+        "gemini",
+        false,
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"functionCall\":{\"name\":\"f\"}}]},\"finishReason\":\"STOP\"}]}",
+        "ok end_turn 0/0 [provider_tool]",
+    ),
+    (
+        "a thought that is a call, in a stream",
+        "gemini",
+        true,
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"functionCall\":{\"name\":\"f\"}}]},\"finishReason\":\"STOP\"}]}",
+        "ok end_turn 0/0 [provider_tool]",
     ),
     (
         "a response.incomplete without a status, in a stream",
@@ -1567,23 +1693,24 @@ fn answering_provider(kind: &str, stream: bool, body: &str) -> Arc<dyn Provider>
     create_provider(profile, Some(credential), ClientOptions::default()).unwrap()
 }
 
+/// What a chat of `kind` gives for the body or the events.
+async fn answer(kind: &str, stream: bool, body: &str) -> Result<LlmResponse, LlmProviderError> {
+    let provider = answering_provider(kind, stream, body);
+    let chat = provider.chat().expect("a chat provider");
+    let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
+    let cancel = CancellationToken::new();
+    if stream {
+        collect_stream(chat.dispatch_stream(request, &cancel).await?, |_| {}).await
+    } else {
+        chat.dispatch(request, &cancel).await
+    }
+}
+
 #[tokio::test]
 async fn answers_are_read_by_the_common_rules() {
     let mut wrong = Vec::new();
     for (name, kind_name, stream, body, expected) in CASES {
-        let provider = answering_provider(kind_name, *stream, body);
-        let chat = provider.chat().expect("a chat provider");
-        let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
-        let cancel = CancellationToken::new();
-        let result = if *stream {
-            match chat.dispatch_stream(request, &cancel).await {
-                Ok(chunks) => collect_stream(chunks, |_| {}).await,
-                Err(error) => Err(error),
-            }
-        } else {
-            chat.dispatch(request, &cancel).await
-        };
-        let got = describe(result);
+        let got = describe(answer(kind_name, *stream, body).await);
         if got != *expected {
             wrong.push(format!(
                 "{kind_name}, {name}: got {got}, expected {expected}"
@@ -1591,6 +1718,42 @@ async fn answers_are_read_by_the_common_rules() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Kind, whether it is a stream, the body or one event a line, and the types the error names.
+const UNKNOWN_TYPES: &[(&str, bool, &str, &[&str])] = &[
+    (
+        "anthropic",
+        true,
+        "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"invented_type\",\"body\":\"quoted\"}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"invented_delta\",\"body\":\"quoted\"}}",
+        &["invented_type", "invented_delta"],
+    ),
+    (
+        "openai",
+        false,
+        "{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"invented_part\",\"body\":\"quoted\"}]}]}",
+        &["invented_part"],
+    ),
+    (
+        "openai",
+        true,
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[{\"type\":\"invented_part\",\"body\":\"quoted\"}]}}",
+        &["invented_part"],
+    ),
+];
+
+#[tokio::test]
+async fn an_error_names_the_unknown_type_and_quotes_nothing_else() {
+    for (kind_name, stream, body, types) in UNKNOWN_TYPES {
+        let error = answer(kind_name, *stream, body).await.unwrap_err();
+        let LlmProviderError::Parse { detail } = &error else {
+            panic!("{kind_name}: {error}")
+        };
+        for name in *types {
+            assert!(detail.contains(name), "{kind_name}: {detail}");
+        }
+        assert!(!detail.contains("quoted"), "{kind_name}: {detail}");
+    }
 }
 
 /// Such inputs too: what the reader of a chat stream or of a speech stream gets, chunk by chunk, and

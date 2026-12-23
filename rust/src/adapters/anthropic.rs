@@ -2,7 +2,7 @@ use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     NO_ERROR_MESSAGE, StreamBlocks, canonical_json, encode_query_value, event_object,
     extract_single_system_text, json_object, merge_counts, no_answer, no_open_call, non_empty, put,
-    rate_limit_reason, text_and_media, token_count, tool_arguments, wire_location,
+    rate_limit_reason, text_and_media, token_count, tool_arguments, typed_entry, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -465,9 +465,10 @@ fn wire_citations(citations: &[Citation]) -> Vec<Value> {
         .collect()
 }
 
-/// The `container` of an answer is no block of its message, so it is not sent back as one (spec §7).
+/// The `container` of an answer is no block of its message, so it is not sent back as one (spec §7). It
+/// has no `type`, which every block has.
 fn is_message_block(data: &Map<String, Value>) -> bool {
-    !data.contains_key("container")
+    data.contains_key("type")
 }
 
 /// Whether the request has MCP servers, which take a beta header.
@@ -853,22 +854,6 @@ fn parse_citation(citation: &Value) -> Option<Citation> {
     })
 }
 
-/// Blocks of the tools Anthropic runs itself, kept whole.
-fn is_provider_tool_block(kind: &str) -> bool {
-    matches!(
-        kind,
-        "server_tool_use"
-            | "web_search_tool_result"
-            | "web_fetch_tool_result"
-            | "bash_code_execution_tool_result"
-            | "text_editor_code_execution_tool_result"
-            | "mcp_tool_listing"
-            | "mcp_tool_use"
-            | "mcp_tool_result"
-            | "tool_search_tool_result"
-    )
-}
-
 /// The `container` of an answer or of a stream's last event, as the data of a block.
 fn container_data(obj: Option<&Value>) -> Option<Map<String, Value>> {
     let container = obj?.get("container").filter(|c| c.is_object())?;
@@ -882,6 +867,7 @@ fn map_anthropic_stop_reason(stop_reason: &str, stop_details: Option<&Value>) ->
         "stop_sequence" => FinishReason::StopSequence,
         "tool_use" => FinishReason::ToolUse,
         "pause_turn" => FinishReason::Paused,
+        "schema_enforcement_failed" => FinishReason::MalformedOutput,
         "refusal" => {
             let category = match stop_details
                 .and_then(|d| d.get("category"))
@@ -930,8 +916,9 @@ fn parse_anthropic_body(
         .ok_or_else(|| no_answer("Anthropic", "content"))?;
     let mut content = Vec::new();
     for b in blocks {
-        match b.get("type").and_then(Value::as_str) {
-            Some("text") => {
+        let (block, kind) = typed_entry(Some(b), "an Anthropic block")?;
+        match kind {
+            "text" => {
                 if let Some(t) = b.get("text").and_then(Value::as_str)
                     && !t.is_empty()
                 {
@@ -948,7 +935,7 @@ fn parse_anthropic_body(
                     });
                 }
             }
-            Some("thinking") => {
+            "thinking" => {
                 let text = b
                     .get("thinking")
                     .and_then(Value::as_str)
@@ -968,14 +955,14 @@ fn parse_anthropic_body(
                     });
                 }
             }
-            Some("redacted_thinking") => {
+            "redacted_thinking" => {
                 if let Some(data) = b.get("data").and_then(Value::as_str) {
                     content.push(ContentBlock::RedactedThinking {
                         data: data.to_string(),
                     });
                 }
             }
-            Some("tool_use") => {
+            "tool_use" => {
                 let id = b
                     .get("id")
                     .and_then(Value::as_str)
@@ -996,15 +983,11 @@ fn parse_anthropic_body(
                     namespace: None,
                 });
             }
-            Some(kind) if is_provider_tool_block(kind) => {
-                if let Some(data) = b.as_object() {
-                    content.push(ContentBlock::ProviderTool {
-                        provider: ProviderKind::Anthropic,
-                        data: data.clone(),
-                    });
-                }
-            }
-            _ => {}
+            // Every other block is kept whole, whatever its type is (spec §7).
+            _ => content.push(ContentBlock::ProviderTool {
+                provider: ProviderKind::Anthropic,
+                data: block.clone(),
+            }),
         }
     }
 
@@ -1018,13 +1001,11 @@ fn parse_anthropic_body(
         finish_reason = FinishReason::ToolUse;
     }
     // A call cut off by the token limit: a stream never closes its block (spec §7).
-    let last_kind = blocks.last().and_then(|b| b.get("type")?.as_str());
-    if finish_reason == FinishReason::MaxTokens
-        && matches!(
-            last_kind,
-            Some("tool_use" | "server_tool_use" | "mcp_tool_use")
-        )
-    {
+    let is_call = |block: &Value| {
+        block.get("type").and_then(Value::as_str) == Some("tool_use")
+            || block.get("input").is_some()
+    };
+    if finish_reason == FinishReason::MaxTokens && blocks.last().is_some_and(is_call) {
         content.pop();
     }
     if let Some(data) = container_data(Some(val)) {
@@ -1049,18 +1030,48 @@ fn parse_anthropic_body(
     })
 }
 
-/// An open `tool_use` or provider tool block: as it started, and the joined pieces of its input.
-struct OpenCall {
+/// An open `tool_use` block, or one that is kept whole: as it started, and the joined pieces of its input.
+struct OpenBlock {
     block: Map<String, Value>,
     input: String,
 }
 
-impl OpenCall {
-    fn is_tool_use(&self) -> bool {
-        self.block.get("type").and_then(Value::as_str) == Some("tool_use")
+impl OpenBlock {
+    fn kind(&self) -> &str {
+        self.block
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
     }
 
-    /// The chunks that end the call.
+    fn is_tool_use(&self) -> bool {
+        self.kind() == "tool_use"
+    }
+
+    /// Puts a delta into a block that is kept whole. One it has no place for fails the call: the block would
+    /// not be what `dispatch` gives (spec §7).
+    fn add(&mut self, delta: &Value) -> Result<(), LlmProviderError> {
+        match (self.kind(), non_empty(delta, "type").as_deref()) {
+            (_, Some("input_json_delta")) => {
+                self.input
+                    .push_str(tool_arguments(delta.get("partial_json"))?);
+            }
+            ("compaction", Some("compaction_delta")) => {
+                for name in ["content", "encrypted_content"] {
+                    put(&mut self.block, name, delta.get(name));
+                }
+            }
+            (kind, delta) => {
+                return Err(LlmProviderError::parse(format!(
+                    "a delta of type {} for an Anthropic block of type {kind}, which has no place for it",
+                    delta.unwrap_or("(none)"),
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The chunks that end the block.
     fn close(mut self, chunks: &mut Vec<StreamingChunk>) -> Result<(), LlmProviderError> {
         if self.is_tool_use() {
             // Without a piece the input is the one the block started with.
@@ -1077,9 +1088,7 @@ impl OpenCall {
         }
         if !self.input.is_empty() {
             let input: Map<String, Value> = serde_json::from_str(&self.input).map_err(|_| {
-                LlmProviderError::parse(
-                    "the input of an Anthropic server tool call must be a JSON object",
-                )
+                LlmProviderError::parse("the input of an Anthropic block must be a JSON object")
             })?;
             self.block.insert("input".into(), Value::Object(input));
         }
@@ -1096,24 +1105,24 @@ struct AnthropicStreamTranslator {
     model: String,
     /// The `usage` object so far: counts of `message_delta` replace those of `message_start`.
     usage: Map<String, Value>,
-    /// The open calls by the index of their block.
-    calls: BTreeMap<u64, OpenCall>,
+    /// The open calls and the open blocks that are kept whole, by the index of their block.
+    open: BTreeMap<u64, OpenBlock>,
     blocks: StreamBlocks<u64>,
     /// The citations not sent yet, by the index of their text block: they arrive before the text they follow.
     citations: Vec<(u64, Citation)>,
 }
 
 impl AnthropicStreamTranslator {
-    /// `content_block_start`: a tool call, redacted thinking or a server tool's block opens.
+    /// `content_block_start`: a block opens, with what it already has.
     fn block_start(
         &mut self,
         val: &Value,
         chunks: &mut Vec<StreamingChunk>,
     ) -> Result<(), LlmProviderError> {
         let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
+        let (block, kind) = typed_entry(val.get("content_block"), "an Anthropic block")?;
         if let Some(cb) = val.get("content_block") {
             self.send_citations(chunks);
-            let kind = cb.get("type").and_then(Value::as_str).unwrap_or("");
             match kind {
                 "text" => {
                     let citations = cb.get("citations").and_then(Value::as_array);
@@ -1136,7 +1145,7 @@ impl AnthropicStreamTranslator {
                 }
                 "tool_use" => {
                     tool_use_input(cb)?;
-                    self.open_call(idx, cb);
+                    self.open_block(idx, block);
                     let id = cb
                         .get("id")
                         .and_then(Value::as_str)
@@ -1161,10 +1170,8 @@ impl AnthropicStreamTranslator {
                         });
                     }
                 }
-                kind if is_provider_tool_block(kind) => {
-                    self.open_call(idx, cb);
-                }
-                _ => {}
+                // Every other block is kept whole, whatever its type is (spec §7).
+                _ => self.open_block(idx, block),
             }
         }
         Ok(())
@@ -1182,14 +1189,12 @@ impl AnthropicStreamTranslator {
         );
     }
 
-    fn open_call(&mut self, idx: u64, block: &Value) {
-        if let Some(block) = block.as_object() {
-            let call = OpenCall {
-                block: block.clone(),
-                input: String::new(),
-            };
-            self.calls.insert(idx, call);
-        }
+    fn open_block(&mut self, idx: u64, block: &Map<String, Value>) {
+        let open = OpenBlock {
+            block: block.clone(),
+            input: String::new(),
+        };
+        self.open.insert(idx, open);
     }
 
     /// `content_block_delta`: a piece of the open block, by its delta type.
@@ -1200,6 +1205,9 @@ impl AnthropicStreamTranslator {
     ) -> Result<(), LlmProviderError> {
         let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
         if let Some(delta) = val.get("delta") {
+            if let Some(open) = self.open.get_mut(&idx).filter(|open| !open.is_tool_use()) {
+                return open.add(delta);
+            }
             match delta.get("type").and_then(Value::as_str) {
                 Some("text_delta") => {
                     if let Some(t) = delta.get("text").and_then(Value::as_str)
@@ -1234,13 +1242,11 @@ impl AnthropicStreamTranslator {
                 Some("input_json_delta") => {
                     let p = tool_arguments(delta.get("partial_json"))?;
                     if !p.is_empty() {
-                        let call = self.calls.get_mut(&idx).ok_or_else(no_open_call)?;
+                        let call = self.open.get_mut(&idx).ok_or_else(no_open_call)?;
                         call.input.push_str(p);
-                        if call.is_tool_use() {
-                            chunks.push(StreamingChunk::ToolUseDelta {
-                                partial_args: p.to_string(),
-                            });
-                        }
+                        chunks.push(StreamingChunk::ToolUseDelta {
+                            partial_args: p.to_string(),
+                        });
                     }
                 }
                 _ => {}
@@ -1283,8 +1289,8 @@ impl AnthropicStreamTranslator {
                 let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0);
                 self.send_citations(&mut chunks);
                 self.citations.retain(|(of, _)| *of != idx);
-                if let Some(call) = self.calls.remove(&idx) {
-                    call.close(&mut chunks)?;
+                if let Some(open) = self.open.remove(&idx) {
+                    open.close(&mut chunks)?;
                 }
             }
             "message_delta" => {

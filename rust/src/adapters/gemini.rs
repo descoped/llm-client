@@ -685,10 +685,8 @@ fn wire_part(
         ContentBlock::ProviderTool { provider, data } => {
             // The metadata of an answer is not a part, and Gemini refuses an MCP call back
             // (spec §7), so neither is sent.
-            (*provider == ProviderKind::Gemini
-                && is_provider_tool_part(data)
-                && !is_untyped_tool_part(data))
-            .then(|| Value::Object(data.clone()))
+            (*provider == ProviderKind::Gemini && !is_metadata(data) && !is_untyped_tool_part(data))
+                .then(|| Value::Object(data.clone()))
         }
     })
 }
@@ -924,6 +922,11 @@ pub(super) fn read_candidate<'a>(
                 "the {what} is cut off at the model's output limit"
             )));
         }
+        Some(FinishReason::MalformedOutput) => {
+            return Err(LlmProviderError::parse(format!(
+                "Gemini says that the {what} is malformed"
+            )));
+        }
         Some(
             FinishReason::EndTurn
             | FinishReason::ToolUse
@@ -992,6 +995,9 @@ fn map_gemini_finish_reason(raw: &str) -> FinishReason {
     match raw {
         "STOP" => FinishReason::EndTurn,
         "MAX_TOKENS" | "CONTINUATION" => FinishReason::MaxTokens,
+        "MALFORMED_FUNCTION_CALL" | "UNEXPECTED_TOOL_CALL" | "MALFORMED_RESPONSE" => {
+            FinishReason::MalformedOutput
+        }
         "SAFETY" => FinishReason::Filtered {
             reason: SafetyCategory::Safety,
         },
@@ -1006,9 +1012,6 @@ fn map_gemini_finish_reason(raw: &str) -> FinishReason {
         },
         "SPII" => FinishReason::Filtered {
             reason: SafetyCategory::SensitivePii,
-        },
-        "MALFORMED_FUNCTION_CALL" => FinishReason::Filtered {
-            reason: SafetyCategory::MalformedToolCall,
         },
         other => FinishReason::Filtered {
             reason: SafetyCategory::Other {
@@ -1058,17 +1061,42 @@ fn is_untyped_tool_part(part: &Map<String, Value>) -> bool {
     })
 }
 
-/// A part in which Gemini reports a call of its own tools, the answer to one, or a file one made.
-fn is_provider_tool_part(part: &Map<String, Value>) -> bool {
-    [
-        "toolCall",
-        "toolResponse",
-        "executableCode",
-        "codeExecutionResult",
-        "inlineData",
-    ]
-    .into_iter()
-    .any(|name| part.contains_key(name))
+/// Whether the data of a `provider_tool` block is the metadata of an answer, which is no part of it (spec §7).
+fn is_metadata(data: &Map<String, Value>) -> bool {
+    data.keys()
+        .all(|name| matches!(name.as_str(), "groundingMetadata" | "urlContextMetadata"))
+}
+
+/// What a part of an answer is (spec §7).
+enum PartForm<'a> {
+    Thought(&'a str),
+    Call(&'a Map<String, Value>),
+    Text(&'a str),
+    /// A part that no other kind of block holds: it is kept whole.
+    Whole(&'a Map<String, Value>),
+    Empty,
+}
+
+/// Reads what `part` is. A field that is `null` counts as absent, and a part with no field but the marks of
+/// a thought holds nothing.
+fn part_form(part: &Value) -> Result<PartForm<'_>, LlmProviderError> {
+    let object = part
+        .as_object()
+        .ok_or_else(|| LlmProviderError::parse("a Gemini part is not a JSON object"))?;
+    let is_thought = part.get("thought").and_then(Value::as_bool) == Some(true);
+    let text = part.get("text").and_then(Value::as_str);
+    let call = part.get("functionCall").and_then(Value::as_object);
+    let holds_more = object.iter().any(|(name, value)| {
+        !value.is_null() && !matches!(name.as_str(), "thought" | "thoughtSignature")
+    });
+    Ok(match (is_thought, call, text) {
+        (true, _, Some(text)) => PartForm::Thought(text),
+        (true, _, None) if !holds_more => PartForm::Thought(""),
+        (false, Some(call), _) => PartForm::Call(call),
+        (false, None, Some(text)) => PartForm::Text(text),
+        _ if holds_more => PartForm::Whole(object),
+        _ => PartForm::Empty,
+    })
 }
 
 /// The source a grounding chunk names: a web page, or text of a stored file.
@@ -1244,92 +1272,85 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
         .and_then(Value::as_array)
     {
         for p in parts {
-            let sig = p
-                .get("thoughtSignature")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
-            if p.get("thought").and_then(Value::as_bool) == Some(true) {
-                let text = p
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                // Parts up to a signature are one block (spec §7).
-                if let Some(ContentBlock::Thinking {
-                    text: open,
-                    signature: signature @ None,
-                    provider,
-                    ..
-                }) = content.last_mut()
-                {
-                    open.push_str(&text);
-                    *provider = sig.is_some().then_some(ProviderKind::Gemini);
-                    *signature = sig;
-                } else if !text.is_empty() || sig.is_some() {
-                    grounding.close_text();
-                    content.push(ContentBlock::Thinking {
-                        text,
-                        provider: sig.is_some().then_some(ProviderKind::Gemini),
-                        signature: sig,
-                        encrypted: None,
-                    });
+            let sig = non_empty(p, "thoughtSignature");
+            match part_form(p)? {
+                PartForm::Thought(text) => {
+                    // Parts up to a signature are one block (spec §7).
+                    if let Some(ContentBlock::Thinking {
+                        text: open,
+                        signature: signature @ None,
+                        provider,
+                        ..
+                    }) = content.last_mut()
+                    {
+                        open.push_str(text);
+                        *provider = sig.is_some().then_some(ProviderKind::Gemini);
+                        *signature = sig;
+                    } else if !text.is_empty() || sig.is_some() {
+                        grounding.close_text();
+                        content.push(ContentBlock::Thinking {
+                            text: text.to_string(),
+                            provider: sig.is_some().then_some(ProviderKind::Gemini),
+                            signature: sig,
+                            encrypted: None,
+                        });
+                    }
                 }
-            } else if let Some(fc) = p.get("functionCall").and_then(Value::as_object) {
-                saw_tool_call = true;
-                grounding.close_text();
-                let name = fc
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let id = fc
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned)
-                    .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
-                let input = call_args(fc)?;
-                content.push(ContentBlock::ToolUse {
-                    id,
-                    name,
-                    input,
-                    toolset: None,
-                    namespace: None,
-                    signature: sig,
-                });
-            } else if let Some(text) = p.get("text").and_then(Value::as_str)
-                && (!text.is_empty() || sig.is_some())
-            {
-                grounding.add_text(text);
-                // A signature ends the block, as in a thought.
-                if sig.is_some() {
+                PartForm::Call(fc) => {
+                    saw_tool_call = true;
                     grounding.close_text();
-                }
-                if let Some(ContentBlock::Text {
-                    text: open,
-                    signature: signature @ None,
-                    ..
-                }) = content.last_mut()
-                {
-                    open.push_str(text);
-                    *signature = sig;
-                } else {
-                    content.push(ContentBlock::Text {
-                        text: text.to_string(),
-                        citations: Vec::new(),
-                        phase: None,
+                    let name = fc
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let id = fc
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned)
+                        .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
+                    let input = call_args(fc)?;
+                    content.push(ContentBlock::ToolUse {
+                        id,
+                        name,
+                        input,
+                        toolset: None,
+                        namespace: None,
                         signature: sig,
                     });
                 }
-            } else if let Some(part) = p.as_object()
-                && is_provider_tool_part(part)
-            {
-                grounding.close_text();
-                content.push(ContentBlock::ProviderTool {
-                    provider: ProviderKind::Gemini,
-                    data: part.clone(),
-                });
+                PartForm::Text(text) if !text.is_empty() || sig.is_some() => {
+                    grounding.add_text(text);
+                    // A signature ends the block, as in a thought.
+                    if sig.is_some() {
+                        grounding.close_text();
+                    }
+                    if let Some(ContentBlock::Text {
+                        text: open,
+                        signature: signature @ None,
+                        ..
+                    }) = content.last_mut()
+                    {
+                        open.push_str(text);
+                        *signature = sig;
+                    } else {
+                        content.push(ContentBlock::Text {
+                            text: text.to_string(),
+                            citations: Vec::new(),
+                            phase: None,
+                            signature: sig,
+                        });
+                    }
+                }
+                PartForm::Whole(part) => {
+                    grounding.close_text();
+                    content.push(ContentBlock::ProviderTool {
+                        provider: ProviderKind::Gemini,
+                        data: part.clone(),
+                    });
+                }
+                PartForm::Text(_) | PartForm::Empty => {}
             }
         }
     }
@@ -1373,7 +1394,7 @@ struct GeminiStreamTranslator {
 }
 
 impl GeminiStreamTranslator {
-    /// One part of a candidate's content: thought, function call, text or a provider tool's part.
+    /// One part of a candidate's content.
     fn part(
         &mut self,
         p: &Value,
@@ -1383,80 +1404,80 @@ impl GeminiStreamTranslator {
             .get("thoughtSignature")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
-        if p.get("thought").and_then(Value::as_bool) == Some(true) {
-            if let Some(t) = p.get("text").and_then(Value::as_str)
-                && !t.is_empty()
-            {
-                self.grounding.close_text();
-                chunks.push(StreamingChunk::ThinkingDelta {
-                    text: t.to_string(),
-                });
+        match part_form(p)? {
+            PartForm::Thought(text) => {
+                if !text.is_empty() {
+                    self.grounding.close_text();
+                    chunks.push(StreamingChunk::ThinkingDelta {
+                        text: text.to_string(),
+                    });
+                }
+                if let Some(s) = sig {
+                    self.grounding.close_text();
+                    chunks.push(StreamingChunk::ThinkingSignature {
+                        provider: ProviderKind::Gemini,
+                        signature: s.to_string(),
+                    });
+                }
             }
-            if let Some(s) = sig {
+            PartForm::Call(fc) => {
+                let name = fc
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let id = fc
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
+                let args_str = canonical_json(call_args(fc)?);
                 self.grounding.close_text();
-                chunks.push(StreamingChunk::ThinkingSignature {
+                chunks.push(StreamingChunk::ToolUseStart {
+                    id,
+                    name,
+                    toolset: None,
+                    namespace: None,
+                });
+                chunks.push(StreamingChunk::ToolUseDelta {
+                    partial_args: args_str,
+                });
+                if let Some(s) = sig {
+                    chunks.push(StreamingChunk::ToolUseSignature {
+                        signature: s.to_string(),
+                    });
+                }
+                chunks.push(StreamingChunk::ToolUseStop);
+            }
+            PartForm::Text(text) if !text.is_empty() || sig.is_some() => {
+                if std::mem::take(&mut self.text_signed) {
+                    chunks.push(StreamingChunk::TextStop);
+                }
+                self.grounding.add_text(text);
+                if !text.is_empty() {
+                    chunks.push(StreamingChunk::TextDelta {
+                        text: text.to_string(),
+                        phase: None,
+                    });
+                }
+                if let Some(s) = sig {
+                    self.grounding.close_text();
+                    self.text_signed = true;
+                    chunks.push(StreamingChunk::TextSignature {
+                        signature: s.to_string(),
+                    });
+                }
+                return Ok(());
+            }
+            PartForm::Whole(part) => {
+                self.grounding.close_text();
+                chunks.push(StreamingChunk::ProviderTool {
                     provider: ProviderKind::Gemini,
-                    signature: s.to_string(),
+                    data: part.clone(),
                 });
             }
-        } else if let Some(fc) = p.get("functionCall").and_then(Value::as_object) {
-            let name = fc
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let id = fc
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("gemini:{name}:{}", uuid::Uuid::now_v7()));
-            let args_str = canonical_json(call_args(fc)?);
-            self.grounding.close_text();
-            chunks.push(StreamingChunk::ToolUseStart {
-                id,
-                name,
-                toolset: None,
-                namespace: None,
-            });
-            chunks.push(StreamingChunk::ToolUseDelta {
-                partial_args: args_str,
-            });
-            if let Some(s) = sig {
-                chunks.push(StreamingChunk::ToolUseSignature {
-                    signature: s.to_string(),
-                });
-            }
-            chunks.push(StreamingChunk::ToolUseStop);
-        } else if let Some(text) = p.get("text").and_then(Value::as_str)
-            && (!text.is_empty() || sig.is_some())
-        {
-            if std::mem::take(&mut self.text_signed) {
-                chunks.push(StreamingChunk::TextStop);
-            }
-            self.grounding.add_text(text);
-            if !text.is_empty() {
-                chunks.push(StreamingChunk::TextDelta {
-                    text: text.to_string(),
-                    phase: None,
-                });
-            }
-            if let Some(s) = sig {
-                self.grounding.close_text();
-                self.text_signed = true;
-                chunks.push(StreamingChunk::TextSignature {
-                    signature: s.to_string(),
-                });
-            }
-            return Ok(());
-        } else if let Some(part) = p.as_object()
-            && is_provider_tool_part(part)
-        {
-            self.grounding.close_text();
-            chunks.push(StreamingChunk::ProviderTool {
-                provider: ProviderKind::Gemini,
-                data: part.clone(),
-            });
+            PartForm::Text(_) | PartForm::Empty => {}
         }
         if !chunks.is_empty() {
             self.text_signed = false;
