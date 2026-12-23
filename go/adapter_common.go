@@ -413,7 +413,7 @@ func toolResultOutput(b ToolResultBlock, textType string, part func(ContentBlock
 	if b.IsError {
 		wrapped, err := jsonInString(map[string]any{"error": b.Output})
 		if err != nil {
-			return nil, NewInternalError(fmt.Sprintf("serialize tool error: %v", err))
+			return nil, encodeError("tool error", err)
 		}
 		text = string(wrapped)
 	}
@@ -680,13 +680,14 @@ func attemptBody(body map[string]any, what string) ([]byte, error) {
 	return encoded, nil
 }
 
-// encodeError is the error of a value that failed to encode: its own, or internal, named after what.
+// encodeError is the error of a value that failed to encode: its own, or configuration, named after what. What
+// encoding/json refuses came with the request: a value that is no JSON, or one that is nested too deeply.
 func encodeError(what string, err error) error {
 	var providerErr *LlmProviderError
 	if errors.As(err, &providerErr) {
 		return providerErr
 	}
-	return NewInternalError(fmt.Sprintf("marshal %s: %v", what, err))
+	return NewConfigurationError(fmt.Sprintf("the request cannot be written as JSON: %s: %v", what, err))
 }
 
 // setToolOptions adds the options of a web tool that are set to wire, as Anthropic and OpenRouter name

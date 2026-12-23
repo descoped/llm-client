@@ -989,7 +989,7 @@ func openAIToolCallArguments(input map[string]any) (string, error) {
 	}
 	args, err := jsonInString(input)
 	if err != nil {
-		return "", NewInternalError(fmt.Sprintf("serialize tool args: %v", err))
+		return "", encodeError("tool input", err)
 	}
 	return string(args), nil
 }

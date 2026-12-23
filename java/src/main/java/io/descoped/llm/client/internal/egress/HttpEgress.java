@@ -132,6 +132,9 @@ public final class HttpEgress implements AutoCloseable {
         this.kind = profile.kind();
         HttpClient.Builder builder =
                 HttpClient.newBuilder()
+                        // Over HTTP/2 the JDK opens one connection to a server and fails every call
+                        // past the number of streams the server allows on it, often 100.
+                        .version(HttpClient.Version.HTTP_1_1)
                         .connectTimeout(options.connectTimeout())
                         .followRedirects(HttpClient.Redirect.NEVER)
                         .proxy(new DirectForPlainHttp(ProxySelector.getDefault()));
@@ -144,8 +147,7 @@ public final class HttpEgress implements AutoCloseable {
 
     /**
      * The parameters of {@code tls}, or of the default context, with the check of the host name: set
-     * here, it also holds against the JDK property that turns it off. They name the TLS versions,
-     * without which JDK 25 offers no HTTP/2.
+     * here, it also holds against the JDK property that turns it off.
      */
     private static SSLParameters checkingTheHostName(@Nullable SSLContext tls) {
         try {
@@ -220,20 +222,14 @@ public final class HttpEgress implements AutoCloseable {
     }
 
     /**
-     * Creates an {@link HttpRequest.Builder} with HTTP/1.1 pinned for {@code http://} loopback
-     * endpoints (avoiding h2c upgrade headers) and default HTTP/2 negotiation for {@code https://}.
-     * Every request asks for a body as it is ({@code spec/v0.3.md} §6.1).
+     * Creates an {@link HttpRequest.Builder}. Every request asks for a body as it is ({@code
+     * spec/v0.3.md} §6.1).
      *
      * @param uri target URI
      * @return configured request builder
      */
     public static HttpRequest.Builder newRequestBuilder(URI uri) {
-        HttpRequest.Builder builder =
-                HttpRequest.newBuilder(uri).header("Accept-Encoding", "identity");
-        if ("http".equalsIgnoreCase(uri.getScheme())) {
-            builder.version(HttpClient.Version.HTTP_1_1);
-        }
-        return builder;
+        return HttpRequest.newBuilder(uri).header("Accept-Encoding", "identity");
     }
 
     /** Reads the usage in the JSON object of a {@code 2xx} answer, as an event and a limiter get it. */
@@ -1402,54 +1398,8 @@ public final class HttpEgress implements AutoCloseable {
      */
     private CompletableFuture<HttpResponse<RawByteStream>> send(
             CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
-        HttpRequest request = traced(sentOnce(whileOpen(cancel, requestFactory)));
+        HttpRequest request = traced(whileOpen(cancel, requestFactory));
         return whileOpen(cancel, () -> client.sendAsync(request, RawByteStream.bodyHandler()));
-    }
-
-    private static final Flow.Subscription NO_SUBSCRIPTION =
-            new Flow.Subscription() {
-                @Override
-                public void request(long n) {
-                    // Nothing is given out.
-                }
-
-                @Override
-                public void cancel() {
-                    // Nothing is held.
-                }
-            };
-
-    /**
-     * {@code request}, whose body can be read once if it is a {@code POST}. The JDK sends a request
-     * again that an HTTP/2 server refused ({@code REFUSED_STREAM}, {@code GOAWAY}), past the retry
-     * policy, the limiter and the observer ({@code spec/v0.3.md} §6.1, "One send per attempt").
-     */
-    private static HttpRequest sentOnce(HttpRequest request) {
-        HttpRequest.BodyPublisher body = request.bodyPublisher().orElse(null);
-        if (body == null || !"POST".equals(request.method())) {
-            return request;
-        }
-        AtomicBoolean sent = new AtomicBoolean(false);
-        HttpRequest.BodyPublisher once =
-                new HttpRequest.BodyPublisher() {
-                    @Override
-                    public long contentLength() {
-                        return body.contentLength();
-                    }
-
-                    @Override
-                    public void subscribe(Flow.Subscriber<? super ByteBuffer> subscriber) {
-                        if (sent.compareAndSet(false, true)) {
-                            body.subscribe(subscriber);
-                        } else {
-                            subscriber.onSubscribe(NO_SUBSCRIPTION);
-                            subscriber.onError(
-                                    new IOException(
-                                            "the server refused the request before it processed it"));
-                        }
-                    }
-                };
-        return HttpRequest.newBuilder(request, (_, _) -> true).method("POST", once).build();
     }
 
     /** Runs {@code step} while the provider cannot be closed, unless it or the call has ended. */

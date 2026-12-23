@@ -11,6 +11,7 @@ use crate::adapters::{
 use crate::egress::{Decoder, Stated};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
+use crate::provider::check_json_depth;
 use crate::sse::{SseEvent, SseParser};
 use crate::types::{
     SpeechChunk, SpeechFormat, SpeechRequest, SpeechResponse, SpeechUsage, TokenUsage,
@@ -33,6 +34,10 @@ pub(crate) fn preflight(
     if request.model.trim().is_empty() {
         return refuse("request.model must not be empty");
     }
+    check_json_depth(
+        "request.provider_options",
+        request.provider_options.values(),
+    )?;
     if request.input.is_empty() {
         return refuse("request.input must not be empty");
     }

@@ -149,7 +149,8 @@ All notable changes to `descoped/llm-client` are documented here.
   sends again. In Python an address without a host, such as `mailto:`, did the same.
 - **JSON nested too deeply to encode is `configuration`.** In Python, TypeScript and Java a schema, an argument or
   `provider_options` like that raised `RecursionError`, `RangeError`, `StackOverflowError` or an exception of Jackson.
-  In an answer it is `parse`. A cassette of Python copies an answer of any depth.
+  In Rust it ended the process, and now more than 500 levels are refused. In Go it was `internal`. In an answer it is
+  `parse`. A cassette of Python copies an answer of any depth.
 - **Python: reading a stream while another task closes it is `cancelled`** and no longer an error of `httpx`.
 - **Rust and Go: `on_call_end` comes after the stream is torn down.** For a stream dropped early in Rust, and one that
   failed or was cancelled in Go, it came before the connection was closed.
@@ -157,9 +158,11 @@ All notable changes to `descoped/llm-client` are documented here.
   the connection open in TypeScript, Python, Java and Go. In Java and Go its place at the limiter was lost too.
 - **Java: a stream cancelled while a read waits gives back its place at the limiter at once,** and wipes its copy of the
   key. Both waited until the caller closed the stream.
-- **Java and Go: a `POST` that an HTTP/2 server refuses is sent once per attempt.** The HTTP library of the language
-  sent it again by itself, up to thousands of times in Go, past `NoRetry`, the limiter and the observer. It is `http`
-  now, and the retry policy decides.
+- **Go: a `POST` that an HTTP/2 server refuses is sent once per attempt.** `net/http` sent it again by itself, up to
+  thousands of times, past `NoRetry`, the limiter and the observer. It is `http` now, and the retry policy decides.
+- **Java: more than about 100 calls run at once on one provider.** The JDK opens one HTTP/2 connection to a server, and
+  every call past the number of streams the server allows on it failed with `http`. The client speaks HTTP/1.1 now, as
+  in Rust, TypeScript and Python, and opens a connection for each call that runs.
 - **TypeScript: a stream reports its call once.** A second iteration of a stream that had ended reported it again.
 - **TypeScript: `transcribe` with a `prompt` of `null`** sent the text "null".
 - **Rust: a stream whose runtime has shut down fails with `http`.** It ended as if the answer were complete.

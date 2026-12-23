@@ -56,7 +56,9 @@ class DeepJsonTest {
     }
 
     private static List<LlmRequest> requests(int levels) {
-        JsonValue.JsonObject deep = nested(levels, a -> object("a", a));
+        // A number at each level: the codec writes those of a call's input.
+        JsonValue.JsonObject deep =
+                nested(levels, a -> JsonValue.objectBuilder().put("a", 1).put("b", a).build());
         return List.of(
                 request(Message.user("a"))
                         .tools(List.of(new ToolDefinition("f", "", schema(levels))))

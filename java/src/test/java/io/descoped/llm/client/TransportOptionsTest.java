@@ -20,11 +20,13 @@ import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -47,6 +49,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.net.ssl.KeyManagerFactory;
@@ -439,15 +442,10 @@ class TransportOptionsTest {
                         .build());
     }
 
-    /**
-     * A {@code POST} that an HTTP/2 server refuses before it processes it is not sent again inside
-     * its attempt (spec section 6.1), and HTTP/2 is offered at all. The shared server speaks no
-     * HTTP/2.
-     */
-    @ParameterizedTest
-    @CsvSource({"RST_STREAM", "GOAWAY"})
-    void aPostIsSentOncePerAttemptOverHttp2(String refusal) throws Exception {
-        AtomicInteger posts = new AtomicInteger();
+    /** A server that speaks HTTP/2 would allow only so many calls on the JDK's one connection to it. */
+    @Test
+    void moreCallsRunAtOnceThanAnHttp2ConnectionAllows() throws Exception {
+        List<ChunkStream> open = new ArrayList<>();
         try (SSLServerSocket listener = http2Listener();
                 Provider provider =
                         LlmProviders.create(
@@ -457,15 +455,113 @@ class TransportOptionsTest {
                                         .retryPolicy(NoRetry.INSTANCE)
                                         .trustAnchorsPem(TckConformanceTest.tlsFile("authority.pem"))
                                         .build())) {
-            Thread.ofVirtual().start(() -> refusePosts(listener, posts, refusal));
+            Thread.ofVirtual().start(() -> holdStreams(listener));
             Chat chat = provider.chat().orElseThrow();
-            LlmProviderException thrown =
-                    assertTimeoutPreemptively(
-                            Duration.ofSeconds(10),
-                            () -> assertThrows(LlmProviderException.class, () -> chat.dispatch(PING)));
-            assertInstanceOf(LlmProviderError.Http.class, thrown.error());
-            assertEquals(1, posts.get());
+            for (int i = 0; i < 120; i++) {
+                open.add(chat.dispatchStream(PING));
+            }
+            assertEquals(120, open.size());
+        } finally {
+            open.forEach(ChunkStream::close);
         }
+    }
+
+    /** Starts an answer to every request and leaves it open; 100 at once on an HTTP/2 connection. */
+    private static void holdStreams(SSLServerSocket listener) {
+        try {
+            while (true) {
+                SSLSocket socket = (SSLSocket) listener.accept();
+                Thread.ofVirtual().start(() -> holdStreams(socket));
+            }
+        } catch (IOException _) {
+            // The test closed it.
+        }
+    }
+
+    private static void holdStreams(SSLSocket socket) {
+        try (socket) {
+            socket.startHandshake();
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            OutputStream out = socket.getOutputStream();
+            if (!"h2".equals(socket.getApplicationProtocol())) {
+                out.write("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n".getBytes(UTF_8));
+                in.transferTo(OutputStream.nullOutputStream());
+                return;
+            }
+            // SETTINGS with MAX_CONCURRENT_STREAMS 100 (RFC 9113 §6.5).
+            out.write(new byte[] {0, 0, 6, 0x4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 100});
+            in.skipNBytes("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".length());
+            while (true) {
+                int lengthAndType = in.readInt();
+                int flags = in.readUnsignedByte();
+                int stream = in.readInt();
+                in.skipNBytes(lengthAndType >>> 8);
+                if ((lengthAndType & 0xff) == 0 && (flags & 1) != 0) { // the last DATA
+                    // HEADERS with ":status: 200", the eighth entry of HPACK's static table.
+                    ByteBuffer head = ByteBuffer.allocate(10).putInt(1 << 8 | 0x1).put((byte) 0x4);
+                    out.write(head.putInt(stream).put((byte) 0x88).array());
+                }
+            }
+        } catch (IOException _) {
+            // The client closed it.
+        }
+    }
+
+    /** A {@code POST} whose kept-alive connection the server closes unanswered is not sent again. */
+    @Test
+    void aPostIsSentOncePerAttempt() throws Exception {
+        AtomicInteger posts = new AtomicInteger();
+        String answer =
+                "{\"choices\":[{\"message\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}";
+        try (ServerSocket listener = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+                Provider provider =
+                        LlmProviders.create(
+                                profile("http://127.0.0.1:" + listener.getLocalPort()),
+                                null,
+                                ClientOptions.builder().retryPolicy(NoRetry.INSTANCE).build())) {
+            Thread.ofVirtual()
+                    .start(
+                            () -> {
+                                while (!listener.isClosed()) {
+                                    try (Socket socket = listener.accept()) {
+                                        readPost(socket, posts);
+                                        socket.getOutputStream()
+                                                .write(
+                                                        ("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n"
+                                                                        + "content-length: "
+                                                                        + answer.length()
+                                                                        + "\r\n\r\n"
+                                                                        + answer)
+                                                                .getBytes(UTF_8));
+                                        readPost(socket, posts);
+                                    } catch (IOException _) {
+                                        // The client closed it.
+                                    }
+                                }
+                            });
+            Chat chat = provider.chat().orElseThrow();
+            assertEquals("a", chat.dispatch(PING).text());
+            LlmProviderException thrown =
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(PING));
+            assertInstanceOf(LlmProviderError.Http.class, thrown.error());
+            assertEquals(2, posts.get());
+        }
+    }
+
+    private static void readPost(Socket socket, AtomicInteger posts) throws IOException {
+        var in = socket.getInputStream();
+        StringBuilder head = new StringBuilder();
+        while (head.indexOf("\r\n\r\n") < 0) {
+            int next = in.read();
+            if (next < 0) {
+                throw new EOFException();
+            }
+            head.append((char) next);
+        }
+        var length = Pattern.compile("(?i)content-length: *(\\d+)").matcher(head);
+        assertTrue(length.find());
+        in.skipNBytes(Integer.parseInt(length.group(1)));
+        posts.incrementAndGet();
     }
 
     private static SSLServerSocket http2Listener() throws Exception {
@@ -494,54 +590,9 @@ class TransportOptionsTest {
                         context.getServerSocketFactory()
                                 .createServerSocket(0, 50, InetAddress.getLoopbackAddress());
         SSLParameters parameters = listener.getSSLParameters();
-        parameters.setApplicationProtocols(new String[] {"h2"});
+        parameters.setApplicationProtocols(new String[] {"h2", "http/1.1"});
         listener.setSSLParameters(parameters);
         return listener;
-    }
-
-    /** Counts the complete requests on HTTP/2 connections (RFC 9113) and refuses each. */
-    private static void refusePosts(SSLServerSocket listener, AtomicInteger posts, String refusal) {
-        try {
-            while (true) {
-                SSLSocket socket = (SSLSocket) listener.accept();
-                Thread.ofVirtual().start(() -> refusePosts(socket, posts, refusal));
-            }
-        } catch (IOException _) {
-            // The test closed it.
-        }
-    }
-
-    private static void refusePosts(SSLSocket socket, AtomicInteger posts, String refusal) {
-        try (socket) {
-            socket.startHandshake();
-            if (!"h2".equals(socket.getApplicationProtocol())) {
-                return;
-            }
-            DataInputStream in = new DataInputStream(socket.getInputStream());
-            OutputStream out = socket.getOutputStream();
-            out.write(new byte[] {0, 0, 0, 0x4, 0, 0, 0, 0, 0}); // SETTINGS
-            in.skipNBytes("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".length());
-            while (true) {
-                int lengthAndType = in.readInt();
-                int flags = in.readUnsignedByte();
-                int stream = in.readInt();
-                in.skipNBytes(lengthAndType >>> 8);
-                if ((lengthAndType & 0xff) == 0 && (flags & 1) != 0) { // the last DATA
-                    posts.incrementAndGet();
-                    ByteBuffer frame =
-                            "GOAWAY".equals(refusal)
-                                    ? ByteBuffer.allocate(17).putInt(8 << 8 | 0x7)
-                                    : ByteBuffer.allocate(13)
-                                            .putInt(4 << 8 | 0x3)
-                                            .put((byte) 0)
-                                            .putInt(stream)
-                                            .putInt(0x7); // REFUSED_STREAM
-                    out.write(frame.array());
-                }
-            }
-        } catch (IOException _) {
-            // The client closed it.
-        }
     }
 
     /** A self-signed certificate and its key as PEM, made by the JDK's keytool. */

@@ -1110,7 +1110,7 @@ func (c *anthropicOpenBlock) end() ([]StreamingChunk, error) {
 	}
 	args, err := jsonInString(started)
 	if err != nil {
-		return nil, NewInternalError(fmt.Sprintf("serialize tool input: %v", err))
+		return nil, NewParseError(fmt.Sprintf("serialize tool input: %v", err))
 	}
 	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: string(args)}, ToolUseStopChunk{}}, nil
 }

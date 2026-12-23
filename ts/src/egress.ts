@@ -959,6 +959,36 @@ function acquirePermit(
 /** Tears down a stream that is garbage-collected before it ended. Nothing the teardown holds may hold the stream. */
 const ABANDONED_STREAMS = new FinalizationRegistry<() => Promise<void>>((teardown) => void teardown());
 
+/**
+ * The stream over `generate`, torn down when it is collected. A pending read keeps the stream reachable: `next` holds
+ * it until the read ends. In a scope of its own, because closures of one scope share what they capture: `teardown`,
+ * which the registry holds, must not reach the stream.
+ */
+function abandonable<C>(
+  generate: () => AsyncGenerator<C, void, void>,
+  teardown: () => Promise<void>,
+): AsyncIterable<C> {
+  const stream: AsyncIterable<C> = {
+    [Symbol.asyncIterator](): AsyncIterator<C> {
+      const inner = generate();
+      return {
+        next: () => inner.next().finally(() => void stream),
+        // The generator takes a close only after the read it waits in: the teardown ends that read.
+        async return(value?: unknown): Promise<IteratorResult<C>> {
+          await teardown();
+          return inner.return(value as undefined);
+        },
+        async throw(err?: unknown): Promise<IteratorResult<C>> {
+          await teardown();
+          return inner.throw(err);
+        },
+      };
+    },
+  };
+  ABANDONED_STREAMS.register(stream, teardown);
+  return stream;
+}
+
 /** The options a provider keeps: the TLS options are read once, when it is built (spec §6.6). */
 export type EgressOptions = Omit<ResolvedClientOptions, "trustAnchorsPem" | "clientIdentity">;
 
@@ -1585,28 +1615,7 @@ export class HttpEgress {
       }
     }
 
-    const stream: AsyncIterable<C> = {
-      [Symbol.asyncIterator](): AsyncIterator<C> {
-        const inner = generate();
-        // The iterator keeps the stream reachable, so a stream is only collected when no iterator of it is.
-        const iterator: AsyncIterator<C> & { readonly owner: AsyncIterable<C> } = {
-          owner: this,
-          next: () => inner.next(),
-          // The generator takes a close only after the read it waits in: the teardown ends that read.
-          async return(value?: unknown): Promise<IteratorResult<C>> {
-            await teardown();
-            return inner.return(value as undefined);
-          },
-          async throw(err?: unknown): Promise<IteratorResult<C>> {
-            await teardown();
-            return inner.throw(err);
-          },
-        };
-        return iterator;
-      },
-    };
-    ABANDONED_STREAMS.register(stream, teardown);
-    return stream;
+    return abandonable(generate, teardown);
   }
 }
 

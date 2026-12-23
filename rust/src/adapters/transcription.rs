@@ -10,6 +10,7 @@ use crate::adapters::{
 };
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
+use crate::provider::check_json_depth;
 use crate::types::{
     MediaSource, TranscriptSegment, TranscriptWord, TranscriptionRequest, TranscriptionResponse,
     TranscriptionUsage,
@@ -42,6 +43,10 @@ pub(crate) fn preflight<'a>(
     if request.model.trim().is_empty() {
         return refuse("request.model must not be empty");
     }
+    check_json_depth(
+        "request.provider_options",
+        request.provider_options.values(),
+    )?;
     if request.languages.iter().any(String::is_empty) {
         return refuse("request.languages must not hold an empty code");
     }
