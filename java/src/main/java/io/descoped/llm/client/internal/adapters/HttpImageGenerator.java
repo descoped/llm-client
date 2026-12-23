@@ -121,7 +121,7 @@ public final class HttpImageGenerator implements ImageGenerator {
             case GEMINI -> {
                 refuseField("size", size != null);
                 refuseField("quality", request.quality() != null);
-                refuseField("count", request.count() != null);
+                refuseField("count above 1", request.count() != null && request.count() > 1);
                 refuseField("seed", seed != null);
                 if (request.outputFormat() == ImageFormat.WEBP) {
                     throw refused("gemini makes no webp");

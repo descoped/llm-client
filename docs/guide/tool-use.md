@@ -104,7 +104,7 @@ Tool results can also carry `data`, a provider-specific JSON object required by 
 - **Gemini minted IDs and tool-name lookup.** When Gemini omits `functionCall.id`, the adapter mints
   `gemini:<name>:<uuid>` locally for result correlation and strips minted IDs on replay, including when the tool name
   contains a colon (`ns:get_weather`). It recovers each `functionResponse.name` from prior `tool_use` blocks and fails
-  with `internal` if a `tool_use_id` is unknown.
+  with `configuration` if a `tool_use_id` is unknown.
 - **Truncated tool calls and finish reasons.** A tool call truncated by `max_tokens` (or by a content filter on
   OpenAI-family adapters) is discarded while preserving that finish reason. Streaming responses drop incomplete calls
   under `stop_sequence`, `malformed_output`, and `filtered` on every adapter. On `anthropic`, unary `dispatch` cannot

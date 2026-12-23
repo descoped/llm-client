@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import media_url
+from descoped_llm_client.adapters._errors import openai_dialect_error, refuse_upstream_error
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters.system_one import (
     _check_sum,
@@ -41,7 +42,7 @@ from descoped_llm_client.decision import (
 )
 from descoped_llm_client.egress import ErrorResponse
 from descoped_llm_client.error import LlmProviderError
-from descoped_llm_client.types import _loads_strict_json
+from descoped_llm_client.types import ProviderKind, _loads_strict_json
 
 #: What OpenAI's route can send: every question type, a JSON state, a state made of parts and a
 #: refusal, and no definitions of yes and no, for which its ``predicate`` has no field.
@@ -169,6 +170,9 @@ def parse_openai_decision(request: DecisionRequest, raw_body: bytes) -> Decision
     "Reading the answer"): the answers are matched to the questions by ``name``, and a body that
     breaks a rule is `parse`."""
     body = _read_body(raw_body)
+    refuse_upstream_error(
+        ProviderKind.OPENAI, body.get("error"), lambda resp: classify_error(resp, request.model)
+    )
     model = body.pop("model", None)
     usage = _usage(body.pop("usage", None))
     answers = body.pop("answers", None)
@@ -307,6 +311,12 @@ def _listed(
     probabilities = tuple(read[key] for key in keys)
     _check_sum(probabilities, fail)
     return probabilities
+
+
+def classify_error(resp: ErrorResponse, model: str) -> LlmProviderError:
+    """The error of OpenAI's decision route: the state that is too long, then the errors of the
+    `openai` kind."""
+    return over_context(resp, model) or openai_dialect_error(resp, model)
 
 
 def over_context(resp: ErrorResponse, model: str) -> LlmProviderError | None:

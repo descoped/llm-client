@@ -69,7 +69,7 @@ func NewGeminiProvider(
 		return nil, NewConfigurationError("gemini provider requires a valid credential")
 	}
 
-	caps := advertisedCapabilities(options,
+	defaults := []ChatCapability{
 		CapabilityStreaming,
 		CapabilityToolUse,
 		CapabilityStructuredOutputs,
@@ -77,10 +77,13 @@ func NewGeminiProvider(
 		CapabilityWebSearch,
 		CapabilityWebFetch,
 		CapabilityCodeExecution,
-		CapabilityMCP,
 		CapabilityComputerUse,
 		CapabilityFileSearch,
-	)
+	}
+	// Vertex AI has no MCP servers in generateContent (spec §2.5).
+	if !isVertex {
+		defaults = append(defaults, CapabilityMCP)
+	}
 
 	return &GeminiProvider{
 		profile:          profile,
@@ -91,7 +94,7 @@ func NewGeminiProvider(
 		vertexProject:    vertexProject,
 		vertexLocation:   vertexLocation,
 		egress:           newHTTPEgress(options, profile, cred, client),
-		chatCapabilities: caps,
+		chatCapabilities: advertisedCapabilities(options, defaults...),
 	}, nil
 }
 
@@ -314,8 +317,7 @@ func (p *GeminiProvider) Embedder() (Embedder, bool) {
 		url:           p.embeddingsURL,
 		body:          geminiEmbeddingBody,
 		applyHeaders:  p.applyHeaders,
-		textTooLong:   geminiTextTooLong,
-		classifyError: classifyGeminiError,
+		classifyError: classifyGeminiEmbeddingError,
 		read:          parseGeminiEmbeddings,
 	}, true
 }
@@ -394,6 +396,7 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	seenTokens := make(map[string]struct{})
 	pageToken := ""
 	call := listModelsCall()
+	classify := func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, "") }
 
 	for page := 1; page <= MaxModelListPages; page++ {
 		val, err := unaryCall(p.egress, ctx, call,
@@ -408,8 +411,8 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
 				}
 				return httpReq, nil
 			},
-			func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, "") },
-			parseModelsPage("Gemini"),
+			classify,
+			parseModelsPage(ProviderKindGemini, "Gemini", classify),
 			noUsage[map[string]any],
 		)
 		if err != nil {
@@ -700,7 +703,7 @@ func geminiFunctionCallPart(b ToolUseBlock) map[string]any {
 func geminiFunctionResponsePart(b ToolResultBlock, idToName map[string]string) (map[string]any, error) {
 	name, ok := idToName[b.ToolUseID]
 	if !ok {
-		return nil, NewInternalError(fmt.Sprintf("unknown tool_use_id %q in tool_result", b.ToolUseID))
+		return nil, NewConfigurationError(fmt.Sprintf("unknown tool_use_id %q in tool_result", b.ToolUseID))
 	}
 	fr := map[string]any{"name": name}
 	if realID, ok := outboundCallID(b.ToolUseID); ok {
@@ -1176,20 +1179,17 @@ func readGeminiAnswer(raw []byte, what, model string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if errObj, ok := jsonMap(answer, "error"); ok {
-		return nil, geminiStreamError(errObj, model)
+	if err := refuseGeminiError(answer, model); err != nil {
+		return nil, err
 	}
 	return answer, nil
 }
 
-// geminiStreamError is an error object after the 2xx head: it ends the call as that body would end a non-2xx
-// response whose status is its code (spec §7), without a delay hint; nothing is retried.
-func geminiStreamError(errObj map[string]any, model string) *LlmProviderError {
-	status := http.StatusInternalServerError
-	if code, ok := jsonUint64(errObj, "code"); ok && code >= 400 && code <= 599 {
-		status = int(code)
-	}
-	return classifyGeminiError(errorResponse{status: status, body: errorBody(errObj), kind: ProviderKindGemini}, model)
+// refuseGeminiError refuses an answer or an event that is an error object (spec §7).
+func refuseGeminiError(answer map[string]any, model string) error {
+	return refuseUpstreamError(ProviderKindGemini, answer, func(r errorResponse) *LlmProviderError {
+		return classifyGeminiError(r, model)
+	})
 }
 
 type geminiStreamTranslator struct {
@@ -1214,10 +1214,8 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 		return nil, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
 	}
 
-	// An error after the 2xx head ends the stream as that body would end a non-2xx response whose status
-	// is its code (spec §7), without a delay hint; nothing is retried.
-	if errObj, ok := jsonMap(val, "error"); ok {
-		return nil, geminiStreamError(errObj, t.model)
+	if err := refuseGeminiError(val, t.model); err != nil {
+		return nil, err
 	}
 
 	var chunks []StreamingChunk

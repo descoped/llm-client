@@ -39,9 +39,7 @@ import io.descoped.llm.client.Transcriber;
 import io.descoped.llm.client.TranscriptionRequest;
 import io.descoped.llm.client.TranscriptionResponse;
 import io.descoped.llm.client.error.LlmProviderError;
-import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
-import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.SseEvent;
@@ -53,6 +51,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -181,7 +180,7 @@ public final class OpenAiResponsesProvider implements Provider {
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
                     () -> postRequest(endpointUri(), "application/json", tokens.encode(wire)),
-                    resp -> classifyError(resp, model),
+                    resp -> VendorErrors.openAiDialect(resp, model),
                     body -> parseBody(AdapterSupport.readAnswer(body, "Responses"), model),
                     LlmResponse::usage);
         }
@@ -208,7 +207,7 @@ public final class OpenAiResponsesProvider implements Provider {
                                 authApplier.apply(rb);
                                 return rb.build();
                             },
-                            resp -> classifyError(resp, request.model()));
+                            resp -> VendorErrors.openAiDialect(resp, request.model()));
 
             List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
             ResponsesStreamTranslator translator = new ResponsesStreamTranslator(request.model());
@@ -225,15 +224,6 @@ public final class OpenAiResponsesProvider implements Provider {
         return rb.build();
     }
 
-    private static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
-        AdapterSupport.OpenAiErrorParse err =
-                AdapterSupport.parseOpenAiError(resp.status(), resp.body(), model);
-        if (err.classified() != null) {
-            return err.classified();
-        }
-        return HttpEgress.classifyGenericStatus(resp, err.fallbackMessage());
-    }
-
     @Override
     public List<ModelInfo> listModels(CancellationToken cancel) {
         lifecycle.enter(cancel);
@@ -246,8 +236,8 @@ public final class OpenAiResponsesProvider implements Provider {
                     authApplier.apply(rb);
                     return rb.build();
                 },
-                resp -> classifyError(resp, ""),
-                body -> AdapterSupport.parseOpenAiModelsList(body, false),
+                resp -> VendorErrors.openAiDialect(resp, ""),
+                body -> AdapterSupport.parseOpenAiModelsList(ProviderKind.OPENAI, body),
                 _ -> null);
     }
 
@@ -280,9 +270,7 @@ public final class OpenAiResponsesProvider implements Provider {
                                     decisionsUri(),
                                     "application/json",
                                     AdapterSupport.jsonBody(body)),
-                    resp ->
-                            OpenAiDecisions.overContext(resp, model)
-                                    .orElseGet(() -> classifyError(resp, model)),
+                    resp -> OpenAiDecisions.classifyError(resp, model),
                     raw -> parseDecisionAnswer(request, raw),
                     SystemOneProvider::callUsage);
         }
@@ -357,19 +345,19 @@ public final class OpenAiResponsesProvider implements Provider {
         }
 
         @Override
-        public Optional<LlmProviderError> textTooLong(
+        public LlmProviderError classifyEmbeddingError(
                 HttpEgress.ErrorResponse resp, String model) {
-            return Embeddings.openAiTextTooLong(resp, model);
+            return Embeddings.openAiError(resp, model);
         }
 
         @Override
         public LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
-            return OpenAiResponsesProvider.classifyError(resp, model);
+            return VendorErrors.openAiDialect(resp, model);
         }
 
         @Override
         public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
-            return OpenAiChatProvider.parseEmbeddings(body, request, false);
+            return OpenAiChatProvider.parseEmbeddings(kind(), body, request);
         }
 
         @Override
@@ -391,7 +379,7 @@ public final class OpenAiResponsesProvider implements Provider {
 
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
-            return OpenAiChatProvider.parseTranscript(body, model, false);
+            return OpenAiChatProvider.parseTranscript(kind(), body, model);
         }
 
         @Override
@@ -411,12 +399,12 @@ public final class OpenAiResponsesProvider implements Provider {
         @Override
         public LlmProviderError classifyImageError(
                 HttpEgress.ErrorResponse resp, String model) {
-            return Images.refusedPrompt(resp.body()).orElseGet(() -> classifyError(resp, model));
+            return classifyError(resp, model);
         }
 
         @Override
         public ImageResponse readImages(byte[] body, String model) {
-            return OpenAiChatProvider.parseImages(body, model, false);
+            return OpenAiChatProvider.parseImages(kind(), body, model);
         }
     }
 
@@ -968,7 +956,7 @@ public final class OpenAiResponsesProvider implements Provider {
         }
         Optional<JsonValue.JsonObject> error = obj.getObject("error");
         if (error.isPresent()) {
-            throw classifyErrorObject(error.get(), fallbackModel).toException();
+            throw errorObject(error.get(), fallbackModel).toException();
         }
         checkEnded(status);
         boolean isIncomplete = "incomplete".equals(status);
@@ -1077,41 +1065,25 @@ public final class OpenAiResponsesProvider implements Provider {
     }
 
     /**
-     * The error an OpenAI error object gives outside an error response: a stream's {@code error}
-     * event, or the {@code error} of a failed response (spec §7).
+     * The error of an OpenAI error object after a {@code 2xx} head: the {@code error} of an answer or of
+     * a failed response, or a stream's {@code error} event.
      */
-    private static LlmProviderError classifyErrorObject(JsonValue.JsonObject error, String model) {
-        String code = error.getString("code").orElse("");
-        // The event's own type "error" is not an error type.
-        String type =
-                error.getString("type").filter(t -> !"error".equals(t)).orElse("");
-        String message = error.getString("message").orElse(AdapterSupport.NO_ERROR_MESSAGE);
-        if (AdapterSupport.isOpenAiContextOverflow(code, type, message)) {
-            return new LlmProviderError.ContextExceeded(model);
-        }
-        boolean quota = AdapterSupport.isOpenAiQuotaCode(code);
-        if (quota
-                || "rate_limit_exceeded".equals(code)
-                || "rate_limit_error".equals(type)) {
-            return new LlmProviderError.RateLimited(
-                            quota ? RateLimitReason.QUOTA : RateLimitReason.RATE, null);
-        }
-        int serverSide = AdapterSupport.openAiTransientStatus(code, type);
-        if (serverSide != 0) {
-            // The detail names the vendor's code (else type), never the HTTP status
-            // (spec §2.6).
-            String name = !code.isEmpty() ? code : type;
-            String detail = name.isEmpty() ? message : name + ": " + message;
-            return new LlmProviderError.Transient(serverSide, detail);
-        }
-        String formatted = !code.isEmpty() ? code + ": " + message : message;
-        return new LlmProviderError.Status(400, formatted);
+    private static LlmProviderError errorObject(JsonValue.JsonObject error, String model) {
+        return VendorErrors.afterHead(
+                ProviderKind.OPENAI, error, resp -> VendorErrors.openAiDialect(resp, model));
+    }
+
+    /** An {@code error} event as the error object it is: its own type is no error type. */
+    private static JsonValue.JsonObject withoutType(JsonValue.JsonObject event) {
+        Map<String, JsonValue> fields = new LinkedHashMap<>(event.fields());
+        fields.remove("type");
+        return new JsonValue.JsonObject(fields);
     }
 
     /** A failed response is the error it names, never an answer (spec §7). */
     private static LlmProviderError failedResponseError(JsonValue.JsonObject response, String model) {
         return response.getObject("error")
-                .map(error -> classifyErrorObject(error, model))
+                .map(error -> errorObject(error, model))
                 .orElseGet(() -> new LlmProviderError.Transient(500, "response.failed"));
     }
 
@@ -1280,7 +1252,9 @@ public final class OpenAiResponsesProvider implements Provider {
                     chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
                 }
                 case "error" -> {
-                    throw classifyErrorObject(val.getObject("error").orElse(val), requestedModel)
+                    throw errorObject(
+                                    val.getObject("error").orElseGet(() -> withoutType(val)),
+                                    requestedModel)
                             .toException();
                 }
                 default -> {}

@@ -79,6 +79,15 @@ impl Secrets {
                 status,
                 message: self.redact(message),
             },
+            LlmProviderError::RateLimited {
+                reason,
+                retry_after_seconds,
+                message,
+            } => LlmProviderError::RateLimited {
+                reason,
+                retry_after_seconds,
+                message: message.map(|message| self.redact(message)),
+            },
             LlmProviderError::Parse { detail } => LlmProviderError::Parse {
                 detail: self.redact(detail),
             },
@@ -93,7 +102,6 @@ impl Secrets {
             | LlmProviderError::CapabilityUnsupported { .. }
             | LlmProviderError::ContextExceeded { .. }
             | LlmProviderError::Filtered { .. }
-            | LlmProviderError::RateLimited { .. }
             | LlmProviderError::UpstreamTimeout { .. } => error,
         }
     }

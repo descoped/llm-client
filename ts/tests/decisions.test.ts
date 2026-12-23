@@ -25,7 +25,7 @@ import {
   type Provider,
 } from "../src/index.js";
 import { errorText, systemOneBody } from "../src/adapters/system_one.js";
-import { openRouterErrorMessage } from "../src/adapters/openai_chat.js";
+import { openRouterErrorMessage } from "../src/adapters/errors.js";
 
 /** What a `system_one` or an `openrouter` decider can send. */
 const SYSTEM_ONE: DecisionCapabilities = {

@@ -208,11 +208,12 @@ form.
 | `probabilities` without exactly one entry per option or level, or not adding up to `1` within `0.02` | `parse` |
 | An answer body nested more than 64 levels deep | `parse` |
 | An image OpenAI cannot read or fetch (`400`) | `status` |
-| HTTP `429` | `rate_limited` (`rate`) |
-| HTTP `402` from OpenRouter | `configuration`; `rate_limited` when the account's running calls fill its budget |
+| HTTP `429` | `rate_limited` (`rate`; `quota` when OpenAI's error code says the credit or limit is spent) |
+| HTTP `402` | `rate_limited` (`quota`; `rate` when OpenRouter says the account's running calls fill its budget) |
 | HTTP `403` from OpenRouter for moderation | `filtered` |
-| Any other `5xx`, `529` included, and `408` from OpenRouter | `transient` |
+| `408`, and any other `5xx`, `529` included | `transient` |
 | Any other status | `status` |
+| An `error` object in a `2xx` answer | [As an HTTP error with that body](errors.md#provider-error-variants) |
 
 A server may also shorten a long state to fit the model without saying so. That answer looks like any other, and the
 client cannot detect it. The full rules are in [the specification](../../spec/v0.3.md#76-decider-contract).

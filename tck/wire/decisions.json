@@ -4854,7 +4854,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 7
+          "retry_after_seconds": 7,
+          "message": "Rate limit exceeded"
         }
       }
     },
@@ -6151,7 +6152,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "Rate limit exceeded for model `liquid/d1.2`."
         }
       }
     },
@@ -8663,7 +8665,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "rate_limit_exceeded: Rate limit reached for gpt-6-luna."
         }
       }
     },
@@ -9945,6 +9948,503 @@
         "error": {
           "kind": "configuration"
         }
+      }
+    },
+    {
+      "id": "wire/decisions/err-402",
+      "description": "A 402 is rate_limited with reason quota on System One too, also when its text has an over-context phrase",
+      "mode": "decide",
+      "profile": { "id": "system-one", "kind": "system_one" },
+      "credential": { "kind": "api_key", "key": "ts-tck-key" },
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              { "name": "delivery", "description": "Shipping and delivery" },
+              { "name": "billing" },
+              { "name": "other" }
+            ]
+          },
+          { "kind": "yes_no", "id": "refund", "instructions": "Does the customer ask for a refund?" },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": ["low", "medium", "high"]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/systemone" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "detail": "max tokens exceeded: payment required" }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "max tokens exceeded: payment required" },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 402 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openrouter-402",
+      "description": "OpenRouter's 402 on a decision is spent credit: rate_limited with reason quota",
+      "mode": "decide",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "liquid/d1.2",
+        "state": {
+          "kind": "text",
+          "text": "Ticket 4471 from Dana Ruiz, sent 14 March 2026 at 09:45: the blue mug (order total 38.50 USD) arrived after 6 days with a crack. Priya Shah from support called her on 2 March 2026 and 9 March 2026. The order had 2 mugs and 3 plates."
+        },
+        "questions": [{ "kind": "yes_no", "id": "damaged", "instructions": "Is the product damaged?" }]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/decisions" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "code": 402, "message": "Insufficient credits" } }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Insufficient credits" } }
+    },
+    {
+      "id": "wire/decisions/err-200-error-body-402",
+      "description": "A System One server's 200 with an error object of code 402 is spent credit",
+      "mode": "decide",
+      "profile": { "id": "system-one", "kind": "system_one" },
+      "credential": { "kind": "api_key", "key": "ts-tck-key" },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              { "name": "delivery", "description": "Shipping and delivery" },
+              { "name": "billing" },
+              { "name": "other" }
+            ]
+          },
+          { "kind": "yes_no", "id": "refund", "instructions": "Does the customer ask for a refund?" },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": ["low", "medium", "high"]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/systemone" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "code": 402, "message": "Payment required" } }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" } }
+    },
+    {
+      "id": "wire/decisions/err-openai-content-filter",
+      "description": "A refused state is filtered on a decision",
+      "mode": "decide",
+      "profile": { "id": "openai-decide", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          { "kind": "yes_no", "id": "damaged", "instructions": "The customer reports a damaged product." }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/decisions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+                "type": null,
+                "param": "prompt",
+                "code": "content_filter"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
+    },
+    {
+      "id": "wire/decisions/err-408",
+      "description": "A 408 is transient on System One",
+      "mode": "decide",
+      "profile": { "id": "system-one", "kind": "system_one" },
+      "credential": { "kind": "api_key", "key": "ts-tck-key" },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              { "name": "delivery", "description": "Shipping and delivery" },
+              { "name": "billing" },
+              { "name": "other" }
+            ]
+          },
+          { "kind": "yes_no", "id": "refund", "instructions": "Does the customer ask for a refund?" },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": ["low", "medium", "high"]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/systemone" },
+          "response": {
+            "status": 408,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "detail": "Request timed out." }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 408, "detail": "Request timed out." }
+      }
+    },
+    {
+      "id": "wire/decisions/err-200-error-body-408",
+      "description": "A System One server's 200 with an error object of code 408 is transient",
+      "mode": "decide",
+      "profile": { "id": "system-one", "kind": "system_one" },
+      "credential": { "kind": "api_key", "key": "ts-tck-key" },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              { "name": "delivery", "description": "Shipping and delivery" },
+              { "name": "billing" },
+              { "name": "other" }
+            ]
+          },
+          { "kind": "yes_no", "id": "refund", "instructions": "Does the customer ask for a refund?" },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": ["low", "medium", "high"]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/systemone" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "code": 408, "message": "Request timed out." } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 408, "detail": "Request timed out." }
+      }
+    },
+    {
+      "id": "wire/decisions/err-200-error-body",
+      "description": "A System One server's 200 with an error object is that error and no answer; without a code it is status 400",
+      "mode": "decide",
+      "profile": { "id": "system-one", "kind": "system_one" },
+      "credential": { "kind": "api_key", "key": "ts-tck-key" },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              { "name": "delivery", "description": "Shipping and delivery" },
+              { "name": "billing" },
+              { "name": "other" }
+            ]
+          },
+          { "kind": "yes_no", "id": "refund", "instructions": "Does the customer ask for a refund?" },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": ["low", "medium", "high"]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/systemone" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "message": "The model is not loaded" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "status", "status": 400, "message": "The model is not loaded" }
+      }
+    },
+    {
+      "id": "wire/decisions/err-200-error-body-before-truncated",
+      "description": "The error object is read before truncated",
+      "mode": "decide",
+      "profile": { "id": "system-one", "kind": "system_one" },
+      "credential": { "kind": "api_key", "key": "ts-tck-key" },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              { "name": "delivery", "description": "Shipping and delivery" },
+              { "name": "billing" },
+              { "name": "other" }
+            ]
+          },
+          { "kind": "yes_no", "id": "refund", "instructions": "Does the customer ask for a refund?" },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": ["low", "medium", "high"]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/systemone" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "truncated": true, "error": { "code": 503, "message": "The model is loading" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 503, "detail": "The model is loading" }
+      }
+    },
+    {
+      "id": "wire/decisions/err-200-error-body-over-context",
+      "description": "The over-context phrases hold for an error object in a 200 body",
+      "mode": "decide",
+      "profile": { "id": "system-one", "kind": "system_one" },
+      "credential": { "kind": "api_key", "key": "ts-tck-key" },
+      "request": {
+        "model": "laya",
+        "state": {
+          "kind": "text",
+          "text": "A customer writes: my parcel never arrived and I want my money back."
+        },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [
+              { "name": "delivery", "description": "Shipping and delivery" },
+              { "name": "billing" },
+              { "name": "other" }
+            ]
+          },
+          { "kind": "yes_no", "id": "refund", "instructions": "Does the customer ask for a refund?" },
+          {
+            "kind": "score",
+            "id": "urgency",
+            "instructions": "How urgent is the message?",
+            "levels": ["low", "medium", "high"]
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/systemone" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 500,
+                "message": "input (13364 tokens) is too large to process. increase the physical batch size (current batch size: 512)"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "context_exceeded", "model": "laya" } }
+    },
+    {
+      "id": "wire/decisions/err-openrouter-error-in-200",
+      "description": "An error object in a 200 is the upstream's failure on a decision too",
+      "mode": "decide",
+      "profile": { "id": "openrouter-tck", "kind": "openrouter", "base_url_suffix": "/api/v1" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "request": {
+        "model": "liquid/d1.2",
+        "state": {
+          "kind": "text",
+          "text": "Ticket 4471 from Dana Ruiz, sent 14 March 2026 at 09:45: the blue mug (order total 38.50 USD) arrived after 6 days with a crack. Priya Shah from support called her on 2 March 2026 and 9 March 2026. The order had 2 mugs and 3 plates."
+        },
+        "questions": [{ "kind": "yes_no", "id": "damaged", "instructions": "Is the product damaged?" }]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/api/v1/decisions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "code": 502, "message": "Provider returned error" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 502, "detail": "Provider returned error" }
+      }
+    },
+    {
+      "id": "wire/decisions/err-openai-error-in-200",
+      "description": "OpenAI's over-context rule holds for an error object in a 200 body",
+      "mode": "decide",
+      "profile": { "id": "openai-decide", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          { "kind": "yes_no", "id": "damaged", "instructions": "The customer reports a damaged product." }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/decisions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Decision input exceeds the token limit.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "context_exceeded", "model": "gpt-6-luna" } }
+    },
+    {
+      "id": "wire/decisions/err-openai-server-error-in-200",
+      "description": "A type that names a server failure is transient on a decision",
+      "mode": "decide",
+      "profile": { "id": "openai-decide", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck" },
+      "request": {
+        "model": "gpt-6-luna",
+        "state": {
+          "kind": "text",
+          "text": "Order #4471: the blue ceramic mug I ordered on Monday arrived on Wednesday with a long crack down the side. I was also charged twice for it. Please refund the duplicate charge and send a replacement."
+        },
+        "questions": [
+          { "kind": "yes_no", "id": "damaged", "instructions": "The customer reports a damaged product." }
+        ]
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/decisions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The server had an error",
+                "type": "server_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 500, "detail": "server_error: The server had an error" }
       }
     }
   ]

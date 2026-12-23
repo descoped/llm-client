@@ -537,6 +537,8 @@ class ErrorResponse:
     body: bytes
     retry_after_ms: int | None
     kind: ProviderKind
+    #: Whether it is an error object after a `2xx` head, read as an answer with the status it gives.
+    after_head: bool = False
 
 
 def _outcome_error(exc: BaseException) -> LlmProviderError:

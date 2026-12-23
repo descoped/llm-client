@@ -3981,7 +3981,8 @@
         ],
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "insufficient_quota: You exceeded your current quota, please check your plan and billing details."
         },
         "observer": {
           "attempts": [
@@ -4058,7 +4059,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "rate_limit_exceeded: Rate limit reached for gpt-6-luna on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000."
         },
         "chunks": [
           {
@@ -9099,7 +9101,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "insufficient_quota: cr�dit"
         }
       }
     },
@@ -11040,6 +11043,1896 @@
           "status": 400,
           "message": "Invalid value for 'tool_choice': tool 'find_route' not found."
         }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-402-insufficient-balance",
+      "description": "DeepSeek's 402 for a spent balance names no quota code: rate_limited with reason quota, not retried",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Insufficient Balance",
+                "type": "unknown_error",
+                "param": null,
+                "code": "invalid_request_error"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "invalid_request_error: Insufficient Balance" },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 402 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-code-402",
+      "description": "An error chunk with the integer code 402 is spent credit, after the text before it",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              { "data": "data: {\"error\":{\"message\":\"Insufficient Balance\",\"code\":402}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "Insufficient Balance" }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-200-error-body-402",
+      "description": "A 200 whose body is an error with the integer code 402 is spent credit",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "message": "Insufficient Balance", "code": 402 } }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Insufficient Balance" } }
+    },
+    {
+      "id": "wire/openai-chat/err-400-billing-not-active",
+      "description": "A quota code on a 400 is rate_limited with reason quota, not retried",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Your account is not active, please check your billing details on our website.",
+                "type": "billing_not_active",
+                "param": null,
+                "code": "billing_not_active"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "billing_not_active: Your account is not active, please check your billing details on our website." },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 400 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-503-insufficient-quota",
+      "description": "A quota code on a 503 is spent credit: a policy that retries a 503 does not retry it",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 503,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "You exceeded your current quota.",
+                "type": "insufficient_quota",
+                "param": null,
+                "code": "insufficient_quota"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "insufficient_quota: You exceeded your current quota." },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 503 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-400-azure-content-filter",
+      "description": "Azure refuses a prompt with a 400 whose code is content_filter: filtered with reason safety",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+                "type": null,
+                "param": "prompt",
+                "code": "content_filter",
+                "status": 400
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
+    },
+    {
+      "id": "wire/openai-chat/err-200-error-body-content-filter",
+      "description": "The same refusal inside a 200 body is filtered",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+                "type": null,
+                "param": "prompt",
+                "code": "content_filter"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-content-filter",
+      "description": "The same refusal inside the stream is filtered, after the text before it",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"error\":{\"message\":\"The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.\",\"type\":null,\"param\":\"prompt\",\"code\":\"content_filter\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "filtered", "reason": { "kind": "safety" } }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-408",
+      "description": "A 408 is transient: the default policy does not retry it",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 408,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "message": "Request timed out.", "type": null, "param": null, "code": null }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 408, "detail": "Request timed out." },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 408 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "transient" }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-code-408",
+      "description": "An error chunk with the integer code 408 is transient",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              { "data": "data: {\"error\":{\"message\":\"Request timed out.\",\"code\":408}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "transient", "status": 408, "detail": "Request timed out." }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-custom-tool-call",
+      "description": "A tool call that is not a function call is parse",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [
+                      { "id": "call_1", "type": "custom", "custom": { "name": "run_sql", "input": "SELECT 1" } }
+                    ]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-custom-tool-call",
+      "description": "The same on a stream, after the text before it",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"local-model\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"custom\",\"custom\":{\"name\":\"run_sql\",\"input\":\"SELECT 1\"}}]},\"finish_reason\":null}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "parse" }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-tool-call-without-function",
+      "description": "A tool call without a function in a whole answer is parse",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{ "id": "call_1", "type": "function" }]
+                  },
+                  "finish_reason": "tool_calls"
+                }
+              ],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-empty-choices",
+      "description": "An empty choices in a whole answer is parse: there is no answer in it",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [],
+              "usage": { "prompt_tokens": 3, "completion_tokens": 2 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-thinking-and-text",
+      "description": "Mistral's reasoning answer: content is a list with a thinking part and a text part",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      {
+                        "type": "thinking",
+                        "thinking": [{ "type": "text", "text": "Okay, let's try to figure out John's age." }]
+                      },
+                      { "type": "text", "text": "John is 12 years old." }
+                    ],
+                    "tool_calls": null
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Okay, let's try to figure out John's age." },
+            { "kind": "text", "text": "John is 12 years old." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-stream",
+      "description": "Mistral's reasoning stream: lists with thinking, one list with the last thinking and the first text, then plain strings",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"Okay, let's try \"}]}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"to figure out John's age.\"}]},{\"type\":\"text\",\"text\":\"John \"}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"is 12 \"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"years old.\"},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":30}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "thinking_delta", "text": "Okay, let's try " },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "thinking_delta", "text": "to figure out John's age." },
+          { "kind": "text_delta", "text": "John " },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "text_delta", "text": "is 12 " },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "text_delta", "text": "years old." },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 } }
+        ],
+        "response": {
+          "content": [
+            { "kind": "thinking", "text": "Okay, let's try to figure out John's age." },
+            { "kind": "text", "text": "John is 12 years old." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-reference-between-text",
+      "description": "Mistral's citations: a reference part between two texts is a provider_tool block in its place",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "The award ceremony will take place on December 10, 2024, in Oslo, Norway "
+                      },
+                      { "type": "reference", "reference_ids": [0] },
+                      { "type": "text", "text": "." }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "The award ceremony will take place on December 10, 2024, in Oslo, Norway "
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "openai_compatible",
+              "data": { "type": "reference", "reference_ids": [0] }
+            },
+            { "kind": "text", "text": "." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-reference-between-text-stream",
+      "description": "The same answer on a stream, its texts as strings and the reference in a list",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The award ceremony will take place on December 10, 2024, in Oslo, Norway \"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"reference\",\"reference_ids\":[0]}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\".\"},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":30}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          {
+            "kind": "text_delta",
+            "text": "The award ceremony will take place on December 10, 2024, in Oslo, Norway "
+          },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          {
+            "kind": "provider_tool",
+            "provider": "openai_compatible",
+            "data": { "type": "reference", "reference_ids": [0] }
+          },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "text_delta", "text": "." },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 } }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "The award ceremony will take place on December 10, 2024, in Oslo, Norway "
+            },
+            {
+              "kind": "provider_tool",
+              "provider": "openai_compatible",
+              "data": { "type": "reference", "reference_ids": [0] }
+            },
+            { "kind": "text", "text": "." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-text-is-one-block",
+      "description": "Text parts that follow each other are one text block, and an empty part gives nothing",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      { "type": "text", "text": "John is " },
+                      { "type": "text", "text": "" },
+                      { "type": "text", "text": "12 years old." }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "John is 12 years old." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-signed-thinking",
+      "description": "A thinking part with a signature keeps it, and a second one after it is a block of its own; an empty signature counts as absent",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      {
+                        "type": "thinking",
+                        "thinking": [{ "type": "text", "text": "Okay, let's try to figure out John's age." }],
+                        "signature": "c2lnLTE="
+                      },
+                      {
+                        "type": "thinking",
+                        "thinking": [{ "type": "text", "text": "Check it." }],
+                        "signature": ""
+                      },
+                      { "type": "text", "text": "John is 12 years old." }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Okay, let's try to figure out John's age.",
+              "signature": "c2lnLTE=",
+              "provider": "openai_compatible"
+            },
+            { "kind": "thinking", "text": "Check it." },
+            { "kind": "text", "text": "John is 12 years old." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-signed-thinking-stream",
+      "description": "The same on a stream, where the signature comes in a last part without text",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"Okay, let's try \"}]}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"to figure out John's age.\"}]}]},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[],\"signature\":\"c2lnLTE=\"},{\"type\":\"text\",\"text\":\"John is 12 years old.\"}]},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":30}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "thinking_delta", "text": "Okay, let's try " },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "thinking_delta", "text": "to figure out John's age." },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "thinking_delta", "text": "" },
+          { "kind": "thinking_signature", "provider": "openai_compatible", "signature": "c2lnLTE=" },
+          { "kind": "text_delta", "text": "John is 12 years old." },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 } }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "thinking",
+              "text": "Okay, let's try to figure out John's age.",
+              "signature": "c2lnLTE=",
+              "provider": "openai_compatible"
+            },
+            { "kind": "text", "text": "John is 12 years old." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-signed-thinking-replayed",
+      "description": "A signed thinking block of this provider goes back as the part it was: content is a list in the order of the blocks",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Okay, let's try to figure out John's age.",
+                "signature": "c2lnLTE=",
+                "provider": "openai_compatible"
+              },
+              { "kind": "text", "text": "John is 12 years old." }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "And next year?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "mistral-large-4-0",
+              "messages": [
+                { "role": "user", "content": "How old is John?" },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "thinking",
+                      "thinking": [{ "type": "text", "text": "Okay, let's try to figure out John's age." }],
+                      "signature": "c2lnLTE="
+                    },
+                    { "type": "text", "text": "John is 12 years old." }
+                  ]
+                },
+                { "role": "user", "content": "And next year?" }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "He is 13 then." },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "He is 13 then." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-provider-tool-replayed",
+      "description": "A part without a kind of its own goes back unchanged between the texts",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "text", "text": "John is 12 " },
+              {
+                "kind": "provider_tool",
+                "provider": "openai_compatible",
+                "data": { "type": "reference", "reference_ids": [0] }
+              },
+              { "kind": "text", "text": "." }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "And next year?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "mistral-large-4-0",
+              "messages": [
+                { "role": "user", "content": "How old is John?" },
+                {
+                  "role": "assistant",
+                  "content": [
+                    { "type": "text", "text": "John is 12 " },
+                    { "type": "reference", "reference_ids": [0] },
+                    { "type": "text", "text": "." }
+                  ]
+                },
+                { "role": "user", "content": "And next year?" }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "He is 13 then." },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "He is 13 then." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-unsigned-thinking-replayed",
+      "description": "In a message that is sent as parts, reasoning without a signature is a part too and not also in the reasoning_field",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible", "reasoning_field": "reasoning_content" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              { "kind": "thinking", "text": "Okay, let's try to figure out John's age." },
+              { "kind": "text", "text": "John is 12 " },
+              {
+                "kind": "provider_tool",
+                "provider": "openai_compatible",
+                "data": { "type": "reference", "reference_ids": [0] }
+              },
+              { "kind": "text", "text": "." }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "And next year?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "mistral-large-4-0",
+              "messages": [
+                { "role": "user", "content": "How old is John?" },
+                {
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "thinking",
+                      "thinking": [{ "type": "text", "text": "Okay, let's try to figure out John's age." }]
+                    },
+                    { "type": "text", "text": "John is 12 " },
+                    { "type": "reference", "reference_ids": [0] },
+                    { "type": "text", "text": "." }
+                  ]
+                },
+                { "role": "user", "content": "And next year?" }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "He is 13 then." },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "He is 13 then." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-of-another-provider-left-out",
+      "description": "What another provider signed or made is left out, and content stays a string",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [
+          { "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "thinking",
+                "text": "Okay, let's try to figure out John's age.",
+                "signature": "c2lnLTE=",
+                "provider": "openrouter"
+              },
+              { "kind": "text", "text": "John is 12 " },
+              {
+                "kind": "provider_tool",
+                "provider": "openrouter",
+                "data": { "type": "reference", "reference_ids": [0] }
+              },
+              { "kind": "text", "text": "years old." }
+            ]
+          },
+          { "role": "user", "content": [{ "kind": "text", "text": "And next year?" }] }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions",
+            "body": {
+              "model": "mistral-large-4-0",
+              "messages": [
+                { "role": "user", "content": "How old is John?" },
+                { "role": "assistant", "content": "John is 12 years old." },
+                { "role": "user", "content": "And next year?" }
+              ],
+              "max_tokens": 64,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "He is 13 then." },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [{ "kind": "text", "text": "He is 13 then." }],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-thinking-with-reference",
+      "description": "A thinking part that holds more than text is a provider_tool block with the whole part",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      {
+                        "type": "thinking",
+                        "thinking": [
+                          { "type": "text", "text": "Okay, let's try to figure out John's age." },
+                          { "type": "reference", "reference_ids": [0] }
+                        ]
+                      },
+                      { "type": "text", "text": "John is 12 years old." }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "provider_tool",
+              "provider": "openai_compatible",
+              "data": {
+                "type": "thinking",
+                "thinking": [
+                  { "type": "text", "text": "Okay, let's try to figure out John's age." },
+                  { "type": "reference", "reference_ids": [0] }
+                ]
+              }
+            },
+            { "kind": "text", "text": "John is 12 years old." }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-with-annotations",
+      "description": "The citations of annotations belong to the last text of a content list",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      { "type": "text", "text": "John " },
+                      { "type": "reference", "reference_ids": [0] },
+                      { "type": "text", "text": "is 12." }
+                    ],
+                    "annotations": [
+                      {
+                        "type": "url_citation",
+                        "url_citation": { "url": "https://example.com/john", "title": "John" }
+                      }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "text", "text": "John " },
+            {
+              "kind": "provider_tool",
+              "provider": "openai_compatible",
+              "data": { "type": "reference", "reference_ids": [0] }
+            },
+            {
+              "kind": "text",
+              "text": "is 12.",
+              "citations": [{ "url": "https://example.com/john", "title": "John" }]
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-unknown-type",
+      "description": "A part of a type the client does not know is a provider_tool block with the whole part",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      { "type": "text", "text": "Here:" },
+                      { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } }
+                    ]
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            { "kind": "text", "text": "Here:" },
+            {
+              "kind": "provider_tool",
+              "provider": "openai_compatible",
+              "data": { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } }
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/content-parts-unknown-type-stream",
+      "description": "The same on a stream, after the text before it",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Here:\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgo=\"}}]},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":30}}\n\n"
+              },
+              { "data": "data: [DONE]\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "text_delta", "text": "Here:" },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          {
+            "kind": "provider_tool",
+            "provider": "openai_compatible",
+            "data": { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } }
+          },
+          { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "message_delta", "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 } }
+        ],
+        "response": {
+          "content": [
+            { "kind": "text", "text": "Here:" },
+            {
+              "kind": "provider_tool",
+              "provider": "openai_compatible",
+              "data": { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } }
+            }
+          ],
+          "finish_reason": { "kind": "end_turn" },
+          "usage": { "input_tokens": 12, "output_tokens": 30, "cached_tokens": 0 },
+          "model_id": "mistral-large-4-0"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-content-part-not-an-object",
+      "description": "A part that is no JSON object is parse",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": ["John is 12."] },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-content-part-without-type",
+      "description": "A part without a type is parse",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": [{ "text": "John is 12." }] },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-content-text-part-without-text",
+      "description": "A text part without a string text is parse",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": [{ "type": "text", "text": null }] },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-content-text-part-without-text",
+      "description": "The same on a stream: the event gives none of its chunks, and the text before it stays",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"John \"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"c1\",\"model\":\"mistral-large-4-0\",\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"is \"},{\"type\":\"text\"}]},\"finish_reason\":null}]}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "model_id", "model": "mistral-large-4-0" },
+          { "kind": "text_delta", "text": "John " }
+        ],
+        "error": { "kind": "parse" }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-content-object",
+      "description": "A content that is an object is parse: nothing of an answer is dropped without a sign",
+      "mode": "unary",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "mistral-large-4-0",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "How old is John?" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "mistral-large-4-0",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": { "type": "text", "text": "John is 12 years old." }
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 12, "completion_tokens": 30 }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+    },
+    {
+      "id": "wire/openai-chat/err-402-repeats-the-key",
+      "description": "The text of a rate_limited error has the key in its redacted form too",
+      "mode": "unary",
+      "profile": { "id": "compat-stream", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-compat" },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Stream" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "No credit left for key sk-compat",
+                "type": "billing_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota",
+          "message": "No credit left for key <redacted:api_key>"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/err-402-without-text",
+      "description": "A 402 without a body has no provider text: rate_limited has no message",
+      "mode": "unary",
+      "profile": { "id": "ollama-local", "kind": "openai_compatible" },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hi" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": { "status": 402, "headers": { "content-type": "application/json" }, "body_text": "" }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota" } }
+    },
+    {
+      "id": "wire/openai-chat/err-stream-error-code-402-without-message",
+      "description": "An error chunk without a message has no provider text either",
+      "mode": "stream",
+      "profile": { "id": "compat-tck", "kind": "openai_compatible" },
+      "credential": { "kind": "api_key", "key": "sk-tck-compat" },
+      "request": {
+        "model": "local-model",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/chat/completions" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\": \"c1\", \"model\": \"local-model\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\", \"content\": \"Hel\"}, \"finish_reason\": null}]}\n\n"
+              },
+              { "data": "data: {\"error\":{\"code\":402}}\n\n" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "model_id", "model": "local-model" },
+          { "kind": "text_delta", "text": "Hel" }
+        ],
+        "error": { "kind": "rate_limited", "reason": "quota" }
       }
     }
   ]

@@ -55,6 +55,7 @@ import {
   requireWellFormedJson,
   vendorText,
 } from "./shared.js";
+import { refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
 
 export const SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai";
@@ -326,7 +327,9 @@ function writeObject(
 
 /** The answer to `request` in the body of a `2xx` answer (`spec/v0.3.md` §7.6, "Reading the answer"). */
 export function parseSystemOneAnswer(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
-  return readDecision(request, readDecisionBody(raw));
+  const body = readDecisionBody(raw);
+  refuseUpstreamError("system_one", body["error"], (resp) => classifySystemOneError(resp, request.model));
+  return readDecision(request, body);
 }
 
 /** The body of a `2xx` answer: a JSON object, each key once, nested at most `MAX_STATE_DEPTH` levels. */
@@ -704,7 +707,9 @@ export function requireSumOfOne(
 
 /** `GET /v1/models` in TypeSafe's shape: `models[].name`, read for the id alone (spec §7.1). */
 export function parseSystemOneModels(raw: Uint8Array): ModelInfo[] {
-  const models = asRecord(parseVendorBody(raw, "models list"))?.["models"];
+  const root = asRecord(parseVendorBody(raw, "models list"));
+  refuseUpstreamError("system_one", root?.["error"], (resp) => classifySystemOneError(resp, ""));
+  const models = root?.["models"];
   if (!Array.isArray(models)) {
     throw LlmClientError.parse("models list response missing 'models' array");
   }
@@ -717,15 +722,16 @@ export function parseSystemOneModels(raw: Uint8Array): ModelInfo[] {
   });
 }
 
-/** A non-`2xx` answer (`spec/v0.3.md` §7.6, "Errors"), keyed on the protocol and never on a model name. */
+/** The error of an answer (`spec/v0.3.md` §7.6, "Errors"), keyed on the protocol and never on a model name. */
 export function classifySystemOneError(resp: ErrorResponse, model: string): LlmClientError {
   const text = errorText(resp.body);
   return systemOneContextExceeded(resp.status, text, model) ?? classifyGenericStatus(resp, text);
 }
 
 /**
- * `context_exceeded` when an error of `status`, `400` or above but not `429`, says in `text` that the state does
- * not fit the model (`spec/v0.3.md` §7.6, System One rule 2), whatever the status says; `undefined` otherwise.
+ * `context_exceeded` when an error of `status`, `400` or above but not `402` or `429`, says in `text` that the
+ * state does not fit the model (`spec/v0.3.md` §7.6, System One rule 2), whatever the status says; `undefined`
+ * otherwise.
  */
 export function systemOneContextExceeded(
   status: number,
@@ -733,8 +739,9 @@ export function systemOneContextExceeded(
   model: string,
 ): LlmClientError | undefined {
   const lower = text.toLowerCase();
-  return status !== 429 &&
-    status >= 400 &&
+  return status >= 400 &&
+    status !== 402 &&
+    status !== 429 &&
     CONTEXT_EXCEEDED_PHRASES.some((phrase) => lower.includes(phrase))
     ? LlmClientError.contextExceeded(model)
     : undefined;

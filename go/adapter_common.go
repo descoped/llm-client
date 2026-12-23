@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"net/http"
 	"reflect"
@@ -289,13 +288,13 @@ func AzureOpenAI(endpoint, deployment, apiVersion, apiKey string, opts ...Direct
 	return CreateProvider(profile, cred, cfg.options)
 }
 
-func parseOpenAIModelsList(
-	rawBody []byte,
-	includeOpenRouterFields bool,
-) ([]ModelInfo, error) {
+func parseOpenAIModelsList(kind ProviderKind, rawBody []byte) ([]ModelInfo, error) {
 	val, err := decodeJSONMap(rawBody)
 	if err != nil {
 		return nil, NewParseError(fmt.Sprintf("invalid models list JSON: %v", err))
+	}
+	if err := refuseOpenAIDialectError(kind, val, ""); err != nil {
+		return nil, err
 	}
 	data, ok := jsonSlice(val, "data")
 	if !ok {
@@ -312,7 +311,7 @@ func parseOpenAIModelsList(
 			return nil, NewParseError("models list entry missing non-empty 'id'")
 		}
 		info := ModelInfo{ID: id}
-		if includeOpenRouterFields {
+		if kind == ProviderKindOpenRouter {
 			addOpenRouterFacts(&info, obj)
 		}
 		models = append(models, info)
@@ -441,7 +440,7 @@ func extractSingleSystemText(messages []Message) (*string, error) {
 			continue
 		}
 		if found != nil {
-			return nil, NewInternalError("at most one system message is allowed")
+			return nil, NewConfigurationError("at most one system message is allowed")
 		}
 		var buf strings.Builder
 		for _, block := range msg.Content {
@@ -450,7 +449,7 @@ func extractSingleSystemText(messages []Message) (*string, error) {
 				buf.WriteString(b.Text)
 				continue
 			case ImageBlock, DocumentBlock, ToolUseBlock, ToolResultBlock, ThinkingBlock, RedactedThinkingBlock, ProviderToolBlock:
-				return nil, NewInternalError("system message may contain only text content blocks")
+				return nil, NewConfigurationError("system message may contain only text content blocks")
 			}
 			return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 		}
@@ -841,52 +840,6 @@ func encodePathSegment(segment string) string {
 	return out.String()
 }
 
-// isOpenAIContextOverflow is the spec §7 OpenAI context-overflow rule, shared by error bodies and
-// mid-stream Responses error events. BadRequestError is vLLM's type for every 400 and invalid_request_error older
-// llama.cpp's, so there the message decides.
-func isOpenAIContextOverflow(code, ty, msg string) bool {
-	if code == "context_length_exceeded" || ty == "exceed_context_size_error" {
-		return true
-	}
-	if code != "" || (ty != "" && ty != "BadRequestError" && ty != "invalid_request_error") {
-		return false
-	}
-	lower := strings.ToLower(msg)
-	return strings.Contains(lower, "exceeds the available context size") ||
-		strings.Contains(lower, "maximum context length") ||
-		strings.Contains(lower, "maximum model length") ||
-		strings.Contains(lower, "longer than the model's context length") ||
-		strings.Contains(lower, "context window") ||
-		strings.Contains(lower, "n_ctx")
-}
-
-// parseOpenAIError classifies OpenAI-family { error: { code, type, message } } error bodies.
-// Returns (providerErr, "", true) if deterministically classified (e.g. context_exceeded),
-// or (nil, formattedMessage, false) to defer to classifyGenericStatus.
-func parseOpenAIError(status int, body []byte, model string) (*LlmProviderError, string, bool) {
-	raw := string(body)
-	val, err := decodeJSONMap(body)
-	if err != nil {
-		return nil, raw, false
-	}
-	errObj, _ := val["error"].(map[string]any)
-	code, _ := errObj["code"].(string)
-	ty, _ := errObj["type"].(string)
-	msg, hasMsg := errObj["message"].(string)
-	if !hasMsg {
-		msg = raw
-	}
-
-	if status == 400 && isOpenAIContextOverflow(code, ty, msg) {
-		return NewContextExceededError(model), "", true
-	}
-
-	if code != "" {
-		return nil, fmt.Sprintf("%s: %s", code, msg), false
-	}
-	return nil, msg, false
-}
-
 // jsonInString writes JSON that goes into a string value of a vendor's wire (spec §7, "JSON
 // inside a string"): no whitespace, keys sorted by code point (encoding/json sorts map keys by
 // bytes, which for UTF-8 is code point order) and non-ASCII text as itself. encoding/json escapes
@@ -940,11 +893,14 @@ func marshalJSONNoEscape(v any) ([]byte, error) {
 }
 
 // parseModelsPage decodes a list_models page of vendor: one JSON object.
-func parseModelsPage(vendor string) func([]byte) (map[string]any, error) {
+func parseModelsPage(kind ProviderKind, vendor string, classify classifier) func([]byte) (map[string]any, error) {
 	return func(raw []byte) (map[string]any, error) {
 		val, err := decodeJSONMap(raw)
 		if err != nil {
 			return nil, NewParseError(fmt.Sprintf("invalid %s models JSON: %v", vendor, err))
+		}
+		if err := refuseUpstreamError(kind, val, classify); err != nil {
+			return nil, err
 		}
 		return val, nil
 	}
@@ -1233,19 +1189,6 @@ func decodeBase64(text string) ([]byte, bool) {
 		return nil, false
 	}
 	return data, true
-}
-
-// noErrorMessage is the text of an error object after a 2xx head that has no message (spec §7).
-const noErrorMessage = "upstream stream error"
-
-// errorBody is an error object after a 2xx head as the body of an error response, with a message.
-func errorBody(errObj map[string]any) []byte {
-	if _, ok := jsonString(errObj, "message"); !ok {
-		errObj = maps.Clone(errObj)
-		errObj["message"] = noErrorMessage
-	}
-	body, _ := marshalJSONNoEscape(map[string]any{"error": errObj})
-	return body
 }
 
 // noAnswer is the error of a 2xx answer that lacks the field its content is in (spec §7).

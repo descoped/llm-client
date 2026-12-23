@@ -128,21 +128,6 @@ func parseHTTPDate(value string, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// openAITransientStatus is the status of a server-side failure an OpenAI-family error object names by its code or its
-// type, 0 for any other error (spec §7).
-func openAITransientStatus(code, ty string) uint16 {
-	switch {
-	case code == "overloaded" || ty == "overloaded_error":
-		return 529
-	case code == "server_is_overloaded" || ty == "service_unavailable_error":
-		return http.StatusServiceUnavailable
-	case code == "server_error" || ty == "server_error" || ty == "api_error":
-		return http.StatusInternalServerError
-	default:
-		return 0
-	}
-}
-
 // isOpenAIQuotaCode reports whether an OpenAI-family error.code says the account's credit, spend or
 // billing limit is reached (spec §6.2.4).
 func isOpenAIQuotaCode(code string) bool {
@@ -636,12 +621,14 @@ func (c *callSpec) bodyLimit() int64 {
 
 // errorResponse is a non-2xx response as an adapter's classifier sees it: the adapter owns the vendor's
 // error format and the 429 reason; the egress has already read the delay hint (the headers', else a
-// 429's body hint).
+// 429's body hint). afterHead is whether it is an error object after a 2xx head, read as an answer with the
+// status it gives.
 type errorResponse struct {
 	status     int
 	body       []byte
 	retryAfter *time.Duration
 	kind       ProviderKind
+	afterHead  bool
 }
 
 // retryAfterSeconds is the delay hint in whole seconds, as a rate_limited error carries it, nil without one.
@@ -653,17 +640,28 @@ func (r errorResponse) retryAfterSeconds() *uint64 {
 	return &seconds
 }
 
+// rateLimited is the rate_limited error of the response, with its delay hint and the vendor's error text, which is the
+// text a status error of it has.
+func (r errorResponse) rateLimited(reason RateLimitReason, text string) *LlmProviderError {
+	err := NewRateLimitedErrorWithReason(reason, r.retryAfterSeconds())
+	err.Message = text
+	return err
+}
+
 // classifier turns a non-2xx response into the call's error.
 type classifier func(errorResponse) *LlmProviderError
 
-// classifyGenericStatus classifies a non-2xx status after the vendor-specific checks: 429 as
-// rate_limited with the body's reason and the hint rounded up to whole seconds, 5xx as transient, any
-// other as status.
+// classifyGenericStatus classifies a non-2xx status after the vendor-specific checks: 402 as spent credit and
+// 429 with the body's reason, both rate_limited with the hint rounded up to whole seconds, 408 and 5xx as
+// transient, any other as status.
 func classifyGenericStatus(r errorResponse, message string) *LlmProviderError {
-	if r.status == http.StatusTooManyRequests {
-		return NewRateLimitedErrorWithReason(RateLimitReasonFor(r.kind, r.body), r.retryAfterSeconds())
+	switch r.status {
+	case http.StatusPaymentRequired:
+		return r.rateLimited(RateLimitReasonQuota, message)
+	case http.StatusTooManyRequests:
+		return r.rateLimited(RateLimitReasonFor(r.kind, r.body), message)
 	}
-	if r.status >= 500 && r.status <= 599 {
+	if r.status == http.StatusRequestTimeout || (r.status >= 500 && r.status <= 599) {
 		return NewTransientError(uint16(r.status), message)
 	}
 	return NewStatusError(uint16(r.status), message)

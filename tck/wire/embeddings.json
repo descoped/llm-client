@@ -617,7 +617,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "insufficient_quota: You exceeded your current quota, please check your plan and billing details."
         }
       }
     },
@@ -3547,6 +3548,156 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/embeddings/err-402",
+      "description": "A 402 on embeddings is rate_limited with reason quota",
+      "mode": "embed",
+      "profile": { "id": "openai-embed", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": { "model": "text-embedding-3-small", "inputs": ["a", "b", "c"] },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/embeddings" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "message": "Payment required", "type": null, "param": null, "code": null }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" } }
+    },
+    {
+      "id": "wire/embeddings/err-gemini-402",
+      "description": "Gemini's 402 on embeddings is rate_limited with reason quota",
+      "mode": "embed",
+      "profile": { "id": "gemini-embed", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "g-tck-key" },
+      "request": { "model": "gemini-embedding-2", "inputs": ["a"] },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 402,
+                "message": "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.",
+                "status": "PAYMENT_REQUIRED"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "PAYMENT_REQUIRED: Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing." } }
+    },
+    {
+      "id": "wire/embeddings/err-content-filter",
+      "description": "A refused text is filtered on embeddings",
+      "mode": "embed",
+      "profile": { "id": "openai-embed", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": { "model": "text-embedding-3-small", "inputs": ["a", "b", "c"] },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/embeddings" },
+          "response": {
+            "status": 400,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+                "type": null,
+                "param": "prompt",
+                "code": "content_filter"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "filtered", "reason": { "kind": "safety" } } }
+    },
+    {
+      "id": "wire/embeddings/err-408",
+      "description": "A 408 on embeddings is transient",
+      "mode": "embed",
+      "profile": { "id": "openai-embed", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": { "model": "text-embedding-3-small", "inputs": ["a", "b", "c"] },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/embeddings" },
+          "response": {
+            "status": 408,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "message": "Request timed out.", "type": null, "param": null, "code": null }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 408, "detail": "Request timed out." }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-openai-text-too-long-in-200",
+      "description": "The rules for a text that is too long hold for an error object in a 200 body",
+      "mode": "embed",
+      "profile": { "id": "openai-embed", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": { "model": "text-embedding-3-small", "inputs": ["a", "b", "c"] },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/embeddings" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "Invalid 'input[2]': maximum input length is 8192 tokens.",
+                "type": "invalid_request_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "context_exceeded", "model": "text-embedding-3-small" }
+      }
+    },
+    {
+      "id": "wire/embeddings/err-gemini-text-too-long-in-200",
+      "description": "Gemini's refusal of a text that is too long is context_exceeded in a 200 body too",
+      "mode": "embed",
+      "profile": { "id": "gemini-embed", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "g-tck-key" },
+      "request": { "model": "gemini-embedding-2", "inputs": ["a"] },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 400,
+                "message": "The input text at index 0 exceeds the maximum number of tokens this model can process (8192), and auto_truncate has been set to false so the input cannot be processed. Actual token count: 18001",
+                "status": "INVALID_ARGUMENT"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "context_exceeded", "model": "gemini-embedding-2" } }
     }
   ]
 }

@@ -24,6 +24,7 @@ import {
   type MediaSource,
   type FinishReason,
 } from "../types.js";
+import { isOpenAiQuotaCode, openAiDialectError, refuseUpstreamError } from "./errors.js";
 
 const lossyDecoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -187,12 +188,10 @@ function invalidJson(what: string, err: unknown): LlmClientError {
 }
 
 /** Parses OpenAI / OpenAI-compatible / Azure / OpenRouter `{ data: [{ id, ... }] }` model lists. */
-export function parseOpenAiModelsList(
-  rawBody: Uint8Array,
-  includeOpenRouterFields: boolean,
-): ModelInfo[] {
+export function parseOpenAiModelsList(kind: ProviderKind, rawBody: Uint8Array): ModelInfo[] {
   const val = parseVendorBody(rawBody, "models list");
   const root = asRecord(val);
+  refuseUpstreamError(kind, root?.["error"], (resp) => openAiDialectError(resp, ""));
   const data = root?.["data"];
   if (!Array.isArray(data)) {
     throw LlmClientError.parse("models list response missing 'data' array");
@@ -207,7 +206,7 @@ export function parseOpenAiModelsList(
     if (id === undefined) {
       throw LlmClientError.parse("models list entry missing non-empty 'id'");
     }
-    models.push({ id, ...(includeOpenRouterFields ? openRouterFacts(obj) : {}) });
+    models.push({ id, ...(kind === "openrouter" ? openRouterFacts(obj) : {}) });
   }
   return models;
 }
@@ -518,7 +517,7 @@ export function extractSingleSystemText(messages: readonly Message[]): string | 
       continue;
     }
     if (found !== undefined) {
-      throw LlmClientError.internal("at most one system message is allowed");
+      throw LlmClientError.configuration("at most one system message is allowed");
     }
     let buf = "";
     for (const block of msg.content) {
@@ -533,7 +532,7 @@ export function extractSingleSystemText(messages: readonly Message[]): string | 
         case "thinking":
         case "redacted_thinking":
         case "provider_tool":
-          throw LlmClientError.internal("system message may contain only text content blocks");
+          throw LlmClientError.configuration("system message may contain only text content blocks");
         default:
           assertNever(block, "unhandled ContentBlock");
       }
@@ -577,36 +576,6 @@ export function encodePathSegment(segment: string): string {
     }
   }
   return out;
-}
-
-/** The OpenAI-family `error.code` values that say the account's quota or spend limit is reached. */
-const OPENAI_QUOTA_CODES: ReadonlySet<string> = new Set([
-  "insufficient_quota",
-  "billing_not_active",
-  "credit_balance_exhausted",
-  "project_spend_limit_exceeded",
-  "organization_spend_limit_exceeded",
-  "api_key_spend_limit_exceeded",
-  "organization_usage_limit_exceeded",
-]);
-
-/**
- * The status of a server-side failure an OpenAI-family error object names by its code or its type, and
- * `undefined` for any other error (spec §7).
- */
-export function openAiTransientStatus(code: string | undefined, ty: string | undefined): number | undefined {
-  if (code === "overloaded" || ty === "overloaded_error") {
-    return 529;
-  }
-  if (code === "server_is_overloaded" || ty === "service_unavailable_error") {
-    return 503;
-  }
-  return code === "server_error" || ty === "server_error" || ty === "api_error" ? 500 : undefined;
-}
-
-/** Whether an OpenAI-family `error.code` says the account's credit or spend limit is reached. */
-export function isOpenAiQuotaCode(code: unknown): boolean {
-  return typeof code === "string" && OPENAI_QUOTA_CODES.has(code);
 }
 
 /**
@@ -774,89 +743,6 @@ export function parseProtoSeconds(value: unknown): number | undefined {
     : undefined;
 }
 
-export type OpenAiErrorParseResult =
-  | { readonly kind: "classified"; readonly error: LlmClientError }
-  | { readonly kind: "message"; readonly message: string };
-
-const OPENAI_OVERFLOW_PHRASES = [
-  "exceeds the available context size",
-  "maximum context length",
-  "maximum model length",
-  "longer than the model's context length",
-  "context window",
-  "n_ctx",
-] as const;
-
-/**
- * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error event.
- * `BadRequestError` is vLLM's type for every `400`, `invalid_request_error` older llama.cpp's, so there the
- * message decides.
- */
-export function isOpenAiContextOverflow(
-  code: string | undefined,
-  type: string | undefined,
-  message: string,
-): boolean {
-  const lower = message.toLowerCase();
-  return (
-    code === "context_length_exceeded" ||
-    type === "exceed_context_size_error" ||
-    (code === undefined &&
-      (type === undefined || type === "BadRequestError" || type === "invalid_request_error") &&
-      OPENAI_OVERFLOW_PHRASES.some((phrase) => lower.includes(phrase)))
-  );
-}
-
-/** Classifies OpenAI-family `{ error: { code, type, message } }` error bodies. */
-export function parseOpenAiError(
-  status: number,
-  body: Uint8Array,
-  model: string,
-): OpenAiErrorParseResult {
-  const raw = decodeUtf8Lossy(body);
-  const fields = openAiErrorFields(body);
-  if (fields === undefined) {
-    return { kind: "message", message: raw };
-  }
-  const { code, type, message = raw } = fields;
-
-  if (status === 400 && isOpenAiContextOverflow(code, type, message)) {
-    return { kind: "classified", error: LlmClientError.contextExceeded(model) };
-  }
-
-  const formatted = code !== undefined ? `${code}: ${message}` : message;
-  return { kind: "message", message: formatted };
-}
-
-/**
- * What OpenAI's `error` object says; an empty code or type counts as absent (spec §7), as all do without one.
- * `undefined` for a body that is not a JSON object: its text is no error message to match a rule against.
- */
-export function openAiErrorFields(body: Uint8Array):
-  | {
-      readonly code: string | undefined;
-      readonly type: string | undefined;
-      readonly message: string | undefined;
-    }
-  | undefined {
-  let val: unknown;
-  try {
-    val = parseWireJson(decodeUtf8Lossy(body));
-  } catch {
-    return undefined;
-  }
-  const root = asRecord(val);
-  if (root === undefined) {
-    return undefined;
-  }
-  const error = asRecord(root["error"]);
-  return {
-    code: asNonEmptyString(error?.["code"]),
-    type: asNonEmptyString(error?.["type"]),
-    message: asString(error?.["message"]),
-  };
-}
-
 /** The objects of a list; another entry is an object without fields, so what it lacks is refused. */
 export function entries(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value) ? value.map((entry) => asRecord(entry) ?? {}) : [];
@@ -925,9 +811,6 @@ export function finishedGeminiCandidate(
   }
   return candidate;
 }
-
-/** The error text of an error object after a `2xx` head that has no message (spec §7). */
-export const NO_ERROR_MESSAGE = "upstream stream error";
 
 /** An SSE event's data as the JSON object it must be (spec §7). */
 export function eventObject(data: string, what: string): Record<string, unknown> {

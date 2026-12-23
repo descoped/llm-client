@@ -2842,7 +2842,7 @@
     },
     {
       "id": "wire/images/err-gemini-count",
-      "description": "Gemini has no count, also not for one image",
+      "description": "Gemini makes one image a call: a count above 1 is refused",
       "mode": "generate_image",
       "profile": {
         "id": "gemini-image",
@@ -2855,7 +2855,7 @@
       "request": {
         "model": "gemini-3.1-flash-lite-image",
         "prompt": "a red circle on white",
-        "count": 1
+        "count": 2
       },
       "exchanges": [],
       "expected": {
@@ -4773,6 +4773,132 @@
         "outcome": "error",
         "error": {
           "kind": "parse"
+        }
+      }
+    },
+    {
+      "id": "wire/images/err-402",
+      "description": "A 402 on images is rate_limited with reason quota",
+      "mode": "generate_image",
+      "profile": { "id": "openai-image", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "request": { "model": "gpt-image-2.5-flare", "prompt": "a red circle on white" },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/images/generations" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "message": "Payment required", "type": null, "param": null, "code": null }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" } }
+    },
+    {
+      "id": "wire/images/err-gemini-402",
+      "description": "Gemini's 402 on images is rate_limited with reason quota",
+      "mode": "generate_image",
+      "profile": { "id": "gemini-image", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck" },
+      "request": { "model": "gemini-3.1-flash-lite-image", "prompt": "a red circle on white" },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent"
+          },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 402,
+                "message": "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.",
+                "status": "PAYMENT_REQUIRED"
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "PAYMENT_REQUIRED: Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing." } }
+    },
+    {
+      "id": "wire/images/err-gemini-error-in-200",
+      "description": "An error object without a code in a 200 is status 400, as on Gemini's chat",
+      "mode": "generate_image",
+      "profile": { "id": "gemini-image", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck" },
+      "request": { "model": "gemini-3.1-flash-lite-image", "prompt": "a red circle on white" },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "message": "Something went wrong." } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "status", "status": 400, "message": "Something went wrong." }
+      }
+    },
+    {
+      "id": "wire/images/gemini-count-of-one",
+      "description": "Gemini makes one image a call: a count of 1 is accepted and nothing is sent for it",
+      "mode": "generate_image",
+      "profile": { "id": "gemini-image", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "AIza-tck" },
+      "request": { "model": "gemini-3.1-flash-lite-image", "prompt": "a red circle on white", "count": 1 },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent",
+            "required_headers": { "x-goog-api-key": "AIza-tck" },
+            "body": {
+              "contents": [{ "role": "user", "parts": [{ "text": "a red circle on white" }] }],
+              "generationConfig": { "responseModalities": ["IMAGE"] }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": { "mimeType": "image/jpeg", "data": "/9j/4AAQSkZJRgAB" },
+                        "thoughtSignature": "EtoBCtcB"
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": { "promptTokenCount": 7, "totalTokenCount": 1410, "candidatesTokenCount": 1403 },
+              "modelVersion": "gemini-3.1-flash-lite-image"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "image_response": {
+          "images": [{ "media_type": "image/jpeg", "data": "/9j/4AAQSkZJRgAB" }],
+          "model": "gemini-3.1-flash-lite-image",
+          "usage": { "input_tokens": 7, "output_tokens": 1403 }
         }
       }
     }

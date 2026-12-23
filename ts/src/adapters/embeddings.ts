@@ -23,6 +23,7 @@ import {
   nonNegIntField,
   strictBase64,
 } from "./shared.js";
+import { openAiDialectError, withProviderMessage } from "./errors.js";
 import { withOptions } from "./provider_options.js";
 
 /** What the embedder uses of its provider, which keeps the only copy of the secret and can be closed. */
@@ -33,8 +34,6 @@ export interface EmbeddingConnection {
   url(model: string): string;
   headers(): Record<string, string>;
   body(request: EmbeddingRequest): Record<string, unknown>;
-  /** The error of a refused text that is too long, or `undefined` for every other failure. */
-  textTooLong(resp: ErrorResponse, model: string): LlmClientError | undefined;
   classifyError(resp: ErrorResponse, model: string): LlmClientError;
   read(raw: Uint8Array, request: EmbeddingRequest): EmbeddingResponse;
 }
@@ -60,9 +59,7 @@ export class HttpEmbedder implements Embedder {
         headers: connection.headers(),
         body: jsonBody(body),
       }),
-      (resp) =>
-        connection.textTooLong(resp, request.model) ??
-        connection.classifyError(resp, request.model),
+      (resp) => connection.classifyError(resp, request.model),
       (raw) => connection.read(raw, request),
       (response) => callUsage(response.usage),
     );
@@ -117,17 +114,21 @@ function hasInputType(kind: ProviderKind): boolean {
 }
 
 /**
- * A text too long for the model, refused in OpenAI's dialect. `type` is absent (OpenRouter) or names only a bad
- * request, and `code` is absent or the number of the status (OpenRouter), so the message decides. `complete` adds to
- * the error what the vendor keeps beside its message.
+ * The error of an embeddings answer in OpenAI's dialect: a text that is too long, then the errors of every other
+ * operation of it.
  */
-export function openAiTextTooLong(
-  resp: ErrorResponse,
-  model: string,
-  complete: (error: Record<string, unknown>) => Record<string, unknown> = (error) => error,
-): LlmClientError | undefined {
+export function openAiEmbeddingError(resp: ErrorResponse, model: string): LlmClientError {
+  return openAiTextTooLong(resp, model) ?? openAiDialectError(resp, model);
+}
+
+/**
+ * A text too long for the model, refused in OpenAI's dialect. `type` is absent (OpenRouter) or names only a bad
+ * request, and `code` is absent or the number of the status (OpenRouter), so the message decides, OpenRouter's with
+ * the provider's.
+ */
+function openAiTextTooLong(resp: ErrorResponse, model: string): LlmClientError | undefined {
   const stated = errorObject(resp);
-  const error = stated && complete(stated);
+  const error = stated && resp.kind === "openrouter" ? withProviderMessage(stated) : stated;
   const type = asNonEmptyString(error?.["type"]);
   const message = asString(error?.["message"])?.toLowerCase() ?? "";
   return resp.status === 400 &&

@@ -200,16 +200,20 @@ func (p *SystemOneProvider) ListModels(ctx context.Context) ([]ModelInfo, error)
 			}
 			return httpReq, nil
 		},
-		func(r errorResponse) *LlmProviderError { return classifySystemOneError(r, "") },
+		classifySystemOneListError,
 		parseSystemOneModels,
 		noUsage[[]ModelInfo],
 	)
 }
 
+func classifySystemOneListError(r errorResponse) *LlmProviderError {
+	return classifySystemOneError(r, "")
+}
+
 // parseSystemOneModels reads a model list in TypeSafe's shape, models[].name. A description and a release date
 // have no field of ModelInfo whose meaning fits, and a list in another shape is parse.
 func parseSystemOneModels(raw []byte) ([]ModelInfo, error) {
-	page, err := parseModelsPage("System One")(raw)
+	page, err := parseModelsPage(ProviderKindSystemOne, "System One", classifySystemOneListError)(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -428,6 +432,11 @@ func (o orderedObject) MarshalJSON() ([]byte, error) {
 func parseSystemOneAnswer(req DecisionRequest, raw []byte) (*DecisionResponse, error) {
 	body, err := readSystemOneBody(raw)
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseUpstreamError(ProviderKindSystemOne, body, func(r errorResponse) *LlmProviderError {
+		return classifySystemOneError(r, req.Model)
+	}); err != nil {
 		return nil, err
 	}
 	return readSystemOneDecision(req, body)
@@ -818,8 +827,8 @@ func decodeUniqueValue(dec *json.Decoder, levelsLeft int) (any, error) {
 	return nil, fmt.Errorf("unexpected %v", delim)
 }
 
-// classifySystemOneError classifies a non-2xx answer (spec §7.6, "Errors"), keyed on the protocol and never on a
-// model name: an over-context error is context_exceeded whatever its status, except a 429.
+// classifySystemOneError classifies an error answer (spec §7.6, "Errors"), keyed on the protocol and never on a
+// model name: an over-context error is context_exceeded whatever its status, except a 402 or a 429.
 func classifySystemOneError(r errorResponse, model string) *LlmProviderError {
 	text := systemOneErrorText(r.body)
 	if err := overContext(r.status, text, model); err != nil {
@@ -828,10 +837,10 @@ func classifySystemOneError(r errorResponse, model string) *LlmProviderError {
 	return classifyGenericStatus(r, text)
 }
 
-// overContext is context_exceeded when an error of status, 400 or above but not 429, says in text that the state
-// does not fit the model (spec §7.6, System One rule 2), whatever the status says; nil otherwise.
+// overContext is context_exceeded when an error of status, 400 or above but not 402 or 429, says in text that the
+// state does not fit the model (spec §7.6, System One rule 2), whatever the status says; nil otherwise.
 func overContext(status int, text, model string) *LlmProviderError {
-	if status == http.StatusTooManyRequests || status < 400 {
+	if status < 400 || status == http.StatusPaymentRequired || status == http.StatusTooManyRequests {
 		return nil
 	}
 	lower := strings.ToLower(text)

@@ -472,11 +472,11 @@ func geminiSpeechBody(req SpeechRequest) (callBody, error) {
 // readAudio reads an answer of OpenAI's dialect: the body is the audio, and its Content-Type says what it is.
 // A body not stated as audio that is a JSON object with a top-level error object is the upstream
 // failure of spec §7, classified as on every other call of the dialect.
-func readAudio(contentType string, raw []byte, req SpeechRequest, isOpenRouter bool) (*SpeechResponse, error) {
+func readAudio(kind ProviderKind, contentType string, raw []byte, req SpeechRequest) (*SpeechResponse, error) {
 	if essence := mediaEssence(contentType); !strings.HasPrefix(essence, "audio/") {
 		if answer, err := readAnswer(raw, "speech"); err == nil {
-			if errObj, ok := jsonMap(answer, "error"); ok {
-				return nil, classifyChatStreamError(errObj, req.Model, isOpenRouter)
+			if err := refuseOpenAIDialectError(kind, answer, req.Model); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -656,8 +656,8 @@ func (d *geminiSpeechDecoder) events(events []SSEEvent) ([]SpeechChunk, error) {
 		if err != nil {
 			return out, NewParseError(fmt.Sprintf("invalid Gemini SSE JSON: %v", err))
 		}
-		if errObj, ok := jsonMap(val, "error"); ok {
-			return out, geminiStreamError(errObj, d.model)
+		if err := refuseGeminiError(val, d.model); err != nil {
+			return out, err
 		}
 		if model := nonEmptyString(val, "modelVersion"); model != nil {
 			d.answerModel = model

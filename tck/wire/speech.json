@@ -5482,6 +5482,95 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/speech/err-402",
+      "description": "A 402 on speech is rate_limited with reason quota",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "mp3"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech"
+          },
+          "response": {
+            "status": 402,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "Payment required",
+                "type": null,
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "rate_limited",
+          "reason": "quota",
+          "message": "Payment required"
+        }
+      }
+    },
+    {
+      "id": "wire/speech/err-compat-content-filter",
+      "description": "A refused text is filtered on speech",
+      "mode": "generate_speech",
+      "profile": {
+        "id": "local-speech",
+        "kind": "openai_compatible"
+      },
+      "request": {
+        "model": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "input": "Hello there.",
+        "format": "mp3"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/audio/speech"
+          },
+          "response": {
+            "status": 400,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "error": {
+                "message": "The response was filtered due to the prompt triggering Azure OpenAI's content management policy. Please modify your prompt and retry.",
+                "type": null,
+                "param": "prompt",
+                "code": "content_filter"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "filtered",
+          "reason": {
+            "kind": "safety"
+          }
+        }
+      }
     }
   ]
 }

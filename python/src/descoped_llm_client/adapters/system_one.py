@@ -17,6 +17,7 @@ from descoped_llm_client.adapters._common import (
     json_body,
     json_in_string,
 )
+from descoped_llm_client.adapters._errors import refuse_upstream_error
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.credential import (
     ApiKeyCredential,
@@ -335,7 +336,13 @@ def parse_answer(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
     """The answer to ``request`` in the body of a ``2xx`` answer (`spec/v0.3.md` §7.6, "Reading
     the answer"). A wrong answer cannot be told from a right one, so a body that breaks a rule is
     `parse`."""
-    return _read_decision(request, _read_body(raw_body))
+    body = _read_body(raw_body)
+    refuse_upstream_error(
+        ProviderKind.SYSTEM_ONE,
+        body.get("error"),
+        lambda resp: _classify_error(resp, request.model),
+    )
+    return _read_decision(request, body)
 
 
 def _read_body(raw_body: bytes) -> dict[str, Any]:
@@ -537,6 +544,10 @@ def _parse_models(raw_body: bytes) -> list[ModelInfo]:
         body = _loads_strict_json(raw_body)
     except (ValueError, RecursionError) as exc:
         raise LlmProviderError.parse(f"invalid models list JSON: {exc}") from exc
+    if isinstance(body, dict):
+        refuse_upstream_error(
+            ProviderKind.SYSTEM_ONE, body.get("error"), lambda resp: _classify_error(resp, "")
+        )
     models = body.get("models") if isinstance(body, dict) else None
     if not isinstance(models, list):
         raise LlmProviderError.parse("models list response missing 'models' array")
@@ -550,7 +561,7 @@ def _parse_models(raw_body: bytes) -> list[ModelInfo]:
 
 
 def _classify_error(resp: ErrorResponse, model: str) -> LlmProviderError:
-    """A non-``2xx`` answer (`spec/v0.3.md` §7.6, "Errors"), keyed on the protocol and never on a
+    """The error of an answer (`spec/v0.3.md` §7.6, "Errors"), keyed on the protocol and never on a
     model name."""
     text = _error_text(resp.body)
     over_context = _context_exceeded(resp.status, text, model)
@@ -558,10 +569,10 @@ def _classify_error(resp: ErrorResponse, model: str) -> LlmProviderError:
 
 
 def _context_exceeded(status: int, text: str, model: str) -> LlmProviderError | None:
-    """`context_exceeded` when an error of ``status``, ``400`` or above but not ``429``, says in
-    ``text`` that the state does not fit the model (`spec/v0.3.md` §7.6, System One rule 2),
-    whatever the status says: sending it again cannot succeed. None otherwise."""
-    if status == 429 or status < 400:
+    """`context_exceeded` when an error of ``status``, ``400`` or above but not ``402`` or
+    ``429``, says in ``text`` that the state does not fit the model (`spec/v0.3.md` §7.6, System
+    One rule 2), whatever the status says: sending it again cannot succeed. None otherwise."""
+    if status in (402, 429) or status < 400:
         return None
     lower = text.lower()
     if any(phrase in lower for phrase in _CONTEXT_EXCEEDED_PHRASES):

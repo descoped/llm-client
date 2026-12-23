@@ -845,9 +845,9 @@ if errors.As(err, &pe) {
         fmt.Printf("upstream_timeout phase=%s\n", pe.Phase)
     case llmclient.ErrKindRateLimited:
         if s := pe.RetryAfterSeconds; s != nil { // nil when the last 429 had no delay hint
-            fmt.Printf("rate_limited reason=%s retry_after=%ds\n", pe.RateLimitReason, *s)
+            fmt.Printf("rate_limited reason=%s retry_after=%ds: %s\n", pe.RateLimitReason, *s, pe.Message)
         } else {
-            fmt.Printf("rate_limited reason=%s\n", pe.RateLimitReason)
+            fmt.Printf("rate_limited reason=%s: %s\n", pe.RateLimitReason, pe.Message)
         }
     case llmclient.ErrKindContextExceeded:
         fmt.Printf("context_exceeded model=%s\n", pe.Model)

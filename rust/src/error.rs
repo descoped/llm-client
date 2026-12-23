@@ -23,7 +23,7 @@ closed_names!(UpstreamTimeoutPhase, "timeout phase", {
 pub enum RateLimitReason {
     /// The vendor's rate limit answered `429`; retrying later can succeed.
     Rate,
-    /// The `429` says the account's credit, spend or billing limit is reached; retrying cannot
+    /// The answer says the account's credit, spend or billing limit is reached; retrying cannot
     /// succeed until the account changes.
     Quota,
     /// The caller's `Limiter` refused to admit the attempt.
@@ -50,11 +50,15 @@ pub enum LlmProviderError {
     ContextExceeded { model: String },
     #[error("request filtered: {reason:?}")]
     Filtered { reason: SafetyCategory },
-    #[error("rate limited ({})", reason.as_str())]
+    #[error("rate limited ({}){}", reason.as_str(), after_colon(message.as_deref()))]
     RateLimited {
         reason: RateLimitReason,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_seconds: Option<u64>,
+        /// The provider's own error text, as a `status` error has it. `None` for `limiter` and when the
+        /// provider sent none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     #[error("transient upstream error ({status}): {detail}")]
     Transient { status: u16, detail: String },
@@ -68,6 +72,10 @@ pub enum LlmProviderError {
     Http { detail: String },
     #[error("internal invariant error: {detail}")]
     Internal { detail: String },
+}
+
+fn after_colon(message: Option<&str>) -> String {
+    message.map_or_else(String::new, |message| format!(": {message}"))
 }
 
 impl LlmProviderError {

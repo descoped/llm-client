@@ -8,6 +8,7 @@ import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.MediaSource;
 import io.descoped.llm.client.Message;
 import io.descoped.llm.client.ModelInfo;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ReasoningEffort;
 import io.descoped.llm.client.Role;
@@ -431,7 +432,7 @@ public final class AdapterSupport {
                 continue;
             }
             if (found != null) {
-                throw new LlmProviderError.Internal("at most one system message is allowed")
+                throw new LlmProviderError.Configuration("at most one system message is allowed")
                         .toException();
             }
             StringBuilder buf = new StringBuilder();
@@ -445,7 +446,7 @@ public final class AdapterSupport {
                             ContentBlock.Thinking _,
                             ContentBlock.RedactedThinking _,
                             ContentBlock.ProviderTool _ ->
-                            throw new LlmProviderError.Internal(
+                            throw new LlmProviderError.Configuration(
                                             "system message may contain only text content blocks")
                                     .toException();
                 }
@@ -558,68 +559,11 @@ public final class AdapterSupport {
     }
 
     /**
-     * Result of parsing an OpenAI-family error body: either a specific {@link LlmProviderError}
-     * (e.g. {@code context_exceeded}) or a formatted fallback message string.
-     *
-     * @param classified optional specific provider error
-     * @param fallbackMessage fallback diagnostic message when {@code classified} is null
-     */
-    public record OpenAiErrorParse(LlmProviderError classified, String fallbackMessage) {}
-
-    /**
-     * The status of a server-side failure an OpenAI-family error object names by its code or its type,
-     * {@code 0} for any other error ({@code spec/v0.3.md} §7).
-     */
-    static int openAiTransientStatus(String code, String type) {
-        if ("overloaded".equals(code) || "overloaded_error".equals(type)) {
-            return 529;
-        }
-        if ("server_is_overloaded".equals(code) || "service_unavailable_error".equals(type)) {
-            return 503;
-        }
-        return "server_error".equals(code) || "server_error".equals(type) || "api_error".equals(type) ? 500 : 0;
-    }
-
-    /**
      * Whether an OpenAI-family {@code error.code} says the account's credit or spend limit is
      * reached ({@code spec/v0.3.md} §6.2.4).
      */
     public static boolean isOpenAiQuotaCode(String code) {
         return OPENAI_QUOTA_CODES.contains(code);
-    }
-
-    private static final List<String> OPENAI_OVERFLOW_PHRASES =
-            List.of(
-                    "exceeds the available context size",
-                    "maximum context length",
-                    "maximum model length",
-                    "longer than the model's context length",
-                    "context window",
-                    "n_ctx");
-
-    /**
-     * The spec's context-overflow rule of OpenAI's dialect, for an error body and a stream's error
-     * event. {@code BadRequestError} is vLLM's type for every {@code 400}, {@code
-     * invalid_request_error} older llama.cpp's, so there the message decides.
-     *
-     * @param code the error's code, {@code null} or empty when absent
-     * @param type the error's type, {@code null} or empty when absent
-     * @param message the error's message
-     * @return whether the prompt is longer than the model's context
-     */
-    static boolean isOpenAiContextOverflow(
-            @Nullable String code, @Nullable String type, String message) {
-        if ("context_length_exceeded".equals(code) || "exceed_context_size_error".equals(type)) {
-            return true;
-        }
-        boolean unnamed =
-                (code == null || code.isEmpty())
-                        && (type == null
-                                || type.isEmpty()
-                                || "BadRequestError".equals(type)
-                                || "invalid_request_error".equals(type));
-        String lower = message.toLowerCase(Locale.ROOT);
-        return unnamed && OPENAI_OVERFLOW_PHRASES.stream().anyMatch(lower::contains);
     }
 
     /** The {@code error} object of a {@code 400}, if its body has one. */
@@ -646,6 +590,11 @@ public final class AdapterSupport {
     static Optional<LlmProviderError> openAiInputTooLong(
             HttpEgress.ErrorResponse resp, String model, List<String> phrases) {
         return badRequestError(resp)
+                .map(
+                        error ->
+                                resp.kind() == ProviderKind.OPENROUTER
+                                        ? VendorErrors.withProviderMessage(error)
+                                        : error)
                 .filter(error -> nonEmpty(error, "code").isEmpty())
                 .filter(
                         error ->
@@ -659,51 +608,14 @@ public final class AdapterSupport {
     }
 
     /**
-     * Classifies OpenAI-family {@code { error: { code, type, message } }} error bodies.
-     *
-     * @param status HTTP status code
-     * @param body raw response body bytes
-     * @param model requested model ID
-     * @return parsed error outcome
-     */
-    public static OpenAiErrorParse parseOpenAiError(int status, byte[] body, String model) {
-        String raw = new String(body, StandardCharsets.UTF_8);
-        JsonValue parsed;
-        try {
-            parsed = JsonCodec.parse(raw);
-        } catch (IllegalArgumentException ex) {
-            return new OpenAiErrorParse(null, raw);
-        }
-        // A body that is not a JSON object has no error message to match (spec §7).
-        if (!(parsed instanceof JsonValue.JsonObject root)) {
-            return new OpenAiErrorParse(null, raw);
-        }
-        Optional<JsonValue.JsonObject> errObj = root.getObject("error");
-        // An empty code or type counts as absent (spec §7).
-        String code =
-                errObj.flatMap(o -> o.getString("code")).filter(s -> !s.isEmpty()).orElse(null);
-        String type =
-                errObj.flatMap(o -> o.getString("type")).filter(s -> !s.isEmpty()).orElse(null);
-        String message = errObj.flatMap(o -> o.getString("message")).orElse(raw);
-
-        if (status == 400 && isOpenAiContextOverflow(code, type, message)) {
-            return new OpenAiErrorParse(new LlmProviderError.ContextExceeded(model), null);
-        }
-
-        String formatted = (code != null && !code.isEmpty()) ? code + ": " + message : message;
-        return new OpenAiErrorParse(null, formatted);
-    }
-
-    /**
      * Parses an OpenAI-family {@code { data: [{ id, ... }] }} models list response
      * ({@code spec/v0.3.md} §7.1).
      *
+     * @param kind the provider's wire kind: OpenRouter publishes facts about its models
      * @param rawBody raw JSON response bytes
-     * @param includeOpenRouterFields whether to read the facts OpenRouter publishes
      * @return immutable list of discovered models preserving wire order
      */
-    public static List<ModelInfo> parseOpenAiModelsList(
-            byte[] rawBody, boolean includeOpenRouterFields) {
+    static List<ModelInfo> parseOpenAiModelsList(ProviderKind kind, byte[] rawBody) {
         JsonValue parsed = parseJson(rawBody, "models list");
         JsonValue.JsonObject root =
                 parsed.asObject()
@@ -712,6 +624,7 @@ public final class AdapterSupport {
                                         new LlmProviderError.Parse(
                                                         "models list response must be a JSON object")
                                                 .toException());
+        VendorErrors.refuse(kind, root, resp -> VendorErrors.openAiDialect(resp, ""));
         JsonValue.JsonArray data =
                 root.getArray("data")
                         .orElseThrow(
@@ -736,7 +649,7 @@ public final class AdapterSupport {
                                             new LlmProviderError.Parse(
                                                             "models list entry missing non-empty 'id'")
                                                     .toException());
-            models.add(includeOpenRouterFields ? openRouterModel(id, obj) : new ModelInfo(id));
+            models.add(kind == ProviderKind.OPENROUTER ? openRouterModel(id, obj) : new ModelInfo(id));
         }
         return List.copyOf(models);
     }
@@ -905,20 +818,6 @@ public final class AdapterSupport {
         return nonEmpty(entry, "type").orElseThrow(() -> malformed(what + " has no type"));
     }
 
-    /** The error text of an error object after a {@code 2xx} head that has no message (spec §7). */
-    static final String NO_ERROR_MESSAGE = "upstream stream error";
-
-    /** An error object after a {@code 2xx} head as the body of an error response, with a message. */
-    static byte[] errorBody(JsonValue.JsonObject error) {
-        Map<String, JsonValue> fields = new LinkedHashMap<>(error.fields());
-        if (error.getString("message").isEmpty()) {
-            fields.put("message", JsonValue.of(NO_ERROR_MESSAGE));
-        }
-        JsonValue body =
-                JsonValue.objectBuilder().put("error", new JsonValue.JsonObject(fields)).build();
-        return JsonCodec.stringify(body).getBytes(StandardCharsets.UTF_8);
-    }
-
     /** The objects of a list; another entry is an empty object, so what it lacks is refused. */
     static List<JsonValue.JsonObject> entries(JsonValue.JsonObject object, String key) {
         return object.getArray(key).stream()
@@ -1012,7 +911,7 @@ public final class AdapterSupport {
                         0L);
     }
 
-    private static LlmProviderException malformed(String message) {
+    static LlmProviderException malformed(String message) {
         return new LlmProviderError.Parse(message).toException();
     }
 }

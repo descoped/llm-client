@@ -563,6 +563,7 @@ fn refused(retry_after_seconds: Option<u64>) -> LlmProviderError {
     LlmProviderError::RateLimited {
         reason: RateLimitReason::Limiter,
         retry_after_seconds,
+        message: None,
     }
 }
 

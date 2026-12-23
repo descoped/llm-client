@@ -5,7 +5,7 @@
 //! and the `openai` decider reads its body, its usage and its numbers with the readers here.
 
 use crate::adapters::provider_options::with_options;
-use crate::adapters::{take_key, token_count};
+use crate::adapters::{take_key, token_count, upstream_error};
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
     Answer, ChoiceProbability, DecisionCapabilities, DecisionRequest, DecisionResponse,
@@ -361,7 +361,11 @@ pub(crate) fn parse_answer(
     request: &DecisionRequest,
     raw: &[u8],
 ) -> Result<DecisionResponse, LlmProviderError> {
-    read_decision(request, read_body(raw)?)
+    let body = read_body(raw)?;
+    upstream_error(ProviderKind::SystemOne, body.get("error"), |resp| {
+        classify_error(resp, &request.model)
+    })?;
+    read_decision(request, body)
 }
 
 /// The body of a `2xx` answer: a JSON object, each key once, nested at most [`MAX_STATE_DEPTH`] levels.
@@ -698,6 +702,9 @@ impl<'de> Visitor<'de> for UniqueKeys {
 fn parse_models(raw: &[u8]) -> Result<Vec<ModelInfo>, LlmProviderError> {
     let body: Value = serde_json::from_slice(raw)
         .map_err(|e| LlmProviderError::parse(format!("invalid models list JSON: {e}")))?;
+    upstream_error(ProviderKind::SystemOne, body.get("error"), |resp| {
+        classify_error(resp, "")
+    })?;
     let models = body
         .get("models")
         .and_then(Value::as_array)
@@ -727,12 +734,12 @@ fn classify_error(resp: &ErrorResponse<'_>, model: &str) -> LlmProviderError {
         .unwrap_or_else(|| classify_generic_status(resp, text))
 }
 
-/// `context_exceeded` when an error of `status`, `400` or above but not `429`, says in `text` that the state does
-/// not fit the model (`spec/v0.3.md` §7.6, System One rule 2), whatever the status says.
+/// `context_exceeded` when an error of `status`, `400` or above but not `402` or `429`, says in `text` that the state
+/// does not fit the model (`spec/v0.3.md` §7.6, System One rule 2), whatever the status says.
 pub(crate) fn context_exceeded(status: u16, text: &str, model: &str) -> Option<LlmProviderError> {
     let lower = text.to_lowercase();
-    (status != 429
-        && status >= 400
+    (status >= 400
+        && !matches!(status, 402 | 429)
         && CONTEXT_EXCEEDED_PHRASES
             .iter()
             .any(|phrase| lower.contains(phrase)))
@@ -832,6 +839,7 @@ mod tests {
             body,
             retry_after: None,
             kind: ProviderKind::SystemOne,
+            after_head: false,
         }
     }
 

@@ -6,11 +6,9 @@ import io.descoped.llm.client.ImageRequest;
 import io.descoped.llm.client.ImageResponse;
 import io.descoped.llm.client.ImageUsage;
 import io.descoped.llm.client.MediaSource;
-import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
-import io.descoped.llm.client.json.JsonCodec;
 import io.descoped.llm.client.json.JsonValue;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -208,26 +206,6 @@ final class Images {
 
     private static JsonValue each(List<MediaSource> images, Function<MediaSource, JsonValue> write) {
         return JsonValue.array(images.stream().map(write).toList());
-    }
-
-    /** The error of a prompt that OpenAI or Azure refuses, whatever the HTTP status. */
-    static Optional<LlmProviderError> refusedPrompt(byte[] body) {
-        try {
-            return JsonCodec.parse(body)
-                    .asObject()
-                    .flatMap(answer -> answer.getObject("error"))
-                    .flatMap(Images::refusedPrompt);
-        } catch (IllegalArgumentException _) {
-            return Optional.empty();
-        }
-    }
-
-    static Optional<LlmProviderError> refusedPrompt(JsonValue.JsonObject error) {
-        return switch (error.getString("code").orElse("")) {
-            case "moderation_blocked", "content_policy_violation", "contentFilter" ->
-                    Optional.of(new LlmProviderError.Filtered(new SafetyCategory.Safety()));
-            default -> Optional.empty();
-        };
     }
 
     /** The images in an answer of OpenAI's dialect; the caller has handled an error object. */

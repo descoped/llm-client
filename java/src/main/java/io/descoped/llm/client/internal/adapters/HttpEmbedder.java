@@ -14,7 +14,6 @@ import io.descoped.llm.client.json.JsonValue;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.Objects;
-import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /** The embedder of every adapter that has one ({@code spec/v0.3.md} §7.2). */
@@ -39,10 +38,8 @@ public final class HttpEmbedder implements Embedder {
 
         HttpRequest post(URI uri, byte[] body);
 
-        /** The error of a refused text that is too long, or empty for every other failure. */
-        Optional<LlmProviderError> textTooLong(HttpEgress.ErrorResponse resp, String model);
-
-        LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model);
+        /** The error of an answer: a text that is too long, then the errors of every operation. */
+        LlmProviderError classifyEmbeddingError(HttpEgress.ErrorResponse resp, String model);
 
         EmbeddingResponse read(byte[] body, EmbeddingRequest request);
     }
@@ -71,10 +68,7 @@ public final class HttpEmbedder implements Embedder {
                         () ->
                                 connection.post(
                                         connection.uri(model), AdapterSupport.jsonBody(wire)),
-                        resp ->
-                                connection
-                                        .textTooLong(resp, model)
-                                        .orElseGet(() -> connection.classifyError(resp, model)),
+                        resp -> connection.classifyEmbeddingError(resp, model),
                         body -> connection.read(body, request),
                         HttpEmbedder::callUsage);
     }

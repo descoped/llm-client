@@ -307,7 +307,7 @@ func checkImageFields(kind ProviderKind, req ImageRequest) error {
 		if err := refuseImageRequestFields(
 			imageRequestField{"size", req.Size != nil},
 			imageRequestField{"quality", req.Quality != nil},
-			imageRequestField{"count", req.Count != nil},
+			imageRequestField{"count above 1", req.Count != nil && *req.Count > 1},
 			imageRequestField{"seed", req.Seed != nil},
 		); err != nil {
 			return err
@@ -512,42 +512,14 @@ func geminiImageBody(req ImageRequest) (callBody, error) {
 	}, req.ProviderOptions)
 }
 
-// refusedPrompt is the error of a prompt that OpenAI or Azure refuses, whatever the HTTP status, or nil.
-func refusedPrompt(answer map[string]any) *LlmProviderError {
-	errObj, _ := jsonMap(answer, "error")
-	code, _ := jsonString(errObj, "code")
-	switch code {
-	case "moderation_blocked", "content_policy_violation", "contentFilter":
-		return NewFilteredError(SafetyCategorySafety{})
-	}
-	return nil
-}
-
-// classifyImageError is classify with the codes of a refused prompt before it.
-func classifyImageError(
-	classify func(r errorResponse, model string) *LlmProviderError,
-) func(r errorResponse, model string) *LlmProviderError {
-	return func(r errorResponse, model string) *LlmProviderError {
-		if answer, err := decodeJSONMap(r.body); err == nil {
-			if refused := refusedPrompt(answer); refused != nil {
-				return refused
-			}
-		}
-		return classify(r, model)
-	}
-}
-
 // parseOpenAIImages reads an answer of OpenAI's dialect.
-func parseOpenAIImages(raw []byte, model string, isOpenRouter bool) (*ImageResponse, error) {
+func parseOpenAIImages(kind ProviderKind, raw []byte, model string) (*ImageResponse, error) {
 	answer, err := readAnswer(raw, "image")
 	if err != nil {
 		return nil, err
 	}
-	if errObj, ok := jsonMap(answer, "error"); ok {
-		if refused := refusedPrompt(answer); refused != nil {
-			return nil, refused
-		}
-		return nil, classifyChatStreamError(errObj, model, isOpenRouter)
+	if err := refuseOpenAIDialectError(kind, answer, model); err != nil {
+		return nil, err
 	}
 	var stated *string
 	if format, _ := jsonString(answer, "output_format"); ImageFormat(format).IsValid() {
@@ -578,7 +550,7 @@ func parseOpenAIImages(raw []byte, model string, isOpenRouter bool) (*ImageRespo
 		return nil, err
 	}
 	resp.Model = nonEmptyString(answer, "model")
-	if isOpenRouter {
+	if kind == ProviderKindOpenRouter {
 		if resp.UpstreamRoute, err = parseOpenRouterRoute(answer); err != nil {
 			return nil, err
 		}

@@ -8,6 +8,7 @@ import io.descoped.llm.client.DecisionRequest;
 import io.descoped.llm.client.DecisionResponse;
 import io.descoped.llm.client.DecisionState;
 import io.descoped.llm.client.DecisionUsage;
+import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.Question;
 import io.descoped.llm.client.QuestionType;
 import io.descoped.llm.client.StatePart;
@@ -167,8 +168,9 @@ final class OpenAiDecisions {
      * §7.6, OpenAI, "Reading the answer").
      */
     static DecisionResponse parseAnswer(DecisionRequest request, byte[] raw) {
-        Map<String, JsonValue> body =
-                new LinkedHashMap<>(SystemOneProvider.readBody(raw).fields());
+        JsonValue.JsonObject object = SystemOneProvider.readBody(raw);
+        VendorErrors.refuse(ProviderKind.OPENAI, object, resp -> classifyError(resp, request.model()));
+        Map<String, JsonValue> body = new LinkedHashMap<>(object.fields());
         String model = SystemOneProvider.takeModel(body);
         DecisionUsage usage = SystemOneProvider.takeUsage(body);
         if (!(body.remove("answers") instanceof JsonValue.JsonArray(var list))) {
@@ -317,11 +319,13 @@ final class OpenAiDecisions {
     }
 
     /**
-     * {@code context_exceeded} for OpenAI's {@code 400} for a state longer than the model reads,
-     * which has no code ({@code spec/v0.3.md} §7.6, OpenAI, "Errors"). It holds for decisions only.
+     * The error of OpenAI's decision route ({@code spec/v0.3.md} §7.6, OpenAI, "Errors"): {@code
+     * context_exceeded} for the {@code 400} for a state longer than the model reads, which has no code,
+     * then the errors of the {@code openai} kind.
      */
-    static Optional<LlmProviderError> overContext(HttpEgress.ErrorResponse resp, String model) {
-        return AdapterSupport.openAiInputTooLong(resp, model, List.of(OVER_CONTEXT_PHRASE));
+    static LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
+        return AdapterSupport.openAiInputTooLong(resp, model, List.of(OVER_CONTEXT_PHRASE))
+                .orElseGet(() -> VendorErrors.openAiDialect(resp, model));
     }
 
     private static String quoted(String id) {

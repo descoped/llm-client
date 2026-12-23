@@ -733,3 +733,17 @@ func TestCancelledRetryKeepsTheTokensItTook(t *testing.T) {
 		t.Fatalf("got %v with %d tokens left, want cancelled with 6", err, policy.BudgetTokens())
 	}
 }
+
+func TestRateLimitPrintsTheTextOfTheProvider(t *testing.T) {
+	err := NewRateLimitedErrorWithReason(RateLimitReasonQuota, nil)
+	if got := err.Error(); got != "rate limited (quota)" {
+		t.Errorf("without a text: %q", got)
+	}
+	err.Message = "Insufficient credits"
+	if got := err.Error(); got != "rate limited (quota): Insufficient credits" {
+		t.Errorf("with a text: %q", got)
+	}
+	if got, _ := err.MarshalJSON(); string(got) != `{"kind":"rate_limited","message":"Insufficient credits","reason":"quota"}` {
+		t.Errorf("as JSON: %s", got)
+	}
+}

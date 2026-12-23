@@ -50,6 +50,10 @@ export class Secrets {
         const message = this.#redact(error.message);
         return message === error.message ? error : { ...error, message };
       }
+      case "rate_limited": {
+        const message = error.message === undefined ? undefined : this.#redact(error.message);
+        return message === undefined || message === error.message ? error : { ...error, message };
+      }
       case "transient":
       case "parse":
       case "http":
@@ -62,7 +66,6 @@ export class Secrets {
       case "capability_unsupported":
       case "context_exceeded":
       case "filtered":
-      case "rate_limited":
       case "upstream_timeout":
         return error;
       default:

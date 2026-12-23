@@ -47,15 +47,17 @@ values.
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
 | `provider_tool` | `provider`, `data` | Provider-executed tool output, or a block of a type llm-client does not know, in `assistant` turns; see [Provider tools](provider-tools.md#provider-tool-blocks-and-replay) |
 
-`Message` provides constructor helpers for common turns: `system`, `user`, `assistant`, `tool_result`, `tool_error`,
-and `tool_results`. `tool_results` groups parallel `tool_result` blocks into one `user` turn and fails with
+`Message` provides constructor helpers for common turns: `system`, `user`, `assistant`, `tool_result`, `tool_error`, and
+`tool_results`. Preflight refuses an empty `messages` and a block in a message of the wrong role with `configuration`:
+`tool_result` belongs in `user` turns, and `tool_use`, `thinking`, `redacted_thinking` and `provider_tool` in
+`assistant` turns. `tool_results` groups parallel `tool_result` blocks into one `user` turn and fails with
 `configuration` if given an empty list or any other block kind. To replay an assistant turn with all blocks and opaque
 signatures intact, use `to_assistant_message` as described in [Responses](responses.md).
 
-`openai`, `gemini`, and `anthropic` lift the `system` message into a top-level wire field. They fail with `internal`
-before HTTP send if a request has multiple `system` messages or non-`text` blocks inside one. `openai_compatible` and
-`openrouter` forward `system` messages inline and refuse non-`text` blocks, so use at most one text-only `system`
-message for portability.
+`openai`, `gemini`, and `anthropic` lift the `system` message into a top-level wire field. They fail with
+`configuration` before HTTP send if a request has multiple `system` messages or non-`text` blocks inside one.
+`openai_compatible` and `openrouter` forward `system` messages inline and refuse non-`text` blocks, so use at most one
+text-only `system` message for portability.
 
 ## Images and PDFs
 

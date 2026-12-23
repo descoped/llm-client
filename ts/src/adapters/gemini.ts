@@ -65,7 +65,6 @@ import {
   parseVendorBody,
   eventObject,
   noAnswer,
-  NO_ERROR_MESSAGE,
   publishedFacts,
   StreamBlocks,
   sumTokenCounts,
@@ -79,6 +78,7 @@ import {
   jsonEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
+import { refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
 import { geminiEmbeddingBody, geminiTextTooLong, HttpEmbedder, parseGeminiEmbeddings } from "./embeddings.js";
 import { geminiImageBody, HttpImageGenerator, readGeminiImages } from "./images.js";
@@ -94,7 +94,8 @@ const utf8Encoder = new TextEncoder();
 
 export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
 
-const DEFAULT_GEMINI_CAPABILITIES: readonly ChatCapability[] = [
+/** Vertex AI (`gcp_adc`) has no MCP servers in `generateContent` (spec §2.5). */
+const DEFAULT_VERTEX_CAPABILITIES: readonly ChatCapability[] = [
   "streaming",
   "tool_use",
   "structured_outputs",
@@ -102,10 +103,11 @@ const DEFAULT_GEMINI_CAPABILITIES: readonly ChatCapability[] = [
   "web_search",
   "web_fetch",
   "code_execution",
-  "mcp",
   "computer_use",
   "file_search",
 ];
+
+const DEFAULT_GEMINI_CAPABILITIES: readonly ChatCapability[] = [...DEFAULT_VERTEX_CAPABILITIES, "mcp"];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -160,7 +162,10 @@ export class GeminiProvider implements Provider {
     this.chat = new HttpChat({
       kind: "gemini",
       authMode: credential.authMode(),
-      capabilities: chatCapabilities(resolved, DEFAULT_GEMINI_CAPABILITIES),
+      capabilities: chatCapabilities(
+        resolved,
+        credKind === "gcp_adc" ? DEFAULT_VERTEX_CAPABILITIES : DEFAULT_GEMINI_CAPABILITIES,
+      ),
       minOutputTokens: 1,
       isClosed: () => this.#closed,
       send: (request, signal) => this.#send(request, signal),
@@ -174,10 +179,12 @@ export class GeminiProvider implements Provider {
         url: (model) => this.#embeddingsUrl(model),
         headers: () => this.#buildHeaders(false),
         body: geminiEmbeddingBody,
-        textTooLong: geminiTextTooLong,
-        classifyError: classifyGeminiError,
+        classifyError: classifyEmbeddingError,
         read: (raw, request) =>
-          parseGeminiEmbeddings(geminiAnswer(raw, "embeddings", request.model), request),
+          parseGeminiEmbeddings(
+            geminiAnswer(raw, "embeddings", request.model, classifyEmbeddingError),
+            request,
+          ),
       });
       this.transcriber = new HttpTranscriber({
         kind: profile.kind,
@@ -212,7 +219,9 @@ export class GeminiProvider implements Provider {
         read: (raw, _contentType, { model }) =>
           readGeminiSpeech(geminiAnswer(raw, "speech", model), mapGeminiFinishReason),
         decoder: (_contentType, { model }) =>
-          new GeminiSpeechDecoder(mapGeminiFinishReason, (error) => geminiStreamError(error, model)),
+          new GeminiSpeechDecoder(mapGeminiFinishReason, (error) =>
+            refuseUpstreamError("gemini", error, (resp) => classifyGeminiError(resp, model)),
+          ),
       });
     }
   }
@@ -318,7 +327,7 @@ export class GeminiProvider implements Provider {
     call: CallSpec,
     pageToken: string | undefined,
   ): Promise<Record<string, unknown> | undefined> {
-    const val = await this.#egress.unary(
+    return this.#egress.unary(
       signal,
       call,
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
@@ -328,10 +337,13 @@ export class GeminiProvider implements Provider {
         headers: this.#buildAuthHeaders(),
       }),
       (resp) => classifyGeminiError(resp, ""),
-      (raw) => parseVendorBody(raw, "Gemini models"),
+      (raw) => {
+        const page = asRecord(parseVendorBody(raw, "Gemini models"));
+        refuseUpstreamError("gemini", page?.["error"], (resp) => classifyGeminiError(resp, ""));
+        return page;
+      },
       () => undefined,
     );
-    return asRecord(val);
   }
 
   close(): void {
@@ -629,7 +641,7 @@ function wireFunctionResponse(
 ): Record<string, unknown> {
   const name = idToName.get(block.tool_use_id);
   if (name === undefined) {
-    throw LlmClientError.internal(`unknown tool_use_id '${block.tool_use_id}' in tool_result`);
+    throw LlmClientError.configuration(`unknown tool_use_id '${block.tool_use_id}' in tool_result`);
   }
   const fr: Record<string, unknown> = {};
   const realId = outboundCallId(block.tool_use_id);
@@ -1227,10 +1239,7 @@ class GeminiStreamTranslator {
     }
     const root = eventObject(data, "Gemini");
 
-    const err = asRecord(root["error"]);
-    if (err !== undefined) {
-      throw geminiStreamError(err, this.#model);
-    }
+    refuseUpstreamError("gemini", root["error"], (resp) => classifyGeminiError(resp, this.#model));
 
     const chunks: StreamingChunk[] = [];
     const mv = asNonEmptyString(root["modelVersion"]);
@@ -1356,27 +1365,20 @@ class GeminiStreamTranslator {
 }
 
 /** The JSON object of a unary `2xx` body, or the error its `error` object is; `what` names the answer. */
-function geminiAnswer(raw: Uint8Array, what: string, model: string): Record<string, unknown> {
+function geminiAnswer(
+  raw: Uint8Array,
+  what: string,
+  model: string,
+  classify: (resp: ErrorResponse, model: string) => LlmClientError = classifyGeminiError,
+): Record<string, unknown> {
   const root = jsonAnswer(raw, what);
-  const error = asRecord(root["error"]);
-  if (error !== undefined) {
-    throw geminiStreamError(error, model);
-  }
+  refuseUpstreamError("gemini", root["error"], (resp) => classify(resp, model));
   return root;
 }
 
-/**
- * An `error` object after the `2xx` head: it ends the call as that body would end a non-`2xx` response whose
- * status is its code (spec §7), without a delay hint; nothing is retried.
- */
-function geminiStreamError(err: Record<string, unknown>, model: string): LlmClientError {
-  const error = { ...err, message: asString(err["message"]) ?? NO_ERROR_MESSAGE };
-  const code = nonNegIntField(err, "code");
-  const status = code !== undefined && code >= 400 && code <= 599 ? code : 500;
-  return classifyGeminiError(
-    { status, body: utf8Encoder.encode(JSON.stringify({ error })), retryAfterMs: undefined, kind: "gemini" },
-    model,
-  );
+/** The error of an embeddings answer: a text that is too long, then the errors of every other operation. */
+function classifyEmbeddingError(resp: ErrorResponse, model: string): LlmClientError {
+  return geminiTextTooLong(resp, model) ?? classifyGeminiError(resp, model);
 }
 
 function classifyGeminiError(resp: ErrorResponse, model: string): LlmClientError {

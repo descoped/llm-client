@@ -116,7 +116,7 @@ public final class Preflight {
                     .toException();
         }
         for (ProviderTool tool : request.providerTools()) {
-            if (!caps.contains(tool.capability()) || !hasWireForm(kind, tool)) {
+            if (!caps.contains(tool.capability()) || !hasWireForm(kind, authMode, tool)) {
                 throw new LlmProviderError.CapabilityUnsupported(tool.capability()).toException();
             }
         }
@@ -151,8 +151,13 @@ public final class Preflight {
             case OPENAI_COMPATIBLE, OPENROUTER, SYSTEM_ONE -> {}
         }
         checkReasoningBlocks(request);
+        if (request.messages().isEmpty()) {
+            throw new LlmProviderError.Configuration("request.messages must not be empty")
+                    .toException();
+        }
         for (Message message : request.messages()) {
             for (ContentBlock block : message.content()) {
+                checkRole(message.role(), block);
                 checkMedia(kind, authMode, message.role(), block);
             }
         }
@@ -287,7 +292,8 @@ public final class Preflight {
      * Whether the provider's wire has a form for the tool (spec §7), whatever the caller's
      * capabilities say.
      */
-    private static boolean hasWireForm(ProviderKind kind, ProviderTool tool) {
+    private static boolean hasWireForm(
+            ProviderKind kind, ProviderAuthMode authMode, ProviderTool tool) {
         return switch (tool) {
             case ProviderTool.WebSearch _ ->
                     switch (kind) {
@@ -311,7 +317,9 @@ public final class Preflight {
                     };
             case ProviderTool.Mcp _ ->
                     switch (kind) {
-                        case OPENAI, GEMINI, ANTHROPIC -> true;
+                        case OPENAI, ANTHROPIC -> true;
+                        // Vertex AI has no MCP servers in generateContent.
+                        case GEMINI -> authMode != ProviderAuthMode.GCP_ADC;
                         case OPENROUTER, OPENAI_COMPATIBLE, SYSTEM_ONE -> false;
                     };
             case ProviderTool.ToolSearch _ ->
@@ -408,21 +416,14 @@ public final class Preflight {
                             .toException();
                 }
             }
-            case ProviderTool.Mcp(var servers) -> checkMcp(kind, authMode, servers);
+            case ProviderTool.Mcp(var servers) -> checkMcp(kind, servers);
             case ProviderTool.ToolSearch _ -> {}
         }
     }
 
-    private static void checkMcp(
-            ProviderKind kind, ProviderAuthMode authMode, List<McpServer> servers) {
+    private static void checkMcp(ProviderKind kind, List<McpServer> servers) {
         if (servers.isEmpty()) {
             throw new LlmProviderError.Configuration("mcp needs at least one server")
-                    .toException();
-        }
-        if (kind == ProviderKind.GEMINI
-                && authMode == ProviderAuthMode.GCP_ADC) {
-            throw new LlmProviderError.Configuration(
-                            "Vertex AI has no MCP servers in generateContent")
                     .toException();
         }
         Set<String> names = new HashSet<>();
@@ -550,6 +551,34 @@ public final class Preflight {
                 }
             }
             case OPENAI_COMPATIBLE, OPENROUTER, ANTHROPIC, SYSTEM_ONE -> {}
+        }
+    }
+
+    /**
+     * Refuses a block in a message of the wrong role (spec §2.5, step 8). What a {@code system} message
+     * holds is checked when the request is built, and an image or a document by {@link #checkMedia}.
+     */
+    private static void checkRole(Role role, ContentBlock block) {
+        switch (block) {
+            case ContentBlock.Text _, ContentBlock.Image _, ContentBlock.Document _ -> {}
+            case ContentBlock.ToolResult _ -> {
+                if (role == Role.ASSISTANT) {
+                    throw new LlmProviderError.Configuration(
+                                    "a tool_result block belongs in a user message")
+                            .toException();
+                }
+            }
+            case ContentBlock.ToolUse _,
+                    ContentBlock.Thinking _,
+                    ContentBlock.RedactedThinking _,
+                    ContentBlock.ProviderTool _ -> {
+                if (role == Role.USER) {
+                    throw new LlmProviderError.Configuration(
+                                    "tool_use, thinking, redacted_thinking and provider_tool blocks belong in"
+                                            + " assistant messages")
+                            .toException();
+                }
+            }
         }
     }
 

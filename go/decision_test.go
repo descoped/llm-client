@@ -468,7 +468,7 @@ func TestOpenAIDecisionOverContextIsNotTheChatsRule(t *testing.T) {
 	if pe.Model != "m" {
 		t.Fatal(pe)
 	}
-	requireDecisionErrorKind(t, classifyOpenAIError(r, "m"), ErrKindStatus)
+	requireDecisionErrorKind(t, classifyOpenAIDialect(r, "m"), ErrKindStatus)
 }
 
 // Go only: a state of Go types is checked and sent as the JSON encoding/json writes of it.

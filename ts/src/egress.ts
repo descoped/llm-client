@@ -640,6 +640,8 @@ export interface ErrorResponse {
   readonly body: Uint8Array;
   readonly retryAfterMs: number | undefined;
   readonly kind: ProviderKind;
+  /** Whether it is an error object after a `2xx` head, read as an answer with the status it gives. */
+  readonly afterHead: boolean;
 }
 
 /** Turns a non-`2xx` response into the call's error. */
@@ -653,13 +655,14 @@ export function retryAfterSeconds(resp: ErrorResponse): number | undefined {
 /** Generic non-2xx HTTP status classification after provider-specific checks. */
 export function classifyGenericStatus(resp: ErrorResponse, message: string): LlmClientError {
   const status = resp.status;
-  if (status === 429) {
+  if (status === 402 || status === 429) {
     return LlmClientError.rateLimited(
-      rateLimitReason(resp.kind, resp.body),
+      status === 402 ? "quota" : rateLimitReason(resp.kind, resp.body),
       retryAfterSeconds(resp),
+      message,
     );
   }
-  if (status >= 500 && status <= 599) {
+  if (status === 408 || (status >= 500 && status <= 599)) {
     return LlmClientError.transient(status, message);
   }
   return LlmClientError.status(status, message);
@@ -1229,7 +1232,7 @@ export class HttpEgress {
       if (status === 429) {
         retryAfterMs ??= bodyDelayHint(this.#kind, body, Date.now());
       }
-      error = classify({ status, body, retryAfterMs, kind: this.#kind });
+      error = classify({ status, body, retryAfterMs, kind: this.#kind, afterHead: false });
     } catch (err) {
       error = asClientError(err, "error response handling failed");
     }

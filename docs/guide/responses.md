@@ -79,7 +79,7 @@ returns `promptFeedback.blockReason` with no candidates, `content` is empty and 
 
 | Category | Wire source |
 | --- | --- |
-| `safety` | OpenAI `content_filter` or `refusal`, Gemini `SAFETY`, Anthropic `refusal` whose `stop_details.category` is `null` or missing, OpenRouter `403` moderation |
+| `safety` | OpenAI `content_filter` or `refusal`, Gemini `SAFETY`, Anthropic `refusal` whose `stop_details.category` is `null` or missing, OpenRouter `403` moderation, or the error codes `moderation_blocked`, `content_policy_violation`, `image_content_policy_violation`, `contentFilter` and `content_filter` of OpenAI and Azure |
 | `recitation` | Gemini `RECITATION` |
 | `blocklist` | Gemini `BLOCKLIST` |
 | `prohibited_content` | Gemini `PROHIBITED_CONTENT` |

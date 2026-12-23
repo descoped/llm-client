@@ -4705,6 +4705,182 @@
           "detail": "overloaded_error: Overloaded"
         }
       }
+    },
+    {
+      "id": "wire/list-models/err-402",
+      "description": "A 402 on the model list is rate_limited with reason quota",
+      "mode": "list_models",
+      "profile": { "id": "openai-models", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "exchanges": [
+        {
+          "expect_request": { "method": "GET", "path": "/v1/models" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "message": "Payment required", "type": null, "param": null, "code": null }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "Payment required" } }
+    },
+    {
+      "id": "wire/list-models/err-408",
+      "description": "A 408 on the model list is transient",
+      "mode": "list_models",
+      "profile": { "id": "openai-models", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "exchanges": [
+        {
+          "expect_request": { "method": "GET", "path": "/v1/models" },
+          "response": {
+            "status": 408,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": { "message": "Request timed out.", "type": null, "param": null, "code": null }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 408, "detail": "Request timed out." }
+      }
+    },
+    {
+      "id": "wire/list-models/err-openai-error-in-200",
+      "description": "A 200 page that is an error object is that error: a type that names a server failure is transient",
+      "mode": "list_models",
+      "profile": { "id": "openai-models", "kind": "openai" },
+      "credential": { "kind": "api_key", "key": "sk-tck-openai" },
+      "exchanges": [
+        {
+          "expect_request": { "method": "GET", "path": "/v1/models" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "message": "The server had an error",
+                "type": "server_error",
+                "param": null,
+                "code": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 500, "detail": "server_error: The server had an error" }
+      }
+    },
+    {
+      "id": "wire/list-models/err-openrouter-error-in-200",
+      "description": "OpenRouter's error object in a 200 page is that error, with its code as the status",
+      "mode": "list_models",
+      "profile": { "id": "openrouter-models", "kind": "openrouter" },
+      "credential": { "kind": "api_key", "key": "sk-or-tck" },
+      "exchanges": [
+        {
+          "expect_request": { "method": "GET", "path": "/models" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "error": { "code": 502, "message": "Provider returned error" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 502, "detail": "Provider returned error" }
+      }
+    },
+    {
+      "id": "wire/list-models/err-gemini-error-in-200",
+      "description": "Gemini's error object in a 200 page is that error",
+      "mode": "list_models",
+      "profile": { "id": "gemini-models", "kind": "gemini" },
+      "credential": { "kind": "api_key", "key": "gem-tck-key" },
+      "exchanges": [
+        {
+          "expect_request": { "method": "GET", "path": "/v1beta/models", "query": { "pageSize": "1000" } },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "error": {
+                "code": 503,
+                "message": "The service is currently unavailable.",
+                "status": "UNAVAILABLE"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "transient",
+          "status": 503,
+          "detail": "UNAVAILABLE: The service is currently unavailable."
+        }
+      }
+    },
+    {
+      "id": "wire/list-models/err-anthropic-error-on-second-page",
+      "description": "An error object on a later page is that error, and the models before it are not returned",
+      "mode": "list_models",
+      "profile": { "id": "anthropic-models", "kind": "anthropic" },
+      "credential": { "kind": "oauth_bearer", "token": "ant-oauth-tok" },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": { "limit": "1000" },
+            "required_headers": {
+              "authorization": "Bearer ant-oauth-tok",
+              "anthropic-version": "2026-10-21",
+              "anthropic-beta": "oauth-2025-04-20"
+            },
+            "forbidden_headers": ["x-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "data": [{ "id": "claude-sonnet-4-6", "display_name": "Claude Sonnet 4.6" }],
+              "has_more": true,
+              "last_id": "claude/next+1"
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "GET",
+            "path": "/v1/models",
+            "query": { "limit": "1000", "after_id": "claude/next+1" },
+            "required_headers": {
+              "authorization": "Bearer ant-oauth-tok",
+              "anthropic-version": "2026-10-21",
+              "anthropic-beta": "oauth-2025-04-20"
+            },
+            "forbidden_headers": ["x-api-key"]
+          },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": { "type": "error", "error": { "type": "overloaded_error", "message": "Overloaded" } }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 529, "detail": "overloaded_error: Overloaded" }
+      }
     }
   ]
 }

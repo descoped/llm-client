@@ -77,7 +77,7 @@ Image generation is stateless across calls; pass the source image again for iter
 | `quality` | Optional. Provider-specific quality level, such as `low` or `high` | yes | yes | yes | refused |
 | `background` | Optional. `opaque` or `transparent` | yes | yes | yes | yes |
 | `output_format` | Optional. `png`, `jpeg`, or `webp` | yes | yes | yes | `png`, `jpeg` |
-| `count` | Optional. Number of images to generate | yes | yes | yes | refused |
+| `count` | Optional. Number of images to generate | yes | yes | yes | only `1`, which is what Gemini makes |
 | `seed` | Optional. Reproducibility seed, where supported by the server | refused | yes | yes | refused |
 | `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) | yes | yes | yes | yes |
 

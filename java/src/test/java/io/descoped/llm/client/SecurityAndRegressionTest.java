@@ -771,7 +771,7 @@ final class SecurityAndRegressionTest {
             CancellationToken none = CancellationToken.none();
             LlmProviderException badBlock =
                     assertThrows(LlmProviderException.class, () -> compat.chat().orElseThrow().dispatch(badReq, none));
-            assertInstanceOf(LlmProviderError.Internal.class, badBlock.error());
+            assertInstanceOf(LlmProviderError.Configuration.class, badBlock.error());
         }
 
         // 6. IPv4-mapped IPv6 loopback [::ffff:127.0.0.1] must fail closed as InsecureBaseUrl.

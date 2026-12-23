@@ -51,7 +51,7 @@ Files under `tck/wire/` script real HTTP and SSE exchanges against the standalon
 | `list-models.json` | `list_models` across every adapter, pagination, Vertex refusal, `429` retry, `302` refusal, and pagination cycle or page-cap errors. |
 | `openai-chat.json` | Chat Completions over loopback and Azure deployment URLs, streaming usage, tool-name deduplication, refusal parity, body size caps, and Azure's `retry-after-ms`. |
 | `openai-responses.json` | Responses API unary and SSE calls, `429` retry and exhaustion, built-in and scripted retry policies, quota `429`s, recording and AIMD limiters, timeouts, keep-alives, cancellation, broken connections, `302` refusal, observer events, and stream abandonment. |
-| `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, `402` configuration errors, and `502` transient errors. |
+| `openrouter.json` | Attribution headers, provider preferences, `upstream_route` cost and receipt projection, spent credit and the in-flight budget of a `402`, and `502` transient errors. |
 | `preflight.json` | Zero-network (`exchanges: []`) preflight refusals for cancellation, empty models, `min_output_tokens`, blank and duplicate tool names, sampling fields the API does not have, reasoning `none` and `strict` tools on Gemini, images and documents, provider tools, computer use, closed providers, capabilities, and validation order. |
 
 Each language runner starts `llm-client-tck-server --wire-dir tck/wire --port 0`, reads `TCK_SERVER_URL` from stdout,

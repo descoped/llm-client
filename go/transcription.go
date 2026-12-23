@@ -382,13 +382,13 @@ func geminiTranscriptionBody(req TranscriptionRequest, audio recording) (callBod
 }
 
 // parseOpenAITranscript reads an answer of OpenAI's dialect.
-func parseOpenAITranscript(raw []byte, model string, isOpenRouter bool) (*TranscriptionResponse, error) {
+func parseOpenAITranscript(kind ProviderKind, raw []byte, model string) (*TranscriptionResponse, error) {
 	answer, err := readAnswer(raw, "transcription")
 	if err != nil {
 		return nil, err
 	}
-	if errObj, ok := jsonMap(answer, "error"); ok {
-		return nil, classifyChatStreamError(errObj, model, isOpenRouter)
+	if err := refuseOpenAIDialectError(kind, answer, model); err != nil {
+		return nil, err
 	}
 	text, ok := jsonString(answer, "text")
 	if !ok {
@@ -429,7 +429,7 @@ func parseOpenAITranscript(raw []byte, model string, isOpenRouter bool) (*Transc
 		length = &seconds
 	}
 	resp.Usage = transcriptionUsage(length, tokenCountSum(usage, "input_tokens"), tokenCountSum(usage, "output_tokens"))
-	if isOpenRouter {
+	if kind == ProviderKindOpenRouter {
 		if resp.UpstreamRoute, err = parseOpenRouterRoute(answer); err != nil {
 			return nil, err
 		}

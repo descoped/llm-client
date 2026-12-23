@@ -438,7 +438,7 @@ export function preflightCheck(
   }
   checkCounts(request);
   checkToolDefinitions(request);
-  checkCapabilities(chat.capabilities(), kind, request, streaming);
+  checkCapabilities(chat.capabilities(), kind, authMode, request, streaming);
   checkSampling(kind, request.sampling);
   if (kind === "gemini" && request.reasoning === "none") {
     throw LlmClientError.configuration(
@@ -446,8 +446,12 @@ export function preflightCheck(
     );
   }
   checkReasoningBlocks(request);
+  if (request.messages.length === 0) {
+    throw LlmClientError.configuration("request.messages must not be empty");
+  }
   for (const message of request.messages) {
     for (const block of message.content) {
+      checkRole(message.role, block);
       checkMedia(kind, authMode, message.role, block);
     }
   }
@@ -534,6 +538,7 @@ function checkToolDefinitions(request: LlmRequest): void {
 function checkCapabilities(
   caps: ReadonlySet<ChatCapability>,
   kind: ProviderKind,
+  authMode: ProviderAuthMode,
   request: LlmRequest,
   streaming: boolean,
 ): void {
@@ -549,7 +554,7 @@ function checkCapabilities(
     }
   }
   for (const tool of request.provider_tools ?? []) {
-    if (!caps.has(tool.kind) || !hasWireForm(kind, tool)) {
+    if (!caps.has(tool.kind) || !hasWireForm(kind, authMode, tool)) {
       throw LlmClientError.capabilityUnsupported(tool.kind);
     }
   }
@@ -699,7 +704,7 @@ export function toolsetsById(messages: readonly Message[]): ReadonlyMap<string, 
 }
 
 /** Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say. */
-function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
+function hasWireForm(kind: ProviderKind, authMode: ProviderAuthMode, tool: ProviderTool): boolean {
   switch (tool.kind) {
     case "web_search":
       switch (kind) {
@@ -740,8 +745,22 @@ function hasWireForm(kind: ProviderKind, tool: ProviderTool): boolean {
         default:
           return assertNever(kind, "unhandled ProviderKind");
       }
-    case "code_execution":
     case "mcp":
+      switch (kind) {
+        case "openai":
+        case "anthropic":
+          return true;
+        case "gemini":
+          // Vertex AI has no MCP servers in `generateContent`.
+          return authMode !== "gcp_adc";
+        case "openrouter":
+        case "openai_compatible":
+        case "system_one":
+          return false;
+        default:
+          return assertNever(kind, "unhandled ProviderKind");
+      }
+    case "code_execution":
       switch (kind) {
         case "openai":
         case "gemini":
@@ -825,7 +844,7 @@ function checkProviderTool(
       checkFileSearch(kind, tool);
       break;
     case "mcp":
-      checkMcp(kind, authMode, tool);
+      checkMcp(kind, tool);
       break;
     case "tool_search":
       break;
@@ -863,16 +882,9 @@ function checkFileSearch(
   }
 }
 
-function checkMcp(
-  kind: ProviderKind,
-  authMode: ProviderAuthMode,
-  tool: Extract<ProviderTool, { kind: "mcp" }>,
-): void {
+function checkMcp(kind: ProviderKind, tool: Extract<ProviderTool, { kind: "mcp" }>): void {
   if (tool.servers.length === 0) {
     throw LlmClientError.configuration("mcp needs at least one server");
-  }
-  if (kind === "gemini" && authMode === "gcp_adc") {
-    throw LlmClientError.configuration("Vertex AI has no MCP servers in generateContent");
   }
   const names = new Set<string>();
   for (const server of tool.servers) {
@@ -1035,6 +1047,36 @@ function checkResultMedia(kind: ProviderKind, block: ContentBlock, isError: bool
       return;
     default:
       assertNever(kind, "unhandled ProviderKind");
+  }
+}
+
+/**
+ * Refuses a block in a message of the wrong role (§2.5, step 8). What a `system` message holds is checked when the
+ * request is built, and an image or a document by `checkMedia`.
+ */
+function checkRole(role: Role, block: ContentBlock): void {
+  switch (block.kind) {
+    case "text":
+    case "image":
+    case "document":
+      return;
+    case "tool_result":
+      if (role === "assistant") {
+        throw LlmClientError.configuration("a tool_result block belongs in a user message");
+      }
+      return;
+    case "tool_use":
+    case "thinking":
+    case "redacted_thinking":
+    case "provider_tool":
+      if (role === "user") {
+        throw LlmClientError.configuration(
+          "tool_use, thinking, redacted_thinking and provider_tool blocks belong in assistant messages",
+        );
+      }
+      return;
+    default:
+      assertNever(block, "unhandled ContentBlock");
   }
 }
 

@@ -427,7 +427,7 @@ pub fn preflight_check(
     }
     for tool in &request.provider_tools {
         let capability = tool.capability();
-        if !caps.contains(&capability) || !has_wire_form(kind, tool) {
+        if !caps.contains(&capability) || !has_wire_form(kind, auth_mode, tool) {
             return Err(LlmProviderError::CapabilityUnsupported { capability });
         }
     }
@@ -454,8 +454,14 @@ pub fn preflight_check(
         | ProviderKind::SystemOne => {}
     }
     check_reasoning_blocks(request)?;
+    if request.messages.is_empty() {
+        return Err(LlmProviderError::configuration(
+            "request.messages must not be empty",
+        ));
+    }
     for message in &request.messages {
         for block in &message.content {
+            check_role(message.role, block)?;
             check_media(kind, auth_mode, message.role, block)?;
         }
     }
@@ -623,7 +629,7 @@ fn check_deferred(request: &LlmRequest) -> Result<(), LlmProviderError> {
 }
 
 /// Whether the provider's wire has a form for the tool (§7), whatever the caller's capabilities say.
-fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
+fn has_wire_form(kind: ProviderKind, auth_mode: ProviderAuthMode, tool: &ProviderTool) -> bool {
     match tool {
         ProviderTool::WebSearch(_) => match kind {
             ProviderKind::Openai
@@ -652,7 +658,9 @@ fn has_wire_form(kind: ProviderKind, tool: &ProviderTool) -> bool {
             | ProviderKind::SystemOne => false,
         },
         ProviderTool::Mcp(_) => match kind {
-            ProviderKind::Openai | ProviderKind::Gemini | ProviderKind::Anthropic => true,
+            // Vertex AI has no MCP servers in `generateContent`.
+            ProviderKind::Gemini => auth_mode != ProviderAuthMode::GcpAdc,
+            ProviderKind::Openai | ProviderKind::Anthropic => true,
             ProviderKind::Openrouter | ProviderKind::OpenaiCompatible | ProviderKind::SystemOne => {
                 false
             }
@@ -696,7 +704,7 @@ fn check_provider_tool(
         ),
         ProviderTool::CodeExecution(code) => return check_code_execution(kind, code),
         ProviderTool::FileSearch(search) => return check_file_search(kind, search),
-        ProviderTool::Mcp(mcp) => return check_mcp(kind, auth_mode, mcp),
+        ProviderTool::Mcp(mcp) => return check_mcp(kind, mcp),
         ProviderTool::ToolSearch(_) => return Ok(()),
     };
     if allowed.is_some() && blocked.is_some() {
@@ -789,19 +797,10 @@ fn check_file_search(kind: ProviderKind, search: &FileSearch) -> Result<(), LlmP
     }
 }
 
-fn check_mcp(
-    kind: ProviderKind,
-    auth_mode: ProviderAuthMode,
-    mcp: &Mcp,
-) -> Result<(), LlmProviderError> {
+fn check_mcp(kind: ProviderKind, mcp: &Mcp) -> Result<(), LlmProviderError> {
     if mcp.servers.is_empty() {
         return Err(LlmProviderError::configuration(
             "mcp needs at least one server",
-        ));
-    }
-    if kind == ProviderKind::Gemini && auth_mode == ProviderAuthMode::GcpAdc {
-        return Err(LlmProviderError::configuration(
-            "Vertex AI has no MCP servers in generateContent",
         ));
     }
     let mut names = HashSet::new();
@@ -860,6 +859,31 @@ fn is_https_url(url: &str) -> bool {
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     scheme.eq_ignore_ascii_case("https") && !authority.is_empty()
+}
+
+/// Refuses a block in a message of the wrong role (§2.5, step 8). What a `system` message holds is checked when
+/// the request is built, and an image or a document by [`check_media`].
+fn check_role(role: Role, block: &ContentBlock) -> Result<(), LlmProviderError> {
+    let belongs = match block {
+        ContentBlock::Text { .. } | ContentBlock::Image { .. } | ContentBlock::Document { .. } => {
+            true
+        }
+        ContentBlock::ToolResult { .. } => role != Role::Assistant,
+        ContentBlock::ToolUse { .. }
+        | ContentBlock::Thinking { .. }
+        | ContentBlock::RedactedThinking { .. }
+        | ContentBlock::ProviderTool { .. } => role != Role::User,
+    };
+    if belongs {
+        Ok(())
+    } else {
+        Err(LlmProviderError::configuration(match role {
+            Role::Assistant => "a tool_result block belongs in a user message",
+            Role::User | Role::System => {
+                "tool_use, thinking, redacted_thinking and provider_tool blocks belong in assistant messages"
+            }
+        }))
+    }
 }
 
 /// Refuses an image or a document that no provider of this kind can be sent (§2.5, step 8).

@@ -2155,7 +2155,7 @@
       ],
       "expected": {
         "outcome": "error",
-        "error": { "kind": "rate_limited", "reason": "rate", "retry_after_seconds": 7 },
+        "error": { "kind": "rate_limited", "reason": "rate", "retry_after_seconds": 7, "message": "rate_limit_error: Number of requests has exceeded your rate limit." },
         "observer": {
           "attempts": [
             {
@@ -2249,7 +2249,8 @@
         "error": {
           "kind": "rate_limited",
           "reason": "rate",
-          "retry_after_seconds": 61
+          "retry_after_seconds": 61,
+          "message": "rate_limit_error: Number of requests has exceeded your rate limit."
         },
         "observer": {
           "attempts": [
@@ -2331,7 +2332,8 @@
         "outcome": "error",
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "rate_limit_error: spend limit"
         },
         "observer": {
           "attempts": [
@@ -2506,7 +2508,8 @@
         ],
         "error": {
           "kind": "rate_limited",
-          "reason": "rate"
+          "reason": "rate",
+          "message": "rate_limit_error: This request would exceed your organization's rate limit."
         },
         "observer": {
           "attempts": [
@@ -2979,7 +2982,8 @@
         ],
         "error": {
           "kind": "rate_limited",
-          "reason": "quota"
+          "reason": "quota",
+          "message": "rate_limit_error: You have reached your API usage limits: ..."
         },
         "observer": {
           "attempts": [
@@ -3249,7 +3253,7 @@
     },
     {
       "id": "wire/anthropic/err-two-system-messages",
-      "description": "A second system message has no place in this request: internal, and nothing is sent",
+      "description": "A second system message has no place in this request: configuration, and nothing is sent",
       "mode": "unary",
       "profile": {
         "id": "anthropic-tck",
@@ -3300,9 +3304,7 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "internal"
-        }
+        "error": { "kind": "configuration" }
       }
     },
     {
@@ -6918,7 +6920,7 @@
     },
     {
       "id": "wire/anthropic/err-conversation-ends-on-assistant",
-      "description": "Anthropic continues no plain assistant message: internal, and nothing is sent",
+      "description": "Anthropic continues no plain assistant message: configuration, and nothing is sent",
       "mode": "unary",
       "profile": {
         "id": "anthropic-tck",
@@ -6960,9 +6962,7 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "internal"
-        }
+        "error": { "kind": "configuration" }
       }
     },
     {
@@ -12416,6 +12416,230 @@
           "usage": { "input_tokens": 10, "output_tokens": 5, "cached_tokens": 0 },
           "model_id": "claude-opus-5-6"
         }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-402-billing-error",
+      "description": "Anthropic's 402 billing_error is spent credit: rate_limited with reason quota, not retried by a policy that retries more",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "client_options": { "retry_policy": { "kind": "resilient", "backoff_base_ms": 0 } },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Spend" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 402,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "billing_error",
+                "message": "There's an issue with your billing or payment information."
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "billing_error: There's an issue with your billing or payment information." },
+        "observer": {
+          "attempts": [{ "attempt": 1, "http_status": 402 }],
+          "call_end": { "outcome": "error", "attempts": 1, "error_kind": "rate_limited" }
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-error-event-billing-error",
+      "description": "A billing_error inside the stream is spent credit, as the 402 is",
+      "mode": "stream",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_rl\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"There's an issue with your billing or payment information.\"}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "claude-sonnet-4-5" },
+          { "kind": "model_id", "model": "claude-sonnet-4-5" }
+        ],
+        "error": { "kind": "rate_limited", "reason": "quota", "message": "billing_error: There's an issue with your billing or payment information." }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-200-error-body-billing-error",
+      "description": "A 200 whose body is a billing_error is spent credit",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Spend" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "type": "error",
+              "error": {
+                "type": "billing_error",
+                "message": "There's an issue with your billing or payment information."
+              }
+            }
+          }
+        }
+      ],
+      "expected": { "outcome": "error", "error": { "kind": "rate_limited", "reason": "quota", "message": "billing_error: There's an issue with your billing or payment information." } }
+    },
+    {
+      "id": "wire/anthropic/err-408",
+      "description": "A 408 is transient",
+      "mode": "unary",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Spend" }] }],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 408,
+            "headers": { "content-type": "application/json" },
+            "body_json": {
+              "type": "error",
+              "error": { "type": "request_timeout", "message": "Request timed out." }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": { "kind": "transient", "status": 408, "detail": "request_timeout: Request timed out." }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-error-event-code-408",
+      "description": "An integer code inside the stream's error is its status: 408 is transient",
+      "mode": "stream",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_rl\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"request_timeout\",\"message\":\"Request timed out.\",\"code\":408}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "claude-sonnet-4-5" },
+          { "kind": "model_id", "model": "claude-sonnet-4-5" }
+        ],
+        "error": { "kind": "transient", "status": 408, "detail": "request_timeout: Request timed out." }
+      }
+    },
+    {
+      "id": "wire/anthropic/streaming-error-event-integer-code",
+      "description": "An integer code decides before the type: 403 is status with that number",
+      "mode": "stream",
+      "profile": { "id": "anthropic-tck", "kind": "anthropic" },
+      "credential": { "kind": "api_key", "key": "sk-ant-tck" },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Ping" }] }],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": { "kind": "auto" },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": { "method": "POST", "path": "/v1/messages" },
+          "response": {
+            "status": 200,
+            "headers": { "content-type": "text/event-stream" },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_rl\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Not allowed.\",\"code\":403}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          { "kind": "model_id", "model": "claude-sonnet-4-5" },
+          { "kind": "model_id", "model": "claude-sonnet-4-5" }
+        ],
+        "error": { "kind": "status", "status": 403, "message": "api_error: Not allowed." }
       }
     }
   ]

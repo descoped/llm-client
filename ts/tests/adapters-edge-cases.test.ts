@@ -138,7 +138,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               ],
             }),
           ),
-        ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "internal");
+        ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "configuration");
 
         await expect(
           provider.chat!.dispatch(
@@ -153,7 +153,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               ],
             }),
           ),
-        ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "internal");
+        ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "configuration");
 
         // 3. Azure URL-encoded deployment + api-version
         const azProfile = ProviderProfile.create({
@@ -340,7 +340,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               ],
             }),
           ),
-        ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "internal");
+        ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "configuration");
 
         // Zero candidates with promptFeedback.blockReason
         mode = "blocked";
@@ -417,7 +417,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
           (e: unknown) => e instanceof LlmClientError && e.kind === "configuration",
         );
 
-        // Trailing assistant turn -> internal error
+        // Trailing assistant turn -> configuration
         await expect(
           provider.chat!.dispatch(
             parseLlmRequest({
@@ -429,7 +429,7 @@ describe("adapter, egress, schema, and credential edge cases", () => {
               ],
             }),
           ),
-        ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "internal");
+        ).rejects.toSatisfy((e: unknown) => e instanceof LlmClientError && e.kind === "configuration");
 
         // 400 prompt is too long -> context_exceeded
         await expect(

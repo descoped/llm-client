@@ -196,7 +196,7 @@ func TestStreamingErrorBodyCapAndTimeout(t *testing.T) {
 }
 
 func TestOpenAIChatParallelToolCallsAndDone(t *testing.T) {
-	tr := &chatStreamTranslator{}
+	tr := &chatStreamTranslator{kind: ProviderKindOpenAICompatible}
 	agg := NewStreamAggregator()
 	if err := agg.Push(ModelIDChunk{Model: "gpt-6-luna"}); err != nil {
 		t.Fatal(err)
@@ -293,12 +293,12 @@ func TestOpenRouterReasoningDetailsUnaryAndStream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			unary, err := parseChatBody(body, "m", true)
+			unary, err := parseChatBody(body, "m", ProviderKindOpenRouter)
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			tr := &chatStreamTranslator{isOpenRouter: true, model: "m"}
+			tr := &chatStreamTranslator{kind: ProviderKindOpenRouter, model: "m"}
 			streamed := chatStreamFramesResponse(t, tr, NewStreamAggregator(), openRouterReasoningFrames(tc.deltas, tc.finish))
 			if !reflect.DeepEqual(unary.Content, streamed.Content) {
 				t.Fatalf("unary %#v, streamed %#v", unary.Content, streamed.Content)
@@ -337,7 +337,7 @@ func TestOpenRouterUnaryReasoningDetailsAreNotJoined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := parseChatBody(body, "m", true)
+	resp, err := parseChatBody(body, "m", ProviderKindOpenRouter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestGeminiVertexAndMintedIDHandling(t *testing.T) {
 
 func TestAnthropicValidationAndErrorClassification(t *testing.T) {
 	var pe *LlmProviderError
-	// Conversation ending on assistant turn fails closed as internal.
+	// Conversation ending on assistant turn is the caller's mistake.
 	_, err := buildAnthropicBody(LlmRequest{
 		Model: "claude-sonnet-4-5",
 		Messages: []Message{
@@ -430,8 +430,8 @@ func TestAnthropicValidationAndErrorClassification(t *testing.T) {
 		},
 		MaxTokens: 64,
 	}, false)
-	if !errors.As(err, &pe) || pe.Kind != ErrKindInternal {
-		t.Fatalf("expected Internal error for non-user final turn, got %v", err)
+	if !errors.As(err, &pe) || pe.Kind != ErrKindConfiguration {
+		t.Fatalf("expected a configuration error for a non-user final turn, got %v", err)
 	}
 
 	// 400 invalid_request_error prompt too long classifies as context_exceeded.
@@ -501,7 +501,7 @@ func TestSpawnSSEStreamEarlyParseErrorNoDeadlock(t *testing.T) {
 	_, cancelReq := context.WithCancel(callerCtx)
 	defer cancelReq()
 
-	translator := &chatStreamTranslator{model: "test-model"}
+	translator := &chatStreamTranslator{kind: ProviderKindOpenAICompatible, model: "test-model"}
 	head := &streamHead{resp: resp, cancelReq: cancelReq, secrets: newSentSecrets(nil), end: func() {}}
 	stream := egress.spawnSSEStream(callerCtx, head, nil, translator.translate)
 
@@ -1153,7 +1153,7 @@ func hardeningCloseDuringRetrySleep(t *testing.T) {
 // hardeningChatToolIndexReuse: OpenAI Chat: new id on same index closes prior tool first; truncated tool on
 // finish_reason=length dropped.
 func hardeningChatToolIndexReuse(t *testing.T) {
-	tr := &chatStreamTranslator{model: "gpt-6-luna"}
+	tr := &chatStreamTranslator{kind: ProviderKindOpenAICompatible, model: "gpt-6-luna"}
 	agg := NewStreamAggregator()
 	_ = agg.Push(ModelIDChunk{Model: "gpt-6-luna"})
 	chatResp := chatStreamFramesResponse(t, tr, agg, []string{
@@ -2019,8 +2019,8 @@ func TestErrorObjectMessageIsReplacedOnlyWhenMissing(t *testing.T) {
 		{map[string]any{"code": "invalid_prompt", "message": ""}, "invalid_prompt: "},
 		{map[string]any{"code": "invalid_prompt"}, "invalid_prompt: upstream stream error"},
 	} {
-		if got := classifyErrorObject(tc.errObj, "m").Message; got != tc.want {
-			t.Errorf("classifyErrorObject(%v) message = %q, want %q", tc.errObj, got, tc.want)
+		if got := openAIErrorObject(tc.errObj, "m").Message; got != tc.want {
+			t.Errorf("openAIErrorObject(%v) message = %q, want %q", tc.errObj, got, tc.want)
 		}
 	}
 }

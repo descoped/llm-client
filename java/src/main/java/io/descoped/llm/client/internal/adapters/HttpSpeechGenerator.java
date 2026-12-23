@@ -272,22 +272,24 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
     /**
      * Reads an answer of OpenAI's dialect: the body is the audio, and its {@code Content-Type} says
      * what it is. A body not stated as audio that is a JSON object with a top-level {@code error}
-     * object is the upstream failure of spec §7, which {@code upstreamError} classifies as on every
-     * other call of the dialect.
+     * object is the upstream failure of spec §7, classified as on every other call of the dialect.
      */
     static SpeechResponse readAudio(
             @Nullable String contentType,
             byte[] body,
-            SpeechFormat format,
-            Function<JsonValue.JsonObject, LlmProviderError> upstreamError) {
+            SpeechRequest request,
+            ProviderKind kind) {
         String essence = essence(contentType);
         if (!essence.startsWith("audio/")) {
-            var error = jsonObject(body).flatMap(o -> o.getObject("error"));
-            if (error.isPresent()) {
-                throw upstreamError.apply(error.get()).toException();
-            }
+            jsonObject(body)
+                    .ifPresent(
+                            answer ->
+                                    VendorErrors.refuse(
+                                            kind,
+                                            answer,
+                                            resp -> VendorErrors.openAiDialect(resp, request.model())));
         }
-        String mediaType = audioType(contentType, format);
+        String mediaType = audioType(contentType, request.format());
         if (mediaType == null) {
             throw malformed("the answer is " + essence + ", not audio");
         }
@@ -386,19 +388,19 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
      * and the counts of all {@code usageMetadata} are those of the end chunk.
      *
      * @param finishReason maps Gemini's reasons
-     * @param streamError the error of an {@code error} event, from its object
+     * @param classify the error of an event that carries an {@code error} object
      */
     static HttpEgress.StreamDecoder<SpeechChunk> geminiEvents(
             Function<String, FinishReason> finishReason,
-            Function<JsonValue.JsonObject, LlmProviderError> streamError) {
-        return new GeminiSpeechDecoder(finishReason, streamError);
+            HttpEgress.ErrorClassifier classify) {
+        return new GeminiSpeechDecoder(finishReason, classify);
     }
 
     private static final class GeminiSpeechDecoder
             implements HttpEgress.StreamDecoder<SpeechChunk> {
         private final SseParser parser = new SseParser();
         private final Function<String, FinishReason> finishReason;
-        private final Function<JsonValue.JsonObject, LlmProviderError> streamError;
+        private final HttpEgress.ErrorClassifier classify;
         private @Nullable String model;
         private @Nullable SpeechUsage usage;
         private final Map<String, JsonValue> counts = new HashMap<>();
@@ -407,9 +409,9 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
 
         GeminiSpeechDecoder(
                 Function<String, FinishReason> finishReason,
-                Function<JsonValue.JsonObject, LlmProviderError> streamError) {
+                HttpEgress.ErrorClassifier classify) {
             this.finishReason = finishReason;
-            this.streamError = streamError;
+            this.classify = classify;
         }
 
         @Override
@@ -461,10 +463,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                     AdapterSupport.parseJson(data, "Gemini SSE")
                             .asObject()
                             .orElseThrow(() -> malformed("Gemini SSE frame must be a JSON object"));
-            Optional<JsonValue.JsonObject> error = answer.getObject("error");
-            if (error.isPresent()) {
-                throw streamError.apply(error.get()).toException();
-            }
+            VendorErrors.refuse(ProviderKind.GEMINI, answer, classify);
             AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
             answer.getObject("usageMetadata")
                     .ifPresent(

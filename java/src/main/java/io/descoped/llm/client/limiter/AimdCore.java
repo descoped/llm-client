@@ -263,7 +263,7 @@ public final class AimdCore {
             return status != null && status >= 200 && status < 300 ? Answer.GOOD : Answer.NEUTRAL;
         }
         return switch (error) {
-            case LlmProviderError.RateLimited(var reason, _) ->
+            case LlmProviderError.RateLimited(var reason, _, _) ->
                     switch (reason) {
                         case RATE -> Answer.BUSY;
                         case QUOTA, LIMITER -> Answer.NEUTRAL;

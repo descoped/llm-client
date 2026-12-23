@@ -15,8 +15,9 @@ import type { ErrorResponse } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { isPlainObject, type JsonValue } from "../types.js";
+import { openAiDialectError, openAiErrorFields, refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
-import { jsonInString, mediaUrl, openAiErrorFields } from "./shared.js";
+import { jsonInString, mediaUrl } from "./shared.js";
 import {
   Fields,
   isProbability,
@@ -155,7 +156,9 @@ function wireQuestion(question: Question): Record<string, unknown> {
 
 /** The answer to `request` in the body of a `2xx` answer (`spec/v0.3.md` §7.6, OpenAI, "Reading the answer"). */
 export function parseOpenAiDecision(request: DecisionRequest, raw: Uint8Array): DecisionResponse {
-  return readEnvelope(readDecisionBody(raw), (answers) => readNamedAnswers(request, answers));
+  const body = readDecisionBody(raw);
+  refuseUpstreamError("openai", body["error"], (resp) => openAiDecisionError(resp, request.model));
+  return readEnvelope(body, (answers) => readNamedAnswers(request, answers));
 }
 
 /** The answers of a list, matched to the questions by `name`, in the order asked. */
@@ -229,11 +232,16 @@ function shown(value: unknown): string {
   return value === undefined ? "nothing" : jsonInString(value);
 }
 
+/** The error of OpenAI's decision route: the state that is too long, then the errors of the `openai` kind. */
+export function openAiDecisionError(resp: ErrorResponse, model: string): LlmClientError {
+  return overContext(resp, model) ?? openAiDialectError(resp, model);
+}
+
 /**
  * `context_exceeded` for OpenAI's `400` for a state longer than the model reads: no code, the type absent or
  * `invalid_request_error`, and its message (`spec/v0.3.md` §7.6, OpenAI, "Errors"); `undefined` otherwise.
  */
-export function openAiDecisionOverContext(resp: ErrorResponse, model: string): LlmClientError | undefined {
+function overContext(resp: ErrorResponse, model: string): LlmClientError | undefined {
   if (resp.status !== 400) {
     return undefined;
   }

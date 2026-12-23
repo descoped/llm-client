@@ -14,7 +14,10 @@ export const ALL_UPSTREAM_TIMEOUT_PHASES = allOf<UpstreamTimeoutPhase>({
 export type RateLimitReason =
   /** The vendor's rate limit answered `429`; retrying later can succeed. */
   | "rate"
-  /** The `429` says the account's credit, spend or billing limit is reached; retrying cannot succeed until the account changes. */
+  /**
+   * The answer says the account's credit, spend or billing limit is reached; retrying cannot succeed until the
+   * account changes.
+   */
   | "quota"
   /** The caller's `Limiter` refused to admit the attempt. */
   | "limiter";
@@ -31,6 +34,11 @@ export type LlmProviderError =
       readonly kind: "rate_limited";
       readonly reason: RateLimitReason;
       readonly retry_after_seconds?: number;
+      /**
+       * The provider's own error text, as a `status` error has it. Absent for `limiter` and when the provider sent
+       * none.
+       */
+      readonly message?: string;
     }
   | { readonly kind: "transient"; readonly status: number; readonly detail: string }
   | { readonly kind: "upstream_timeout"; readonly phase: UpstreamTimeoutPhase }
@@ -51,10 +59,11 @@ export function formatLlmProviderError(err: LlmProviderError): string {
       return `context window exceeded for model ${err.model}`;
     case "filtered":
       return `request filtered: ${err.reason.kind}`;
-    case "rate_limited":
-      return err.retry_after_seconds !== undefined
-        ? `rate limited (${err.reason}, retry after ${err.retry_after_seconds}s)`
-        : `rate limited (${err.reason})`;
+    case "rate_limited": {
+      const wait = err.retry_after_seconds !== undefined ? `, retry after ${err.retry_after_seconds}s` : "";
+      const text = err.message !== undefined ? `: ${err.message}` : "";
+      return `rate limited (${err.reason}${wait})${text}`;
+    }
     case "transient":
       return `transient upstream error (${err.status}): ${err.detail}`;
     case "upstream_timeout":
@@ -105,11 +114,13 @@ export class LlmClientError extends Error {
     return new LlmClientError({ kind: "filtered", reason });
   }
 
-  static rateLimited(reason: RateLimitReason, retry_after_seconds?: number): LlmClientError {
+  /** An empty `message` counts as absent. */
+  static rateLimited(reason: RateLimitReason, retry_after_seconds?: number, message = ""): LlmClientError {
     return new LlmClientError({
       kind: "rate_limited",
       reason,
       ...(retry_after_seconds !== undefined ? { retry_after_seconds } : {}),
+      ...(message !== "" ? { message } : {}),
     });
   }
 

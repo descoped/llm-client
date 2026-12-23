@@ -48,6 +48,10 @@ public final class SentSecrets implements AutoCloseable {
                     new LlmProviderError.Transient(status, redact(detail));
             case LlmProviderError.Status(var status, var message) ->
                     new LlmProviderError.Status(status, redact(message));
+            case LlmProviderError.RateLimited(var reason, var seconds, var message) ->
+                    message == null
+                            ? error
+                            : new LlmProviderError.RateLimited(reason, seconds, redact(message));
             case LlmProviderError.Parse(var detail) -> new LlmProviderError.Parse(redact(detail));
             case LlmProviderError.Http(var detail) -> new LlmProviderError.Http(redact(detail));
             case LlmProviderError.Internal(var detail) ->
@@ -57,7 +61,6 @@ public final class SentSecrets implements AutoCloseable {
                     LlmProviderError.CapabilityUnsupported _,
                     LlmProviderError.ContextExceeded _,
                     LlmProviderError.Filtered _,
-                    LlmProviderError.RateLimited _,
                     LlmProviderError.UpstreamTimeout _ ->
                     error;
         };

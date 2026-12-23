@@ -124,7 +124,7 @@ public record RetryParams(
      */
     static boolean retries(LlmProviderError error, boolean resilient) {
         return switch (error) {
-            case LlmProviderError.RateLimited(var reason, _) ->
+            case LlmProviderError.RateLimited(var reason, _, _) ->
                     switch (reason) {
                         case RATE -> true;
                         case QUOTA, LIMITER -> false;

@@ -702,7 +702,8 @@ try {
         case LlmProviderError.CapabilityUnsupported(var cap) -> "unsupported: " + cap;
         case LlmProviderError.ContextExceeded(var model) -> "context exceeded: " + model;
         case LlmProviderError.Filtered(var reason) -> "filtered: " + reason;
-        case LlmProviderError.RateLimited(var reason, var after) -> "rate limited " + reason + ": " + after;
+        case LlmProviderError.RateLimited(var reason, var after, var text) ->
+                "rate limited " + reason + ", retry after " + after + ": " + text;
         case LlmProviderError.Transient(var status, var detail) ->
                 "transient " + status + ": " + detail;
         case LlmProviderError.UpstreamTimeout(var phase) -> "timeout: " + phase;
@@ -970,7 +971,7 @@ fun formatError(e: LlmProviderException): String = when (val err = e.error()) {
     is LlmProviderError.CapabilityUnsupported -> "unsupported: ${err.capability()}"
     is LlmProviderError.ContextExceeded -> "context exceeded: ${err.model()}"
     is LlmProviderError.Filtered -> "filtered: ${err.reason()}"
-    is LlmProviderError.RateLimited -> "rate limited ${err.reason()}: ${err.retryAfterSeconds() ?: 0}s"
+    is LlmProviderError.RateLimited -> "rate limited ${err.reason()}: ${err.providerMessage()}"
     is LlmProviderError.Transient -> "transient ${err.status()}: ${err.detail()}"
     is LlmProviderError.UpstreamTimeout -> "timeout: ${err.phase()}"
     is LlmProviderError.Status -> "status ${err.status()}: ${err.message()}"

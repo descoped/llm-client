@@ -3,9 +3,11 @@
 
 use crate::adapters::gemini::{answer_object, finished_candidate, gemini_token_counts};
 use crate::adapters::multipart::{FilePart, Multipart, form};
-use crate::adapters::openai_chat::{classify_chat_error_body, parse_openrouter_route};
+use crate::adapters::openai_chat::parse_openrouter_route;
 use crate::adapters::provider_options::with_options;
-use crate::adapters::{json_object, non_empty, parse_proto_seconds, token_count};
+use crate::adapters::{
+    json_object, non_empty, openai_dialect_error, parse_proto_seconds, token_count, upstream_error,
+};
 use crate::error::LlmProviderError;
 use crate::profile::ProviderKind;
 use crate::types::{
@@ -231,18 +233,14 @@ pub(crate) fn gemini_body(
 
 /// Reads an answer of OpenAI's dialect.
 pub(crate) fn parse_openai(
+    kind: ProviderKind,
     raw: &[u8],
     request: &TranscriptionRequest,
-    is_openrouter: bool,
 ) -> Result<TranscriptionResponse, LlmProviderError> {
     let answer = json_object(raw, "transcription")?;
-    if answer.get("error").is_some_and(Value::is_object) {
-        return Err(classify_chat_error_body(
-            &answer,
-            &request.model,
-            is_openrouter,
-        ));
-    }
+    upstream_error(kind, answer.get("error"), |resp| {
+        openai_dialect_error(resp, &request.model)
+    })?;
     let text = answer
         .get("text")
         .and_then(Value::as_str)
@@ -297,7 +295,7 @@ pub(crate) fn parse_openai(
                 count("input_tokens").and_then(token_count),
                 count("output_tokens").and_then(token_count),
             ),
-            upstream_route: is_openrouter
+            upstream_route: (kind == ProviderKind::Openrouter)
                 .then(|| parse_openrouter_route(&answer))
                 .flatten(),
         },

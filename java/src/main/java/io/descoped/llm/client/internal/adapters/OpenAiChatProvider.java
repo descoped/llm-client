@@ -43,7 +43,6 @@ import io.descoped.llm.client.TranscriptionResponse;
 import io.descoped.llm.client.UpstreamRoute;
 import io.descoped.llm.client.cassette.JcsCanonicalizer;
 import io.descoped.llm.client.error.LlmProviderError;
-import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.internal.egress.HttpEgress;
 import io.descoped.llm.client.internal.json.JacksonBridge;
 import io.descoped.llm.client.json.JsonCodec;
@@ -54,8 +53,6 @@ import io.descoped.llm.client.streaming.StreamingChunk;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpRequest;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -276,23 +273,6 @@ public final class OpenAiChatProvider implements Provider {
         return rb.build();
     }
 
-    private LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
-        byte[] body = resp.body();
-        if (dialect == ChatDialect.OPENROUTER) {
-            body = withProviderMessage(body);
-            Optional<LlmProviderError> orErr = classifyOpenRouterError(resp.status(), body, resp.retryAfter(), model);
-            if (orErr.isPresent()) {
-                return orErr.get();
-            }
-        }
-        AdapterSupport.OpenAiErrorParse err =
-                AdapterSupport.parseOpenAiError(resp.status(), body, model);
-        if (err.classified() != null) {
-            return err.classified();
-        }
-        return HttpEgress.classifyGenericStatus(resp, err.fallbackMessage());
-    }
-
     @Override
     public String name() {
         return profile.id();
@@ -325,7 +305,6 @@ public final class OpenAiChatProvider implements Provider {
             lifecycle.preflight(this, kind(), authMode, request, false, cancel);
             JsonValue.JsonObject wire = buildBody(request, false, dialect, profile, egress.options());
             String model = request.model();
-            boolean isOpenRouter = dialect == ChatDialect.OPENROUTER;
             return egress.unary(
                     cancel,
                     HttpEgress.CallSpec.dispatch(model),
@@ -335,21 +314,21 @@ public final class OpenAiChatProvider implements Provider {
                                     endpointUri("chat/completions"),
                                     AdapterSupport.jsonBody(wire),
                                     false),
-                    resp -> classifyError(resp, model),
+                    resp -> VendorErrors.openAiDialect(resp, model),
                     body -> {
                         JsonValue.JsonObject val =
                                 AdapterSupport.readAnswer(body, "Chat Completions");
-                        Optional<JsonValue.JsonObject> errObj = val.getObject("error");
-                        if (errObj.isPresent()) {
-                            throw classifyErrorObject(errObj.get(), model, isOpenRouter)
-                                    .toException();
+                        HttpEgress.ErrorClassifier classify =
+                                resp -> VendorErrors.openAiDialect(resp, model);
+                        VendorErrors.refuse(kind(), val, classify);
+                        // A provider that failed after part of the answer: OpenRouter puts the error on
+                        // the choice.
+                        if (dialect == ChatDialect.OPENROUTER) {
+                            firstChoice(val)
+                                    .ifPresent(
+                                            choice -> VendorErrors.refuse(kind(), choice, classify));
                         }
-                        Optional<JsonValue.JsonObject> choiceErr =
-                                isOpenRouter ? choiceError(val) : Optional.empty();
-                        if (choiceErr.isPresent()) {
-                            throw classifyErrorObject(choiceErr.get(), model, true).toException();
-                        }
-                        return parseBody(val, model, isOpenRouter);
+                        return parseBody(val, model, kind());
                     },
                     LlmResponse::usage);
         }
@@ -368,11 +347,11 @@ public final class OpenAiChatProvider implements Provider {
                                             endpointUri("chat/completions"),
                                             AdapterSupport.jsonBody(wire),
                                             true),
-                            resp -> classifyError(resp, request.model()));
+                            resp -> VendorErrors.openAiDialect(resp, request.model()));
 
             List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
             ChatStreamTranslator translator =
-                    new ChatStreamTranslator(dialect == ChatDialect.OPENROUTER, request.model());
+                    new ChatStreamTranslator(kind(), request.model());
             return egress.openSseStream(head, initial, cancel, translator::translate);
         }
     }
@@ -385,10 +364,8 @@ public final class OpenAiChatProvider implements Provider {
                 HttpEgress.CallSpec.listModels(),
                 // Built at each attempt, once it is admitted (spec §6.2.1).
                 () -> buildGetRequest(modelsUri()),
-                resp -> classifyError(resp, ""),
-                body ->
-                        AdapterSupport.parseOpenAiModelsList(
-                                body, dialect == ChatDialect.OPENROUTER),
+                resp -> VendorErrors.openAiDialect(resp, ""),
+                body -> AdapterSupport.parseOpenAiModelsList(kind(), body),
                 _ -> null);
     }
 
@@ -429,10 +406,7 @@ public final class OpenAiChatProvider implements Provider {
                                     endpointUri("decisions"),
                                     AdapterSupport.jsonBody(body),
                                     false),
-                    resp ->
-                            SystemOneProvider.contextExceeded(
-                                            resp.status(), errorMessage(resp.body()), model)
-                                    .orElseGet(() -> classifyError(resp, model)),
+                    resp -> classifyDecisionError(resp, model),
                     raw -> parseDecisionAnswer(request, raw),
                     SystemOneProvider::callUsage);
         }
@@ -450,19 +424,17 @@ public final class OpenAiChatProvider implements Provider {
      */
     public static DecisionResponse parseDecisionAnswer(DecisionRequest request, byte[] raw) {
         JsonValue.JsonObject body = SystemOneProvider.readBody(raw);
+        VendorErrors.refuse(
+                ProviderKind.OPENROUTER, body, resp -> classifyDecisionError(resp, request.model()));
         return SystemOneProvider.readDecision(request, body, parseOpenRouterRoute(body));
     }
 
-    /**
-     * The message of an OpenRouter error body: {@code error.message} with the provider's text after
-     * it, or the body's own text when it has no {@code error.message} string.
-     */
-    static String errorMessage(byte[] body) {
-        String text = new String(withProviderMessage(body), StandardCharsets.UTF_8);
-        return parseObject(text)
-                .flatMap(o -> o.getObject("error"))
-                .flatMap(e -> e.getString("message"))
-                .orElse(text);
+    /** The error of OpenRouter's decision route: System One's phrases, then the mapping of its chat. */
+    private static LlmProviderError classifyDecisionError(
+            HttpEgress.ErrorResponse resp, String model) {
+        return SystemOneProvider.contextExceeded(
+                        resp.status(), VendorErrors.openRouterMessage(resp.body()), model)
+                .orElseGet(() -> VendorErrors.openAiDialect(resp, model));
     }
 
     @Override
@@ -534,28 +506,19 @@ public final class OpenAiChatProvider implements Provider {
         }
 
         @Override
-        public Optional<LlmProviderError> textTooLong(
+        public LlmProviderError classifyEmbeddingError(
                 HttpEgress.ErrorResponse resp, String model) {
-            HttpEgress.ErrorResponse named =
-                    dialect == ChatDialect.OPENROUTER
-                            ? new HttpEgress.ErrorResponse(
-                                    resp.status(),
-                                    resp.headers(),
-                                    withProviderMessage(resp.body()),
-                                    resp.retryAfter(),
-                                    resp.kind())
-                            : resp;
-            return Embeddings.openAiTextTooLong(named, model);
+            return Embeddings.openAiError(resp, model);
         }
 
         @Override
         public LlmProviderError classifyError(HttpEgress.ErrorResponse resp, String model) {
-            return OpenAiChatProvider.this.classifyError(resp, model);
+            return VendorErrors.openAiDialect(resp, model);
         }
 
         @Override
         public EmbeddingResponse read(byte[] body, EmbeddingRequest request) {
-            return parseEmbeddings(body, request, dialect == ChatDialect.OPENROUTER);
+            return parseEmbeddings(kind(), body, request);
         }
 
         @Override
@@ -582,7 +545,7 @@ public final class OpenAiChatProvider implements Provider {
 
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
-            return parseTranscript(body, model, dialect == ChatDialect.OPENROUTER);
+            return parseTranscript(kind(), body, model);
         }
 
         @Override
@@ -608,12 +571,12 @@ public final class OpenAiChatProvider implements Provider {
         @Override
         public LlmProviderError classifyImageError(
                 HttpEgress.ErrorResponse resp, String model) {
-            return Images.refusedPrompt(resp.body()).orElseGet(() -> classifyError(resp, model));
+            return classifyError(resp, model);
         }
 
         @Override
         public ImageResponse readImages(byte[] body, String model) {
-            return parseImages(body, model, dialect == ChatDialect.OPENROUTER);
+            return parseImages(kind(), body, model);
         }
 
         @Override
@@ -639,15 +602,7 @@ public final class OpenAiChatProvider implements Provider {
         @Override
         public SpeechResponse readSpeech(
                 @Nullable String contentType, byte[] body, SpeechRequest request) {
-            return HttpSpeechGenerator.readAudio(
-                    contentType,
-                    body,
-                    request.format(),
-                    error ->
-                            classifyErrorObject(
-                                    error,
-                                    request.model(),
-                                    dialect == ChatDialect.OPENROUTER));
+            return HttpSpeechGenerator.readAudio(contentType, body, request, kind());
         }
 
         @Override
@@ -677,83 +632,11 @@ public final class OpenAiChatProvider implements Provider {
         }
     }
 
-    /** The error OpenRouter puts on the choice when the provider fails after part of the answer. */
-    private static Optional<JsonValue.JsonObject> choiceError(JsonValue.JsonObject body) {
-        return body.getArray("choices")
+    /** The first of an answer's or a chunk's {@code choices}; Chat Completions asks for one. */
+    private static Optional<JsonValue.JsonObject> firstChoice(JsonValue.JsonObject answer) {
+        return answer.getArray("choices")
                 .filter(choices -> !choices.isEmpty())
-                .flatMap(choices -> choices.get(0).asObject())
-                .flatMap(choice -> choice.getObject("error"));
-    }
-
-    /**
-     * The error body with the provider's own message after OpenRouter's (spec §7, Provider errors),
-     * or the body as it came when it states none.
-     */
-    private static byte[] withProviderMessage(byte[] body) {
-        Optional<JsonValue.JsonObject> err =
-                parseObject(new String(body, StandardCharsets.UTF_8))
-                        .flatMap(o -> o.getObject("error"));
-        Optional<String> message = err.flatMap(e -> e.getString("message"));
-        Optional<String> raw =
-                err.flatMap(e -> e.getObject("metadata")).flatMap(m -> m.getString("raw"));
-        if (message.isEmpty() || raw.isEmpty()) {
-            return body;
-        }
-        Optional<JsonValue.JsonObject> payload = parseObject(raw.get());
-        String text =
-                payload.flatMap(p -> p.getObject("error"))
-                        .flatMap(e -> e.getString("message"))
-                        .or(() -> payload.flatMap(p -> p.getString("message")))
-                        .orElse(raw.get());
-        Map<String, JsonValue> fields = new LinkedHashMap<>(err.get().fields());
-        fields.put("message", JsonValue.of(message.get() + ": " + text));
-        JsonValue named =
-                JsonValue.objectBuilder().put("error", new JsonValue.JsonObject(fields)).build();
-        return JsonCodec.stringify(named).getBytes(StandardCharsets.UTF_8);
-    }
-
-    private static Optional<JsonValue.JsonObject> parseObject(String json) {
-        try {
-            return JsonCodec.parse(json).asObject();
-        } catch (IllegalArgumentException notJson) {
-            return Optional.empty();
-        }
-    }
-
-    private static Optional<LlmProviderError> classifyOpenRouterError(
-            int status, byte[] rawBody, @Nullable Duration retryAfter, String model) {
-        String raw = new String(rawBody, StandardCharsets.UTF_8);
-        Optional<JsonValue.JsonObject> errObj = parseObject(raw).flatMap(o -> o.getObject("error"));
-        String msg = errObj.flatMap(e -> e.getString("message")).orElse(raw);
-        Optional<JsonValue.JsonObject> meta = errObj.flatMap(e -> e.getObject("metadata"));
-        String errorType = meta.flatMap(m -> m.getString("error_type")).orElse("");
-        if ("context_length_exceeded".equals(errorType)) {
-            return Optional.of(new LlmProviderError.ContextExceeded(model));
-        }
-
-        return switch (status) {
-            // With this limit the account's other calls hold its budget for now: the credit is not spent (spec §7).
-            case 402 ->
-                    Optional.of(
-                            meta.flatMap(m -> m.getString("limit_source"))
-                                            .filter("openrouter_in_flight_budget"::equals)
-                                            .isPresent()
-                                    ? HttpEgress.rateLimited(RateLimitReason.RATE, retryAfter)
-                                    : new LlmProviderError.Configuration(msg));
-            case 403 ->
-                    present(meta, "reasons")
-                                    || "content_policy_violation".equals(errorType)
-                                    || "refusal".equals(errorType)
-                            ? Optional.of(new LlmProviderError.Filtered(SafetyCategory.SAFETY))
-                            : Optional.empty();
-            case 408 -> Optional.of(new LlmProviderError.Transient(status, msg));
-            default -> Optional.empty();
-        };
-    }
-
-    /** An OpenRouter metadata field counts only when present and not JSON null (spec §7). */
-    private static boolean present(Optional<JsonValue.JsonObject> meta, String key) {
-        return meta.flatMap(m -> m.optional(key)).filter(v -> !v.isNull()).isPresent();
+                .flatMap(choices -> choices.get(0).asObject());
     }
 
     /** An image or a document as one content part. */
@@ -851,7 +734,7 @@ public final class OpenAiChatProvider implements Provider {
                                     ContentBlock.Thinking _,
                                     ContentBlock.RedactedThinking _,
                                     ContentBlock.ProviderTool _ ->
-                                    throw new LlmProviderError.Internal(
+                                    throw new LlmProviderError.Configuration(
                                                     "system message may contain only text content blocks")
                                             .toException();
                         }
@@ -906,7 +789,7 @@ public final class OpenAiChatProvider implements Provider {
                                     ContentBlock.RedactedThinking _,
                                     ContentBlock.ProviderTool _ ->
                                     throw new LlmProviderError.Internal(
-                                                    "user message may contain only text, image, document or tool_result blocks")
+                                                    "a user message with a block of another role passed the pre-flight")
                                             .toException();
                         }
                     }
@@ -946,8 +829,7 @@ public final class OpenAiChatProvider implements Provider {
                                                                 .build())
                                                 .build());
                             }
-                            // Never into the visible content. What another provider signed or
-                            // encrypted is left out.
+                            // What another provider signed or encrypted is left out.
                             case ContentBlock.Thinking(
                                             var text, var signature, var encrypted, var provider) -> {
                                 if (encrypted != null && provider == ProviderKind.OPENROUTER) {
@@ -956,19 +838,25 @@ public final class OpenAiChatProvider implements Provider {
                                     reasoning.append(text);
                                 }
                             }
-                            // Chat Completions has no block of its own for a provider's tools.
+                            // Only as a part of the content, or left out of the message.
                             case ContentBlock.RedactedThinking _, ContentBlock.ProviderTool _ -> {}
                             case ContentBlock.Image _,
                                     ContentBlock.Document _,
                                     ContentBlock.ToolResult _ ->
                                     throw new LlmProviderError.Internal(
-                                                    "assistant message cannot contain image, document or tool_result blocks")
+                                                    "an assistant message with a block of another role"
+                                                            + " passed the pre-flight")
                                             .toException();
                         }
                     }
                     JsonValue.JsonObject.Builder obj =
                             JsonValue.objectBuilder().put("role", "assistant");
-                    if (!textParts.isEmpty() || toolCalls.isEmpty()) {
+                    Optional<JsonValue> parts = ChatContentParts.write(msg.content(), profile.kind());
+                    if (parts.isPresent()) {
+                        obj.put("content", parts.get());
+                        // The parts hold it.
+                        reasoning.setLength(0);
+                    } else if (!textParts.isEmpty() || toolCalls.isEmpty()) {
                         obj.put("content", textParts.toString());
                     }
                     if (!toolCalls.isEmpty()) {
@@ -1144,41 +1032,32 @@ public final class OpenAiChatProvider implements Provider {
     }
 
     /** Reads a {@code transcribe} answer of OpenAI's dialect ({@code spec/v0.3.md} §7.3). */
-    static TranscriptionResponse parseTranscript(byte[] body, String model, boolean isOpenRouter) {
+    static TranscriptionResponse parseTranscript(ProviderKind kind, byte[] body, String model) {
         JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "transcription");
-        Optional<JsonValue.JsonObject> error = answer.getObject("error");
-        if (error.isPresent()) {
-            throw classifyErrorObject(error.get(), model, isOpenRouter).toException();
-        }
-        return Transcriptions.readOpenAi(answer, isOpenRouter ? parseOpenRouterRoute(answer) : null);
+        VendorErrors.refuse(kind, answer, resp -> VendorErrors.openAiDialect(resp, model));
+        return Transcriptions.readOpenAi(
+                answer, kind == ProviderKind.OPENROUTER ? parseOpenRouterRoute(answer) : null);
     }
 
     /** Reads a {@code generate_image} answer of OpenAI's dialect ({@code spec/v0.3.md} §7.4). */
-    static ImageResponse parseImages(byte[] body, String model, boolean isOpenRouter) {
+    static ImageResponse parseImages(ProviderKind kind, byte[] body, String model) {
         JsonValue.JsonObject answer = AdapterSupport.readAnswer(body, "image");
-        Optional<JsonValue.JsonObject> error = answer.getObject("error");
-        if (error.isPresent()) {
-            throw Images.refusedPrompt(error.get())
-                    .orElseGet(() -> classifyErrorObject(error.get(), model, isOpenRouter))
-                    .toException();
-        }
-        return Images.readOpenAi(answer, isOpenRouter ? parseOpenRouterRoute(answer) : null);
+        VendorErrors.refuse(kind, answer, resp -> VendorErrors.openAiDialect(resp, model));
+        return Images.readOpenAi(
+                answer, kind == ProviderKind.OPENROUTER ? parseOpenRouterRoute(answer) : null);
     }
 
     /** Reads an {@code embed} answer of OpenAI's dialect ({@code spec/v0.3.md} §7.2). */
     static EmbeddingResponse parseEmbeddings(
-            byte[] body, EmbeddingRequest request, boolean isOpenRouter) {
+            ProviderKind kind, byte[] body, EmbeddingRequest request) {
         JacksonBridge.Apart answer = Embeddings.readAnswer(body, "data");
         JsonValue.JsonObject rest = answer.rest();
-        Optional<JsonValue.JsonObject> error = rest.getObject("error");
-        if (error.isPresent()) {
-            throw classifyErrorObject(error.get(), request.model(), isOpenRouter).toException();
-        }
+        VendorErrors.refuse(kind, rest, resp -> Embeddings.openAiError(resp, request.model()));
         return new EmbeddingResponse(
                 Embeddings.vectorsInOrder(answer.taken(), "embedding", request),
                 rest.getString("model").filter(name -> !name.isEmpty()).orElse(null),
                 Embeddings.usage(rest, "usage", "prompt_tokens"),
-                isOpenRouter ? parseOpenRouterRoute(rest) : null);
+                kind == ProviderKind.OPENROUTER ? parseOpenRouterRoute(rest) : null);
     }
 
     /**
@@ -1229,6 +1108,24 @@ public final class OpenAiChatProvider implements Provider {
         return "chat-call:" + UUID.randomUUID();
     }
 
+    private static final String A_TOOL_CALL = "a Chat Completions tool call";
+
+    /** The {@code function} of an entry of {@code tool_calls}, which must be a function call (spec §7). */
+    private static Optional<JsonValue.JsonObject> calledFunction(JsonValue.JsonObject call) {
+        Optional<String> type =
+                AdapterSupport.nonEmpty(call, "type").filter(name -> !name.equals("function"));
+        if (type.isPresent()) {
+            throw AdapterSupport.malformed(
+                    A_TOOL_CALL + " has the type " + type.get() + ", which the client does not know");
+        }
+        Optional<JsonValue> function = call.optional("function").filter(value -> !value.isNull());
+        if (function.isPresent() && function.get().asObject().isEmpty()) {
+            throw AdapterSupport.malformed(
+                    "the function of a Chat Completions tool call is not a JSON object");
+        }
+        return function.flatMap(JsonValue::asObject);
+    }
+
     /** Whether an entry of {@code tool_calls} names a tool: one that does not is no call (spec §7). */
     private static boolean isNamedCall(JsonValue tc) {
         return tc.asObject()
@@ -1238,18 +1135,16 @@ public final class OpenAiChatProvider implements Provider {
     }
 
     private static LlmResponse parseBody(
-            JsonValue.JsonObject obj, String fallbackModel, boolean isOpenRouter) {
+            JsonValue.JsonObject obj, String fallbackModel, ProviderKind kind) {
+        boolean isOpenRouter = kind == ProviderKind.OPENROUTER;
         List<ContentBlock> content = new ArrayList<>();
         boolean sawRefusal = false;
         boolean sawToolCall = false;
 
-        Optional<JsonValue.JsonObject> choiceOpt =
-                obj.getArray("choices")
-                        .orElseThrow(() -> AdapterSupport.noAnswer("Chat Completions", "choices"))
-                        .elements()
-                        .stream()
-                        .findFirst()
-                        .flatMap(JsonValue::asObject);
+        if (obj.getArray("choices").filter(choices -> !choices.isEmpty()).isEmpty()) {
+            throw AdapterSupport.noAnswer("Chat Completions", "choices");
+        }
+        Optional<JsonValue.JsonObject> choiceOpt = firstChoice(obj);
         String rawFinish = choiceOpt
                         .flatMap(c -> c.getString("finish_reason"))
                         .filter(s -> !s.isEmpty())
@@ -1267,26 +1162,23 @@ public final class OpenAiChatProvider implements Provider {
                     sawRefusal = true;
                     content.add(ContentBlock.text(refusal));
                 }
-                String text = msg.getString("content").orElse("");
-                if (!text.isEmpty()) {
-                    content.add(new ContentBlock.Text(text, annotationCitations(msg), null, null));
-                }
+                ChatContentParts.join(
+                        content, ChatContentParts.read(msg), kind, annotationCitations(msg));
                 Optional<JsonValue.JsonArray> tcsOpt = msg.getArray("tool_calls");
                 if (tcsOpt.isPresent()) {
                     List<JsonValue> tcs = tcsOpt.get().elements();
                     for (int i = 0; i < tcs.size(); i++) {
-                        Optional<JsonValue.JsonObject> tcOpt = tcs.get(i).asObject();
-                        if (tcOpt.isEmpty()) {
-                            continue;
-                        }
                         // Only the last call can be cut off (spec §7).
                         boolean cutOff = isCutOff && i == tcs.size() - 1;
-                        JsonValue.JsonObject tc = tcOpt.get();
-                        Optional<JsonValue.JsonObject> func = tc.getObject("function");
-                        String name = func.flatMap(f -> f.getString("name")).orElse("");
-                        String argsStr =
-                                AdapterSupport.toolArguments(
-                                        func.map(f -> f.get("arguments")).orElse(null));
+                        JsonValue.JsonObject tc = AdapterSupport.jsonEntry(tcs.get(i), A_TOOL_CALL);
+                        JsonValue.JsonObject func =
+                                calledFunction(tc)
+                                        .orElseThrow(
+                                                () ->
+                                                        AdapterSupport.malformed(
+                                                                A_TOOL_CALL + " has no function"));
+                        String name = func.getString("name").orElse("");
+                        String argsStr = AdapterSupport.toolArguments(func.get("arguments"));
                         if (name.isEmpty()) {
                             if (argsStr.isEmpty()) {
                                 continue;
@@ -1340,9 +1232,12 @@ public final class OpenAiChatProvider implements Provider {
                                         .anyMatch(OpenAiChatProvider::isNamedCall);
                         if (!called
                                 && !content.isEmpty()
-                                && content.getLast() instanceof ContentBlock.Thinking(var t, _, _, _)) {
+                                && content.getLast()
+                                        instanceof ContentBlock.Thinking(var t, var signature, _, _)) {
                             content.removeLast();
-                            content.add(new ContentBlock.Thinking(t, null, replay, ProviderKind.OPENROUTER));
+                            content.add(
+                                    new ContentBlock.Thinking(
+                                            t, signature, replay, ProviderKind.OPENROUTER));
                         } else {
                             content.add(new ContentBlock.Thinking("", null, replay, ProviderKind.OPENROUTER));
                         }
@@ -1367,59 +1262,6 @@ public final class OpenAiChatProvider implements Provider {
                 parseUsage(obj.optional("usage")),
                 modelId,
                 isOpenRouter ? parseOpenRouterRoute(obj) : null);
-    }
-
-    /**
-     * Classifies a top-level {@code error} object sent in place of a completion: a mid-stream
-     * error chunk, or a unary {@code 2xx} body (OpenRouter sends one when the upstream provider
-     * fails after the headers went out). Both forms of one failure get one kind (spec §7, Chat
-     * Completions).
-     */
-    private static LlmProviderError classifyErrorObject(
-            JsonValue.JsonObject err, String requestedModel, boolean isOpenRouter) {
-        byte[] body = AdapterSupport.errorBody(err);
-        byte[] rawBytes = isOpenRouter ? withProviderMessage(body) : body;
-        String type = err.getString("type").orElse("");
-        String codeStr = err.getString("code").orElse("");
-        // A code that is no error status counts as absent.
-        int status =
-                err.getLong("code")
-                        .filter(code -> code >= 400 && code <= 599)
-                        .map(Long::intValue)
-                        .orElse(0);
-        if (isOpenRouter) {
-            Optional<LlmProviderError> orErr =
-                    classifyOpenRouterError(status, rawBytes, null, requestedModel);
-            if (orErr.isPresent()) {
-                return orErr.get();
-            }
-        }
-        boolean quota = !isOpenRouter && AdapterSupport.isOpenAiQuotaCode(codeStr);
-        if (quota
-                || status == 429
-                || "rate_limit_error".equals(type)
-                || "rate_limit_exceeded".equals(codeStr)) {
-            return new LlmProviderError.RateLimited(
-                    quota ? RateLimitReason.QUOTA : RateLimitReason.RATE, null);
-        }
-        AdapterSupport.OpenAiErrorParse parsedErr =
-                AdapterSupport.parseOpenAiError(
-                        status == 0 ? 400 : status, rawBytes, requestedModel);
-        if (parsedErr.classified() != null) {
-            return parsedErr.classified();
-        }
-        // The detail names the vendor's code, or else its type, never the HTTP status (spec §2.6
-        // and §7).
-        String msg = parsedErr.fallbackMessage();
-        String detail = codeStr.isEmpty() && !type.isEmpty() ? type + ": " + msg : msg;
-        if (status >= 500) {
-            return new LlmProviderError.Transient(status, detail);
-        }
-        int serverSide = AdapterSupport.openAiTransientStatus(codeStr, type);
-        if (serverSide != 0) {
-            return new LlmProviderError.Transient(serverSide, detail);
-        }
-        return new LlmProviderError.Status(status == 0 ? 400 : status, msg);
     }
 
     /**
@@ -1532,6 +1374,7 @@ public final class OpenAiChatProvider implements Provider {
     }
 
     private static final class ChatStreamTranslator {
+        private final ProviderKind kind;
         private final boolean isOpenRouter;
         private final String requestedModel;
         private final ReasoningDetails reasoningDetails = new ReasoningDetails();
@@ -1552,8 +1395,9 @@ public final class OpenAiChatProvider implements Provider {
             CONTENT
         }
 
-        ChatStreamTranslator(boolean isOpenRouter, String requestedModel) {
-            this.isOpenRouter = isOpenRouter;
+        ChatStreamTranslator(ProviderKind kind, String requestedModel) {
+            this.kind = kind;
+            this.isOpenRouter = kind == ProviderKind.OPENROUTER;
             this.requestedModel = requestedModel;
         }
 
@@ -1562,6 +1406,21 @@ public final class OpenAiChatProvider implements Provider {
             String replay = reasoningDetails.take();
             if (replay != null) {
                 chunks.add(new StreamingChunk.ThinkingEncrypted(ProviderKind.OPENROUTER, replay));
+            }
+        }
+
+        private void contentPiece(ChatContentParts.Piece piece, List<StreamingChunk> chunks) {
+            switch (piece) {
+                case ChatContentParts.Piece.Text(var text) ->
+                        blocks.push(chunks, ChatText.CONTENT, text);
+                case ChatContentParts.Piece.Thinking(var text, var signature) -> {
+                    chunks.add(new StreamingChunk.ThinkingDelta(text));
+                    if (signature != null) {
+                        chunks.add(new StreamingChunk.ThinkingSignature(kind, signature));
+                    }
+                }
+                case ChatContentParts.Piece.Other(var data) ->
+                        chunks.add(new StreamingChunk.ProviderTool(kind, data));
             }
         }
 
@@ -1591,10 +1450,8 @@ public final class OpenAiChatProvider implements Provider {
 
             JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Chat");
 
-            Optional<JsonValue.JsonObject> midErr = val.getObject("error");
-            if (midErr.isPresent()) {
-                throw classifyErrorObject(midErr.get(), requestedModel, isOpenRouter).toException();
-            }
+            VendorErrors.refuse(
+                    kind, val, resp -> VendorErrors.openAiDialect(resp, requestedModel));
 
             val.getString("model")
                     .filter(m -> !m.isEmpty())
@@ -1606,10 +1463,7 @@ public final class OpenAiChatProvider implements Provider {
                 }
             }
 
-            Optional<JsonValue.JsonObject> choiceOpt =
-                    val.getArray("choices")
-                            .filter(a -> !a.isEmpty())
-                            .flatMap(a -> a.get(0).asObject());
+            Optional<JsonValue.JsonObject> choiceOpt = firstChoice(val);
 
             if (choiceOpt.isPresent()) {
                 JsonValue.JsonObject choice = choiceOpt.get();
@@ -1628,22 +1482,18 @@ public final class OpenAiChatProvider implements Provider {
                                         sawRefusal = true;
                                         blocks.push(chunks, ChatText.REFUSAL, r);
                                     });
-                    delta.getString("content")
-                            .filter(t -> !t.isEmpty())
-                            .ifPresent(t -> blocks.push(chunks, ChatText.CONTENT, t));
+                    for (ChatContentParts.Piece piece : ChatContentParts.read(delta)) {
+                        contentPiece(piece, chunks);
+                    }
                     for (Citation citation : annotationCitations(delta)) {
                         chunks.add(new StreamingChunk.CitationChunk(citation));
                     }
                     Optional<JsonValue.JsonArray> tcsOpt = delta.getArray("tool_calls");
                     if (tcsOpt.isPresent()) {
                         for (JsonValue tcVal : tcsOpt.get().elements()) {
-                            Optional<JsonValue.JsonObject> tcOpt = tcVal.asObject();
-                            if (tcOpt.isEmpty()) {
-                                continue;
-                            }
-                            JsonValue.JsonObject tc = tcOpt.get();
+                            JsonValue.JsonObject tc = AdapterSupport.jsonEntry(tcVal, A_TOOL_CALL);
                             long idx = tc.getLong("index").orElse(0L);
-                            Optional<JsonValue.JsonObject> func = tc.getObject("function");
+                            Optional<JsonValue.JsonObject> func = calledFunction(tc);
                             String name = func.flatMap(f -> f.getString("name")).orElse("");
                             String rawId =
                                     tc.getString("id").filter(s -> !s.isEmpty()).orElse(null);

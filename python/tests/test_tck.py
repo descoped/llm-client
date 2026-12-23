@@ -1243,13 +1243,16 @@ def _verify_expected_error(call_err: LlmProviderError, exp_err: dict[str, Any]) 
                 assert ph.value == exp_err["phase"]
         case FilteredErrorDetail(reason=category):
             assert safety_category_to_dict(category) == exp_err["reason"]
-        case RateLimitedErrorDetail(reason=reason, retry_after_seconds=ras):
+        case RateLimitedErrorDetail(reason=reason, retry_after_seconds=ras, message=message):
             if "reason" in exp_err:
                 assert reason.value == exp_err["reason"], (
                     f"reason mismatch: got {reason.value!r}, exp {exp_err['reason']!r}"
                 )
             exp_ras = exp_err.get("retry_after_seconds")
             assert ras == exp_ras, f"retry_after_seconds: got {ras!r}, exp {exp_ras!r}"
+            # A case with a provider text states it.
+            want = exp_err.get("message")
+            assert message == want, f"message mismatch: got {message!r}, exp {want!r}"
         case _:
             pass
 
@@ -2579,7 +2582,14 @@ def test_review_regressions_fail_closed() -> None:
             req_thinking,
             stream=False,
             dialect=_ChatDialect.GENERIC_COMPAT,
-            reasoning_field=field,
+            profile=ProviderProfile.create(
+                ProviderProfileParams(
+                    id="local",
+                    kind=ProviderKind.OPENAI_COMPATIBLE,
+                    base_url="http://127.0.0.1:1/v1",
+                    reasoning_field=field,
+                )
+            ),
             options=ClientOptions(),
         )
         assert chat_body["messages"][1] == sent
@@ -2599,7 +2609,13 @@ def test_review_regressions_fail_closed() -> None:
             req_bad_asst,
             stream=False,
             dialect=_ChatDialect.GENERIC_COMPAT,
-            reasoning_field=None,
+            profile=ProviderProfile.create(
+                ProviderProfileParams(
+                    id="local",
+                    kind=ProviderKind.OPENAI_COMPATIBLE,
+                    base_url="http://127.0.0.1:1/v1",
+                )
+            ),
             options=ClientOptions(),
         )
     assert bad_asst_err.value.kind == "internal"
@@ -2721,12 +2737,12 @@ def test_review_regressions_fail_closed() -> None:
             "usage": {"prompt_tokens": 5, "completion_tokens": 16},
         },
         "gpt-6-luna",
-        is_openrouter=False,
+        ProviderKind.OPENAI_COMPATIBLE,
     )
     assert trunc_unary.content == (TextBlock(text="Partial"),)
     assert isinstance(trunc_unary.finish_reason, FinishReasonMaxTokens)
 
-    chat_tr = _ChatStreamTranslator(is_openrouter=False, model="gpt-6-luna")
+    chat_tr = _ChatStreamTranslator(kind=ProviderKind.OPENAI_COMPATIBLE, model="gpt-6-luna")
     agg_trunc = StreamAggregator()
     for ev in [
         SseEvent(
@@ -2774,7 +2790,7 @@ def test_review_regressions_fail_closed() -> None:
     assert isinstance(trunc_stream_resp.finish_reason, FinishReasonMaxTokens)
 
     # Midstream error events in OpenAI Chat and OpenAI Responses translators.
-    chat_tr = _ChatStreamTranslator(is_openrouter=False, model="gpt-6-luna")
+    chat_tr = _ChatStreamTranslator(kind=ProviderKind.OPENAI_COMPATIBLE, model="gpt-6-luna")
     chat_event = SseEvent(
         event=None,
         data='{"error":{"type":"server_error","message":"upstream boom"}}',

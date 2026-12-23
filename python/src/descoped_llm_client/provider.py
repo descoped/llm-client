@@ -454,11 +454,14 @@ def preflight_check(
         )
     _check_counts(request)
     _check_tool_definitions(request)
-    _check_capabilities(chat.capabilities(), kind, request, streaming)
+    _check_capabilities(chat.capabilities(), kind, auth_mode, request, streaming)
     _check_sampling_and_reasoning(kind, request)
     _check_reasoning_blocks(request)
+    if not request.messages:
+        raise LlmProviderError.configuration("request.messages must not be empty")
     for message in request.messages:
         for block in message.content:
+            _check_role(message.role, block)
             _check_media(kind, auth_mode, message.role, block)
     for provider_tool in request.provider_tools:
         _check_provider_tool(kind, auth_mode, request, provider_tool)
@@ -514,7 +517,11 @@ def _check_tool_definitions(request: LlmRequest) -> None:
 
 
 def _check_capabilities(
-    caps: frozenset[ChatCapability], kind: ProviderKind, request: LlmRequest, streaming: bool
+    caps: frozenset[ChatCapability],
+    kind: ProviderKind,
+    auth_mode: ProviderAuthMode,
+    request: LlmRequest,
+    streaming: bool,
 ) -> None:
     """Refuse what the chat does not advertise, or its wire has no form for (§2.5, step 5)."""
     if request.tools and ChatCapability.TOOL_USE not in caps:
@@ -534,7 +541,7 @@ def _check_capabilities(
 
     for provider_tool in request.provider_tools:
         capability = ChatCapability(provider_tool.kind)
-        if capability not in caps or not _has_wire_form(kind, provider_tool):
+        if capability not in caps or not _has_wire_form(kind, auth_mode, provider_tool):
             raise LlmProviderError.capability_unsupported(capability)
 
     if request.computer_use is not None and not (
@@ -685,7 +692,7 @@ def toolsets_by_id(messages: Sequence[Message]) -> dict[str, str]:
     }
 
 
-def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
+def _has_wire_form(kind: ProviderKind, auth_mode: ProviderAuthMode, tool: ProviderTool) -> bool:
     """Whether the provider's wire has a form for the tool (§7), whatever the caller's
     capabilities say."""
     match tool:
@@ -737,8 +744,11 @@ def _has_wire_form(kind: ProviderKind, tool: ProviderTool) -> bool:
                     assert_never(kind)
         case Mcp():
             match kind:
-                case ProviderKind.OPENAI | ProviderKind.GEMINI | ProviderKind.ANTHROPIC:
+                case ProviderKind.OPENAI | ProviderKind.ANTHROPIC:
                     return True
+                case ProviderKind.GEMINI:
+                    # Vertex AI has no MCP servers in `generateContent`.
+                    return auth_mode is not ProviderAuthMode.GCP_ADC
                 case (
                     ProviderKind.OPENROUTER
                     | ProviderKind.OPENAI_COMPATIBLE
@@ -783,7 +793,7 @@ def _check_provider_tool(
         case FileSearch():
             _check_file_search(kind, tool)
         case Mcp():
-            _check_mcp(kind, auth_mode, tool)
+            _check_mcp(kind, tool)
         case ToolSearch():
             # tool_search has no options to check.
             pass
@@ -824,12 +834,10 @@ def _check_deferred(request: LlmRequest) -> None:
         )
 
 
-def _check_mcp(kind: ProviderKind, auth_mode: ProviderAuthMode, mcp: Mcp) -> None:
+def _check_mcp(kind: ProviderKind, mcp: Mcp) -> None:
     """Refuse MCP servers this provider cannot be sent (§2.5, step 9)."""
     if not mcp.servers:
         raise LlmProviderError.configuration("mcp needs at least one server")
-    if kind is ProviderKind.GEMINI and auth_mode is ProviderAuthMode.GCP_ADC:
-        raise LlmProviderError.configuration("Vertex AI has no MCP servers in generateContent")
     names: set[str] = set()
     for server in mcp.servers:
         if _is_blank(server.name):
@@ -958,6 +966,27 @@ def _check_result_media(kind: ProviderKind, block: ContentBlock, *, is_error: bo
             pass
         case _:
             assert_never(kind)
+
+
+def _check_role(role: Role, block: ContentBlock) -> None:
+    """Refuse a block in a message of the wrong role (§2.5, step 8). What a ``system`` message
+    holds is checked when the request is built, and an image or a document by `_check_media`."""
+    match block:
+        case TextBlock() | ImageBlock() | DocumentBlock():
+            pass
+        case ToolResultBlock():
+            if role is Role.ASSISTANT:
+                raise LlmProviderError.configuration(
+                    "a tool_result block belongs in a user message"
+                )
+        case ToolUseBlock() | ThinkingBlock() | RedactedThinkingBlock() | ProviderToolBlock():
+            if role is Role.USER:
+                raise LlmProviderError.configuration(
+                    "tool_use, thinking, redacted_thinking and provider_tool blocks belong in "
+                    "assistant messages"
+                )
+        case _:
+            assert_never(block)
 
 
 def _check_media(

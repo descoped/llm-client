@@ -60,11 +60,9 @@ import {
   jsonAnswer,
   noOpenCall,
   noAnswer,
-  NO_ERROR_MESSAGE,
   mcpToken,
   providerToolBlock,
   publishedFacts,
-  rateLimitReason,
   setOptions,
   sumTokenCounts,
   StreamBlocks,
@@ -76,9 +74,8 @@ import {
   typedEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
+import { errorAfterHead, refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
-
-const utf8Encoder = new TextEncoder();
 
 export const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
 export const ANTHROPIC_VERSION = "2026-10-21";
@@ -249,7 +246,7 @@ export class AnthropicProvider implements Provider {
     call: CallSpec,
     afterId: string | undefined,
   ): Promise<Record<string, unknown> | undefined> {
-    const val = await this.#egress.unary(
+    return this.#egress.unary(
       signal,
       call,
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
@@ -259,10 +256,13 @@ export class AnthropicProvider implements Provider {
         headers: this.#buildAuthAndVersionHeaders(false),
       }),
       (resp) => classifyAnthropicError(resp, ""),
-      (raw) => parseVendorBody(raw, "Anthropic models"),
+      (raw) => {
+        const page = asRecord(parseVendorBody(raw, "Anthropic models"));
+        refuseUpstreamError("anthropic", page?.["error"], (resp) => classifyAnthropicError(resp, ""));
+        return page;
+      },
       () => undefined,
     );
-    return asRecord(val);
   }
 
   close(): void {
@@ -533,7 +533,7 @@ function buildAnthropicBody(request: LlmRequest, stream: boolean): Record<string
   const nonSystem = request.messages.filter((m) => m.role !== "system");
   const lastMsg = nonSystem.at(-1);
   if (lastMsg === undefined || (lastMsg.role !== "user" && !continuesPausedAnswer(lastMsg))) {
-    throw LlmClientError.internal(
+    throw LlmClientError.configuration(
       "Anthropic conversation must end on a user turn or a paused answer",
     );
   }
@@ -896,9 +896,7 @@ function parseToolUse(b: Record<string, unknown>): Extract<ContentBlock, { kind:
 }
 
 function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string): LlmResponse {
-  if (asRecord(root["error"]) !== undefined) {
-    throw anthropicStreamError(root, fallbackModel);
-  }
+  refuseUpstreamError("anthropic", root["error"], (resp) => classifyAnthropicError(resp, fallbackModel));
 
   const content: ContentBlock[] = [];
   const blocks = root["content"];
@@ -1023,7 +1021,9 @@ class AnthropicStreamTranslator {
         this.#messageDelta(root, chunks);
         break;
       case "error":
-        throw anthropicStreamError(root, this.#model);
+        throw errorAfterHead("anthropic", asRecord(root["error"]) ?? {}, (resp) =>
+          classifyAnthropicError(resp, this.#model),
+        );
       default:
         break;
     }
@@ -1208,30 +1208,6 @@ class AnthropicStreamTranslator {
       ...(usage !== undefined ? { usage } : {}),
     });
   }
-}
-
-/** An `error` event, or a unary `2xx` body with an `error` object, as the error its type names (spec §7). */
-function anthropicStreamError(root: Record<string, unknown>, model: string): LlmClientError {
-  const errObj = asRecord(root["error"]);
-  const errType = asString(errObj?.["type"]) ?? "";
-  const msg = asString(errObj?.["message"]) ?? NO_ERROR_MESSAGE;
-  const formatted = errType.length === 0 ? msg : `${errType}: ${msg}`;
-  if (errType === "overloaded_error") {
-    return LlmClientError.transient(529, formatted);
-  }
-  if (errType === "api_error") {
-    return LlmClientError.transient(500, formatted);
-  }
-  if (errType === "timeout_error") {
-    return LlmClientError.transient(504, formatted);
-  }
-  if (errType === "rate_limit_error") {
-    return LlmClientError.rateLimited(rateLimitReason("anthropic", utf8Encoder.encode(JSON.stringify(root))));
-  }
-  if (isContextExceeded(errType, msg)) {
-    return LlmClientError.contextExceeded(model);
-  }
-  return LlmClientError.status(400, formatted);
 }
 
 /** An `invalid_request_error` that says the input does not fit the model's context window. */

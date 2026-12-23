@@ -20,7 +20,7 @@ client-executed screen actions, see [Computer use](computer-use.md).
 | `web_fetch` | Fetches a URL referenced in the conversation | `anthropic`, `gemini`, `openrouter` |
 | `code_execution` | Executes model-generated code in a hosted container | `anthropic`, `openai`, `gemini` |
 | `file_search` | Queries vendor-hosted file or vector stores | `openai`, `gemini` |
-| `mcp` | Lists and invokes tools on remote HTTPS MCP servers | `anthropic`, `openai`, `gemini` |
+| `mcp` | Lists and invokes tools on remote HTTPS MCP servers | `anthropic`, `openai`, `gemini` (not Vertex AI) |
 | `tool_search` | Searches deferred client tools and loads matches into model context | `anthropic`, `openai` |
 
 Preflight rejects unsupported provider tool kinds with `capability_unsupported` before any network call, and permits
@@ -228,7 +228,8 @@ attempt, including retries; closing it mid-call fails the next attempt with `con
 not wipe copies already serialized into an in-flight HTTP body.
 
 On `openai`, remote MCP calls execute without interactive approval; declaring the server constitutes consent, which
-`allowed_tools` restricts. `gemini` rejects `allowed_tools` and does not support MCP over Vertex AI (`gcp_adc`).
+`allowed_tools` restricts. `gemini` rejects `allowed_tools`. Vertex AI (`gcp_adc`) has no MCP: the
+chat does not advertise `mcp`, and a request with it fails with `capability_unsupported`.
 
 ## Tool search
 
@@ -318,7 +319,7 @@ Preflight rejects these configurations with `configuration`:
 - an empty `container`, empty `stores`, or a blank store name
 - empty `servers`, a blank or duplicate server `name`, a `url` without `https://` and host, blank or duplicate entries
   in `allowed_tools`, or a non-`oauth_bearer` or closed `authorization` credential
-- on `gemini`, setting `allowed_tools` or combining `mcp` with `gcp_adc` (Vertex AI)
+- on `gemini`, setting `allowed_tools`
 - on `openai`, setting `max_uses` alongside another provider tool (OpenAI enforces one shared invocation cap across all
   provider tools)
 - setting `time_range` anywhere but on the Gemini API: no other provider has a field for it, and neither has Vertex AI
@@ -362,10 +363,14 @@ absent. Fetched web content counts toward `input_tokens`.
 
 ### Blocks of an unknown type
 
-Vendors add output types within an API version. An Anthropic content block, OpenAI Responses output item, or Gemini
-part with no other `ContentBlock` kind also becomes a `provider_tool` block, in its place and with the whole object as
-`data`, and replays unchanged like the others. Check `data["type"]` (on Gemini, the field names) before you interpret a
-block.
+Vendors add output types within an API version. An Anthropic content block, OpenAI Responses output item, Gemini part,
+or part of a Chat Completions `content` list with no other `ContentBlock` kind also becomes a `provider_tool` block, in
+its place and with the whole object as `data`, and replays unchanged like the others. Check `data["type"]` (on Gemini,
+the field names) before you interpret a block.
+
+Some servers of the Chat Completions format answer with a list of parts instead of a string.
+[Mistral](https://docs.mistral.ai/capabilities/citations) puts a `reference` part between two texts, which gives a
+`text`, a `provider_tool`, and a `text` block; `response.text` joins the texts.
 
 The call fails with `parse` when the block cannot be kept whole: a stream sends a delta that llm-client cannot apply to
 it, or an OpenAI message has a part of an unknown type. The error names the type and quotes nothing else of the answer.
