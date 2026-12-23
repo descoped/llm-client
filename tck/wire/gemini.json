@@ -6411,7 +6411,7 @@
     },
     {
       "id": "wire/gemini/err-later-system-message",
-      "description": "Gemini's contents have no role for a later system message: configuration, and nothing is sent",
+      "description": "Gemini's contents have no role for a later system message: capability_unsupported, and nothing is sent",
       "mode": "unary",
       "profile": { "id": "gemini-tck", "kind": "gemini" },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
@@ -6431,10 +6431,7 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "configuration",
-          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
-        }
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
       }
     },
     {
@@ -6459,10 +6456,7 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "configuration",
-          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
-        }
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
       }
     },
     {
@@ -6492,10 +6486,7 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "configuration",
-          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
-        }
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
       }
     },
     {
@@ -6524,15 +6515,12 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "configuration",
-          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
-        }
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
       }
     },
     {
       "id": "wire/gemini/err-later-system-message-after-tool-results",
-      "description": "A system message after the tool results is a later one: configuration, and nothing is sent",
+      "description": "A system message after the tool results is a later one: capability_unsupported, and nothing is sent",
       "mode": "unary",
       "profile": { "id": "gemini-tck", "kind": "gemini" },
       "credential": { "kind": "api_key", "key": "AIza-tck-secret" },
@@ -6569,10 +6557,7 @@
       "exchanges": [],
       "expected": {
         "outcome": "error",
-        "error": {
-          "kind": "configuration",
-          "message": "Gemini takes a system message only before the first user or assistant message: contents has only the roles user and model"
-        }
+        "error": { "kind": "capability_unsupported", "capability": "later_system_message" }
       }
     },
     {

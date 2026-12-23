@@ -2023,7 +2023,8 @@
         "wire/openrouter/content-parts-thinking-and-text",
         "wire/openrouter/content-parts-stream",
         "wire/openrouter/content-parts-replayed",
-        "wire/openrouter/err-content-part-without-type"
+        "wire/openrouter/err-content-part-without-type",
+        "wire/openrouter/later-system-message"
       ]
     },
     {
@@ -2198,7 +2199,18 @@
         "wire/preflight/err-redacted-thinking-in-user-message",
         "wire/preflight/err-provider-tool-in-user-message",
         "wire/preflight/err-openrouter-tool-use-in-system-message",
-        "wire/preflight/err-mcp-on-vertex-with-override"
+        "wire/preflight/err-mcp-on-vertex-with-override",
+        "wire/preflight/err-openai-later-system-message-taken-away",
+        "wire/preflight/err-anthropic-later-system-message-taken-away",
+        "wire/preflight/err-openai-compatible-later-system-message-taken-away",
+        "wire/preflight/err-openrouter-later-system-message-taken-away",
+        "wire/preflight/err-stream-later-system-message-taken-away",
+        "wire/preflight/opening-system-messages-need-no-capability",
+        "wire/preflight/err-gemini-later-system-message-despite-override",
+        "wire/preflight/err-stream-gemini-later-system-message-despite-override",
+        "wire/preflight/err-vertex-later-system-message-despite-override",
+        "wire/preflight/order-capability-computer-use-before-later-system-message",
+        "wire/preflight/order-later-system-message-before-its-content"
       ]
     },
     {
