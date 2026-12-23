@@ -792,7 +792,8 @@ function thinkingPart(text: string, signature: string | undefined): Record<strin
 
 /**
  * An assistant message: its text, its tool calls, and its reasoning where the dialect takes it back. The `content`
- * is a list of parts when a block of this provider kind goes back only as a part (spec §7).
+ * is a list of parts when a block of this provider kind goes back only as a part, or when the profile's
+ * `reasoning_field` is `content` and the message has reasoning to send (spec §7).
  */
 function assistantMessage(
   content: readonly ContentBlock[],
@@ -826,6 +827,7 @@ function assistantMessage(
           needsParts = true;
           parts.push(thinkingPart(block.text, block.signature));
         } else if (block.encrypted === undefined && block.signature === undefined && block.text !== "") {
+          needsParts ||= profile.reasoningField === "content";
           reasoning += block.text;
           parts.push(thinkingPart(block.text, undefined));
         }

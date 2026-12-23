@@ -46,11 +46,14 @@ impl ProviderKind {
 pub enum ReasoningField {
     ReasoningContent,
     Reasoning,
+    /// Back as `thinking` parts of the message's `content`, as Mistral takes it.
+    Content,
 }
 
 closed_names!(ReasoningField, "reasoning field", {
     ReasoningContent => "reasoning_content",
     Reasoning => "reasoning",
+    Content => "content",
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]

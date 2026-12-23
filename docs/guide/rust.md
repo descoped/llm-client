@@ -382,7 +382,7 @@ See [Reasoning](reasoning.md) for effort mapping and thinking-block replay acros
 returns as `ContentBlock::Thinking { text, signature, encrypted, provider }` and
 `ContentBlock::RedactedThinking { data }`; `reply.thinking()` concatenates the `text` of all `Thinking` blocks. For
 `openai_compatible`, configure `ProviderProfileParams::with_reasoning_field(ReasoningField::ReasoningContent)` (or
-`Reasoning`) and construct the provider with `create_provider` to replay thinking text on subsequent turns.
+`Reasoning` or `Content`) and construct the provider with `create_provider` to replay thinking text on subsequent turns.
 
 ```rust
 use descoped_llm_client::{

@@ -938,7 +938,7 @@ func chatAssistantMessage(msg Message, dialect chatDialect, reasoningField *Reas
 		}
 		return nil, NewInternalError(fmt.Sprintf("unreachable content block %T", block))
 	}
-	parts, err := chatContentParts(msg.Content, dialect.kind())
+	parts, err := chatContentParts(msg.Content, dialect.kind(), reasoningField)
 	if err != nil {
 		return nil, err
 	}

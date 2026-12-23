@@ -122,9 +122,11 @@ func joinChatContent(content, pieces []ContentBlock, citations []Citation) []Con
 	return content
 }
 
-// chatContentParts is the content of an assistant message as a list of parts, nil when none of its blocks is of this
-// provider kind and goes back only as a part.
-func chatContentParts(blocks []ContentBlock, kind ProviderKind) ([]any, error) {
+// chatContentParts is the content of an assistant message as a list of parts, nil when nothing in it goes back
+// as a part: a block of this provider kind that has no other form, or reasoning that the profile's reasoningField sends
+// in the content.
+func chatContentParts(blocks []ContentBlock, kind ProviderKind, reasoningField *ReasoningField) ([]any, error) {
+	reasoningInContent := reasoningField != nil && *reasoningField == ReasoningFieldContent
 	var parts []any
 	needsParts := false
 	for _, block := range blocks {
@@ -140,6 +142,7 @@ func chatContentParts(blocks []ContentBlock, kind ProviderKind) ([]any, error) {
 				needsParts = true
 				parts = append(parts, chatThinkingPart(b.Text, b.Signature))
 			case b.Signature == nil && b.Encrypted == nil && b.Text != "":
+				needsParts = needsParts || reasoningInContent
 				parts = append(parts, chatThinkingPart(b.Text, nil))
 			}
 			continue

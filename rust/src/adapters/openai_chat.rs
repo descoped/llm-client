@@ -908,7 +908,8 @@ fn thinking_part(text: &str, signature: Option<&str>) -> Value {
 }
 
 /// The Chat form of an assistant message: its text, its tool calls and its reasoning. The `content` is a
-/// list of parts when a block of this provider kind goes back only as a part (spec §7).
+/// list of parts when a block of this provider kind goes back only as a part, or when the profile's
+/// `reasoning_field` is `content` and the message has reasoning to send (spec §7).
 fn assistant_message(
     msg: &Message,
     dialect: ChatDialect,
@@ -950,6 +951,7 @@ fn assistant_message(
                     needs_parts = true;
                     parts.push(thinking_part(text, signature.as_deref()));
                 } else if signature.is_none() && encrypted.is_none() && !text.is_empty() {
+                    needs_parts |= profile.reasoning_field() == Some(ReasoningField::Content);
                     reasoning.push_str(text);
                     parts.push(thinking_part(text, None));
                 }

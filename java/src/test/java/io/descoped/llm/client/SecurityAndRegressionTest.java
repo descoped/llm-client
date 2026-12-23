@@ -886,6 +886,7 @@ final class SecurityAndRegressionTest {
                     switch (f) {
                         case REASONING_CONTENT -> 1;
                         case REASONING -> 2;
+                        case CONTENT -> 3;
                     };
             assertTrue(tag > 0);
         }

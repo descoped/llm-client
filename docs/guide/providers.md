@@ -94,9 +94,9 @@ Validation enforces these rules at construction and rejects violations with `Pro
   RFC 3986 path; write any other percent-encoded (`caf%C3%A9`, not `café`).
 - `deployment` and `api_version` are valid only on `openai_compatible` and must be set or omitted together. Both must be
   non-blank (not empty or only Unicode `White_Space`), and `deployment` cannot be `.` or `..`.
-- `reasoning_field` (`reasoning_content` or `reasoning`) is valid only on `openai_compatible` without Azure fields. It
-  names the message field used to replay [reasoning](reasoning.md) to the server; when unset, reasoning is omitted on
-  replay.
+- `reasoning_field` (`reasoning_content`, `reasoning` or `content`) is valid only on `openai_compatible` without Azure
+  fields. It names the message field used to replay [reasoning](reasoning.md) to the server; when unset, reasoning is
+  omitted on replay.
 - `serves` stores deduplicated canonical model IDs in first-seen order for [Models and routing](models-and-routing.md).
 - JSON and map parsers reject any unknown key with `ProfileError`.
 

@@ -17,6 +17,10 @@ All notable changes to `descoped/llm-client` are documented here.
   stream, a `text` part is now text, a `thinking` part is a `thinking` block with its `signature`, and any other part is
   a `provider_tool` block. A message with signed thinking or a `provider_tool` block of that kind goes back as a list of
   parts.
+- **`reasoning_field` can be `content`.** Mistral asks for the whole assistant message back, its thinking included, and
+  sends that thinking without a signature. With `reasoning_field` set to `content` on an `openai_compatible` profile, the
+  thinking of an answer goes back as a `thinking` part of the message's `content`. Without it, no such thinking is sent,
+  as before.
 - **A prompt refused by the content policy is `filtered` in every operation.** The codes `moderation_blocked`,
   `content_policy_violation` and `contentFilter` gave `filtered` only for images. They do so now in chat, embeddings,
   transcription, speech and decisions too, together with Azure's `content_filter` and OpenAI's

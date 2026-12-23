@@ -852,7 +852,7 @@ public final class OpenAiChatProvider implements Provider {
                     }
                     JsonValue.JsonObject.Builder obj =
                             JsonValue.objectBuilder().put("role", "assistant");
-                    Optional<JsonValue> parts = ChatContentParts.write(msg.content(), profile.kind());
+                    Optional<JsonValue> parts = ChatContentParts.write(msg.content(), profile);
                     if (parts.isPresent()) {
                         obj.put("content", parts.get());
                         // The parts hold it.

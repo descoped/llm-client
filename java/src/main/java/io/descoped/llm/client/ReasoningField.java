@@ -11,7 +11,9 @@ public enum ReasoningField {
     /** The message field {@code reasoning_content}. */
     REASONING_CONTENT("reasoning_content"),
     /** The message field {@code reasoning}. */
-    REASONING("reasoning");
+    REASONING("reasoning"),
+    /** {@code thinking} parts of the message's {@code content}, as Mistral takes it back. */
+    CONTENT("content");
 
     private final String wireValue;
 
@@ -40,6 +42,7 @@ public enum ReasoningField {
         return switch (raw) {
             case "reasoning_content" -> REASONING_CONTENT;
             case "reasoning" -> REASONING;
+            case "content" -> CONTENT;
             default -> throw new IllegalArgumentException("Unknown ReasoningField: '" + raw + "'");
         };
     }

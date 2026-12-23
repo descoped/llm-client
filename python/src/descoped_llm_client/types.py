@@ -67,6 +67,8 @@ class ReasoningField(StrEnum):
 
     REASONING_CONTENT = "reasoning_content"
     REASONING = "reasoning"
+    # As ``thinking`` parts of the message's ``content``, as Mistral takes it back.
+    CONTENT = "content"
 
 
 class ChatCapability(StrEnum):
