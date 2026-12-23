@@ -779,6 +779,12 @@ class ResponseStream(AsyncIterator[C], Generic[C]):
             finally:
                 await self._call.end()
 
+    def __del__(self) -> None:
+        """Dropped before it ended: the permit, the secrets and the call end by themselves, the
+        response does not."""
+        if not self._resp.is_closed and self._loop.is_running():
+            _hand_over(self._loop, self._resp.aclose)
+
     async def __aenter__(self) -> Self:
         return self
 

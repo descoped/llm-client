@@ -1,6 +1,7 @@
 // A stream that its caller drops without closing it (`spec/v0.3.md` §6.2.5): once it is garbage-collected, its
 // place is given back and its connection is closed.
 
+import { getEventListeners } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setFlagsFromString } from "node:v8";
@@ -15,11 +16,14 @@ const REQUEST = createRequest({
 });
 
 /** Opens a stream and keeps no reference to it. */
-async function openAndDrop(provider: Provider): Promise<void> {
-  await provider.chat!.dispatchStream(REQUEST);
+async function openAndDrop(provider: Provider, signal: AbortSignal | undefined): Promise<void> {
+  await provider.chat!.dispatchStream(REQUEST, signal);
 }
 
-it("a stream that is garbage-collected releases its permit and closes its connection", async () => {
+it.each([
+  ["without a signal", undefined],
+  ["with a signal that lives on", new AbortController().signal],
+])("a stream that is garbage-collected releases its permit and closes its connection, %s", async (_name, signal) => {
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;
   const closed = vi.fn();
@@ -34,7 +38,7 @@ it("a stream that is garbage-collected releases its permit and closes its connec
     limiter: { acquire: async () => ({ release: (outcome) => outcomes.push(outcome) }) },
   });
   try {
-    await openAndDrop(provider);
+    await openAndDrop(provider, signal);
     await vi.waitFor(
       () => {
         collect();
@@ -44,6 +48,9 @@ it("a stream that is garbage-collected releases its permit and closes its connec
       { timeout: 4000, interval: 50 },
     );
     expect(outcomes[0]!.error?.kind).toBe("cancelled");
+    if (signal !== undefined) {
+      expect(getEventListeners(signal, "abort")).toEqual([]);
+    }
   } finally {
     server.closeAllConnections();
     server.close();

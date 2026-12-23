@@ -165,11 +165,11 @@ pub(crate) fn parse_openai(
     raw: &[u8],
     request: &EmbeddingRequest,
 ) -> Result<EmbeddingResponse, LlmProviderError> {
-    let answer = read_answer(raw, "data", "embedding")?;
+    let classify = |resp: &ErrorResponse<'_>| openai_error(resp, &request.model);
+    let answer = read_answer(raw, "data", "embedding")
+        .map_err(|error| stated_error(kind, raw, classify).unwrap_or(error))?;
     let rest = Value::Object(answer.rest);
-    upstream_error(kind, rest.get("error"), |resp| {
-        openai_error(resp, &request.model)
-    })?;
+    upstream_error(kind, rest.get("error"), classify)?;
     Ok(EmbeddingResponse {
         embeddings: in_order(answer.entries, request)?,
         model: rest
@@ -184,14 +184,25 @@ pub(crate) fn parse_openai(
     })
 }
 
+/// The error that an answer states beside vectors that cannot be read.
+fn stated_error(
+    kind: ProviderKind,
+    raw: &[u8],
+    classify: impl Fn(&ErrorResponse<'_>) -> LlmProviderError,
+) -> Option<LlmProviderError> {
+    let answer: Value = serde_json::from_slice(raw).ok()?;
+    upstream_error(kind, answer.get("error"), classify).err()
+}
+
 pub(crate) fn parse_gemini(
     raw: &[u8],
     request: &EmbeddingRequest,
 ) -> Result<EmbeddingResponse, LlmProviderError> {
-    let answer = read_answer(raw, "embeddings", "values")?;
-    upstream_error(ProviderKind::Gemini, answer.rest.get("error"), |resp| {
-        gemini_error(resp, &request.model)
-    })?;
+    let kind = ProviderKind::Gemini;
+    let classify = |resp: &ErrorResponse<'_>| gemini_error(resp, &request.model);
+    let answer = read_answer(raw, "embeddings", "values")
+        .map_err(|error| stated_error(kind, raw, classify).unwrap_or(error))?;
+    upstream_error(kind, answer.rest.get("error"), classify)?;
     let rest = Value::Object(answer.rest);
     Ok(EmbeddingResponse {
         embeddings: in_order(answer.entries, request)?,

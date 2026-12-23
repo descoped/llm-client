@@ -1834,7 +1834,7 @@ class TranscriptionRequest:
             return tuple(found)
 
         def flag(key: str) -> bool:
-            return key in data and _require_bool(data, key, context)
+            return data.get(key) is not None and _require_bool(data, key, context)
 
         return cls(
             model=_require_str(data, "model", context),

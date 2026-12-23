@@ -65,9 +65,15 @@ export class Secrets {
       case "cancelled":
       case "capability_unsupported":
       case "context_exceeded":
-      case "filtered":
       case "upstream_timeout":
         return error;
+      case "filtered": {
+        if (error.reason.kind !== "other") {
+          return error;
+        }
+        const reason = this.#redact(error.reason.reason);
+        return reason === error.reason.reason ? error : { ...error, reason: { kind: "other", reason } };
+      }
       default:
         return assertNever(error, "unhandled LlmProviderError");
     }

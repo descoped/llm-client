@@ -6,7 +6,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -396,6 +399,74 @@ func TestTLSOptionsKeepHTTP2AndLeaveNoIdleConnection(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the connection outlived the provider")
 	}
+}
+
+// A POST that an HTTP/2 server refuses before it processes it is not sent again inside its attempt (spec §6.1). The
+// shared server speaks no HTTP/2.
+func TestAPostIsSentOncePerAttemptOverHTTP2(t *testing.T) {
+	const refusedStream = 0x7
+	refusals := map[string]func(stream []byte) []byte{
+		"REFUSED_STREAM": func(stream []byte) []byte { return http2Frame(0x3, 0, stream, []byte{0, 0, 0, refusedStream}) },
+		"GOAWAY":         func([]byte) []byte { return http2Frame(0x7, 0, make([]byte, 4), make([]byte, 8)) },
+	}
+	for name, refuse := range refusals {
+		t.Run(name, func(t *testing.T) {
+			var posts atomic.Int32
+			server := httptest.NewUnstartedServer(nil)
+			server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"}}
+			server.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+				"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) { refusePosts(conn, &posts, refuse) },
+			}
+			server.StartTLS()
+			t.Cleanup(server.Close)
+			authority := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+			provider, err := OpenAICompatible(server.URL, "k",
+				WithClientOptions(ClientOptions{TrustAnchorsPEM: &authority, RetryPolicy: NoRetry{}}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = provider.Close() }()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err = chatOf(t, provider).Dispatch(ctx, pingRequest())
+			var failure *LlmProviderError
+			if !errors.As(err, &failure) || failure.Kind != ErrKindHTTP {
+				t.Errorf("got %v, want http", err)
+			}
+			if sent := posts.Load(); sent != 1 {
+				t.Errorf("the POST was sent %d times", sent)
+			}
+		})
+	}
+}
+
+// refusePosts counts the complete requests on an HTTP/2 connection (RFC 9113) and answers each with refuse of its
+// stream.
+func refusePosts(conn *tls.Conn, posts *atomic.Int32, refuse func(stream []byte) []byte) {
+	const dataFrame, settingsFrame, endStream = 0x0, 0x4, 0x1
+	defer func() { _ = conn.Close() }()
+	_, _ = conn.Write(http2Frame(settingsFrame, 0, make([]byte, 4), nil))
+	if _, err := io.CopyN(io.Discard, conn, int64(len("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))); err != nil {
+		return
+	}
+	head := make([]byte, 9)
+	for {
+		if _, err := io.ReadFull(conn, head); err != nil {
+			return
+		}
+		length := int64(head[0])<<16 | int64(head[1])<<8 | int64(head[2])
+		if _, err := io.CopyN(io.Discard, conn, length); err != nil {
+			return
+		}
+		if head[3] == dataFrame && head[4]&endStream != 0 {
+			posts.Add(1)
+			_, _ = conn.Write(refuse(slices.Clone(head[5:])))
+		}
+	}
+}
+
+func http2Frame(kind, flags byte, stream, payload []byte) []byte {
+	return slices.Concat([]byte{0, 0, byte(len(payload)), kind, flags}, stream, payload)
 }
 
 func TestClientIdentityHasNoSerializedFormAndPrintsRedacted(t *testing.T) {

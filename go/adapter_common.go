@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -12,10 +13,12 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptrace"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -601,7 +604,28 @@ func (a attemptPost) build(ctx context.Context) (*http.Request, error) {
 	if a.contentType != "" {
 		httpReq.Header.Set(headerContentType, a.contentType)
 	}
-	return httpReq, nil
+	return sentOnce(httpReq), nil
+}
+
+// sentOnce keeps net/http from sending a POST again that an HTTP/2 server refused (REFUSED_STREAM, GOAWAY): it would,
+// with its own waits, and past the retry policy, the limiter and the observer (spec §6.1, "One send per attempt").
+// Before the request is on a connection, it may still take another one.
+func sentOnce(req *http.Request) *http.Request {
+	var http2, sent atomic.Bool
+	body := req.GetBody
+	req.GetBody = func() (io.ReadCloser, error) {
+		if sent.Load() {
+			return nil, errors.New("the server refused the request before it processed it")
+		}
+		return body()
+	}
+	return req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			conn, ok := info.Conn.(*tls.Conn)
+			http2.Store(ok && conn.ConnectionState().NegotiatedProtocol == "h2")
+		},
+		WroteHeaders: func() { sent.Store(http2.Load()) },
+	}))
 }
 
 // mcpToken is the place of an MCP server's token in a request body, prefix before it: it holds the

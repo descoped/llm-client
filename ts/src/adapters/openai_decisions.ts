@@ -17,7 +17,7 @@ import { assertNever } from "../exhaustive.js";
 import { isPlainObject, type JsonValue } from "../types.js";
 import { openAiDialectError, openAiErrorFields, refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
-import { jsonInString, mediaUrl } from "./shared.js";
+import { answerInString, mediaUrl } from "./shared.js";
 import {
   Fields,
   isProbability,
@@ -229,7 +229,7 @@ function listed(
 
 /** A value of the answer as an error names it. */
 function shown(value: unknown): string {
-  return value === undefined ? "nothing" : jsonInString(value);
+  return value === undefined ? "nothing" : answerInString(value);
 }
 
 /** The error of OpenAI's decision route: the state that is too long, then the errors of the `openai` kind. */

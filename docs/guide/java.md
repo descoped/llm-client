@@ -775,8 +775,8 @@ AimdSnapshot[limit=32.0, inFlight=0, waiting=0, pausedUntilMs=null]
 
 See [Cancellation](cancellation.md) for cancellation semantics across connect, stream, and retry sleep phases.
 
-Create a cooperative handle with `CancellationToken.create()` and pass it as the last argument of `dispatch`,
-`dispatchStream`, or `listModels`. The overloads without a token pass `CancellationToken.none()`.
+Create a cooperative handle with `CancellationToken.create()` and pass it as the last argument of a call.
+The overloads without a token pass `CancellationToken.none()`.
 
 `CancellationToken.isCancelled()` also checks `Thread.currentThread().isInterrupted()`. Interrupting a thread inside
 HTTP I/O, stream reads, or retry sleep restores the interrupt flag and throws `LlmProviderException` carrying

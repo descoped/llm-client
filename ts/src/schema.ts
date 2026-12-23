@@ -1,4 +1,4 @@
-import { ToolCoercionError } from "./error.js";
+import { ToolCoercionError, walkJson } from "./error.js";
 import { compareCodePoints } from "./routing.js";
 import {
   isPlainObject,
@@ -549,7 +549,9 @@ export function isStrictConformant(schema: JsonValue): boolean {
     return false;
   }
   const definitions = schema["$defs"];
-  return isStrictNode(schema, isPlainObject(definitions) ? definitions : {}, 0);
+  return walkJson("configuration", () =>
+    isStrictNode(schema, isPlainObject(definitions) ? definitions : {}, 0),
+  );
 }
 
 /** Explicit opt-in tool-coercion helper (`spec/v0.3.md` §5.4). It does not check the schema. */

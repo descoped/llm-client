@@ -1180,8 +1180,8 @@ public final class OpenAiResponsesProvider implements Provider {
         private record Part(long outputIndex, long contentIndex) {
             static Part of(JsonValue.JsonObject event) {
                 return new Part(
-                        event.getLong("output_index").orElse(0L),
-                        event.getLong("content_index").orElse(0L));
+                        AdapterSupport.index(event, "output_index"),
+                        AdapterSupport.index(event, "content_index"));
             }
         }
 
@@ -1293,7 +1293,7 @@ public final class OpenAiResponsesProvider implements Provider {
         }
 
         private static long outputIndex(JsonValue.JsonObject event) {
-            return event.getLong("output_index").orElse(0L);
+            return AdapterSupport.index(event, "output_index");
         }
 
         /** {@code response.output_item.added}: an item opens; a function call starts here. */

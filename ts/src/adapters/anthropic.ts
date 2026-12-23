@@ -77,7 +77,7 @@ import {
   StreamBlocks,
   wireLocation,
   textAndMedia,
-  jsonInString,
+  answerInString,
   toolArguments,
   mergeCounts,
   typedEntry,
@@ -1166,7 +1166,7 @@ class AnthropicStreamTranslator implements Translator<StreamingChunk> {
     // Without a piece the input is the one the block started with.
     const started = parseToolUse(block).input;
     if (input === "" && Object.keys(started).length > 0) {
-      chunks.push({ kind: "tool_use_delta", partial_args: jsonInString(started) });
+      chunks.push({ kind: "tool_use_delta", partial_args: answerInString(started) });
     }
     chunks.push({ kind: "tool_use_stop" });
   }

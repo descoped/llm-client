@@ -208,6 +208,7 @@ fn inline_data(candidate: &Value) -> impl Iterator<Item = &Value> {
         .into_iter()
         .flatten()
         .filter_map(|part| part.get("inlineData"))
+        .filter(|file| file.is_object())
 }
 
 /// The media type and the bytes of one Gemini `inlineData` part.

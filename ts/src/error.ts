@@ -82,6 +82,23 @@ export function formatLlmProviderError(err: LlmProviderError): string {
   }
 }
 
+const TOO_DEEP = "JSON is nested too deeply";
+
+/**
+ * What `walk` gives, which goes through nested JSON by recursion. JSON that the stack cannot hold is `configuration`
+ * in a request and `parse` in an answer.
+ */
+export function walkJson<T>(kind: "configuration" | "parse", walk: () => T): T {
+  try {
+    return walk();
+  } catch (err) {
+    if (err instanceof RangeError) {
+      throw kind === "parse" ? LlmClientError.parse(TOO_DEEP) : LlmClientError.configuration(TOO_DEEP);
+    }
+    throw err;
+  }
+}
+
 export class LlmClientError extends Error {
   readonly error: LlmProviderError;
 

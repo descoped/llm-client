@@ -555,6 +555,14 @@ async def test_a_forgotten_stream_of_a_closed_provider_closes_the_client() -> No
         assert client.is_closed
 
 
+async def test_a_stream_dropped_before_its_first_read_closes_its_connection() -> None:
+    with _open_streams() as (url, gone):
+        async with openai_compatible(url) as provider:
+            await _stream(provider)
+            gc.collect()
+            assert await _is_gone(gone)
+
+
 @pytest.mark.parametrize("location", ["mailto:x", "https://gateway.example.com:port/login"])
 async def test_a_redirect_is_a_status_whatever_its_address(location: str) -> None:
     def redirect(conn: socket.socket) -> None:

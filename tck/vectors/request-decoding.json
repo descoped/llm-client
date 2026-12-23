@@ -2056,6 +2056,131 @@
     {"id": "vectors/request/err-web-fetch-max-uses-above-bound", "description": "A max_uses of web_fetch of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 64, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}, "provider_tools": [{"kind": "web_fetch", "max_uses": 2147483648}]}, "expected": {"ok": false}},
     {"id": "vectors/request/err-web-fetch-max-content-tokens-above-bound", "description": "A max_content_tokens of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 64, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}, "provider_tools": [{"kind": "web_fetch", "max_content_tokens": 2147483648}]}, "expected": {"ok": false}},
     {"id": "vectors/request/err-file-search-max-results-above-bound", "description": "A max_results of 2147483648 is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": 64, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}, "provider_tools": [{"kind": "file_search", "stores": ["vs_1"], "max_results": 2147483648}]}, "expected": {"ok": false}},
-    {"id": "vectors/request/err-max-tokens-negative", "description": "A negative max_tokens is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": -1, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}}, "expected": {"ok": false}}
+    {"id": "vectors/request/err-max-tokens-negative", "description": "A negative max_tokens is refused", "request": {"model": "claude-sonnet-5-6", "messages": [{"role": "user", "content": [{"kind": "text", "text": "Hello"}]}], "max_tokens": -1, "tools": [], "response_format": {"kind": "auto"}, "sampling": {}}, "expected": {"ok": false}},
+    {
+      "id": "vectors/request/err-sampling-as-list",
+      "description": "An empty list for sampling is refused, not read as no setting",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "sampling": []
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-content-block-as-list",
+      "description": "A content block that is a list of its values is refused",
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": [["text", "Hello"]] }],
+        "max_tokens": 64
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-time-range-as-list",
+      "description": "A time range that is a list of its start and its end is refused",
+      "request": {
+        "model": "gemini-3.8-flash",
+        "messages": [{ "role": "user", "content": [{ "kind": "text", "text": "Hello" }] }],
+        "max_tokens": 64,
+        "provider_tools": [{ "kind": "web_search", "time_range": ["2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z"] }]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-image-size-as-list",
+      "description": "A size that is a list of its width and its height is refused",
+      "type": "image_request",
+      "request": {
+        "model": "any-model",
+        "prompt": "a red circle",
+        "size": [1024, 1024]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/err-decision-option-as-list",
+      "description": "An option that is a list of its name is refused",
+      "type": "decision_request",
+      "request": {
+        "model": "laya",
+        "state": { "kind": "text", "text": "My parcel never arrived." },
+        "questions": [
+          {
+            "kind": "choice",
+            "id": "topic",
+            "instructions": "What is the message about?",
+            "options": [["delivery"], ["billing"]]
+          }
+        ]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "vectors/request/ok-embedding-null-optional-fields",
+      "description": "An optional field of a request for an embedding that is null counts as absent",
+      "type": "embedding_request",
+      "request": {
+        "model": "any-model",
+        "inputs": ["a"],
+        "dimensions": null,
+        "input_type": null,
+        "provider_options": null
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/request/ok-transcription-null-optional-fields",
+      "description": "An optional field of a request for a transcription that is null counts as absent",
+      "type": "transcription_request",
+      "request": {
+        "model": "any-model",
+        "audio": { "kind": "base64", "media_type": "audio/wav", "data": "UklGRg==" },
+        "languages": null,
+        "vocabulary": null,
+        "prompt": null,
+        "word_timestamps": null,
+        "speakers": null,
+        "provider_options": null
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/request/ok-image-null-optional-fields",
+      "description": "An optional field of a request for an image that is null counts as absent",
+      "type": "image_request",
+      "request": {
+        "model": "any-model",
+        "prompt": "a red circle",
+        "images": null,
+        "size": null,
+        "aspect_ratio": null,
+        "resolution": null,
+        "quality": null,
+        "background": null,
+        "output_format": null,
+        "count": null,
+        "seed": null,
+        "provider_options": null
+      },
+      "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/request/ok-speech-null-optional-fields",
+      "description": "An optional field of a request for speech that is null counts as absent",
+      "type": "speech_request",
+      "request": {
+        "model": "any-model",
+        "input": "Hello",
+        "format": "mp3",
+        "voice": null,
+        "instructions": null,
+        "speed": null,
+        "provider_options": null
+      },
+      "expected": { "ok": true }
+    }
   ]
 }

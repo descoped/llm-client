@@ -1520,7 +1520,7 @@ public final class OpenAiChatProvider implements Provider {
                     if (tcsOpt.isPresent()) {
                         for (JsonValue tcVal : tcsOpt.get().elements()) {
                             JsonValue.JsonObject tc = AdapterSupport.jsonEntry(tcVal, A_TOOL_CALL);
-                            long idx = tc.getLong("index").orElse(0L);
+                            long idx = AdapterSupport.index(tc, "index");
                             Optional<JsonValue.JsonObject> func = calledFunction(tc);
                             String name = func.flatMap(f -> f.getString("name")).orElse("");
                             String rawId =

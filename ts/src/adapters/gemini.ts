@@ -63,7 +63,7 @@ import {
   encodeQueryValue,
   splitOpeningSystem,
   jsonBody,
-  jsonInString,
+  answerInString,
   nonNegIntField,
   parseVendorBody,
   eventObject,
@@ -1368,7 +1368,7 @@ class GeminiStreamTranslator implements Translator<StreamingChunk> {
   #functionCall(fc: Record<string, unknown>, sig: string | undefined, chunks: StreamingChunk[]): void {
     const name = asString(fc["name"]) ?? "";
     const id = callId(fc, name);
-    const argsStr = jsonInString(callArgs(fc));
+    const argsStr = answerInString(callArgs(fc));
     this.#grounding.closeText();
     chunks.push(
       { kind: "tool_use_start", id, name },

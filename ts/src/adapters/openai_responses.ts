@@ -62,6 +62,7 @@ import {
   splitOpeningSystem,
   jsonAnswer,
   jsonBody,
+  answerInString,
   jsonInString,
   nonNegIntField,
   noAnswer,
@@ -1216,7 +1217,7 @@ class ResponsesStreamTranslator implements Translator<StreamingChunk> {
     this.#sawRefusal ||= whole.sawRefusal;
     for (const [part, block] of whole.content.entries()) {
       if (block.kind === "text" && !isStreamed) {
-        this.#blocks.push(chunks, `${idx}:${part}`, block.text, block.phase);
+        this.#blocks.push(chunks, `${idx}/${part}`, block.text, block.phase);
         for (const found of block.citations ?? []) {
           chunks.push({ kind: "citation", citation: found });
         }
@@ -1243,7 +1244,7 @@ class ResponsesStreamTranslator implements Translator<StreamingChunk> {
     if (input !== undefined) {
       this.#sawToolCall = true;
       chunks.push(
-        { kind: "tool_use_delta", partial_args: jsonInString(input) },
+        { kind: "tool_use_delta", partial_args: answerInString(input) },
         { kind: "tool_use_stop" },
       );
     }
@@ -1345,7 +1346,6 @@ class ResponsesStreamTranslator implements Translator<StreamingChunk> {
     checkEnded(status);
     this.#modelId(resp, chunks);
     const incomplete = status === "incomplete" || eventName === "response.incomplete";
-    this.#openItems.clear();
     let finishReason: FinishReason;
     if (this.#sawRefusal) {
       finishReason = { kind: "filtered", reason: { kind: "safety" } };

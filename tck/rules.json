@@ -19,6 +19,15 @@
         "go/well_formed_text_test.go::TestPreflightRefusesACountAboveTheBound"
       ]
     },
+    "a-dropped-stream-gives-back-its-connection": {
+      "in": [
+        "rust/tests/retry_limiter.rs::a_stream_is_torn_down_before_its_call_is_reported",
+        "ts/tests/abandoned-stream.test.ts::a stream that is garbage-collected releases its permit and closes its connection, %s",
+        "python/tests/test_egress.py::test_a_stream_dropped_before_its_first_read_closes_its_connection",
+        "java/src/test/java/io/descoped/llm/client/RepeatedSecretTest.java::aStreamDroppedBeforeItsFirstReadClosesItsConnection",
+        "go/redact_test.go::TestAStreamDroppedBeforeItsFirstReadClosesItsConnection"
+      ]
+    },
     "a-raising-limiter-ends-the-call-as-internal": {
       "in": [
         "rust/tests/retry_limiter.rs::a_panicking_limiter_ends_the_call_as_internal",
@@ -62,6 +71,15 @@
         "python/tests/test_preflight.py::test_a_recorder_refuses_with_the_error_of_its_provider",
         "java/src/test/java/io/descoped/llm/client/WellFormedTextTest.java::aRecorderRefusesWithTheErrorOfItsProvider",
         "go/well_formed_text_test.go::TestARecorderRefusesWithTheErrorOfItsProvider"
+      ]
+    },
+    "a-stream-is-torn-down-before-its-call-is-reported": {
+      "in": [
+        "rust/tests/retry_limiter.rs::a_stream_is_torn_down_before_its_call_is_reported",
+        "ts/tests/answers.test.ts::tears a stream down before it reports the call",
+        "python/tests/test_answers.py::test_a_stream_is_torn_down_before_its_call_is_reported",
+        "java/src/test/java/io/descoped/llm/client/AnswersTest.java::aStreamIsTornDownBeforeItsCallIsReported",
+        "go/unit_test.go::TestAStreamIsTornDownBeforeItsCallIsReported"
       ]
     },
     "a-waiting-attempt-is-admitted-when-a-pause-set-while-it-waits-ends": {
@@ -298,6 +316,16 @@
         "go/defaults_test.go::TestInsecureBaseURLIsNamedInItsError"
       ]
     },
+    "json-nested-too-deeply": {
+      "in": [
+        "ts/tests/deep-json.test.ts::%s that is nested too deeply is configuration, or is sent",
+        "ts/tests/deep-json.test.ts::JSON of an answer that is nested too deeply is parse",
+        "python/tests/test_deep_json.py::test_a_tool_schema_that_is_nested_too_deeply_is_configuration",
+        "python/tests/test_deep_json.py::test_json_of_an_answer_that_is_nested_too_deeply_is_parse",
+        "java/src/test/java/io/descoped/llm/client/DeepJsonTest.java::aRequestThatIsNestedTooDeeplyIsConfiguration"
+      ],
+      "why": "How deep a client goes depends on its language. Go's stack grows, and in Rust a value that deep overflows the stack of the program that builds it."
+    },
     "lone-surrogate-in-the-body-is-configuration": {
       "in": [
         "ts/tests/well-formed-text.test.ts::refuses a lone surrogate in the body, unary and streamed",
@@ -333,6 +361,13 @@
         "java/src/test/java/io/descoped/llm/client/SecurityAndRegressionTest.java::nonFiniteOrNegativeSamplingIsRefusedAsConfiguration",
         "go/unit_test.go::TestNonFiniteSamplingFailsPreflight"
       ]
+    },
+    "one-send-per-attempt-over-http2": {
+      "in": [
+        "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java::aPostIsSentOncePerAttemptOverHttp2",
+        "go/transport_options_test.go::TestAPostIsSentOncePerAttemptOverHTTP2"
+      ],
+      "why": "The clients of Rust, TypeScript and Python speak HTTP/1.1, and the shared server speaks no HTTP/2."
     },
     "provider-options-hold-no-tls-material": {
       "in": [
@@ -557,8 +592,11 @@
     { "section": "1.5", "digest": "0db0cd16a555", "text": "- Unknown keys in profile or parameter maps and JSON objects MUST be refused. `p", "rules": [
       {"rule": "Unknown keys in profile or parameter maps and JSON objects MUST be refused.", "cases": ["vectors/profile/err-unknown-field", "vectors/request/err-unknown-key-on-citation", "vectors/request/err-unknown-key-on-code-execution", "vectors/request/err-unknown-key-on-computer-use", "vectors/request/err-unknown-key-on-document", "vectors/request/err-unknown-key-on-file-search", "vectors/request/err-unknown-key-on-image", "vectors/request/err-unknown-key-on-mcp", "vectors/request/err-unknown-key-on-mcp-server", "vectors/request/err-unknown-key-on-message", "vectors/request/err-unknown-key-on-provider-tool", "vectors/request/err-unknown-key-on-provider-tool-block", "vectors/request/err-unknown-key-on-redacted-thinking", "vectors/request/err-unknown-key-on-request", "vectors/request/err-unknown-key-on-response-format-auto", "vectors/request/err-unknown-key-on-response-format-json-schema", "vectors/request/err-unknown-key-on-sampling", "vectors/request/err-unknown-key-on-source-base64", "vectors/request/err-unknown-key-on-source-url", "vectors/request/err-unknown-key-on-text", "vectors/request/err-unknown-key-on-thinking", "vectors/request/err-unknown-key-on-tool-choice-auto", "vectors/request/err-unknown-key-on-tool-choice-none", "vectors/request/err-unknown-key-on-tool-choice-required", "vectors/request/err-unknown-key-on-tool-choice-tool", "vectors/request/err-unknown-key-on-tool-definition", "vectors/request/err-unknown-key-on-tool-result", "vectors/request/err-unknown-key-on-tool-use", "vectors/request/err-unknown-key-on-user-location", "vectors/request/err-unknown-key-on-web-search", "vectors/request/err-embedding-unknown-key", "vectors/request/err-transcription-unknown-key", "vectors/request/err-image-unknown-key", "vectors/request/err-image-size-unknown-key", "vectors/request/err-speech-unknown-key", "vectors/request/err-decision-image-part-source-unknown-key", "vectors/request/err-decision-image-part-unknown-key", "vectors/request/err-decision-json-part-unknown-key", "vectors/request/err-decision-option-unknown-key", "vectors/request/err-decision-question-unknown-key", "vectors/request/err-decision-text-part-unknown-key", "vectors/request/err-decision-unknown-key"]}
     ] },
-    { "section": "1.5", "digest": "baaaff9b714d", "text": "- An optional field of an `LlmRequest` whose value is `null` counts as absent.", "rules": [
-      {"rule": "An optional field of an `LlmRequest` whose value is `null`", "cases": ["vectors/request/ok-null-optional-fields", "vectors/request/ok-null-optional-fields-of-parts", "vectors/request/ok-tool-strict-null", "vectors/request/decision-provider-options-null"]}
+    { "section": "1.5", "digest": "51310fc4245d", "text": "- A field of a request that takes a JSON object MUST refuse a list, also one wit", "rules": [
+      {"rule": "A field of a request that takes a JSON object MUST refuse a list", "cases": ["vectors/request/err-sampling-as-list", "vectors/request/err-content-block-as-list", "vectors/request/err-time-range-as-list", "vectors/request/err-image-size-as-list", "vectors/request/err-decision-option-as-list"]}
+    ] },
+    { "section": "1.5", "digest": "79b049ea27c4", "text": "- An optional field of a request whose value is `null` counts as absent.", "rules": [
+      {"rule": "An optional field of a request whose value is `null`", "cases": ["vectors/request/ok-embedding-null-optional-fields", "vectors/request/ok-transcription-null-optional-fields", "vectors/request/ok-image-null-optional-fields", "vectors/request/ok-speech-null-optional-fields", "vectors/request/ok-null-optional-fields", "vectors/request/ok-null-optional-fields-of-parts", "vectors/request/ok-tool-strict-null", "vectors/request/decision-provider-options-null"]}
     ] },
     { "section": "1.5", "digest": "788c34cc7713", "text": "- Credentials containing control characters, non-ASCII bytes, or leading/trailin", "rules": [
       {"rule": "Credentials containing control characters, non-ASCII bytes, or leading/trailing whitespace MUST", "cases": ["vectors/credential/reject-blank-api-key", "vectors/credential/reject-del-in-api-key", "vectors/credential/reject-non-ascii-api-key", "vectors/credential/reject-nul-in-api-key", "vectors/credential/reject-tab-in-api-key", "vectors/credential/reject-trailing-space-api-key", "vectors/credential/reject-azure-oauth-bearer", "vectors/credential/reject-blank-oauth-bearer", "vectors/credential/reject-crlf-in-oauth-bearer", "vectors/credential/reject-leading-space-oauth-bearer", "vectors/credential/reject-non-ascii-oauth-bearer", "vectors/credential/reject-blank-gcp-adc-access-token", "vectors/credential/reject-crlf-in-gcp-adc-access-token", "vectors/credential/reject-non-ascii-gcp-adc-access-token", "vectors/credential/reject-trailing-space-gcp-adc-access-token", "vectors/credential/reject-crlf-injection"]}
@@ -656,8 +694,9 @@
       {"rule": "the wait for that retry ends at once as above, so the call ends as `configuration`, whether the close came before the failure or after it", "cases": ["wire/openai-responses/err-closed-before-retryable-status", "wire/openai-responses/err-closed-before-retryable-transport-error", "wire/openai-responses/err-closed-while-waiting-for-retry"]},
       {"rule": "When the policy stops, the call ends with the attempt's own error.", "cases": ["wire/openai-responses/err-closed-while-reading-error-body"]}
     ] },
-    { "section": "1.7", "digest": "10da2c2fdeab", "text": "- **What a call holds.** Each call has its own copy of the secrets it sent and w", "rules": [
-      {"rule": "Each call has its own copy of the secrets it sent and wipes it when it ends", "tests": ["call-copy-wiped"]}
+    { "section": "1.7", "digest": "e34636ca0ef2", "text": "- **What a call holds.** Each call has its own copy of the secrets it sent and w", "rules": [
+      {"rule": "Each call has its own copy of the secrets it sent and wipes it when it ends", "tests": ["call-copy-wiped"]},
+      {"rule": "holds both, its connection and its permit until it is dropped (Rust) or garbage collected", "tests": ["a-dropped-stream-gives-back-its-connection"]}
     ] },
     { "section": "1.7", "digest": "ade8da330be4", "text": "Closing a provider again does nothing. Rust has no close: dropping the provider ", "rules": [
       {"rule": "Closing a provider again does nothing.", "cases": ["wire/openai-responses/closed-twice-while-waiting-for-response"]}
@@ -1256,8 +1295,9 @@
     { "section": "2.5", "digest": "9c72f5013d72", "text": "12. **Provider options:** Return `LlmProviderError.configuration` for `request.p", "rules": [
       {"rule": "that cannot be merged into the body (§7, \"Provider options\").", "cases": ["wire/preflight/err-provider-options-object-over-list", "wire/preflight/err-provider-options-replace-a-field", "wire/preflight/err-provider-options-replace-a-nested-field", "wire/preflight/err-provider-options-same-value", "wire/preflight/err-provider-options-stream", "wire/preflight/err-provider-options-value-over-object", "wire/anthropic/err-provider-options-before-admission"]}
     ] },
-    { "section": "2.6", "digest": "a8b32dca1ebf", "text": "Every operational failure from a provider surfaces as one of twelve closed `LlmP", "rules": [
+    { "section": "2.6", "digest": "c874409596bd", "text": "Every operational failure from a provider surfaces as one of twelve closed `LlmP", "rules": [
       {"rule": "Every operational failure from a provider surfaces as one of twelve", "tests": ["closed-vocabulary-exhaustive-canaries"]},
+      {"rule": "JSON that is nested deeper than the client can walk or write is `configuration` in a request and `parse`", "tests": ["json-nested-too-deeply"]},
       {"rule": "Error messages MUST NEVER leak credentials, echo raw untrusted caller", "tests": ["malformed-base-url-error-does-not-echo-the-url"]}
     ] },
     { "section": "2.6", "digest": "1c359962faf9", "text": "| Variant | Fields | Retryable by caller? | When it is returned |" },
@@ -1322,7 +1362,7 @@
       {"rule": "the key or token of the provider's credential, and the token of each MCP", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key", "wire/anthropic/err-401-repeats-the-oauth-token", "wire/anthropic/err-400-repeats-the-mcp-token", "wire/gemini/err-stream-401-repeats-the-gcp-token"]},
       {"rule": "The secret is matched exactly, byte for byte, and never by a pattern", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]},
       {"rule": "where one secret contains another, the longer is replaced first.", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]},
-      {"rule": "This holds for every operation, for the error of a non-`2xx` answer", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/openai-chat/err-200-error-body-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key", "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key"]},
+      {"rule": "This holds for every operation, for the error of a non-`2xx` answer", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/images/err-gemini-finish-reason-repeats-the-key", "wire/openai-chat/err-200-error-body-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key", "wire/openai-chat/err-stream-closed-provider-error-event-repeats-the-key"]},
       {"rule": "is done before the limiter, the retry policy or the caller sees the error", "cases": ["wire/decisions/err-401-repeats-the-key", "wire/embeddings/err-401-repeats-the-key", "wire/images/err-401-repeats-the-key", "wire/list-models/err-401-repeats-the-key", "wire/openai-chat/err-401-repeats-the-key", "wire/speech/err-401-repeats-the-key", "wire/transcription/err-401-repeats-the-key"], "tests": ["redacted-for-the-limiter"]},
       {"rule": "The classification of the error reads the text as the vendor sent it.", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]},
       {"rule": "A key the vendor has already masked is left as it is.", "tests": ["the-longer-secret-first-and-never-searches-a-replacement"]}
@@ -1846,8 +1886,9 @@
       {"rule": "its status and headers classify the error (§2.6, §6.2.4), with as much of the body as arrived", "cases": ["wire/openai-responses/err-error-body-cut-off", "wire/openai-responses/err-redirect-body-cut-off", "wire/openai-responses/err-redirect-body-stalls"]},
       {"rule": "is read as if it ended there and MUST NOT turn the error into `http` or `upstream_timeout`", "cases": ["wire/openai-responses/err-stream-error-body-stalls", "wire/openai-responses/retry-429-body-cut-off"]}
     ] },
-    { "section": "6.1", "digest": "b2c608170cca", "text": "- **One send per attempt:** A `POST` is sent once per attempt; only the retry po", "rules": [
-      {"rule": "A `POST` is sent once per attempt; only the retry", "cases": ["wire/openai-responses/err-connection-closed-before-head", "wire/openai-responses/err-body-cut-off"]}
+    { "section": "6.1", "digest": "a1e27d9c2542", "text": "- **One send per attempt:** A `POST` is sent once per attempt; only the retry po", "rules": [
+      {"rule": "A `POST` is sent once per attempt; only the retry", "cases": ["wire/openai-responses/err-connection-closed-before-head", "wire/openai-responses/err-body-cut-off"]},
+      {"rule": "also after an HTTP/2 server refused it unprocessed", "tests": ["one-send-per-attempt-over-http2"]}
     ] },
     { "section": "6.1", "digest": "7c47f05ce653", "text": "- **No automatic HTTP redirects:** Clients MUST NOT follow `3xx` redirects. Any ", "rules": [
       {"rule": "Any `3xx` response MUST fail immediately as `LlmProviderError.status` so authentication", "cases": ["wire/anthropic/err-redirect-308-not-followed", "wire/decisions/err-redirect-308-not-followed", "wire/embeddings/err-redirect-307-not-followed", "wire/images/err-redirect-307-not-followed", "wire/speech/err-redirect-307-not-followed", "wire/speech/err-stream-redirect-307-not-followed", "wire/transcription/err-redirect-307-not-followed", "wire/list-models/err-redirect-302-not-followed", "wire/openai-responses/err-redirect-302-not-followed", "wire/openai-responses/err-redirect-unreadable-location", "wire/openai-responses/err-redirect-307-stream-not-followed", "wire/openai-responses/err-redirect-body-cut-off", "wire/openai-responses/err-redirect-body-stalls"]}
@@ -2185,6 +2226,7 @@
     { "section": "6.5", "digest": "0f966398b59a", "text": "- **Ordering and concurrency:** For any single call, `on_attempt_end` fires in a", "rules": [
       {"rule": "`on_attempt_end` fires in attempt order, followed by exactly one `on_call_end`", "cases": ["wire/anthropic/retry-429-resends-the-request", "wire/openai-responses/err-retry-429-exhausted-7-attempts", "wire/list-models/gemini-each-page-has-its-own-retries"]},
       {"rule": "and the caller's ambient context (an active trace span, a", "tests": ["the-observer-sees-the-callers-context"]},
+      {"rule": "Stream and HTTP response teardown happen before and independently of observer invocation.", "tests": ["a-stream-is-torn-down-before-its-call-is-reported"]},
       {"rule": "closing it early reports `outcome: \"abandoned\"`. A `dispatch`, `dispatch_stream`, `list_models`,", "cases": ["wire/openai-responses/stream-abandoned-after-first-output", "wire/speech/stream-compat-abandoned", "wire/openai-responses/recording-limiter-stream-abandoned"]},
       {"rule": "that the language's native task cancellation ends before it returns", "cases": ["wire/openai-responses/err-dropped-dispatch-reports-cancelled", "wire/openai-responses/err-dropped-dispatch-stream-reports-cancelled"]},
       {"rule": "`list_models`, `embed`, `transcribe`, `generate_image`, `generate_speech`, `generate_speech_stream` or `decide` call that the", "cases": ["wire/decisions/err-cancel-in-flight", "wire/embeddings/err-cancel-in-flight", "wire/images/err-cancel-in-flight", "wire/list-models/err-cancel-in-flight", "wire/openai-responses/err-cancel-in-flight", "wire/speech/err-cancel-in-flight", "wire/transcription/err-cancel-in-flight"]}
@@ -3830,7 +3872,7 @@
     { "section": "8.1", "digest": "44837ad49d06", "text": "- `retry-policy.json` — delay hints (`retry-after-ms`, `Retry-After` delta-secon" },
     { "section": "8.1", "digest": "a1b7e3189355", "text": "- `limiter-aimd.json` — `AimdCore` sequences on a fixed clock: admission, arriva" },
     { "section": "8.1", "digest": "de1390ee2b5d", "text": "- `safe-headers.json` — allowlist matching, lowercase normalization, duplicate h" },
-    { "section": "8.1", "digest": "bca6d14bbfe6", "text": "- `request-decoding.json` — the strict JSON form of `LlmRequest`, and of `Embedd" },
+    { "section": "8.1", "digest": "b42de87e461a", "text": "- `request-decoding.json` — the strict JSON form of `LlmRequest`, and of `Embedd" },
     { "section": "8.1", "digest": "8c56062077f0", "text": "- `cassette-digest.json` — RFC 8785 (JCS) canonicalization (including IEEE 754 f" },
     { "section": "8.1", "digest": "091278586732", "text": "- `decisions.json` — the decision rules of §7.6. A case whose `operation` is `ch" },
     { "section": "8.1", "digest": "79f59291e50a", "text": "- `response-helpers.json` — `LlmResponse` projections (`text`, `thinking`, `tool" },

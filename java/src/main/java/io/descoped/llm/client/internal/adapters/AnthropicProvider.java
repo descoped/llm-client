@@ -1147,7 +1147,7 @@ public final class AnthropicProvider implements Provider {
         }
 
         private static long blockIndex(JsonValue.JsonObject event) {
-            return event.getLong(INDEX).orElse(0L);
+            return AdapterSupport.index(event, INDEX);
         }
 
         /** {@code message_start}: the model that answers, and the usage so far. */

@@ -474,7 +474,16 @@
         "vectors/request/err-web-fetch-max-uses-above-bound",
         "vectors/request/err-web-fetch-max-content-tokens-above-bound",
         "vectors/request/err-file-search-max-results-above-bound",
-        "vectors/request/err-max-tokens-negative"
+        "vectors/request/err-max-tokens-negative",
+        "vectors/request/err-sampling-as-list",
+        "vectors/request/err-content-block-as-list",
+        "vectors/request/err-time-range-as-list",
+        "vectors/request/err-image-size-as-list",
+        "vectors/request/err-decision-option-as-list",
+        "vectors/request/ok-embedding-null-optional-fields",
+        "vectors/request/ok-transcription-null-optional-fields",
+        "vectors/request/ok-image-null-optional-fields",
+        "vectors/request/ok-speech-null-optional-fields"
       ]
     },
     {
@@ -2552,6 +2561,7 @@
         "wire/images/err-cancel-in-flight",
         "wire/images/err-cancelled-before-closed",
         "wire/images/recording-limiter-429-then-200",
+        "wire/images/err-gemini-finish-reason-repeats-the-key",
         "wire/images/err-401-repeats-the-key",
         "wire/images/err-500-not-retried",
         "wire/images/err-200-html",

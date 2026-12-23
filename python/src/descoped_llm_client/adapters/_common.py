@@ -69,12 +69,26 @@ def json_in_string(value: Any) -> str:
     sending it escaped.
     """
     try:
-        return json.dumps(
-            value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
-        )
+        return _write_in_string(value)
     except (ValueError, TypeError, RecursionError) as exc:
         error = type(exc).__name__
     raise LlmProviderError.configuration(f"request is not encodable: {error}")
+
+
+def answer_in_string(value: Any) -> str:
+    """As ``json_in_string``, for JSON that a provider sent: nested too deeply to write, the answer
+    is ``parse``."""
+    try:
+        return _write_in_string(value)
+    except RecursionError:
+        pass
+    raise LlmProviderError.parse("JSON in the answer is nested too deeply")
+
+
+def _write_in_string(value: Any) -> str:
+    return json.dumps(
+        value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+    )
 
 
 class McpToken:

@@ -827,7 +827,7 @@ Pong
 
 See [Cancellation](cancellation.md) for lifecycle checkpoints across unary calls, streams, and retry waits.
 
-`dispatch`, `dispatchStream`, and `listModels` accept an optional `AbortSignal` as their final argument. Any aborted
+Every call accepts an optional `AbortSignal` as its final argument. Any aborted
 caller signal (`AbortController` or `AbortSignal.timeout`) rejects with `LlmClientError` where
 `err.error.kind === "cancelled"`.
 

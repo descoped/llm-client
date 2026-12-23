@@ -1,6 +1,6 @@
 import { exposeCredential, type ProviderCredential } from "../credential.js";
 import { parseUnsignedMs } from "../egress.js";
-import { LlmClientError, type RateLimitReason } from "../error.js";
+import { LlmClientError, type RateLimitReason, walkJson } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import type { ProviderKind } from "../profile.js";
 import { compareCodePoints } from "../routing.js";
@@ -43,7 +43,7 @@ export function requireWellFormedJson(text: string): string {
 
 /** The request body as JSON text; a string in it that is not well-formed is `configuration`. */
 export function jsonBody(body: Record<string, unknown>): string {
-  return requireWellFormedJson(JSON.stringify(body));
+  return requireWellFormedJson(walkJson("configuration", () => JSON.stringify(body)));
 }
 
 /** A query value written into a request URL; one that is not well-formed is `configuration`. */
@@ -66,6 +66,15 @@ export function requireWellFormed(text: string): string {
  * an attempt (spec §6.2.1, step 2), never sent as an escape.
  */
 export function jsonInString(value: unknown): string {
+  return walkJson("configuration", () => inString(value));
+}
+
+/** As `jsonInString`, for JSON that a provider sent. */
+export function answerInString(value: unknown): string {
+  return walkJson("parse", () => inString(value));
+}
+
+function inString(value: unknown): string {
   return writeInString(value).replace(JSON_ESCAPES, (escape, hex: string | undefined) =>
     hex === undefined ? escape : String.fromCodePoint(Number.parseInt(hex, 16)),
   );

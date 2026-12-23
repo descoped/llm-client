@@ -35,6 +35,8 @@ import io.descoped.llm.client.streaming.SseParser;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.ref.Cleaner;
+import java.lang.ref.Reference;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
@@ -46,6 +48,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -135,11 +138,26 @@ public final class HttpEgress implements AutoCloseable {
         if (tls != null) {
             builder.sslContext(tls);
         }
-        // Set here, the check of the host name also holds against the JDK property that turns it off.
-        SSLParameters parameters = new SSLParameters();
-        parameters.setEndpointIdentificationAlgorithm("HTTPS");
-        builder.sslParameters(parameters);
+        builder.sslParameters(checkingTheHostName(tls));
         this.client = builder.build();
+    }
+
+    /**
+     * The parameters of {@code tls}, or of the default context, with the check of the host name: set
+     * here, it also holds against the JDK property that turns it off. They name the TLS versions,
+     * without which JDK 25 offers no HTTP/2.
+     */
+    private static SSLParameters checkingTheHostName(@Nullable SSLContext tls) {
+        try {
+            SSLParameters parameters =
+                    (tls != null ? tls : SSLContext.getDefault()).getDefaultSSLParameters();
+            parameters.setEndpointIdentificationAlgorithm("HTTPS");
+            return parameters;
+        } catch (NoSuchAlgorithmException ex) {
+            throw new LlmProviderError.Configuration(
+                            "the JVM has no default SSLContext: " + ex.getMessage())
+                    .toException();
+        }
     }
 
     /**
@@ -1384,8 +1402,54 @@ public final class HttpEgress implements AutoCloseable {
      */
     private CompletableFuture<HttpResponse<RawByteStream>> send(
             CancellationToken cancel, Supplier<HttpRequest> requestFactory) {
-        HttpRequest request = traced(whileOpen(cancel, requestFactory));
+        HttpRequest request = traced(sentOnce(whileOpen(cancel, requestFactory)));
         return whileOpen(cancel, () -> client.sendAsync(request, RawByteStream.bodyHandler()));
+    }
+
+    private static final Flow.Subscription NO_SUBSCRIPTION =
+            new Flow.Subscription() {
+                @Override
+                public void request(long n) {
+                    // Nothing is given out.
+                }
+
+                @Override
+                public void cancel() {
+                    // Nothing is held.
+                }
+            };
+
+    /**
+     * {@code request}, whose body can be read once if it is a {@code POST}. The JDK sends a request
+     * again that an HTTP/2 server refused ({@code REFUSED_STREAM}, {@code GOAWAY}), past the retry
+     * policy, the limiter and the observer ({@code spec/v0.3.md} §6.1, "One send per attempt").
+     */
+    private static HttpRequest sentOnce(HttpRequest request) {
+        HttpRequest.BodyPublisher body = request.bodyPublisher().orElse(null);
+        if (body == null || !"POST".equals(request.method())) {
+            return request;
+        }
+        AtomicBoolean sent = new AtomicBoolean(false);
+        HttpRequest.BodyPublisher once =
+                new HttpRequest.BodyPublisher() {
+                    @Override
+                    public long contentLength() {
+                        return body.contentLength();
+                    }
+
+                    @Override
+                    public void subscribe(Flow.Subscriber<? super ByteBuffer> subscriber) {
+                        if (sent.compareAndSet(false, true)) {
+                            body.subscribe(subscriber);
+                        } else {
+                            subscriber.onSubscribe(NO_SUBSCRIPTION);
+                            subscriber.onError(
+                                    new IOException(
+                                            "the server refused the request before it processed it"));
+                        }
+                    }
+                };
+        return HttpRequest.newBuilder(request, (_, _) -> true).method("POST", once).build();
     }
 
     /** Runs {@code step} while the provider cannot be closed, unless it or the call has ended. */
@@ -1729,14 +1793,17 @@ public final class HttpEgress implements AutoCloseable {
      * took, or all that the body stated once the consumer saw its end or its error. A read that
      * waits when another thread closes the stream fails as cancelled; one after it finds the end.
      * The call's secrets are closed once nothing is left to decode: at the end, at an error, or when
-     * the consumer closes the stream.
+     * the consumer closes the stream. A stream that is garbage collected before that is closed then.
      *
      * @param <C> the chunks of the stream
      */
     private abstract static class DecodedStream<C> {
+        private static final Cleaner CLEANER = Cleaner.create();
+
         private final RawByteStream rawStream;
         private final PermitGuard permit;
         private final SentSecrets secrets;
+        private final Cleaner.Cleanable teardown;
         private final CancellationToken cancel;
         private final Duration idleTimeout;
         private final StreamDecoder<C> decoder;
@@ -1755,13 +1822,32 @@ public final class HttpEgress implements AutoCloseable {
             this.rawStream = head.rawStream();
             this.permit = head.permit();
             this.secrets = head.secrets();
+            this.teardown = CLEANER.register(this, teardown(rawStream, permit, secrets));
             this.cancel = cancel;
             this.idleTimeout = idleTimeout;
             this.decoder = decoder;
             initialChunks.forEach(chunk -> pending.add(new Stated<>(chunk, null)));
         }
 
+        /** Ends the call; it holds no reference to the stream, which would never be collected. */
+        private static Runnable teardown(
+                RawByteStream rawStream, PermitGuard permit, SentSecrets secrets) {
+            return () -> {
+                rawStream.cancel();
+                permit.releaseCancelled();
+                secrets.close();
+            };
+        }
+
         public Optional<C> next() {
+            try {
+                return take();
+            } finally {
+                Reference.reachabilityFence(this);
+            }
+        }
+
+        private Optional<C> take() {
             boolean closedBefore = closed;
             while (true) {
                 if (cancel.isCancelled()) {
@@ -1785,7 +1871,13 @@ public final class HttpEgress implements AutoCloseable {
                     return Optional.empty();
                 }
 
-                RawItem item = rawStream.poll(idleTimeout.toNanos(), cancel);
+                RawItem item;
+                try {
+                    item = rawStream.poll(idleTimeout.toNanos(), cancel);
+                } catch (LlmProviderException ex) {
+                    close();
+                    throw ex;
+                }
                 if (closed) {
                     // The answer was cut off, which is not its end.
                     throw new LlmProviderError.Cancelled().toException();
@@ -1847,9 +1939,7 @@ public final class HttpEgress implements AutoCloseable {
 
         public void close() {
             closed = true;
-            rawStream.cancel();
-            permit.releaseCancelled();
-            secrets.close();
+            teardown.clean();
         }
     }
 

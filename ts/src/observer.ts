@@ -535,25 +535,25 @@ export function countedTokens(
 
 /**
  * Passes chunks through, notes the first output chunk, and reports the call exactly once: when the
- * stream ends, fails, or is closed early (`return()`, which `for await` calls on `break`).
+ * stream ends, fails, or is closed early (`return()`, which `for await` calls on `break`), by whichever iterator.
  */
 function observedStream<C>(
   inner: AsyncIterable<C>,
   call: Call,
   isOutput: (chunk: C) => boolean,
 ): AsyncIterable<C> {
+  let finished = false;
+  let closed = false;
+  let firstOutputMs: number | undefined;
+  const settle = (outcome: CallOutcome, error: unknown): void => {
+    if (!finished) {
+      finished = true;
+      call.finish(outcome, error, firstOutputMs);
+    }
+  };
   return {
     [Symbol.asyncIterator](): AsyncIterator<C> {
       const it = inner[Symbol.asyncIterator]();
-      let finished = false;
-      let closed = false;
-      let firstOutputMs: number | undefined;
-      const settle = (outcome: CallOutcome, error: unknown): void => {
-        if (!finished) {
-          finished = true;
-          call.finish(outcome, error, firstOutputMs);
-        }
-      };
       return {
         async next(): Promise<IteratorResult<C>> {
           try {

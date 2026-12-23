@@ -112,6 +112,10 @@ const CASES: [name: string, kind: ProviderKind, stream: boolean, body: string, e
   ["a call of the computer with only an item id, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"id\":\"cu_1\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"id\":\"cu_1\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok tool_use -/- [tool_use cu_1]"],
   ["a call of the computer without any id", "openai", false, `{"status":"completed","output":[{"type":"computer_call","status":"completed","actions":[]}]}`, "ok tool_use -/- [tool_use openai-call:*]"],
   ["a call of the computer without any id, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"computer_call\",\"status\":\"completed\",\"actions\":[]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok tool_use -/- [tool_use openai-call:*]"],
+  ["a call that ends after its response, in a stream", "openai", true, "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"\",\"status\":\"in_progress\",\"call_id\":\"c\"}}\n{\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{}\"}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"name\":\"f\",\"arguments\":\"{}\",\"status\":\"completed\",\"call_id\":\"c\"}}", "ok tool_use -/- [tool_use c]"],
+  ["a text whose item ends twice, in a stream", "openai", true, "{\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"a\"}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"}]}}\n{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"a\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn -/- [text]"],
+  ["an index that is negative, in a stream", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"f\",\"arguments\":\"{\"}}]}}]}\n{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":-1,\"function\":{\"arguments\":\"}\"}}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n[DONE]", "ok tool_use -/- [tool_use a]"],
+  ["an index that is negative, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"f\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":-1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n{\"type\":\"content_block_stop\",\"index\":-1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n{\"type\":\"message_stop\"}", "ok tool_use -/- [tool_use a]"],
   ["a provider tool item that was never added", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_1\",\"status\":\"completed\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}", "ok end_turn -/- [provider_tool]"],
   ["an id before the name is not another call's", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}}]}\n{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"name\":\"g\",\"arguments\":\"{}\"}}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n[DONE]", "ok tool_use -/- [tool_use chat-call:*]"],
   ["an id and no name is no call", "openai_compatible", true, "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\"}]}}]}\n{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n[DONE]", "ok end_turn -/- []"],
@@ -427,6 +431,13 @@ const CALLS: [name: string, kind: ProviderKind, call: Call, body: string, expect
   ["an error object in a body", "gemini", "transcribe", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"],
   ["an error object in a body", "gemini", "generate_image", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"],
   ["an error object in a body", "gemini", "generate_speech", "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"busy\"}}", "transient 503 UNAVAILABLE: busy"],
+  ["an error object beside a vector that is null", "openai_compatible", "embed", `{"error":{"code":503,"message":"busy"},"data":[{"index":0,"embedding":null}]}`, "transient 503 busy"],
+  ["an error object beside a list that is an object", "openai_compatible", "embed", `{"error":{"code":503,"message":"busy"},"data":{}}`, "transient 503 busy"],
+  ["an error object beside a vector that is null", "gemini", "embed", `{"error":{"code":503,"status":"UNAVAILABLE","message":"busy"},"embeddings":[{"values":null}]}`, "transient 503 UNAVAILABLE: busy"],
+  ["a file that is no JSON object", "gemini", "generate_image", `{"candidates":[{"content":{"parts":[{"inlineData":"x"},{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":"STOP"}]}`, "ok"],
+  ["a file that is no JSON object", "gemini", "generate_speech", `{"candidates":[{"content":{"parts":[{"inlineData":"x"},{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}`, "ok"],
+  ["a file that is no JSON object", "gemini", "generate_speech_stream", `{"candidates":[{"content":{"parts":[{"inlineData":"x"},{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]},"finishReason":"STOP"}]}`, "audio end"],
+  ["a transcription that is no JSON object", "gemini", "transcribe", `{"candidates":[{"content":{"parts":[{"text":"a","audioTranscription":"x"}]},"finishReason":"STOP"}]}`, "parse"],
   ["an empty finishReason", "gemini", "transcribe", "{\"candidates\":[{\"content\":{\"parts\":[{\"audioTranscription\":{\"text\":\"a\"}}]},\"finishReason\":\"\"}]}", "parse"],
   ["a finishReason of STOP", "gemini", "transcribe", "{\"candidates\":[{\"content\":{\"parts\":[{\"audioTranscription\":{\"text\":\"a\"}}]},\"finishReason\":\"STOP\"}]}", "ok"],
   ["an empty finishReason", "gemini", "generate_image", "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"AAAA\"}}]},\"finishReason\":\"\"}]}", "parse"],
@@ -581,5 +592,81 @@ it("reports the usage that a failed answer has", async () => {
     const { outcome, usage } = ended[0]!;
     const got = `${usage?.input_tokens ?? "-"}/${usage?.output_tokens ?? "-"}`;
     expect.soft(`${outcome} ${got}`, `${kind} ${call}, ${name}`).toBe(`error ${expected}`);
+  }
+});
+
+it("reports a call once, whichever iterator of its stream ends it", async () => {
+  const body = '{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2}}\n[DONE]';
+  const outcomeOf = async (use: (stream: AsyncIterable<StreamingChunk>) => Promise<unknown>): Promise<string[]> => {
+    const ended: CallEndEvent[] = [];
+    const observer = { onAttemptEnd: () => {}, onCallEnd: (event: CallEndEvent) => void ended.push(event) };
+    const request = createRequest({ model: "m", max_tokens: 16, messages: [userMessage("a")] });
+    const call = async (provider: Provider): Promise<string> => {
+      await use(await provider.chat!.dispatchStream(request));
+      return "";
+    };
+    await answered("openai_compatible", true, body, call, { observer });
+    return ended.map(({ outcome }) => outcome);
+  };
+  const close = (stream: AsyncIterable<StreamingChunk>): unknown => stream[Symbol.asyncIterator]().return?.();
+  expect(await outcomeOf(async (stream) => (await collectStream(stream), await close(stream)))).toEqual(["ok"]);
+  expect(
+    await outcomeOf(async (stream) => {
+      for await (const _ of stream) break;
+      for await (const _ of stream);
+    }),
+  ).toEqual(["abandoned"]);
+});
+
+it("transcribe sends no prompt for one that is null", async () => {
+  for (const kind of ["openai_compatible", "openrouter"] as const) {
+    let sent = "";
+    const server = createServer((req, res) => {
+      req.setEncoding("latin1").on("data", (piece: string) => (sent += piece));
+      req.on("end", () => res.writeHead(200, { "content-type": "application/json" }).end('{"text":"a"}'));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const base_url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      using credential = ProviderCredential.apiKey("sk-test");
+      using provider = createProvider(ProviderProfile.create({ id: "p", kind, base_url }), credential);
+      const audio = { kind: "base64", media_type: "audio/wav", data: "UklGRg==" } as const;
+      await provider.transcriber!.transcribe({ model: "m", audio, prompt: null as never });
+    } finally {
+      server.close();
+    }
+    expect(sent, kind).not.toContain("prompt");
+  }
+});
+
+it("tears a stream down before it reports the call", async () => {
+  const chunk = '{"choices":[{"delta":{"content":"a"}}]}';
+  const drain = async (stream: AsyncIterable<StreamingChunk>): Promise<void> => {
+    try {
+      for await (const _ of stream);
+    } catch (err) {
+      expect(err).toBeInstanceOf(LlmClientError);
+    }
+  };
+  type End = (stream: AsyncIterable<StreamingChunk>, controller: AbortController) => Promise<unknown>;
+  const ends: ReadonlyArray<readonly [string, string, End]> = [
+    ["read to its end", `${chunk}\n[DONE]`, drain],
+    ["failed", `${chunk}\n{`, drain],
+    ["cancelled", chunk, (stream, controller) => (controller.abort(), drain(stream))],
+    ["closed", chunk, async (stream) => stream[Symbol.asyncIterator]().return?.()],
+  ];
+  for (const [name, body, end] of ends) {
+    const order: string[] = [];
+    const options: ClientOptions = {
+      limiter: { acquire: async () => ({ release: () => void order.push("released") }) },
+      observer: { onAttemptEnd: () => {}, onCallEnd: () => void order.push("reported") },
+    };
+    const controller = new AbortController();
+    const call = async (provider: Provider): Promise<string> => {
+      await end(await provider.chat!.dispatchStream(request, controller.signal), controller);
+      return "";
+    };
+    await answered("openai_compatible", true, body, call, options);
+    expect(order, name).toEqual(["released", "reported"]);
   }
 });

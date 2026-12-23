@@ -7,7 +7,7 @@ import math
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, assert_never
 
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.provider import (
@@ -23,12 +23,20 @@ from descoped_llm_client.provider import (
 )
 from descoped_llm_client.types import (
     ChatCapability,
+    DocumentBlock,
+    ImageBlock,
     LlmRequest,
     LlmResponse,
     ModelInfo,
     ProviderAuthMode,
     ProviderKind,
+    ProviderToolBlock,
+    RedactedThinkingBlock,
     StreamingChunk,
+    TextBlock,
+    ThinkingBlock,
+    ToolResultBlock,
+    ToolUseBlock,
 )
 
 _MAX_SAFE_INT = 9_007_199_254_740_991
@@ -103,6 +111,39 @@ def jcs_canonicalize(value: Any) -> str:
             + "}"
         )
     raise LlmProviderError.internal(f"unsupported JCS value type: {type(value).__name__}")
+
+
+def _copied(response: LlmResponse) -> LlmResponse:
+    """A deep copy of ``response``. The JSON in it can be nested deeper than ``deepcopy`` goes."""
+    copies: dict[int, Any] = {}
+    for block in response.content:
+        match block:
+            case ToolUseBlock(input=data) | ProviderToolBlock(data=data):
+                copies[id(data)] = _copied_json(data)
+            case (
+                TextBlock()
+                | ImageBlock()
+                | DocumentBlock()
+                | ToolResultBlock()
+                | ThinkingBlock()
+                | RedactedThinkingBlock()
+            ):
+                pass
+            case _:
+                assert_never(block)
+    return copy.deepcopy(response, copies)
+
+
+def _copied_json(value: Any) -> Any:
+    top = [value]
+    holders: list[Any] = [top]
+    while holders:
+        holder = holders.pop()
+        for key in list(holder) if isinstance(holder, dict) else range(len(holder)):
+            if isinstance(holder[key], dict | list):
+                holder[key] = holder[key].copy()
+                holders.append(holder[key])
+    return top[0]
 
 
 def request_digest(request: LlmRequest | Mapping[str, Any]) -> str:
@@ -213,7 +254,9 @@ class RecordingProvider(Provider):
         return LlmCassette(
             scenario=scenario,
             capabilities=frozenset() if chat is None else chat.capabilities(),
-            entries=() if chat is None else tuple(copy.deepcopy(chat.entries)),
+            entries=()
+            if chat is None
+            else tuple(CassetteEntry(e.request_digest, _copied(e.response)) for e in chat.entries),
         )
 
     def name(self) -> str:
@@ -290,7 +333,7 @@ class _RecordingChat(Chat):
             raise digest
         # The cassette owns a copy: a caller's change to resp never reaches the recording
         # (docs/guide/cassettes.md).
-        self.entries.append(CassetteEntry(request_digest=digest, response=copy.deepcopy(resp)))
+        self.entries.append(CassetteEntry(request_digest=digest, response=_copied(resp)))
         return resp
 
     async def dispatch_stream(
@@ -350,7 +393,7 @@ class _ReplayChat(Chat):
         self._queues: dict[str, deque[LlmResponse]] = {}
         for entry in cassette.entries:
             queue = self._queues.setdefault(entry.request_digest, deque())
-            queue.append(copy.deepcopy(entry.response))
+            queue.append(_copied(entry.response))
 
     def capabilities(self) -> frozenset[ChatCapability]:
         return self._capabilities
@@ -372,7 +415,7 @@ class _ReplayChat(Chat):
         digest = request_digest(req)
         q = self._queues.get(digest)
         if q:
-            return copy.deepcopy(q.popleft())
+            return _copied(q.popleft())
         raise LlmProviderError.internal(f"cassette miss for request digest {digest}")
 
     async def dispatch_stream(

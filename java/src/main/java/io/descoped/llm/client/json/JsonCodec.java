@@ -42,6 +42,7 @@ public final class JsonCodec {
      *
      * @param value JSON value
      * @return compact JSON string
+     * @throws IllegalArgumentException if the value is nested too deeply to write
      */
     public static String stringify(JsonValue value) {
         Objects.requireNonNull(value, "value");
@@ -53,6 +54,7 @@ public final class JsonCodec {
      *
      * @param value JSON value
      * @return pretty-printed JSON string
+     * @throws IllegalArgumentException if the value is nested too deeply to write
      */
     public static String stringifyPretty(JsonValue value) {
         Objects.requireNonNull(value, "value");

@@ -18,6 +18,7 @@ import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectWriter;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -235,9 +236,10 @@ public final class JacksonBridge {
      *
      * @param value JSON value
      * @return compact JSON string
+     * @throws IllegalArgumentException if the value is nested too deeply to write
      */
     public static String stringify(JsonValue value) {
-        return MAPPER.writeValueAsString(toNode(value));
+        return write(MAPPER.writer(), value);
     }
 
     /**
@@ -245,9 +247,18 @@ public final class JacksonBridge {
      *
      * @param value JSON value
      * @return pretty JSON string
+     * @throws IllegalArgumentException if the value is nested too deeply to write
      */
     public static String stringifyPretty(JsonValue value) {
-        return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(toNode(value));
+        return write(MAPPER.writerWithDefaultPrettyPrinter(), value);
+    }
+
+    private static String write(ObjectWriter writer, JsonValue value) {
+        try {
+            return writer.writeValueAsString(toNode(value));
+        } catch (JacksonException | StackOverflowError _) {
+            throw new IllegalArgumentException("JSON nested too deeply to write");
+        }
     }
 
     private static JsonValue fromNode(JsonNode node) {

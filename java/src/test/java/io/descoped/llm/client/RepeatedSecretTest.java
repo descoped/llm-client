@@ -173,10 +173,14 @@ class RepeatedSecretTest {
     }
 
     private static Provider compatible(Vendor vendor, ClientOptions options) {
+        return loopback(vendor.url(), options);
+    }
+
+    private static Provider loopback(String url, ClientOptions options) {
         ProviderProfile profile =
                 ProviderProfile.of(
                         ProviderProfileParams.builder("loopback", ProviderKind.OPENAI_COMPATIBLE)
-                                .baseUrl(vendor.url())
+                                .baseUrl(url)
                                 .build());
         try (ProviderCredential key = ProviderCredential.apiKey(KEY)) {
             return LlmProviders.create(profile, key, options);
@@ -489,10 +493,86 @@ class RepeatedSecretTest {
                     drain(stream);
                 });
         assertWipedAfter(
+                (stream, cancel, _) -> {
+                    Thread.ofVirtual().start(() -> cancelSoon(cancel::cancel));
+                    drain(stream);
+                });
+        assertWipedAfter(
+                (stream, _, _) -> {
+                    Thread reader = Thread.currentThread();
+                    Thread.ofVirtual().start(() -> cancelSoon(reader::interrupt));
+                    drain(stream);
+                    assertTrue(Thread.interrupted());
+                });
+        assertWipedAfter(
                 (stream, _, vendor) -> {
                     vendor.release.countDown();
                     drain(stream);
                 });
+    }
+
+    /** Once the reader waits for the next bytes. */
+    private static void cancelSoon(Runnable cancel) {
+        try {
+            Thread.sleep(200);
+        } catch (InterruptedException _) {
+            return;
+        }
+        cancel.run();
+    }
+
+    @Test
+    void aStreamCancelledWhileItsReadWaitsReleasesItsPermitBeforeTheErrorIsThrown() throws Exception {
+        Outcomes outcomes = new Outcomes();
+        ClientOptions options = ClientOptions.builder().limiter(outcomes).build();
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("a")), 16).build();
+        CancellationToken cancel = CancellationToken.create();
+        try (Vendor vendor = Vendor.streaming(OPEN_CHUNK, "late");
+                Provider provider = compatible(vendor, options);
+                ChunkStream stream =
+                        provider.chat().orElseThrow().dispatchStream(request, cancel)) {
+            Thread.ofVirtual().start(() -> cancelSoon(cancel::cancel));
+            drain(stream);
+            assertEquals(1, outcomes.released.size());
+            assertEquals(new LlmProviderError.Cancelled(), outcomes.released.getFirst().error());
+        }
+    }
+
+    @Test
+    void aStreamDroppedBeforeItsFirstReadClosesItsConnection() throws Exception {
+        CountDownLatch gone = new CountDownLatch(1);
+        Outcomes outcomes = new Outcomes();
+        ClientOptions options = ClientOptions.builder().limiter(outcomes).build();
+        LlmRequest request = LlmRequest.builder("m", List.of(Message.user("a")), 16).build();
+        try (ServerSocket listener = new ServerSocket(0, 4, InetAddress.getLoopbackAddress());
+                Provider provider =
+                        loopback("http://127.0.0.1:" + listener.getLocalPort(), options)) {
+            Thread.ofVirtual().start(() -> streamUntilGone(listener, gone));
+            provider.chat().orElseThrow().dispatchStream(request);
+            for (int i = 0; i < 100 && (gone.getCount() > 0 || outcomes.released.isEmpty()); i++) {
+                System.gc();
+                Thread.sleep(50);
+            }
+            assertEquals(0, gone.getCount());
+            assertEquals(new LlmProviderError.Cancelled(), outcomes.released.getFirst().error());
+        }
+    }
+
+    /** Streams chunks to the one request until its client has closed the connection. */
+    private static void streamUntilGone(ServerSocket listener, CountDownLatch gone) {
+        try (Socket socket = listener.accept()) {
+            OutputStream out = socket.getOutputStream();
+            out.write(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+                            .getBytes(StandardCharsets.UTF_8));
+            while (true) {
+                out.write(OPEN_CHUNK.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                Thread.sleep(1);
+            }
+        } catch (IOException | InterruptedException _) {
+            gone.countDown();
+        }
     }
 
     @Test
