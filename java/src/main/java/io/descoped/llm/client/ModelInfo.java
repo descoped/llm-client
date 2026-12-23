@@ -1,7 +1,9 @@
 package io.descoped.llm.client;
 
+import io.descoped.llm.client.json.JsonValue;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -35,6 +37,19 @@ public record ModelInfo(
         @Nullable Boolean structuredOutputs,
         @Nullable Boolean webSearch,
         @Nullable Boolean codeExecution) {
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of(
+                    "id",
+                    "display_name",
+                    "context_window",
+                    "max_output",
+                    "input_modalities",
+                    "output_modalities",
+                    "reasoning_efforts",
+                    "tool_use",
+                    "structured_outputs",
+                    "web_search",
+                    "code_execution");
 
     /** Compact constructor checking non-null id and copying the lists defensively. */
     public ModelInfo {
@@ -51,5 +66,52 @@ public record ModelInfo(
      */
     public ModelInfo(String id) {
         this(id, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /**
+     * Serializes this entry to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        List<String> efforts =
+                reasoningEfforts == null
+                        ? null
+                        : reasoningEfforts.stream().map(ReasoningEffort::wireValue).toList();
+        return new JsonWriter()
+                .put("id", id)
+                .put("display_name", displayName)
+                .put("context_window", contextWindow)
+                .put("max_output", maxOutput)
+                .put("input_modalities", inputModalities)
+                .put("output_modalities", outputModalities)
+                .put("reasoning_efforts", efforts)
+                .put("tool_use", toolUse)
+                .put("structured_outputs", structuredOutputs)
+                .put("web_search", webSearch)
+                .put("code_execution", codeExecution)
+                .build();
+    }
+
+    /**
+     * Strictly parses an entry from its JSON form, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return the parsed entry
+     */
+    public static ModelInfo fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "ModelInfo", KNOWN_FIELDS);
+        return new ModelInfo(
+                fields.string("id"),
+                fields.optionalString("display_name"),
+                fields.optionalCount("context_window"),
+                fields.optionalCount("max_output"),
+                fields.optionalStrings("input_modalities"),
+                fields.optionalStrings("output_modalities"),
+                fields.optionalMembers("reasoning_efforts", ReasoningEffort::fromWireValue),
+                fields.optionalBoolean("tool_use"),
+                fields.optionalBoolean("structured_outputs"),
+                fields.optionalBoolean("web_search"),
+                fields.optionalBoolean("code_execution"));
     }
 }

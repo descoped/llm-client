@@ -29,4 +29,13 @@ public record ImageSize(int width, int height) {
         }
         return new ImageSize(width, height);
     }
+
+    /**
+     * Serializes this size to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter().put("width", width).put("height", height).build();
+    }
 }

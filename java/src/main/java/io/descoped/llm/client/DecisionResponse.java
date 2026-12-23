@@ -4,6 +4,7 @@ import io.descoped.llm.client.json.JsonValue;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -26,6 +27,8 @@ public record DecisionResponse(
         @Nullable DecisionUsage usage,
         @Nullable UpstreamRoute upstreamRoute,
         JsonValue.JsonObject vendor) {
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of("model", "answers", "usage", "upstream_route", "vendor");
 
     /** Compact constructor taking an immutable copy of the answers. */
     public DecisionResponse {
@@ -50,20 +53,28 @@ public record DecisionResponse(
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        JsonValue.JsonObject.Builder out = JsonValue.objectBuilder();
-        if (model != null) {
-            out.put("model", model);
-        }
-        out.put("answers", JsonValue.array(answers.stream().map(a -> (JsonValue) a.toJson()).toList()));
-        if (usage != null) {
-            out.put("usage", usage.toJson());
-        }
-        if (upstreamRoute != null) {
-            out.put("upstream_route", upstreamRoute.toJson());
-        }
-        if (!vendor.isEmpty()) {
-            out.put("vendor", vendor);
-        }
-        return out.build();
+        return new JsonWriter()
+                .put("model", model)
+                .put("answers", answers.stream().map(Answer::toJson).toList())
+                .put("usage", usage == null ? null : usage.toJson())
+                .route(upstreamRoute)
+                .nonEmpty("vendor", vendor)
+                .build();
+    }
+
+    /**
+     * Strictly parses a response from its JSON form, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return the parsed response
+     */
+    public static DecisionResponse fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "DecisionResponse", KNOWN_FIELDS);
+        return new DecisionResponse(
+                fields.optionalString("model"),
+                fields.list("answers", Answer::fromJson),
+                fields.optionalOf("usage", DecisionUsage::fromJson),
+                fields.route(),
+                fields.objectOrEmpty("vendor"));
     }
 }

@@ -2,6 +2,7 @@ package io.descoped.llm.client;
 
 import io.descoped.llm.client.json.JsonValue;
 import java.util.Objects;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -21,6 +22,8 @@ public record DecisionUsage(
         @Nullable Long outputTokens,
         @Nullable Long cachedInputTokens,
         JsonValue.JsonObject vendor) {
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of("input_tokens", "output_tokens", "cached_input_tokens", "vendor");
 
     /** Compact constructor requiring {@code vendor}. */
     public DecisionUsage {
@@ -43,17 +46,26 @@ public record DecisionUsage(
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        JsonValue.JsonObject.Builder out =
-                JsonValue.objectBuilder().put("input_tokens", inputTokens);
-        if (outputTokens != null) {
-            out.put("output_tokens", (long) outputTokens);
-        }
-        if (cachedInputTokens != null) {
-            out.put("cached_input_tokens", (long) cachedInputTokens);
-        }
-        if (!vendor.isEmpty()) {
-            out.put("vendor", vendor);
-        }
-        return out.build();
+        return new JsonWriter()
+                .put("input_tokens", inputTokens)
+                .put("output_tokens", outputTokens)
+                .put("cached_input_tokens", cachedInputTokens)
+                .nonEmpty("vendor", vendor)
+                .build();
+    }
+
+    /**
+     * Strictly parses a usage from its JSON form, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return the parsed usage
+     */
+    public static DecisionUsage fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "DecisionUsage", KNOWN_FIELDS);
+        return new DecisionUsage(
+                fields.count("input_tokens"),
+                fields.optionalCount("output_tokens"),
+                fields.optionalCount("cached_input_tokens"),
+                fields.objectOrEmpty("vendor"));
     }
 }

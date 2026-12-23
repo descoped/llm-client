@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.descoped.llm.client.egress.RateLimitRetry;
 import io.descoped.llm.client.egress.ResilientRetry;
 import io.descoped.llm.client.egress.RetryBudgetParams;
 import io.descoped.llm.client.egress.RetryContext;
@@ -17,6 +18,7 @@ import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.error.RateLimitReason;
 import io.descoped.llm.client.error.UpstreamTimeoutPhase;
+import io.descoped.llm.client.limiter.AimdCore;
 import io.descoped.llm.client.limiter.AimdLimiter;
 import io.descoped.llm.client.limiter.AimdParams;
 import io.descoped.llm.client.limiter.AimdSnapshot;
@@ -857,5 +859,34 @@ final class RetryLimiterTest {
         }
         canceller.join();
         assertEquals(0, Arrays.stream(runs).filter(ran -> ran.get() != 1).count());
+    }
+
+    @Test
+    void theParametersOfAPolicyAndALimiterAreReadBack() {
+        RetryParams shared =
+                RetryParams.builder()
+                        .maxRetries(2)
+                        .backoffBase(Duration.ofMillis(100))
+                        .backoffCeiling(Duration.ofSeconds(1))
+                        .maxRetryAfter(Duration.ofSeconds(30))
+                        .random(() -> 0.25)
+                        .build();
+        assertEquals(shared, new RateLimitRetry(shared).params());
+        RetryBudgetParams budget = new RetryBudgetParams(50, 10, 2);
+        ResilientRetry resilient = new ResilientRetry(shared, Duration.ofSeconds(20), budget);
+        assertEquals(shared, resilient.params());
+        assertEquals(Duration.ofSeconds(20), resilient.maxElapsed());
+        assertEquals(budget, resilient.budget());
+        AimdParams aimd = AimdParams.builder().initialLimit(3).build();
+        assertEquals(aimd, new AimdCore(aimd).params());
+        assertEquals(aimd, new AimdLimiter(aimd).params());
+    }
+
+    @Test
+    void aRetrySourceIsReadFromItsWireValue() {
+        for (RetrySource source : RetrySource.values()) {
+            assertEquals(source, RetrySource.fromWireValue(source.wireValue()));
+        }
+        assertThrows(IllegalArgumentException.class, () -> RetrySource.fromWireValue("jitter"));
     }
 }

@@ -3,6 +3,7 @@ package io.descoped.llm.client;
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
 import io.descoped.llm.client.json.JsonValue;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -76,8 +77,77 @@ record JsonFields(JsonValue.JsonObject object, String context) {
     @Nullable Double optionalNumber(String key) {
         return optional(
                 key,
-                value -> value.asNumber().map(JsonValue.JsonNumber::doubleValue),
-                "a number");
+                value ->
+                        value.asNumber()
+                                .map(JsonValue.JsonNumber::doubleValue)
+                                .filter(Double::isFinite),
+                "a finite number");
+    }
+
+    double number(String key) {
+        Double number = optionalNumber(key);
+        if (number == null) {
+            throw mustBe(key, "a finite number");
+        }
+        return number;
+    }
+
+    /** A non-negative count, which must be present. */
+    long count(String key) {
+        Long count = optionalCount(key);
+        if (count == null) {
+            throw mustBe(key, "an integer from 0 to " + Long.MAX_VALUE);
+        }
+        return count;
+    }
+
+    @Nullable Long optionalCount(String key) {
+        return optionalCount(key, Long.MAX_VALUE);
+    }
+
+    /** The bytes of base64 text as an encoder writes it, padding included. */
+    byte[] bytes(String key) {
+        String text = string(key);
+        try {
+            byte[] bytes = Base64.getDecoder().decode(text);
+            // The decoder takes text without padding and leftover bits, so the bytes are written back.
+            if (Base64.getEncoder().encodeToString(bytes).equals(text)) {
+                return bytes;
+            }
+        } catch (IllegalArgumentException _) {
+            // Refused below.
+        }
+        throw mustBe(key, "base64 with padding");
+    }
+
+    /** The object {@code key} as {@code read} reads it, or {@code null} when it is absent or null. */
+    <T> @Nullable T optionalOf(String key, Function<JsonValue, T> read) {
+        JsonValue.JsonObject value = optionalObject(key);
+        return value == null ? null : read.apply(value);
+    }
+
+    @Nullable UpstreamRoute route() {
+        return optionalOf("upstream_route", UpstreamRoute::fromJson);
+    }
+
+    /** The member of a closed vocabulary that the string {@code key} names. */
+    <T> @Nullable T optionalMember(String key, Function<String, T> read) {
+        String name = optionalString(key);
+        return name == null ? null : member(name, read);
+    }
+
+    /** The members of a closed vocabulary that the strings {@code key} name. */
+    <T> @Nullable List<T> optionalMembers(String key, Function<String, T> read) {
+        List<String> names = optionalStrings(key);
+        return names == null ? null : names.stream().map(name -> member(name, read)).toList();
+    }
+
+    private static <T> T member(String name, Function<String, T> read) {
+        try {
+            return read.apply(name);
+        } catch (IllegalArgumentException ex) {
+            throw refused(ex.getMessage());
+        }
     }
 
     @Nullable Integer optionalInt(String key) {
@@ -94,6 +164,16 @@ record JsonFields(JsonValue.JsonObject object, String context) {
         return optionalList(
                 key,
                 value -> value.asString().orElseThrow(() -> mustBe(key, "an array of strings")));
+    }
+
+    @Nullable List<Double> optionalNumbers(String key) {
+        return optionalList(
+                key,
+                value ->
+                        value.asNumber()
+                                .map(JsonValue.JsonNumber::doubleValue)
+                                .filter(Double::isFinite)
+                                .orElseThrow(() -> mustBe(key, "an array of finite numbers")));
     }
 
     /** The list {@code key}; empty when it is absent or null, where absent and empty mean one. */

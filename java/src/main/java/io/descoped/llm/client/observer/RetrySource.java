@@ -21,4 +21,20 @@ public enum RetrySource {
     public String wireValue() {
         return wireValue;
     }
+
+    /**
+     * Parses a wire value, failing closed on anything outside the closed vocabulary.
+     *
+     * @param wireValue wire value
+     * @return the source
+     * @throws IllegalArgumentException when {@code wireValue} names no source
+     */
+    public static RetrySource fromWireValue(String wireValue) {
+        for (RetrySource source : values()) {
+            if (source.wireValue.equals(wireValue)) {
+                return source;
+            }
+        }
+        throw new IllegalArgumentException("unknown retry source: " + wireValue);
+    }
 }

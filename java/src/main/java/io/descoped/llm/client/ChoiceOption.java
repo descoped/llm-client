@@ -40,6 +40,10 @@ public record ChoiceOption(String name, @Nullable String description) {
         return new ChoiceOption(name, Objects.requireNonNull(description, "description"));
     }
 
+    JsonValue.JsonObject toJson() {
+        return new JsonWriter().put("name", name).put("description", description).build();
+    }
+
     static ChoiceOption fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "ChoiceOption", KNOWN_FIELDS);
         return new ChoiceOption(fields.string("name"), fields.optionalString("description"));

@@ -70,7 +70,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -86,6 +85,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -213,6 +213,7 @@ final class TckConformanceTest {
             runSafeHeaderVectors(root, passed, failed);
             runCassetteVectors(root, passed, failed);
             runRequestDecodingVectors(root, passed, failed);
+            runJsonFormVectors(root, passed, failed);
             runDecisionVectors(root, passed, failed);
             runCassetteReplayVectors(root, passed, failed);
             runResponseHelperVectors(root, passed, failed);
@@ -995,31 +996,38 @@ final class TckConformanceTest {
         }
     }
 
-    /** An error from its TCK form {@code {kind, reason?, retry_after_seconds?, status?, phase?}}. */
+    /** The error that its JSON form describes, which the library does not read; a missing text is empty. */
     private static LlmProviderError errorFrom(JsonValue.JsonObject v) {
         String kind = v.getString("kind").orElseThrow();
         Integer status = v.getLong("status").map(Long::intValue).orElse(null);
+        String message = v.getString("message").orElse("");
+        String detail = v.getString("detail").orElse("");
         return switch (kind) {
+            case "cancelled" -> new LlmProviderError.Cancelled();
+            case "configuration" -> new LlmProviderError.Configuration(message);
+            case "capability_unsupported" ->
+                    new LlmProviderError.CapabilityUnsupported(
+                            ChatCapability.fromWireValue(v.getString("capability").orElseThrow()));
+            case "context_exceeded" ->
+                    new LlmProviderError.ContextExceeded(v.getString("model").orElseThrow());
+            case "filtered" -> new LlmProviderError.Filtered(SafetyCategory.fromJson(v.get("reason")));
             case "rate_limited" ->
                     new LlmProviderError.RateLimited(
                             RateLimitReason.fromWireValue(v.getString("reason").orElseThrow()),
-                            v.getLong("retry_after_seconds").orElse(null));
-            case "transient" -> new LlmProviderError.Transient(status, "");
-            case "status" -> new LlmProviderError.Status(status, "");
+                            v.getLong("retry_after_seconds").orElse(null),
+                            message);
+            case "transient" -> new LlmProviderError.Transient(status, detail);
+            case "status" -> new LlmProviderError.Status(status, message);
             case "upstream_timeout" ->
                     new LlmProviderError.UpstreamTimeout(
                             Arrays.stream(UpstreamTimeoutPhase.values())
-                                    .filter(
-                                            ph ->
-                                                    ph.wireValue()
-                                                            .equals(
-                                                                    v.getString("phase")
-                                                                            .orElseThrow()))
+                                    .filter(ph -> ph.wireValue().equals(v.getString("phase").orElseThrow()))
                                     .findFirst()
                                     .orElseThrow());
-            case "http" -> new LlmProviderError.Http("");
-            case "cancelled" -> new LlmProviderError.Cancelled();
-            default -> throw new IllegalStateException("unsupported TCK error kind " + kind);
+            case "parse" -> new LlmProviderError.Parse(detail);
+            case "http" -> new LlmProviderError.Http(detail);
+            case "internal" -> new LlmProviderError.Internal(detail);
+            default -> throw new IllegalStateException("unknown TCK error kind " + kind);
         };
     }
 
@@ -1435,6 +1443,73 @@ final class TckConformanceTest {
             }
             (ok ? passed : failed).add(id);
         }
+    }
+
+    /** {@code json-forms.json} (spec §1.5, §8.1): every type reads and writes its JSON form. */
+    private static void runJsonFormVectors(Path root, List<String> passed, List<String> failed)
+            throws IOException {
+        JsonValue.JsonObject doc = loadJsonObject(root.resolve("tck/vectors/json-forms.json"));
+        for (JsonValue caseVal : doc.getArray("cases").orElseThrow().elements()) {
+            JsonValue.JsonObject c = caseVal.asObject().orElseThrow();
+            String id = c.getString("id").orElseThrow();
+            boolean expectOk = c.getObject("expected").flatMap(e -> e.getBoolean("ok")).orElseThrow();
+            String problem = null;
+            try {
+                JsonValue written = rewriteJsonForm(c.getString("type").orElseThrow(), c.get("json"));
+                if (!expectOk) {
+                    problem = "read, and wrote " + JsonCodec.stringify(written);
+                } else if (!written.equals(c.optional("written").orElse(c.get("json")))) {
+                    problem = "wrote " + JsonCodec.stringify(written);
+                }
+            } catch (LlmProviderException ex) {
+                if (expectOk || !(ex.error() instanceof LlmProviderError.Configuration)) {
+                    problem = ex.toString();
+                }
+            }
+            if (problem != null) {
+                System.err.println("FAIL " + id + ": " + problem);
+            }
+            (problem == null ? passed : failed).add(id);
+        }
+    }
+
+    private static JsonValue rewriteJsonForm(String type, JsonValue json) {
+        return switch (type) {
+            case "llm_request" -> rewrite(json, LlmRequest::fromJson, LlmRequest::toJson);
+            case "embedding_request" ->
+                    rewrite(json, EmbeddingRequest::fromJson, EmbeddingRequest::toJson);
+            case "transcription_request" ->
+                    rewrite(json, TranscriptionRequest::fromJson, TranscriptionRequest::toJson);
+            case "image_request" -> rewrite(json, ImageRequest::fromJson, ImageRequest::toJson);
+            case "speech_request" -> rewrite(json, SpeechRequest::fromJson, SpeechRequest::toJson);
+            case "decision_request" ->
+                    rewrite(json, DecisionRequest::fromJson, DecisionRequest::toJson);
+            case "llm_response" -> rewrite(json, LlmResponse::fromJson, LlmResponse::toJson);
+            case "embedding_response" ->
+                    rewrite(json, EmbeddingResponse::fromJson, EmbeddingResponse::toJson);
+            case "transcription_response" ->
+                    rewrite(json, TranscriptionResponse::fromJson, TranscriptionResponse::toJson);
+            case "image_response" -> rewrite(json, ImageResponse::fromJson, ImageResponse::toJson);
+            case "speech_response" -> rewrite(json, SpeechResponse::fromJson, SpeechResponse::toJson);
+            case "decision_response" ->
+                    rewrite(json, DecisionResponse::fromJson, DecisionResponse::toJson);
+            case "streaming_chunk" -> rewrite(json, StreamingChunk::fromJson, StreamingChunk::toJson);
+            case "speech_chunk" -> rewrite(json, SpeechChunk::fromJson, SpeechChunk::toJson);
+            case "model_spec" -> rewrite(json, ModelSpec::fromJson, ModelSpec::toJson);
+            case "model_info" -> rewrite(json, ModelInfo::fromJson, ModelInfo::toJson);
+            case "llm_provider_error" -> errorFrom(json.asObject().orElseThrow()).toJson();
+            default -> throw new IllegalStateException("unknown type " + type);
+        };
+    }
+
+    /** Reads {@code json} and writes it; what was written must read back as an equal value. */
+    private static <T> JsonValue rewrite(
+            JsonValue json, Function<JsonValue, T> read, Function<T, JsonValue.JsonObject> write) {
+        T value = read.apply(json);
+        JsonValue written = JsonCodec.parse(JsonCodec.stringify(write.apply(value)));
+        assertEquals(value, read.apply(written));
+        assertEquals(value.hashCode(), read.apply(written).hashCode());
+        return written;
     }
 
     /**
@@ -2270,7 +2345,7 @@ final class TckConformanceTest {
                     if (embedErr != null) {
                         throw new AssertionError("expected ok, got error: " + embedErr);
                     }
-                    JsonValue got = embeddingJson(embedded);
+                    JsonValue got = embedded.toJson();
                     if (!got.equals(exp.get("embedding_response"))) {
                         throw new AssertionError(
                                 "embedding response\ngot: "
@@ -2281,7 +2356,7 @@ final class TckConformanceTest {
                 }
                 case "error" -> {
                     if (embedErr == null) {
-                        throw new AssertionError("expected error, got " + embeddingJson(embedded));
+                        throw new AssertionError("expected error, got " + embedded.toJson());
                     }
                     verifyExpectedError(embedErr, exp.getObject("error").orElseThrow());
                 }
@@ -2327,7 +2402,7 @@ final class TckConformanceTest {
                     if (transcribeErr != null) {
                         throw new AssertionError("expected ok, got error: " + transcribeErr);
                     }
-                    JsonValue got = transcriptJson(transcript);
+                    JsonValue got = transcript.toJson();
                     if (!got.equals(exp.get("transcription_response"))) {
                         throw new AssertionError(
                                 "transcription response\ngot: "
@@ -2338,7 +2413,7 @@ final class TckConformanceTest {
                 }
                 case "error" -> {
                     if (transcribeErr == null) {
-                        throw new AssertionError("expected error, got " + transcriptJson(transcript));
+                        throw new AssertionError("expected error, got " + transcript.toJson());
                     }
                     verifyExpectedError(transcribeErr, exp.getObject("error").orElseThrow());
                 }
@@ -2384,7 +2459,7 @@ final class TckConformanceTest {
                     if (imageErr != null) {
                         throw new AssertionError("expected ok, got error: " + imageErr);
                     }
-                    JsonValue got = imagesJson(drawn);
+                    JsonValue got = drawn.toJson();
                     if (!got.equals(exp.get("image_response"))) {
                         throw new AssertionError(
                                 "image response\ngot: "
@@ -2395,7 +2470,7 @@ final class TckConformanceTest {
                 }
                 case "error" -> {
                     if (imageErr == null) {
-                        throw new AssertionError("expected error, got " + imagesJson(drawn));
+                        throw new AssertionError("expected error, got " + drawn.toJson());
                     }
                     verifyExpectedError(imageErr, exp.getObject("error").orElseThrow());
                 }
@@ -2503,7 +2578,7 @@ final class TckConformanceTest {
                     if (speechErr != null) {
                         throw new AssertionError("expected ok, got error: " + speechErr);
                     }
-                    JsonValue got = speechJson(spoken);
+                    JsonValue got = spoken.toJson();
                     if (!got.equals(exp.get("speech_response"))) {
                         throw new AssertionError(
                                 "speech response\ngot: "
@@ -2514,7 +2589,7 @@ final class TckConformanceTest {
                 }
                 case "error" -> {
                     if (speechErr == null) {
-                        throw new AssertionError("expected error, got " + speechJson(spoken));
+                        throw new AssertionError("expected error, got " + spoken.toJson());
                     }
                     verifyExpectedError(speechErr, exp.getObject("error").orElseThrow());
                 }
@@ -3013,184 +3088,25 @@ final class TckConformanceTest {
         }
     }
 
-    /** The answer as the cases write it; the numbers are read back as the doubles they stand for. */
-    private static JsonValue embeddingJson(EmbeddingResponse response) {
-        List<JsonValue> vectors = new ArrayList<>();
-        for (float[] vector : response.embeddings()) {
-            List<JsonValue> numbers = new ArrayList<>();
-            for (float number : vector) {
-                numbers.add(JsonValue.of((double) number));
-            }
-            vectors.add(JsonValue.array(numbers));
-        }
-        JsonValue.JsonObject.Builder json =
-                JsonValue.objectBuilder().put("embeddings", JsonValue.array(vectors));
-        if (response.model() != null) {
-            json.put("model", response.model());
-        }
-        if (response.usage() != null) {
-            json.put(
-                    "usage",
-                    JsonValue.objectBuilder()
-                            .put("input_tokens", response.usage().inputTokens())
-                            .build());
-        }
-        if (response.upstreamRoute() != null) {
-            json.put("upstream_route", response.upstreamRoute().toJson());
-        }
-        return json.build();
-    }
-
-    /** The answer as the cases write it. */
-    private static JsonValue transcriptJson(TranscriptionResponse response) {
-        Map<String, Object> json = new LinkedHashMap<>();
-        json.put("text", response.text());
-        json.put("languages", response.languages());
-        json.put(
-                "segments",
-                response.segments().stream()
-                        .map(
-                                s ->
-                                        present(
-                                                "text", s.text(), "start", s.start(), "end", s.end(),
-                                                "speaker", s.speaker(), "language", s.language()))
-                        .toList());
-        json.put(
-                "words",
-                response.words().stream()
-                        .map(
-                                w ->
-                                        present(
-                                                "text", w.text(), "start", w.start(), "end", w.end(),
-                                                "speaker", w.speaker()))
-                        .toList());
-        if (response.model() != null) {
-            json.put("model", response.model());
-        }
-        TranscriptionUsage usage = response.usage();
-        if (usage != null) {
-            json.put(
-                    "usage",
-                    present(
-                            "audio_seconds", usage.audioSeconds(),
-                            "input_tokens", usage.inputTokens(),
-                            "output_tokens", usage.outputTokens()));
-        }
-        if (response.upstreamRoute() != null) {
-            json.put("upstream_route", response.upstreamRoute().toJson());
-        }
-        return JsonValue.fromJava(json);
-    }
-
-    /** The answer as the cases write it. */
-    private static JsonValue speechJson(SpeechResponse response) {
-        SpeechUsage usage = response.usage();
-        return JsonValue.fromJava(
-                present(
-                        "audio",
-                        Base64.getEncoder().encodeToString(response.audio()),
-                        "media_type",
-                        response.mediaType(),
-                        "model",
-                        response.model(),
-                        "usage",
-                        usage == null
-                                ? null
-                                : present(
-                                        "input_tokens", usage.inputTokens(),
-                                        "output_tokens", usage.outputTokens())));
-    }
-
     /**
-     * The chunks of a speech stream as the cases write them: adjacent audio chunks of one media type
-     * joined, because the pieces a reader gets from a body depend on the transport (spec section
-     * 8.2).
+     * The JSON form of the chunks of a speech stream, adjacent audio chunks of one media type joined:
+     * the pieces a reader gets from a body depend on the transport (spec section 8.2).
      */
     private static JsonValue speechChunksJson(List<SpeechChunk> chunks) {
-        List<Object> out = new ArrayList<>();
-        java.io.ByteArrayOutputStream audio = new java.io.ByteArrayOutputStream();
-        String audioType = null;
+        List<SpeechChunk> joined = new ArrayList<>();
         for (SpeechChunk chunk : chunks) {
             if (chunk instanceof SpeechChunk.Audio(var data, var mediaType)
-                    && mediaType.equals(audioType)) {
-                audio.writeBytes(data);
-                continue;
-            }
-            if (audioType != null) {
-                out.add(audioJson(audio.toByteArray(), audioType));
-                audio.reset();
-                audioType = null;
-            }
-            switch (chunk) {
-                case SpeechChunk.Audio(var data, var mediaType) -> {
-                    audio.writeBytes(data);
-                    audioType = mediaType;
-                }
-                case SpeechChunk.End(var model, var usage) ->
-                        out.add(
-                                present(
-                                        "type",
-                                        "end",
-                                        "model",
-                                        model,
-                                        "usage",
-                                        usage == null
-                                                ? null
-                                                : present(
-                                                        "input_tokens", usage.inputTokens(),
-                                                        "output_tokens", usage.outputTokens())));
+                    && !joined.isEmpty()
+                    && joined.getLast() instanceof SpeechChunk.Audio(var before, var type)
+                    && type.equals(mediaType)) {
+                byte[] both = Arrays.copyOf(before, before.length + data.length);
+                System.arraycopy(data, 0, both, before.length, data.length);
+                joined.set(joined.size() - 1, new SpeechChunk.Audio(both, mediaType));
+            } else {
+                joined.add(chunk);
             }
         }
-        if (audioType != null) {
-            out.add(audioJson(audio.toByteArray(), audioType));
-        }
-        return JsonValue.fromJava(out);
-    }
-
-    private static Map<String, Object> audioJson(byte[] data, String mediaType) {
-        return present(
-                "type", "audio", "data", Base64.getEncoder().encodeToString(data), "media_type", mediaType);
-    }
-
-    /** The answer as the cases write it. */
-    private static JsonValue imagesJson(ImageResponse response) {
-        ImageUsage usage = response.usage();
-        return JsonValue.fromJava(
-                present(
-                        "images",
-                        response.images().stream()
-                                .map(
-                                        image ->
-                                                present(
-                                                        "media_type",
-                                                        image.mediaType(),
-                                                        "data",
-                                                        Base64.getEncoder()
-                                                                .encodeToString(image.data())))
-                                .toList(),
-                        "model",
-                        response.model(),
-                        "usage",
-                        usage == null
-                                ? null
-                                : present(
-                                        "input_tokens", usage.inputTokens(),
-                                        "output_tokens", usage.outputTokens()),
-                        "upstream_route",
-                        response.upstreamRoute() == null
-                                ? null
-                                : response.upstreamRoute().toJson()));
-    }
-
-    /** The pairs of name and value whose value is not null. */
-    private static Map<String, Object> present(Object... pairs) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        for (int i = 0; i < pairs.length; i += 2) {
-            if (pairs[i + 1] != null) {
-                map.put((String) pairs[i], pairs[i + 1]);
-            }
-        }
-        return map;
+        return JsonValue.fromJava(joined.stream().map(SpeechChunk::toJson).toList());
     }
 
     /** {@code close_after_ms}: closes the provider, {@code times} in a row, that long from now. */

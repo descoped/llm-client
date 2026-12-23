@@ -102,6 +102,27 @@ public sealed interface Question permits Question.YesNo, Question.Choice, Questi
     }
 
     /**
+     * Serializes this question to its JSON form.
+     *
+     * @return JSON object
+     */
+    default JsonValue.JsonObject toJson() {
+        JsonWriter out =
+                new JsonWriter()
+                        .put("kind", type().wireValue())
+                        .put("id", id())
+                        .put("instructions", instructions());
+        switch (this) {
+            case YesNo(_, _, var trueMeans, var falseMeans) ->
+                    out.put("true_means", trueMeans).put("false_means", falseMeans);
+            case Choice(_, _, var options) ->
+                    out.put("options", options.stream().map(ChoiceOption::toJson).toList());
+            case Score(_, _, var levels) -> out.put("levels", levels);
+        }
+        return out.build();
+    }
+
+    /**
      * Strictly parses a question from JSON, refusing unknown fields and kinds.
      *
      * @param value JSON object

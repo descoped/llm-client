@@ -1,7 +1,9 @@
 package io.descoped.llm.client;
 
+import io.descoped.llm.client.json.JsonValue;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -24,11 +26,49 @@ public record TranscriptionResponse(
         @Nullable String model,
         @Nullable TranscriptionUsage usage,
         @Nullable UpstreamRoute upstreamRoute) {
+    private static final Set<String> KNOWN_FIELDS =
+            Set.of("text", "languages", "segments", "words", "model", "usage", "upstream_route");
+
     /** Compact constructor taking immutable copies of the lists. */
     public TranscriptionResponse {
         Objects.requireNonNull(text, "text");
         languages = List.copyOf(Objects.requireNonNull(languages, "languages"));
         segments = List.copyOf(Objects.requireNonNull(segments, "segments"));
         words = List.copyOf(Objects.requireNonNull(words, "words"));
+    }
+
+    /**
+     * Serializes this response to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .put("text", text)
+                .put("languages", languages)
+                .put("segments", segments.stream().map(TranscriptSegment::toJson).toList())
+                .put("words", words.stream().map(TranscriptWord::toJson).toList())
+                .put("model", model)
+                .put("usage", usage == null ? null : usage.toJson())
+                .route(upstreamRoute)
+                .build();
+    }
+
+    /**
+     * Strictly parses a response from its JSON form, refusing unknown fields.
+     *
+     * @param value JSON object
+     * @return the parsed response
+     */
+    public static TranscriptionResponse fromJson(JsonValue value) {
+        JsonFields fields = JsonFields.of(value, "TranscriptionResponse", KNOWN_FIELDS);
+        return new TranscriptionResponse(
+                fields.string("text"),
+                fields.stringsOrEmpty("languages"),
+                fields.listOrEmpty("segments", TranscriptSegment::fromJson),
+                fields.listOrEmpty("words", TranscriptWord::fromJson),
+                fields.optionalString("model"),
+                fields.optionalOf("usage", TranscriptionUsage::fromJson),
+                fields.route());
     }
 }

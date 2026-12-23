@@ -82,4 +82,18 @@ public record DecisionRequest(
                 fields.list("questions", Question::fromJson),
                 fields.objectOrEmpty("provider_options"));
     }
+
+    /**
+     * Serializes this request to its JSON form.
+     *
+     * @return JSON object
+     */
+    public JsonValue.JsonObject toJson() {
+        return new JsonWriter()
+                .put("model", model)
+                .put("state", state.toJson())
+                .put("questions", questions.stream().map(Question::toJson).toList())
+                .nonEmpty("provider_options", providerOptions)
+                .build();
+    }
 }
