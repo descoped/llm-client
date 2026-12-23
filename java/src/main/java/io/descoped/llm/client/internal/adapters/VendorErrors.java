@@ -29,8 +29,12 @@ final class VendorErrors {
     private static final HttpHeaders NO_HEADERS = HttpHeaders.of(Map.of(), (_, _) -> true);
 
     /** The codes of OpenAI's dialect that say the content policy refused the prompt. */
-    private static final Set<String> REFUSED_PROMPT_CODES =
-            Set.of("moderation_blocked", "content_policy_violation", "contentFilter", "content_filter");
+    private static final Set<String> REFUSED_PROMPT_CODES = Set.of(
+            "moderation_blocked",
+            "content_policy_violation",
+            "image_content_policy_violation",
+            "contentFilter",
+            "content_filter");
 
     /** What the servers of OpenAI's dialect say when the input does not fit and no code says it. */
     private static final List<String> OVERFLOW_PHRASES =
