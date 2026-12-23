@@ -107,10 +107,11 @@ Tool results can also carry `data`, a provider-specific JSON object required by 
   with `internal` if a `tool_use_id` is unknown.
 - **Truncated tool calls and finish reasons.** A tool call truncated by `max_tokens` (or by a content filter on
   OpenAI-family adapters) is discarded while preserving that finish reason. Streaming responses drop incomplete calls
-  under `stop_sequence` and `filtered` on every adapter. On `anthropic`, unary `dispatch` cannot distinguish a truncated
-  call from one completed at the exact `max_tokens` boundary, so both are dropped. Earlier complete calls remain in
-  `response.tool_uses`; inspect `finish_reason` before executing them because later calls may be missing. Unterminated
-  streaming tool calls under any other finish reason fail aggregation with `parse` (see [Streaming](streaming.md)).
+  under `stop_sequence`, `malformed_output`, and `filtered` on every adapter. On `anthropic`, unary `dispatch` cannot
+  distinguish a truncated call from one completed at the exact `max_tokens` boundary, so both are dropped. Earlier
+  complete calls remain in `response.tool_uses`; inspect `finish_reason` before executing them because later calls may
+  be missing, and run none of them under [`malformed_output`](responses.md#malformed-output). Unterminated streaming
+  tool calls under any other finish reason fail aggregation with `parse` (see [Streaming](streaming.md)).
   Completed tool calls normalize `end_turn` to `tool_use`.
 
 ## Complete Python example

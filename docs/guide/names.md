@@ -159,6 +159,7 @@ TypeScript exposes response projections as free functions over plain `LlmRespons
 | Assistant replay message | `resp.to_assistant_message()` | `toAssistantMessage(resp)` | `resp.to_assistant_message()` | `resp.toAssistantMessage()` | `resp.ToAssistantMessage()` |
 | Strict JSON parse | `resp.parse_json()` | `responseParseJson(resp)` | `resp.parse_json()` | `resp.parseJson()` | `resp.DecodeJSON(&dst)` |
 | Finish reason | `FinishReason` | `FinishReason` | `FinishReason` | `FinishReason` | `FinishReason` |
+| Malformed output | `FinishReason::MalformedOutput` | `{ kind: "malformed_output" }` | `FinishReasonMalformedOutput` | `FinishReason.MalformedOutput` | `FinishReasonMalformedOutput` |
 | Safety category | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` |
 | Token usage | `TokenUsage` | `TokenUsage` | `TokenUsage` | `TokenUsage` | `TokenUsage` |
 | Upstream route metadata | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` |
@@ -313,6 +314,11 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 | Retry policy and limiter fields | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `RetryPolicy`, `Limiter` |
 | OpenRouter options | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `OpenRouterReferer`, `OpenRouterTitle`, `OpenRouterProviderPreferences` |
 | Chat capability override | `chat_capabilities_override` | `chatCapabilitiesOverride` | `chat_capabilities_override` | `chatCapabilitiesOverride` | `ChatCapabilitiesOverride` |
+| Trust anchors | `trust_anchors_pem` | `trustAnchorsPem` | `trust_anchors_pem` | `trustAnchorsPem` | `TrustAnchorsPEM` |
+| Client identity option | `client_identity` | `clientIdentity` | `client_identity` | `clientIdentity` | `ClientIdentity` |
+| Client identity | `ClientIdentity::new` | `ClientIdentity.fromPem` | `ClientIdentity(chain, key)` | `ClientIdentity.of` | `NewClientIdentity` |
+| Trace context option | `trace_context` (`Arc<dyn TraceContextSource>`) | `traceContext` (function) | `trace_context` (function) | `traceContext` (`TraceContextSource`) | `TraceContext` (function) |
+| Trace context | `TraceContext` | `TraceContext` | `TraceContext` | `TraceContext` | `TraceContext` |
 | Observer option | `observer` | `observer` | `observer` | `observer` | `Observer` |
 | Safe header allowlist | `capture_safe_headers` | `captureSafeHeaders` | `capture_safe_headers` | `SafeHeaders.capture` | `CaptureSafeHeaders` |
 | Observer hook | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` | `LlmObserver` |
@@ -397,6 +403,7 @@ live in `io.descoped.llm.client.error`.
 | Model routing error | `ModelRouteError` | `ModelRouteError` / `ModelRoutingError` | `ModelRouteError` | `ModelRouteError` / `ModelRouteException` | `*ModelRouteError` |
 | Stream aggregator error | `AggregatorError` | `AggregatorError` / `StreamAggregatorError` | `AggregatorError` | `AggregatorError` / `AggregatorException` | `*AggregatorError` |
 | Tool coercion error | `CoercionError` | `CoercionError` / `ToolCoercionError` | `CoercionError` | `CoercionError` / `CoercionException` | `*CoercionError` |
+| Coercion of malformed output | `CoercionError::MalformedOutput` | `{ kind: "malformed_output" }` | `MalformedOutputDetail` | `CoercionError.MalformedOutput` | `CoercionErrMalformedOutput` |
 | SSE line- and event-limit error | `SseParseError` | `SseParseError` / `SseParserError` | `SseParseError` | `SseParseError` / `SseParseException` | `ErrSSELineTooLong` / `ErrSSEEventTooLarge` |
 | Dialect violation error | `DialectViolation` | `DialectViolation` / `SchemaDialectError` | `DialectViolationError` | `Optional<DialectViolation>` | `*DialectViolation` |
 

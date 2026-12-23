@@ -1,6 +1,6 @@
 ---
 title: Text to speech
-description: Synthesize unary or streaming speech audio as WAV, raw 16-bit PCM, or MP3 through an existing provider.
+description: Synthesize unary or streaming speech audio as WAV, raw 16-bit PCM, MP3, Opus, AAC or FLAC through an existing provider.
 order: 16
 section: Core
 ---
@@ -59,14 +59,15 @@ audio/wav gemini-3.8-flash-lite-tts SpeechUsage(input_tokens=11, output_tokens=8
 |---|---|---|---|
 | `model` | Target TTS model identifier | `model` | path parameter |
 | `input` | Input text to synthesize | `input` | text part |
-| `format` | `wav`, `pcm` (headerless 16-bit samples), or `mp3`; required because provider defaults differ | `response_format` | `responseFormat.audio.mimeType` |
+| `format` | `wav`, `pcm` (headerless 16-bit samples), `mp3`, `opus` (in an Ogg container), `aac` or `flac`; required because provider defaults differ | `response_format` | `responseFormat.audio.mimeType`; `opus`, `aac` and `flac` are refused before the call |
 | `voice` | Optional. Provider-specific voice identifier | `voice` | `prebuiltVoiceConfig.voiceName` |
 | `instructions` | Optional. Delivery guidance (tone, pace, accent) | `instructions` | `speechMetadata.style` |
 | `speed` | Optional. Playback speed multiplier (`1` = default pace) | `speed` | refused |
 | `provider_options` | Optional. Escape hatch for provider-specific parameters; see [Provider options](requests.md#provider-options) | yes | yes |
 
 Azure uses the `openai_compatible` adapter. Gemini has no `speed` wire field and rejects it with `configuration` during
-preflight; specify speaking pace in `instructions` instead.
+preflight; specify speaking pace in `instructions` instead. It rejects `aac` and `flac` in the same way: the Gemini API
+has no value for them. Any other format is sent, and a model that cannot make it answers with HTTP `400`.
 
 Preflight also rejects unknown keys, a blank `model`, empty `input`, blank `voice` or `instructions`, and non-positive
 or non-finite `speed` with `configuration`.
@@ -91,8 +92,9 @@ big-endian.
 `application/octet-stream`, `media_type` falls back to the requested format (`audio/wav`, `audio/pcm`, or `audio/mpeg`
 per RFC 9110 §8.3). Non-audio responses and empty bodies fail closed with `parse`.
 
-Gemini responses truncated at the output limit, missing audio, containing multiple audio parts, or carrying invalid
-base64 fail with `parse`. Safety-blocked Gemini responses fail with `filtered`.
+Gemini responses truncated at the output limit, reported as [malformed](responses.md#malformed-output), missing audio,
+containing multiple audio parts, or carrying invalid base64 fail with `parse`. Safety-blocked Gemini responses fail with
+`filtered`.
 
 ## Streaming
 
@@ -154,7 +156,7 @@ and are not aligned to audio frames.
 
 | Provider | Observed behaviour |
 |---|---|
-| `gemini` | Supports `wav`, `pcm`, and `mp3`. `voice` is optional; unknown voices return HTTP `400`. |
+| `gemini` | Supports `wav`, `pcm` and `mp3`; preview models refuse a format they do not make with HTTP `400`. `voice` is optional; unknown voices return HTTP `400`. |
 | `openrouter` (Google models) | Supports `wav` and `pcm` only (`mp3` returns HTTP `400`). `voice` is required; omitting it returns HTTP `400`. |
 | `llama-server` (Qwen3-TTS) | Supports `wav` and `pcm` only. Ignores `voice` and `instructions`, and rejects `speed` with HTTP `400`. |
 

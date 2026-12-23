@@ -1552,6 +1552,52 @@
     {"id": "vectors/aggregator/err-invalid-tool-args-lone-surrogate", "description": "A string that holds a lone surrogate written as an escape is rejected with invalid_tool_args, never replaced", "chunks": [{"kind": "tool_use_start", "id": "call_1", "name": "f"}, {"kind": "tool_use_delta", "partial_args": "{\"text\": \"a\\ud800b\"}"}, {"kind": "tool_use_stop"}], "expected": {"ok": false, "error_kind": "invalid_tool_args"}},
     {"id": "vectors/aggregator/err-invalid-tool-args-lone-surrogate-key", "description": "A key that holds a lone surrogate written as an escape is rejected like a string", "chunks": [{"kind": "tool_use_start", "id": "call_1", "name": "f"}, {"kind": "tool_use_delta", "partial_args": "{\"a\\udc00\": 1}"}, {"kind": "tool_use_stop"}], "expected": {"ok": false, "error_kind": "invalid_tool_args"}},
     {"id": "vectors/aggregator/tool-args-surrogate-pair-escape", "description": "A character outside the BMP written as a pair of escapes is that character", "chunks": [{"kind": "tool_use_start", "id": "call_1", "name": "f"}, {"kind": "tool_use_delta", "partial_args": "{\"text\": \"\\ud83d\\ude00\"}"}, {"kind": "tool_use_stop"}, {"kind": "message_delta", "finish_reason": {"kind": "tool_use"}, "usage": {"input_tokens": 1, "output_tokens": 1, "cached_tokens": 0}}], "expected": {"ok": true, "response": {"content": [{"kind": "tool_use", "id": "call_1", "name": "f", "input": {"text": "😀"}}], "finish_reason": {"kind": "tool_use"}, "usage": {"input_tokens": 1, "output_tokens": 1, "cached_tokens": 0}, "model_id": ""}}},
-    {"id": "vectors/aggregator/tool-args-nested-100-levels", "description": "Arguments nested 100 levels deep are accepted", "chunks": [{"kind": "tool_use_start", "id": "call_1", "name": "f"}, {"kind": "tool_use_delta", "partial_args": "{\"a\": {\"b\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}"}, {"kind": "tool_use_stop"}, {"kind": "message_delta", "finish_reason": {"kind": "tool_use"}, "usage": {"input_tokens": 1, "output_tokens": 1, "cached_tokens": 0}}], "expected": {"ok": true, "response": {"content": [{"kind": "tool_use", "id": "call_1", "name": "f", "input": {"a": {"b": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}}], "finish_reason": {"kind": "tool_use"}, "usage": {"input_tokens": 1, "output_tokens": 1, "cached_tokens": 0}, "model_id": ""}}}
+    {"id": "vectors/aggregator/tool-args-nested-100-levels", "description": "Arguments nested 100 levels deep are accepted", "chunks": [{"kind": "tool_use_start", "id": "call_1", "name": "f"}, {"kind": "tool_use_delta", "partial_args": "{\"a\": {\"b\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}"}, {"kind": "tool_use_stop"}, {"kind": "message_delta", "finish_reason": {"kind": "tool_use"}, "usage": {"input_tokens": 1, "output_tokens": 1, "cached_tokens": 0}}], "expected": {"ok": true, "response": {"content": [{"kind": "tool_use", "id": "call_1", "name": "f", "input": {"a": {"b": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}}], "finish_reason": {"kind": "tool_use"}, "usage": {"input_tokens": 1, "output_tokens": 1, "cached_tokens": 0}, "model_id": ""}}},
+    {
+      "id": "vectors/aggregator/malformed-output-discards-open-tool",
+      "description": "A call that is still open under malformed_output is left out, and the text before it stays",
+      "chunks": [
+        { "kind": "text_delta", "text": "Writing" },
+        { "kind": "tool_use_start", "id": "call_1", "name": "f" },
+        { "kind": "tool_use_delta", "partial_args": "{\"a\":" },
+        {
+          "kind": "message_delta",
+          "finish_reason": { "kind": "malformed_output" },
+          "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [{ "kind": "text", "text": "Writing" }],
+          "finish_reason": { "kind": "malformed_output" },
+          "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 },
+          "model_id": ""
+        }
+      }
+    },
+    {
+      "id": "vectors/aggregator/malformed-output-with-tool-use",
+      "description": "A finished call does not turn malformed_output into tool_use",
+      "chunks": [
+        { "kind": "tool_use_start", "id": "call_1", "name": "f" },
+        { "kind": "tool_use_delta", "partial_args": "{\"a\":1}" },
+        { "kind": "tool_use_stop" },
+        {
+          "kind": "message_delta",
+          "finish_reason": { "kind": "malformed_output" },
+          "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [{ "kind": "tool_use", "id": "call_1", "name": "f", "input": { "a": 1 } }],
+          "finish_reason": { "kind": "malformed_output" },
+          "usage": { "input_tokens": 5, "output_tokens": 6, "cached_tokens": 0 },
+          "model_id": ""
+        }
+      }
+    }
   ]
 }

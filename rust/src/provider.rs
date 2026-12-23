@@ -6,6 +6,8 @@ use crate::limiter::Limiter;
 use crate::observer::LlmObserver;
 use crate::profile::ProviderKind;
 use crate::retry::{RateLimitRetry, RetryPolicy};
+use crate::tls::ClientIdentity;
+use crate::trace_context::TraceContextSource;
 use crate::types::{
     ChatCapability, CodeExecution, ComputerEnvironment, ContentBlock, EmbeddingRequest,
     EmbeddingResponse, FileFilter, FileSearch, ImageRequest, ImageResponse, LlmRequest,
@@ -49,6 +51,12 @@ pub struct ClientOptions {
     pub openrouter_provider_preferences: Option<Value>,
     /// Receives attempt and call events (`spec/v0.3.md` §6.5); `None` reports nothing.
     pub observer: Option<Arc<dyn LlmObserver>>,
+    /// PEM certificates that replace the platform's roots (`spec/v0.3.md` §6.6).
+    pub trust_anchors_pem: Option<String>,
+    /// Presented to a server that asks for a client certificate (§6.6).
+    pub client_identity: Option<ClientIdentity>,
+    /// Gives each attempt its `traceparent` and `tracestate` (§6.7); `None` sends neither.
+    pub trace_context: Option<Arc<dyn TraceContextSource>>,
 }
 
 impl ClientOptions {
@@ -98,6 +106,9 @@ impl Default for ClientOptions {
             openrouter_title: None,
             openrouter_provider_preferences: None,
             observer: None,
+            trust_anchors_pem: None,
+            client_identity: None,
+            trace_context: None,
         }
     }
 }

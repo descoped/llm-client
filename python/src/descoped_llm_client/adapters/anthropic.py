@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, assert_never
 from urllib.parse import quote
 
@@ -15,7 +16,6 @@ from descoped_llm_client.adapters._common import (
     as_token_count_or_none,
     citations_in,
     classify_generic_status,
-    entries,
     extract_single_system_text,
     has_mcp,
     json_body,
@@ -32,6 +32,7 @@ from descoped_llm_client.adapters._common import (
     sum_token_counts,
     text_and_media,
     tool_arguments,
+    typed_entry,
     wire_domains,
     wire_location,
 )
@@ -69,6 +70,7 @@ from descoped_llm_client.types import (
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
+    FinishReasonMalformedOutput,
     FinishReasonMaxTokens,
     FinishReasonPaused,
     FinishReasonStopSequence,
@@ -411,8 +413,10 @@ def _continues_paused_answer(message: Message) -> bool:
 
 
 def _is_message_block(data: Mapping[str, Any]) -> bool:
-    """The ``container`` of an answer is no block of its message, so it is not sent back (§7)."""
-    return "container" not in data
+    """The ``container`` of an answer is no block of its message, so it is not sent back (§7).
+
+    It has no ``type``, which every block has."""
+    return "type" in data
 
 
 def _wire_citations(citations: tuple[Citation, ...]) -> list[dict[str, Any]]:
@@ -742,20 +746,6 @@ def _parse_citation(location: dict[str, Any]) -> Citation | None:
     )
 
 
-# Blocks of the tools Anthropic runs itself, kept whole.
-_PROVIDER_TOOL_BLOCKS = (
-    "server_tool_use",
-    "web_search_tool_result",
-    "web_fetch_tool_result",
-    "bash_code_execution_tool_result",
-    "text_editor_code_execution_tool_result",
-    "mcp_tool_listing",
-    "mcp_tool_use",
-    "mcp_tool_result",
-    "tool_search_tool_result",
-)
-
-
 def _container_data(obj: Any) -> dict[str, Any] | None:
     """The container that ran code, which Anthropic names beside the blocks (spec §7)."""
     container = obj.get("container") if isinstance(obj, dict) else None
@@ -773,6 +763,8 @@ def _map_anthropic_stop_reason(stop_reason: str, stop_details: Any) -> FinishRea
         return FinishReasonToolUse()
     if stop_reason == "pause_turn":
         return FinishReasonPaused()
+    if stop_reason == "schema_enforcement_failed":
+        return FinishReasonMalformedOutput()
     if stop_reason == "refusal":
         return FinishReasonFiltered(reason=_refusal_category(stop_details))
     return FinishReasonFiltered(reason=SafetyCategoryOther(reason=stop_reason))
@@ -797,9 +789,10 @@ def _refusal_category(stop_details: Any) -> SafetyCategory:
 def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     if isinstance(val.get("error"), dict):
         raise _stream_error(val, fallback_model)
-    if not isinstance(val.get("content"), list):
+    blocks = val.get("content")
+    if not isinstance(blocks, list):
         raise no_answer("Anthropic", "content")
-    parsed = (_content_block(b) for b in entries(val.get("content")))
+    parsed = (_content_block(b) for b in blocks)
     content = [block for block in parsed if block is not None]
 
     stop_reason = non_empty_str(val.get("stop_reason"))
@@ -811,8 +804,7 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     if called and isinstance(finish_reason, FinishReasonEndTurn):
         finish_reason = FinishReasonToolUse()
     # A call cut off by the token limit: a stream never closes its block (spec §7).
-    last = entries(val.get("content"))[-1:]
-    if isinstance(finish_reason, FinishReasonMaxTokens) and last and _is_call(last[0]):
+    if isinstance(finish_reason, FinishReasonMaxTokens) and blocks and _is_call(blocks[-1]):
         content.pop()
     if (container := _container_data(val)) is not None:
         content.append(ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=container))
@@ -828,9 +820,9 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     )
 
 
-def _content_block(b: dict[str, Any]) -> ContentBlock | None:
-    """One block of an answer; None for an empty text and for a kind that is not kept."""
-    btype = b.get("type")
+def _content_block(raw: Any) -> ContentBlock | None:
+    """One block of an answer; None for one that holds nothing."""
+    b, btype = typed_entry(raw, "an Anthropic block")
     if btype == "text":
         t = b.get("text")
         if not isinstance(t, str) or not t:
@@ -849,9 +841,8 @@ def _content_block(b: dict[str, Any]) -> ContentBlock | None:
         return RedactedThinkingBlock(data=d) if isinstance(d, str) else None
     if btype == "tool_use":
         return _tool_use_block(b)
-    if btype in _PROVIDER_TOOL_BLOCKS:
-        return ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=b)
-    return None
+    # Every other block is kept whole, whatever its type is (spec §7).
+    return ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=b)
 
 
 def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:
@@ -873,8 +864,8 @@ def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:
 
 
 def _is_call(block: dict[str, Any]) -> bool:
-    """A call whose input comes in pieces: a tool use, or a call of a server tool or MCP tool."""
-    return block.get("type") in ("tool_use", "server_tool_use", "mcp_tool_use")
+    """A block whose input comes in pieces: a tool use, or a call of a tool Anthropic runs."""
+    return block.get("type") == "tool_use" or "input" in block
 
 
 def _is_anthropic_context_overflow(lower: str) -> bool:
@@ -887,38 +878,63 @@ def _is_anthropic_context_overflow(lower: str) -> bool:
     )
 
 
+@dataclass(slots=True)
+class _OpenBlock:
+    """An open ``tool_use`` block, or one that is kept whole: as it started, and the pieces of its
+    input."""
+
+    kind: str
+    block: dict[str, Any]
+    fragments: list[str] = field(default_factory=list)
+
+    def add(self, delta: dict[str, Any]) -> None:
+        """Puts a delta into a block that is kept whole. One it has no place for fails the call: the
+        block would not be what ``dispatch`` gives (spec §7)."""
+        dtype = non_empty_str(delta.get("type"))
+        if dtype == "input_json_delta":
+            if fragment := tool_arguments(delta.get("partial_json")):
+                self.fragments.append(fragment)
+        elif dtype == "compaction_delta" and self.kind == "compaction":
+            for name in ("content", "encrypted_content"):
+                if (value := delta.get(name)) is not None:
+                    self.block = {**self.block, name: value}
+        else:
+            raise LlmProviderError.parse(
+                f"a delta of type {dtype or '(none)'} for an Anthropic block of type {self.kind}, "
+                "which has no place for it"
+            )
+
+
 class _AnthropicStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
         # The `usage` object so far: counts of `message_delta` replace those of `message_start`.
         self._usage: dict[str, Any] = {}
-        # The open calls by index: the tool_use or provider tool block as it started, and the pieces
-        # of its input.
-        self._calls: dict[int, tuple[dict[str, Any], list[str]]] = {}
+        # The open calls and the open blocks that are kept whole, by the index of their block.
+        self._open: dict[int, _OpenBlock] = {}
         self._blocks = StreamBlocks()
         # The citations not sent yet, by the index of their text block: they arrive before the text
         # they follow.
         self._citations: list[tuple[int, Citation]] = []
 
-    def _close_call(
-        self, data: dict[str, Any], fragments: list[str], chunks: list[StreamingChunk]
-    ) -> None:
-        """The end of a call: a tool call's stop, or a server tool's block whole."""
-        if data["type"] == "tool_use":
+    def _close_block(self, open_block: _OpenBlock, chunks: list[StreamingChunk]) -> None:
+        """The end of an open block: the stop of a call, or a block that is kept whole."""
+        data = open_block.block
+        if open_block.kind == "tool_use":
             # Without a piece the input is the one the block started with.
             started = _tool_use_block(data).input
-            if started and not fragments:
+            if started and not open_block.fragments:
                 chunks.append(ToolUseDeltaChunk(partial_args=json_in_string(started)))
             chunks.append(ToolUseStopChunk())
             return
-        if fragments:
+        if open_block.fragments:
             try:
-                tool_input = _loads_strict_json("".join(fragments))
+                tool_input = _loads_strict_json("".join(open_block.fragments))
             except (ValueError, RecursionError):
                 tool_input = None
             if not isinstance(tool_input, dict):
                 raise LlmProviderError.parse(
-                    "the input of an Anthropic server tool call must be a JSON object"
+                    "the input of an Anthropic block must be a JSON object"
                 )
             data = {**data, "input": tool_input}
         chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=data))
@@ -961,13 +977,8 @@ class _AnthropicStreamTranslator:
             self._usage = merge_counts(self._usage, usage)
 
     def _block_start(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
-        """A block opens: a tool call starts, a redacted thinking comes whole, or a server tool
-        block opens to collect its input."""
-        cb = val.get("content_block")
-        if not isinstance(cb, dict):
-            return
-        raw_kind = cb.get("type")
-        kind = raw_kind if isinstance(raw_kind, str) else ""
+        """A block opens, with what it already has."""
+        cb, kind = typed_entry(val.get("content_block"), "an Anthropic block")
         idx = as_nonneg_int(val.get("index"))
         self._send_citations(chunks)
         # What the start already has comes before the deltas (spec §7).
@@ -985,19 +996,23 @@ class _AnthropicStreamTranslator:
                 )
         elif kind == "tool_use":
             call = _tool_use_block(cb)
-            self._calls[idx] = (cb, [])
+            self._open[idx] = _OpenBlock(kind, cb)
             chunks.append(ToolUseStartChunk(id=call.id, name=call.name, toolset=call.toolset))
         elif kind == "redacted_thinking":
             d = cb.get("data")
             if isinstance(d, str):
                 chunks.append(RedactedThinkingChunk(data=d))
-        elif kind in _PROVIDER_TOOL_BLOCKS:
-            self._calls[idx] = (cb, [])
+        else:
+            # Every other block is kept whole, whatever its type is (spec §7).
+            self._open[idx] = _OpenBlock(kind, cb)
 
     def _block_delta(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A piece of the open block: text, a citation, thinking, its signature or tool input."""
-        delta = val.get("delta")
-        if not isinstance(delta, dict):
+        raw_delta = val.get("delta")
+        delta = raw_delta if isinstance(raw_delta, dict) else {}
+        open_block = self._open.get(as_nonneg_int(val.get("index")))
+        if open_block is not None and open_block.kind != "tool_use":
+            open_block.add(delta)
             return
         dtype = delta.get("type")
         if dtype == "text_delta":
@@ -1019,25 +1034,23 @@ class _AnthropicStreamTranslator:
             self._input_fragment(as_nonneg_int(val.get("index")), delta.get("partial_json"), chunks)
 
     def _input_fragment(self, idx: int, partial_json: Any, chunks: list[StreamingChunk]) -> None:
-        """A piece of the input of the open call at ``idx``; a tool call streams it too."""
+        """A piece of the input of the open call at ``idx``."""
         fragment = tool_arguments(partial_json)
         if not fragment:
             return
-        call = self._calls.get(idx)
+        call = self._open.get(idx)
         if call is None:
             raise no_open_call()
-        block, fragments = call
-        fragments.append(fragment)
-        if block["type"] == "tool_use":
-            chunks.append(ToolUseDeltaChunk(partial_args=fragment))
+        call.fragments.append(fragment)
+        chunks.append(ToolUseDeltaChunk(partial_args=fragment))
 
     def _block_stop(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
-        """A block closes: the call with its index ends, or a text gives its citations."""
+        """A block closes: the one with its index ends, or a text gives its citations."""
         idx = as_nonneg_int(val.get("index"))
         self._send_citations(chunks)
         self._citations = [held for held in self._citations if held[0] != idx]
-        if (call := self._calls.pop(idx, None)) is not None:
-            self._close_call(*call, chunks)
+        if (open_block := self._open.pop(idx, None)) is not None:
+            self._close_block(open_block, chunks)
 
     def _send_citations(self, chunks: list[StreamingChunk]) -> None:
         """The citations of the text that is still open, before a block that starts or ends closes

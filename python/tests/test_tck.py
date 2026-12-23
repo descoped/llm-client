@@ -46,6 +46,7 @@ from descoped_llm_client import (
     ChoiceOption,
     ChoiceQuestion,
     ChunkStream,
+    ClientIdentity,
     ClientOptions,
     CodeExecution,
     CoercionError,
@@ -64,6 +65,7 @@ from descoped_llm_client import (
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
+    FinishReasonMalformedOutput,
     FinishReasonMaxTokens,
     FinishReasonPaused,
     FinishReasonStopSequence,
@@ -129,7 +131,6 @@ from descoped_llm_client import (
     SafetyCategoryCyber,
     SafetyCategoryFrontierLlm,
     SafetyCategoryGeneralHarms,
-    SafetyCategoryMalformedToolCall,
     SafetyCategoryOther,
     SafetyCategoryProhibitedContent,
     SafetyCategoryRecitation,
@@ -165,6 +166,7 @@ from descoped_llm_client import (
     ToolSearch,
     ToolUseBlock,
     ToolUseStopChunk,
+    TraceContext,
     TranscriptionRequest,
     TransientErrorDetail,
     UnknownFieldErrorDetail,
@@ -402,6 +404,54 @@ def _run_credential_vectors(root: pathlib.Path, passed: list[str], failed: list[
                     passed.append(cid)
                 else:
                     failed.append(cid)
+
+
+def _run_client_tls_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
+    """Trust anchors and client identity (spec §6.6): what a provider is built from, and what is
+    refused."""
+    for case in _load_json(root / "tck" / "vectors" / "client-tls.json")["cases"]:
+        cid: str = case["id"]
+        try:
+            _check_client_tls_case(case)
+            passed.append(cid)
+        except (AssertionError, LlmProviderError) as exc:
+            print(f"FAIL {cid}: {exc!r}", file=sys.stderr)
+            failed.append(cid)
+
+
+def _check_client_tls_case(case: dict[str, Any]) -> None:
+    exp = case["expected"]
+    pem = case.get("client_identity")
+    printed = ""
+    refusal: LlmProviderError | None = None
+    profile = ProviderProfile.create(
+        ProviderProfileParams("gateway", ProviderKind.OPENAI_COMPATIBLE, case["base_url"])
+    )
+    try:
+        identity = None
+        if pem is not None:
+            identity = ClientIdentity(pem["certificate_chain_pem"], pem["private_key_pem"])
+            redacted = "<redacted:client_identity>"
+            assert exp.get("redacted_string", redacted) == redacted
+            texts = [str(identity), repr(identity), f"{identity}", f"{identity:>40}"]
+            assert texts == [redacted] * 4
+            assert _refuses_serialization(identity)
+        options = ClientOptions(
+            trust_anchors_pem=case.get("trust_anchors_pem"), client_identity=identity
+        )
+        printed = f"{identity} {identity!r} {options!r}"
+        create_provider(profile, ApiKeyCredential("key"), options)
+    except LlmProviderError as err:
+        refusal = err
+    if exp["ok"]:
+        assert refusal is None, f"expected ok, got {refusal!r}"
+        secret = exp.get("must_not_contain")
+        assert secret is None or secret not in printed, "the secret shows"
+        return
+    assert refusal is not None, "expected an error"
+    assert refusal.kind == exp["error_kind"]
+    assert _refusal_hides_secret(refusal, exp), "the secret shows"
+    assert "trust_anchors_pem" in str(refusal) or "ClientIdentity" in str(refusal), refusal
 
 
 def _run_reconcile_vectors(root: pathlib.Path, passed: list[str], failed: list[str]) -> None:
@@ -1284,13 +1334,40 @@ class _RecordingLimiter:
         return _RecordingPermit(self.events)
 
 
-def _check_retry_parts(
+def _tls_file(name: str) -> str:
+    """The text of a file of `tck/tls`."""
+    return (_repo_root() / "tck" / "tls" / name).read_text(encoding="utf-8")
+
+
+class _ScriptedTraceContext:
+    """Answers the `trace_context` callback from the scenario, one item for each attempt (spec
+    §6.7)."""
+
+    def __init__(self, answers: list[Any]) -> None:
+        self.answers = deque(answers)
+        self.extra_calls = 0
+
+    def __call__(self) -> TraceContext | None:
+        if not self.answers:
+            self.extra_calls += 1
+            return None
+        answer = self.answers.popleft()
+        if answer == "fail":
+            raise RuntimeError("the scenario makes the callback fail")
+        return None if answer is None else TraceContext(**answer)
+
+
+def _check_attempt_parts(
     expected: dict[str, Any],
     policy: _ScriptedPolicy | None,
     limiter: _RecordingLimiter | None,
+    trace_context: _ScriptedTraceContext | None,
 ) -> None:
     """`expected.policy_contexts`, `expected.policy_successes` and `expected.limiter_events`
-    (spec §8.2), compared exactly."""
+    (spec §8.2), compared exactly, and the trace context callback: asked once for each attempt."""
+    if trace_context is not None:
+        left, extra = len(trace_context.answers), trace_context.extra_calls
+        assert left + extra == 0, f"trace_context: {left} answers left, {extra} calls too many"
     if "policy_contexts" in expected:
         assert policy is not None, "policy_contexts without a scripted policy"
         assert policy.contexts == expected["policy_contexts"], (
@@ -1590,6 +1667,20 @@ async def _execute_wire_scenario(
         openrouter_provider_preferences=co.get("openrouter_provider_preferences"),
     )
 
+    scripted_trace: _ScriptedTraceContext | None = None
+    if "trust_anchors" in co:
+        anchors = "".join(_tls_file(name) for name in co["trust_anchors"])
+        opts = dataclasses.replace(opts, trust_anchors_pem=anchors)
+    if "client_identity" in co:
+        files = co["client_identity"]
+        identity = ClientIdentity(
+            _tls_file(files["certificate_chain"]), _tls_file(files["private_key"])
+        )
+        opts = dataclasses.replace(opts, client_identity=identity)
+    if "trace_context" in co:
+        scripted_trace = _ScriptedTraceContext(co["trace_context"])
+        opts = dataclasses.replace(opts, trace_context=scripted_trace)
+
     scripted_policy: _ScriptedPolicy | None = None
     recording_limiter: _RecordingLimiter | None = None
     if "retry_policy" in co:
@@ -1722,7 +1813,7 @@ async def _execute_wire_scenario(
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)
-        _check_retry_parts(exp, scripted_policy, recording_limiter)
+        _check_attempt_parts(exp, scripted_policy, recording_limiter, scripted_trace)
 
         verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
         verify = verify_resp.json()
@@ -1774,7 +1865,7 @@ async def _execute_wire_scenario(
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)
-        _check_retry_parts(exp, scripted_policy, recording_limiter)
+        _check_attempt_parts(exp, scripted_policy, recording_limiter, scripted_trace)
 
         verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
         verify = verify_resp.json()
@@ -1825,7 +1916,7 @@ async def _execute_wire_scenario(
         else:
             raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
         _check_observer(recorder, exp, secret)
-        _check_retry_parts(exp, scripted_policy, recording_limiter)
+        _check_attempt_parts(exp, scripted_policy, recording_limiter, scripted_trace)
 
         verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
         verify = verify_resp.json()
@@ -1915,7 +2006,7 @@ async def _execute_wire_scenario(
         raise AssertionError(f"unknown expected outcome {exp['outcome']!r}")
 
     _check_observer(recorder, exp, secret)
-    _check_retry_parts(exp, scripted_policy, recording_limiter)
+    _check_attempt_parts(exp, scripted_policy, recording_limiter, scripted_trace)
 
     verify_resp = await http.post(f"{server_url}/__tck/session/{sid}/verify")
     verify = verify_resp.json()
@@ -1969,6 +2060,7 @@ async def test_tck_conformance_100_percent() -> None:
     with TckServerGuard(root) as server:
         _run_profile_vectors(root, passed, failed)
         _run_credential_vectors(root, passed, failed)
+        _run_client_tls_vectors(root, passed, failed)
         _run_routing_vectors(root, passed, failed)
         _run_reconcile_vectors(root, passed, failed)
         _run_sse_vectors(root, passed, failed)
@@ -2214,7 +2306,6 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
         SafetyCategoryBlocklist(),
         SafetyCategoryProhibitedContent(),
         SafetyCategorySensitivePii(),
-        SafetyCategoryMalformedToolCall(),
         SafetyCategoryCyber(),
         SafetyCategoryBio(),
         SafetyCategoryFrontierLlm(),
@@ -2229,7 +2320,6 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 | SafetyCategoryBlocklist()
                 | SafetyCategoryProhibitedContent()
                 | SafetyCategorySensitivePii()
-                | SafetyCategoryMalformedToolCall()
                 | SafetyCategoryCyber()
                 | SafetyCategoryBio()
                 | SafetyCategoryFrontierLlm()
@@ -2311,6 +2401,7 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
         FinishReasonStopSequence(),
         FinishReasonToolUse(),
         FinishReasonPaused(),
+        FinishReasonMalformedOutput(),
         FinishReasonFiltered(reason=SafetyCategorySafety()),
     ]
     for fr in fr_cases:
@@ -2321,6 +2412,7 @@ def test_closed_vocabulary_exhaustive_canaries() -> None:
                 | FinishReasonStopSequence()
                 | FinishReasonToolUse()
                 | FinishReasonPaused()
+                | FinishReasonMalformedOutput()
                 | FinishReasonFiltered()
             ):
                 pass

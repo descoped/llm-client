@@ -6,7 +6,9 @@ import java.util.Objects;
  * Closed error sum type for explicit tool-coercion response extraction ({@code spec/v0.3.md} §5.4).
  */
 public sealed interface CoercionError
-        permits CoercionError.NoToolUseBlock, CoercionError.ToolNameMismatch {
+        permits CoercionError.NoToolUseBlock,
+                CoercionError.ToolNameMismatch,
+                CoercionError.MalformedOutput {
 
     /**
      * Returns a human-readable diagnostic message.
@@ -18,6 +20,7 @@ public sealed interface CoercionError
             case NoToolUseBlock _ -> "response contained no tool_use block";
             case ToolNameMismatch(var expected, var found) ->
                     "expected tool '" + expected + "', found '" + found + "'";
+            case MalformedOutput _ -> "the provider says that the output is malformed";
         };
     }
 
@@ -32,6 +35,9 @@ public sealed interface CoercionError
 
     /** Response contained no {@code tool_use} block. */
     record NoToolUseBlock() implements CoercionError {}
+
+    /** The provider says that the output is malformed, so its tool calls are not read. */
+    record MalformedOutput() implements CoercionError {}
 
     /**
      * Response contained {@code tool_use} blocks, none matching the expected tool name.

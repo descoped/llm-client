@@ -37,6 +37,7 @@ Error translation covers vendor-specific failure classes across unary and stream
 
 - Context overflow maps HTTP `400` vendor codes and phrases to `ContextExceeded` across OpenAI-family, Gemini
   (`INVALID_ARGUMENT`), and Anthropic (`invalid_request_error`) responses.
+- Output that the vendor reports as malformed maps to `FinishReason::MalformedOutput`, not to `Filtered`.
 - Refusals and safety blocks map to `FinishReason::Filtered` with the matching `SafetyCategory`. OpenRouter HTTP `403`
   moderation responses with a non-null `metadata.reasons` map to `LlmProviderError::Filtered`, as do responses whose
   `metadata.error_type` is `content_policy_violation` or `refusal` (`null` fields count as absent).

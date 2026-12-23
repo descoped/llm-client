@@ -647,8 +647,8 @@ func (b RedactedThinkingBlock) MarshalJSON() ([]byte, error) {
 	}{Kind: "redacted_thinking", Data: b.Data})
 }
 
-// ProviderToolBlock is what a provider did with a tool it runs itself, as its own JSON object. Send
-// it back unchanged; only the same provider reads it.
+// ProviderToolBlock is a piece of an answer in the provider's own JSON: what it did with a tool it runs
+// itself, or a block that has no other kind here. Send it back unchanged; only the same provider reads it.
 type ProviderToolBlock struct {
 	Provider ProviderKind
 	Data     map[string]any
@@ -1504,7 +1504,7 @@ func nonNullField(raw map[string]json.RawMessage, key string) (json.RawMessage, 
 	return value, ok && !isJSONNull(value)
 }
 
-// SafetyCategory is a closed sum type (11 variants) sealed by an unexported marker method.
+// SafetyCategory is a closed sum type (10 variants) sealed by an unexported marker method.
 type SafetyCategory interface {
 	isSafetyCategory()
 	SafetyCategoryKind() string
@@ -1515,7 +1515,6 @@ type SafetyCategoryRecitation struct{}
 type SafetyCategoryBlocklist struct{}
 type SafetyCategoryProhibitedContent struct{}
 type SafetyCategorySensitivePII struct{}
-type SafetyCategoryMalformedToolCall struct{}
 type SafetyCategoryCyber struct{}
 type SafetyCategoryBio struct{}
 type SafetyCategoryFrontierLLM struct{}
@@ -1529,7 +1528,6 @@ func (SafetyCategoryRecitation) isSafetyCategory()        { /* seals the SafetyC
 func (SafetyCategoryBlocklist) isSafetyCategory()         { /* seals the SafetyCategory union */ }
 func (SafetyCategoryProhibitedContent) isSafetyCategory() { /* seals the SafetyCategory union */ }
 func (SafetyCategorySensitivePII) isSafetyCategory()      { /* seals the SafetyCategory union */ }
-func (SafetyCategoryMalformedToolCall) isSafetyCategory() { /* seals the SafetyCategory union */ }
 func (SafetyCategoryCyber) isSafetyCategory()             { /* seals the SafetyCategory union */ }
 func (SafetyCategoryBio) isSafetyCategory()               { /* seals the SafetyCategory union */ }
 func (SafetyCategoryFrontierLLM) isSafetyCategory()       { /* seals the SafetyCategory union */ }
@@ -1541,7 +1539,6 @@ func (SafetyCategoryRecitation) SafetyCategoryKind() string        { return "rec
 func (SafetyCategoryBlocklist) SafetyCategoryKind() string         { return "blocklist" }
 func (SafetyCategoryProhibitedContent) SafetyCategoryKind() string { return "prohibited_content" }
 func (SafetyCategorySensitivePII) SafetyCategoryKind() string      { return "sensitive_pii" }
-func (SafetyCategoryMalformedToolCall) SafetyCategoryKind() string { return "malformed_tool_call" }
 func (SafetyCategoryCyber) SafetyCategoryKind() string             { return "cyber" }
 func (SafetyCategoryBio) SafetyCategoryKind() string               { return "bio" }
 func (SafetyCategoryFrontierLLM) SafetyCategoryKind() string       { return "frontier_llm" }
@@ -1560,9 +1557,6 @@ func (SafetyCategoryProhibitedContent) MarshalJSON() ([]byte, error) {
 }
 func (SafetyCategorySensitivePII) MarshalJSON() ([]byte, error) {
 	return []byte(`{"kind":"sensitive_pii"}`), nil
-}
-func (SafetyCategoryMalformedToolCall) MarshalJSON() ([]byte, error) {
-	return []byte(`{"kind":"malformed_tool_call"}`), nil
 }
 func (SafetyCategoryCyber) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"cyber"}`), nil }
 func (SafetyCategoryBio) MarshalJSON() ([]byte, error)   { return []byte(`{"kind":"bio"}`), nil }
@@ -1610,11 +1604,6 @@ func UnmarshalSafetyCategory(data []byte) (SafetyCategory, error) {
 			return nil, err
 		}
 		return SafetyCategorySensitivePII{}, nil
-	case "malformed_tool_call":
-		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
-			return nil, err
-		}
-		return SafetyCategoryMalformedToolCall{}, nil
 	case "cyber":
 		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
 			return nil, err
@@ -1667,23 +1656,29 @@ type FinishReasonToolUse struct{}
 // FinishReasonPaused means the provider stopped in the middle of its own tool calls. Send the answer
 // back as the last message to continue it.
 type FinishReasonPaused struct{}
+
+// FinishReasonMalformedOutput means the provider says that the output broke the form it had to have: the
+// schema of the request, or that of a tool call. Discard the answer and run none of its tool calls.
+type FinishReasonMalformedOutput struct{}
 type FinishReasonFiltered struct {
 	Reason SafetyCategory
 }
 
-func (FinishReasonEndTurn) isFinishReason()      { /* seals the FinishReason union */ }
-func (FinishReasonMaxTokens) isFinishReason()    { /* seals the FinishReason union */ }
-func (FinishReasonStopSequence) isFinishReason() { /* seals the FinishReason union */ }
-func (FinishReasonToolUse) isFinishReason()      { /* seals the FinishReason union */ }
-func (FinishReasonPaused) isFinishReason()       { /* seals the FinishReason union */ }
-func (FinishReasonFiltered) isFinishReason()     { /* seals the FinishReason union */ }
+func (FinishReasonEndTurn) isFinishReason()         { /* seals the FinishReason union */ }
+func (FinishReasonMaxTokens) isFinishReason()       { /* seals the FinishReason union */ }
+func (FinishReasonStopSequence) isFinishReason()    { /* seals the FinishReason union */ }
+func (FinishReasonToolUse) isFinishReason()         { /* seals the FinishReason union */ }
+func (FinishReasonPaused) isFinishReason()          { /* seals the FinishReason union */ }
+func (FinishReasonMalformedOutput) isFinishReason() { /* seals the FinishReason union */ }
+func (FinishReasonFiltered) isFinishReason()        { /* seals the FinishReason union */ }
 
-func (FinishReasonEndTurn) FinishReasonKind() string      { return "end_turn" }
-func (FinishReasonMaxTokens) FinishReasonKind() string    { return "max_tokens" }
-func (FinishReasonStopSequence) FinishReasonKind() string { return "stop_sequence" }
-func (FinishReasonToolUse) FinishReasonKind() string      { return "tool_use" }
-func (FinishReasonPaused) FinishReasonKind() string       { return "paused" }
-func (FinishReasonFiltered) FinishReasonKind() string     { return "filtered" }
+func (FinishReasonEndTurn) FinishReasonKind() string         { return "end_turn" }
+func (FinishReasonMaxTokens) FinishReasonKind() string       { return "max_tokens" }
+func (FinishReasonStopSequence) FinishReasonKind() string    { return "stop_sequence" }
+func (FinishReasonToolUse) FinishReasonKind() string         { return "tool_use" }
+func (FinishReasonPaused) FinishReasonKind() string          { return "paused" }
+func (FinishReasonMalformedOutput) FinishReasonKind() string { return "malformed_output" }
+func (FinishReasonFiltered) FinishReasonKind() string        { return "filtered" }
 
 func (FinishReasonEndTurn) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"end_turn"}`), nil }
 func (FinishReasonMaxTokens) MarshalJSON() ([]byte, error) {
@@ -1694,6 +1689,9 @@ func (FinishReasonStopSequence) MarshalJSON() ([]byte, error) {
 }
 func (FinishReasonToolUse) MarshalJSON() ([]byte, error) { return []byte(`{"kind":"tool_use"}`), nil }
 func (FinishReasonPaused) MarshalJSON() ([]byte, error)  { return []byte(`{"kind":"paused"}`), nil }
+func (FinishReasonMalformedOutput) MarshalJSON() ([]byte, error) {
+	return []byte(`{"kind":"malformed_output"}`), nil
+}
 func (f FinishReasonFiltered) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Kind   string         `json:"kind"`
@@ -1732,6 +1730,11 @@ func UnmarshalFinishReason(data []byte) (FinishReason, error) {
 			return nil, err
 		}
 		return FinishReasonPaused{}, nil
+	case "malformed_output":
+		if err := checkAllowedKeys(raw, allowedKeys("kind")); err != nil {
+			return nil, err
+		}
+		return FinishReasonMalformedOutput{}, nil
 	case "filtered":
 		if err := checkAllowedKeys(raw, allowedKeys("kind", "reason")); err != nil {
 			return nil, err
@@ -1956,8 +1959,12 @@ func (r LlmResponse) finalText() string {
 }
 
 // DecodeJSON strictly decodes the text of the final answer into dst with json.Unmarshal (no markdown-fence stripping).
-// Fails closed with ErrKindParse on empty, fenced, or malformed JSON.
+// Fails closed with ErrKindParse on empty, fenced, or malformed JSON, and on an answer that ended as
+// FinishReasonMalformedOutput, whatever its text is.
 func (r LlmResponse) DecodeJSON(dst any) error {
+	if _, malformed := r.FinishReason.(FinishReasonMalformedOutput); malformed {
+		return NewParseError("the provider says that the output is malformed")
+	}
 	text := r.finalText()
 	if !rawJSONWellFormed([]byte(text)) {
 		return NewParseError("response text is not valid JSON: a string holds a lone surrogate")

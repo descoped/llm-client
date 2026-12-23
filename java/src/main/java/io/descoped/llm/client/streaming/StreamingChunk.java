@@ -354,7 +354,7 @@ public sealed interface StreamingChunk
     /**
      * A whole {@link io.descoped.llm.client.ContentBlock.ProviderTool} block.
      *
-     * @param provider provider that ran the tool
+     * @param provider provider whose object it is
      * @param data the provider's own object
      */
     record ProviderTool(ProviderKind provider, JsonValue.JsonObject data)

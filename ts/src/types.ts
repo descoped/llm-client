@@ -101,8 +101,8 @@ export type ContentBlock =
     }
   | { readonly kind: "redacted_thinking"; readonly data: string }
   /**
-   * What a provider did with a tool it runs itself, as its own JSON object. Send it back
-   * unchanged; only the same provider reads it.
+   * A piece of an answer in the provider's own JSON: what it did with a tool it runs itself, or a
+   * block that has no other kind here. Send it back unchanged; only the same provider reads it.
    */
   | {
       readonly kind: "provider_tool";
@@ -421,7 +421,6 @@ export type SafetyCategory =
   | { readonly kind: "blocklist" }
   | { readonly kind: "prohibited_content" }
   | { readonly kind: "sensitive_pii" }
-  | { readonly kind: "malformed_tool_call" }
   | { readonly kind: "cyber" }
   | { readonly kind: "bio" }
   | { readonly kind: "frontier_llm" }
@@ -438,6 +437,11 @@ export type FinishReason =
    * message to continue it.
    */
   | { readonly kind: "paused" }
+  /**
+   * The provider says that the output broke the form it had to have: the schema of the request, or that
+   * of a tool call. Discard the answer and run none of its tool calls (spec §2.4).
+   */
+  | { readonly kind: "malformed_output" }
   | { readonly kind: "filtered"; readonly reason: SafetyCategory };
 
 export interface TokenUsage {
@@ -729,9 +733,13 @@ function finalText(resp: LlmResponse): string {
 
 /**
  * Strictly parses the text of the final answer as JSON (NO markdown-fence stripping).
- * Throws `LlmClientError.parse(...)` on empty, fenced, or invalid JSON.
+ * Throws `LlmClientError.parse(...)` on empty, fenced, or invalid JSON, and on an answer that ended as
+ * `malformed_output`, whatever its text is.
  */
 export function responseParseJson(resp: LlmResponse): JsonValue {
+  if (resp.finish_reason.kind === "malformed_output") {
+    throw LlmClientError.parse("the provider says that the output is malformed");
+  }
   const raw = finalText(resp);
   if (raw.trim().length === 0) {
     throw LlmClientError.parse("response contains no JSON text");
@@ -1849,10 +1857,17 @@ export function parseImageRequest(value: unknown): ImageRequest {
   };
 }
 
-/** The audio format of a speech request; `pcm` is 16-bit samples without a header. */
-export type SpeechFormat = "wav" | "pcm" | "mp3";
+/** The audio format of a speech request; `pcm` is 16-bit samples without a header, `opus` is Opus in Ogg. */
+export type SpeechFormat = "wav" | "pcm" | "mp3" | "opus" | "aac" | "flac";
 
-export const ALL_SPEECH_FORMATS = allOf<SpeechFormat>({ wav: true, pcm: true, mp3: true });
+export const ALL_SPEECH_FORMATS = allOf<SpeechFormat>({
+  wav: true,
+  pcm: true,
+  mp3: true,
+  opus: true,
+  aac: true,
+  flac: true,
+});
 
 /** A text to read aloud with `SpeechGenerator.generateSpeech` (`spec/v0.3.md` §7.5). */
 export interface SpeechRequest {
@@ -1977,7 +1992,6 @@ export function parseSafetyCategory(value: unknown): SafetyCategory {
     case "blocklist":
     case "prohibited_content":
     case "sensitive_pii":
-    case "malformed_tool_call":
     case "cyber":
     case "bio":
     case "frontier_llm":
@@ -2004,6 +2018,7 @@ export function parseFinishReason(value: unknown): FinishReason {
     case "stop_sequence":
     case "tool_use":
     case "paused":
+    case "malformed_output":
       rejectUnknownKeys(obj, FINISH_SIMPLE_KEYS, `FinishReason.${kind}`);
       return { kind };
     case "filtered":

@@ -12,7 +12,14 @@ import {
   type DecisionRequest,
   type DecisionResponse,
 } from "../decision.js";
-import { CallSpec, classifyGenericStatus, HttpEgress, retryAfterSeconds, type ErrorResponse } from "../egress.js";
+import {
+  CallSpec,
+  classifyGenericStatus,
+  HttpEgress,
+  retryAfterSeconds,
+  type EgressOptions,
+  type ErrorResponse,
+} from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { decisionTokens } from "../observer.js";
@@ -984,7 +991,7 @@ function buildChatBody(
   stream: boolean,
   dialect: ChatDialect,
   profile: ProviderProfile,
-  options: ResolvedClientOptions,
+  options: EgressOptions,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: request.model,

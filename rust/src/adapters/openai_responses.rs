@@ -2,9 +2,9 @@ use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     DEFAULT_DOCUMENT_NAME, NO_ERROR_MESSAGE, StreamBlocks, canonical_json, citation_span,
     embeddings, event_object, extract_single_system_text, images, is_openai_context_overflow,
-    is_openai_quota_code, json_object, media_url, no_answer, no_open_call, non_empty,
+    is_openai_quota_code, json_entry, json_object, media_url, no_answer, no_open_call, non_empty,
     openai_decisions, openai_transient_status, parse_openai_error, parse_openai_models_list, put,
-    tool_arguments, tool_result_output, transcription, url_citation, wire_location,
+    tool_arguments, tool_result_output, transcription, typed_entry, url_citation, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
@@ -838,20 +838,6 @@ fn file_citation(annotation: &Value) -> Option<Citation> {
     })
 }
 
-/// Output items of the tools OpenAI runs itself, kept whole.
-fn is_provider_tool_item(kind: &str) -> bool {
-    matches!(
-        kind,
-        "web_search_call"
-            | "code_interpreter_call"
-            | "file_search_call"
-            | "mcp_list_tools"
-            | "mcp_call"
-            | "tool_search_call"
-            | "tool_search_output"
-    )
-}
-
 /// The id of a call's item: its `call_id`, else its `id`, else a minted one (spec §7).
 fn call_id(item: &Value) -> String {
     non_empty(item, "call_id")
@@ -884,14 +870,18 @@ fn computer_call(item: &Value) -> (String, Option<Map<String, Value>>) {
 const COMPUTER: &str = "computer";
 
 /// The text of a `message` output item, its `output_text` and `refusal` parts, and whether it held a
-/// refusal.
-fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
+/// refusal. A part of another type cannot go back on its own, so it fails the call (spec §7).
+fn message_content(
+    item: &Value,
+    content: &mut Vec<ContentBlock>,
+) -> Result<bool, LlmProviderError> {
     let mut refusal = false;
     let phase = non_empty(item, "phase");
     if let Some(parts) = item.get("content").and_then(Value::as_array) {
         for p in parts {
-            match p.get("type").and_then(Value::as_str) {
-                Some("output_text") => {
+            let (_, kind) = typed_entry(Some(p), "a part of an OpenAI message")?;
+            match kind {
+                "output_text" => {
                     if let Some(t) = p.get("text").and_then(Value::as_str)
                         && !t.is_empty()
                     {
@@ -908,7 +898,7 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
                         });
                     }
                 }
-                Some("refusal") => {
+                "refusal" => {
                     refusal = true;
                     if let Some(t) = p.get("refusal").and_then(Value::as_str)
                         && !t.is_empty()
@@ -921,11 +911,15 @@ fn message_content(item: &Value, content: &mut Vec<ContentBlock>) -> bool {
                         });
                     }
                 }
-                _ => {}
+                _ => {
+                    return Err(LlmProviderError::parse(format!(
+                        "an OpenAI message has a part of type {kind}, which the client does not know"
+                    )));
+                }
             }
         }
     }
-    refusal
+    Ok(refusal)
 }
 
 /// The text of a `reasoning` item: its `content`, or its `summary` when that has none (spec §7). The
@@ -1024,9 +1018,9 @@ fn parse_responses_body(
         .and_then(Value::as_array)
         .ok_or_else(|| no_answer("Responses", "output"))?
     {
-        let ty = item.get("type").and_then(Value::as_str).unwrap_or("");
-        match ty {
-            "message" => saw_refusal |= message_content(item, &mut content),
+        let (object, kind) = typed_entry(Some(item), "an OpenAI output item")?;
+        match kind {
+            "message" => saw_refusal |= message_content(item, &mut content)?,
             "reasoning" => {
                 let text = thinking_text(item);
                 let encrypted = non_empty(item, "encrypted_content");
@@ -1089,19 +1083,15 @@ fn parse_responses_body(
                     namespace: None,
                 });
             }
-            kind if is_provider_tool_item(kind) => {
-                if let Some(data) = item.as_object() {
-                    content.push(ContentBlock::ProviderTool {
-                        provider: ProviderKind::Openai,
-                        data: data.clone(),
-                    });
-                }
-            }
             "refusal" => {
                 saw_refusal = true;
                 content.extend(refusal_item(item));
             }
-            _ => {}
+            // Every other item is kept whole, whatever its type is (spec §7).
+            _ => content.push(ContentBlock::ProviderTool {
+                provider: ProviderKind::Openai,
+                data: object.clone(),
+            }),
         }
     }
 
@@ -1114,7 +1104,8 @@ fn parse_responses_body(
             FinishReason::EndTurn
             | FinishReason::ToolUse
             | FinishReason::StopSequence
-            | FinishReason::Paused => {
+            | FinishReason::Paused
+            | FinishReason::MalformedOutput => {
                 return Err(LlmProviderError::parse(
                     "OpenAI function_call cut off in a completed response",
                 ));
@@ -1313,13 +1304,14 @@ impl ResponsesStreamTranslator {
             push_breaks(chunks, breaks);
         }
         let item = val.get("item").unwrap_or(&Value::Null);
+        json_entry(Some(item), "an OpenAI output item")?;
         let ty = opened
             .as_deref()
             .or_else(|| item.get("type").and_then(Value::as_str))
             .unwrap_or("");
         match ty {
             "function_call" => self.function_call_done(idx, item, chunks)?,
-            OPENAI_COMPUTER_CALL if item.is_object() => {
+            OPENAI_COMPUTER_CALL => {
                 let (id, input) = computer_call(item);
                 chunks.push(StreamingChunk::ToolUseStart {
                     id,
@@ -1353,21 +1345,20 @@ impl ResponsesStreamTranslator {
                     self.saw_refusal = true;
                     content.extend(refusal_item(item));
                 } else {
-                    self.saw_refusal |= message_content(item, &mut content);
+                    self.saw_refusal |= message_content(item, &mut content)?;
                 }
                 if !is_streamed {
                     self.whole_text(idx, content, chunks);
                 }
             }
-            ty if is_provider_tool_item(ty) => {
-                if let Some(data) = item.as_object() {
-                    chunks.push(StreamingChunk::ProviderTool {
-                        provider: ProviderKind::Openai,
-                        data: data.clone(),
-                    });
-                }
+            // Every other item is kept whole, whatever its type is (spec §7).
+            _ => {
+                let (object, _) = typed_entry(Some(item), "an OpenAI output item")?;
+                chunks.push(StreamingChunk::ProviderTool {
+                    provider: ProviderKind::Openai,
+                    data: object.clone(),
+                });
             }
-            _ => {}
         }
         Ok(())
     }

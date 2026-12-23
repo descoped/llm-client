@@ -199,6 +199,7 @@ impl StreamAggregator {
             match finish_reason {
                 FinishReason::MaxTokens
                 | FinishReason::StopSequence
+                | FinishReason::MalformedOutput
                 | FinishReason::Filtered { .. } => {
                     self.tool_use_buf = None;
                 }

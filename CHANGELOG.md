@@ -7,6 +7,39 @@ All notable changes to `descoped/llm-client` are documented here.
 - **Thinking that comes as `reasoning_text` on the `openai` provider.** A `reasoning` item of the Responses API has a
   `summary` and a `content`. The client read only the `summary`, so thinking that a server sends in `content` was
   missing, in `dispatch` and on a stream. It is now the text of the `thinking` block.
+- **Output of a type the client does not know is no longer dropped.** An Anthropic content block, an output item of
+  OpenAI's Responses API or a Gemini part of an unknown type was missing from the answer without a sign. It is now a
+  `provider_tool` block with the whole object as `data`, in its place, and goes back to the provider unchanged. This
+  also covers types the vendors document today, such as Anthropic's `container_upload` and `compaction` and OpenAI's
+  `image_generation_call` and `compaction`. When a block cannot be kept whole, the call fails as `parse`, and the error
+  names the type: a stream brings a delta the client cannot put into the block, or an OpenAI message has a part of an
+  unknown type. An entry that is no JSON object, or has no `type` where the API gives it one, is `parse` too.
+- **A finish reason for malformed output.** `malformed_output` says that the output broke the schema of the request or
+  the form of a tool call. Anthropic's `schema_enforcement_failed` and Gemini's `MALFORMED_FUNCTION_CALL`,
+  `UNEXPECTED_TOOL_CALL` and `MALFORMED_RESPONSE` give it. They were `filtered` before, which reads as a content filter.
+  Discard such an answer and run none of its tool calls. `parse_json` refuses it as `parse`, and
+  `extract_coerced_response` with the new `CoercionError` `malformed_output`. A transcript, an image or speech that
+  Gemini ends this way is `parse`. The safety category `malformed_tool_call` is removed.
+- **Private authorities and client certificates.** `trust_anchors_pem` gives a provider the authorities it trusts, in
+  place of the default roots. `client_identity` gives it a certificate chain and a private key for a server that asks
+  its callers for a certificate. Both are PEM text, both are checked before any call, and the server's certificate and
+  host name are always verified.
+- **Trace context.** `trace_context` is a callback that gives each HTTP attempt its W3C `traceparent` and `tracestate`,
+  so a gateway or the Claude API can join the caller's trace.
+- **Text-to-speech as Opus, AAC and FLAC.** `SpeechFormat` has `opus`, `aac` and `flac` next to `wav`, `pcm` and `mp3`.
+  No speech model of Gemini makes them, so a request for one is refused there before the call.
+- **Go: a `Limiter` gets the context of the caller.** `Acquire` got the context of the running call, so a call the
+  limiter made with it was reported as an attempt of that call.
+- **Java: a JVM property no longer turns off the check of the host name.** The JDK property
+  `jdk.internal.httpclient.disableHostnameVerification` has no effect on a provider. In TypeScript the same holds for
+  `rejectUnauthorized: false` on Node's global agent.
+- **Rust: a local server needs no certificates.** On a machine without root certificates, such as a minimal container,
+  a provider on `http://127.0.0.1` could not be built. It reads no certificates now. For an `https://` provider on such
+  a machine, the error says that none were found.
+- **Rust: `preserve_order` is a feature of the crate.** The crate turned on `preserve_order` of `serde_json`, which
+  Cargo then turns on for every crate of the build. It is now a feature that is on by default. With
+  `default-features = false`, `serde_json` keeps the setting of the caller's build, and without it a schema goes out
+  with its keys sorted.
 
 ## 0.3.2 - 2026-12-23
 

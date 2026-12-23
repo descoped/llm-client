@@ -30,6 +30,12 @@ cargo add tokio-stream
 The crate sends HTTP requests with `reqwest` backed by `rustls` (no OpenSSL dependency) on `tokio`, with HTTP redirects
 disabled via `reqwest::redirect::Policy::none()`.
 
+The crate's feature `preserve_order` is on by default. It turns on the feature of that name in `serde_json`, so a
+schema goes out with its keys in the order you wrote them, and Cargo then applies it to every crate of your build. If
+your own code needs the sorted keys that `serde_json` has without it, add the crate with
+`cargo add descoped-llm-client --no-default-features`. Schemas then go out with sorted keys, and models write the
+fields of an answer in the order of the schema.
+
 ## Building a provider and dropping secrets
 
 See [Providers and endpoints](providers.md), [Credentials](credentials.md), and [Secrets](secrets.md) for endpoint
@@ -244,7 +250,7 @@ the desired fields and fill the rest with `..Default::default()`.
 | `FileFilter::Object(Map)`, `FileFilter::Expression(String)` | `FileSearch.filter` for `openai` and `gemini` |
 | `McpServer::new(name, url)` | MCP server definition; `authorization` accepts `ProviderCredential::oauth_bearer` |
 | `reply.container_id()` | `Option<&str>` passed to `CodeExecution { container }` on follow-up calls |
-| `ContentBlock::ProviderTool { provider, data }` | Provider-executed tool event as a provider-specific JSON object |
+| `ContentBlock::ProviderTool { provider, data }` | Provider-executed tool event, or a block of an unknown type, as a provider-specific JSON object |
 | `ContentBlock::Text { citations, .. }` | Source citations (`Vec<Citation>`) attached to text |
 | `reply.usage.web_search_requests` | `Option<u64>` count of billed web search requests |
 | `FinishReason::Paused` | Paused turn to replay on the next request |
@@ -424,7 +430,7 @@ does not implement `std::error::Error`, so map it before using `?`. `parse_json(
 
 For tool coercion, `coerce_via_tool_use(name, description, schema)` returns `(ToolDefinition, ToolChoice)`, and
 `extract_coerced_response(&reply, name)` returns `Result<&Map<String, Value>, CoercionError>` borrowed from the
-response. `CoercionError` has variants `NoToolUseBlock` and `ToolNameMismatch { expected, found }`.
+response. `CoercionError` has variants `NoToolUseBlock`, `ToolNameMismatch { expected, found }`, and `MalformedOutput`.
 
 ```rust
 use descoped_llm_client::{
@@ -811,6 +817,54 @@ Observed output against `tck/server` (`wire/openai-responses/err-cancel-in-fligh
 
 ```text
 cancel result: kind=cancelled (cancelled by caller)
+```
+
+## Certificates and trace context
+
+See [Certificates of one provider](providers.md#certificates-of-one-provider) and
+[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+
+`ClientIdentity::new` checks the certificate and the key and returns a `Result`. The options take the identity, and its
+key is wiped once the provider is built. `trace_context` is an `Arc<dyn TraceContextSource>`, called on the thread that
+polls the call.
+
+```rust
+use descoped_llm_client::{
+    ClientIdentity, ClientOptions, LlmProviderError, Provider, TraceContext, TraceContextSource,
+    openai_compatible_with,
+};
+use std::sync::Arc;
+
+#[derive(Debug)]
+struct FixedTrace(String);
+
+impl TraceContextSource for FixedTrace {
+    fn trace_context(&self) -> Option<TraceContext> {
+        Some(TraceContext {
+            traceparent: self.0.clone(),
+            tracestate: None,
+        })
+    }
+}
+
+fn gateway(
+    api_key: String,
+    ca: String,
+    chain: String,
+    key: String,
+) -> Result<Arc<dyn Provider>, LlmProviderError> {
+    let trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    openai_compatible_with(
+        "https://gateway.example",
+        Some(api_key),
+        ClientOptions {
+            trust_anchors_pem: Some(ca),
+            client_identity: Some(ClientIdentity::new(chain, key)?),
+            trace_context: Some(Arc::new(FixedTrace(trace.into()))),
+            ..Default::default()
+        },
+    )
+}
 ```
 
 ## Observer and cassettes

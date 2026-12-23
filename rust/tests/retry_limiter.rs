@@ -7,7 +7,8 @@ use descoped_llm_client::{
     CancellationToken, ClientOptions, Limiter, LlmObserver, LlmProviderError, LlmRequest, Message,
     Operation, Permit, Provider, ProviderKind, ProviderProfile, ProviderProfileParams,
     RateLimitReason, ResilientRetry, RetryBudgetParams, RetryContext, RetryDecision, RetryParams,
-    RetryPolicy, RetrySource, collect_stream, create_provider, parse_delay_hint,
+    RetryPolicy, RetrySource, TraceContext, TraceContextSource, collect_stream, create_provider,
+    parse_delay_hint,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -577,8 +578,8 @@ impl LlmObserver for SeenContext {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_observer_sees_the_callers_context() {
+/// A server that answers a rate limit first, then a stream. Gives its base URL.
+fn limited_then_streaming() -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -603,6 +604,12 @@ async fn the_observer_sees_the_callers_context() {
             socket.write_all(answer.as_bytes()).unwrap();
         }
     });
+    (base_url, server)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_observer_sees_the_callers_context() {
+    let (base_url, server) = limited_then_streaming();
     let observer = Arc::new(SeenContext::default());
     let profile = ProviderProfile::new(
         ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
@@ -626,6 +633,41 @@ async fn the_observer_sees_the_callers_context() {
     .await;
     server.join().unwrap();
     assert_eq!(*observer.0.lock().unwrap(), [Some("req-7"); 3]);
+}
+
+impl TraceContextSource for SeenContext {
+    fn trace_context(&self) -> Option<TraceContext> {
+        self.0.lock().unwrap().push(REQUEST_ID.get());
+        None
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_trace_context_callback_sees_the_callers_context() {
+    let (base_url, server) = limited_then_streaming();
+    let source = Arc::new(SeenContext::default());
+    let profile = ProviderProfile::new(
+        ProviderProfileParams::new("loopback", ProviderKind::OpenaiCompatible)
+            .with_base_url(base_url),
+    )
+    .unwrap();
+    let options = ClientOptions {
+        trace_context: Some(source.clone()),
+        ..ClientOptions::default()
+    };
+    let provider = create_provider(profile, None, options).unwrap();
+    WithRequestId(Box::pin(async {
+        let stream = provider
+            .chat()
+            .expect("a chat provider")
+            .dispatch_stream(request(), &CancellationToken::new())
+            .await
+            .unwrap();
+        collect_stream(stream, |_| {}).await.unwrap();
+    }))
+    .await;
+    server.join().unwrap();
+    assert_eq!(*source.0.lock().unwrap(), [Some("req-7"); 2]);
 }
 
 /// What the shared cases leave out of the HTTP-date rule (spec §6.2.4), the same rows in every language.

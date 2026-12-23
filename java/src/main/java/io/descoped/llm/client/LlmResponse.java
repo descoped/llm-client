@@ -175,14 +175,18 @@ public record LlmResponse(
 
     /**
      * Parses the text of the final answer strictly as JSON with no markdown-fence stripping, failing closed with
-     * {@link LlmProviderError.Parse} on empty, fenced, or malformed JSON ({@code spec/v0.3.md}
-     * §4.3).
+     * {@link LlmProviderError.Parse} on empty, fenced, or malformed JSON, and on an answer that ended as
+     * {@link FinishReason.MalformedOutput}, whatever its text is ({@code spec/v0.3.md} §4.3).
      *
      * @return parsed JSON value
      * @throws io.descoped.llm.client.error.LlmProviderException with {@link LlmProviderError.Parse}
-     *     if that text is empty or not valid JSON
+     *     if that text is empty or not valid JSON, or the output is malformed
      */
     public JsonValue parseJson() {
+        if (finishReason instanceof FinishReason.MalformedOutput) {
+            throw new LlmProviderError.Parse("the provider says that the output is malformed")
+                    .toException();
+        }
         String raw = finalText();
         if (raw.isBlank()) {
             throw new LlmProviderError.Parse("response text is not valid JSON: empty input")

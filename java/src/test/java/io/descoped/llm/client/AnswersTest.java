@@ -1,6 +1,10 @@
 package io.descoped.llm.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
@@ -19,6 +23,7 @@ import java.util.StringJoiner;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -239,12 +244,30 @@ class AnswersTest {
                 new Case("two server tools' calls, open at once", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"u\",\"name\":\"web_search\",\"input\":{}}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":1}\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "ok end_turn 0/0 [provider_tool, provider_tool]"),
                 new Case("a call before an empty text, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}},{\"type\":\"text\",\"text\":\"\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [tool_use t]"),
                 new Case("a call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t]"),
-                new Case("a call before a block of an unknown kind, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [tool_use t]"),
-                new Case("a call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t]"),
+                new Case("a call before a block of an unknown kind, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [tool_use t, provider_tool]"),
+                new Case("a call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"f\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [tool_use t, provider_tool]"),
                 new Case("a server tool's call before an empty text, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"text\",\"text\":\"\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [provider_tool]"),
                 new Case("a server tool's call before an empty text, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"),
-                new Case("a server tool's call before a block of an unknown kind, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [provider_tool]"),
-                new Case("a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool]"),
+                new Case("a server tool's call before a block of an unknown kind, cut off after it", "anthropic", false, "{\"content\":[{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}},{\"type\":\"other\"}],\"stop_reason\":\"max_tokens\"}", "ok max_tokens 0/0 [provider_tool, provider_tool]"),
+                new Case("a server tool's call before a block of an unknown kind, cut off after it, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s\",\"name\":\"web_search\",\"input\":{\"x\":1}}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_stop\",\"index\":1}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 [provider_tool, provider_tool]"),
+                new Case("a block without a type", "anthropic", false, "{\"content\":[{\"text\":\"a\"}],\"stop_reason\":\"end_turn\"}", "parse"),
+                new Case("a block without a type, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "parse"),
+                new Case("a block that is null", "anthropic", false, "{\"content\":[null],\"stop_reason\":\"end_turn\"}", "parse"),
+                new Case("a block that is null, in a stream", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":null}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "parse"),
+                new Case("a text delta for a block of an unknown kind", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n{\"type\":\"content_block_stop\",\"index\":0}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}", "parse"),
+                new Case("a block of an unknown kind that never ends, cut off", "anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"other\"}}\n{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}", "ok max_tokens 0/0 []"),
+                new Case("an output item without a type", "openai", false, "{\"output\":[{\"id\":\"x\"}]}", "parse"),
+                new Case("an output item without a type, in a stream", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"x\"}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}", "parse"),
+                new Case("an output item that is null", "openai", false, "{\"output\":[null]}", "parse"),
+                new Case("an output item that is null, in a stream", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":null}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}", "parse"),
+                new Case("a message part without a type", "openai", false, "{\"output\":[{\"type\":\"message\",\"content\":[{\"text\":\"a\"}]}]}", "parse"),
+                new Case("a message part without a type, in a stream", "openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[{\"text\":\"a\"}]}}\n{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}", "parse"),
+                new Case("a part that is null", "gemini", false, "{\"candidates\":[{\"content\":{\"parts\":[null]},\"finishReason\":\"STOP\"}]}", "parse"),
+                new Case("a part that is null, in a stream", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[null]},\"finishReason\":\"STOP\"}]}", "parse"),
+                new Case("a part with only a signature", "gemini", false, "{\"candidates\":[{\"content\":{\"parts\":[{\"thoughtSignature\":\"s\"}]},\"finishReason\":\"STOP\"}]}", "ok end_turn 0/0 []"),
+                new Case("a part with only a signature, in a stream", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[{\"thoughtSignature\":\"s\"}]},\"finishReason\":\"STOP\"}]}", "ok end_turn 0/0 []"),
+                new Case("a thought that is a call", "gemini", false, "{\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"functionCall\":{\"name\":\"f\"}}]},\"finishReason\":\"STOP\"}]}", "ok end_turn 0/0 [provider_tool]"),
+                new Case("a thought that is a call, in a stream", "gemini", true, "{\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"functionCall\":{\"name\":\"f\"}}]},\"finishReason\":\"STOP\"}]}", "ok end_turn 0/0 [provider_tool]"),
                 new Case("a response.incomplete without a status, in a stream", "openai", true, "{\"type\":\"response.incomplete\",\"response\":{\"output\":[],\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}", "ok max_tokens 0/0 []"));
 
     }
@@ -295,6 +318,46 @@ class AnswersTest {
                                             : chat.dispatch(REQUEST, cancel));
                         });
         assertEquals(c.expected(), outcome);
+    }
+
+    /** An answer with a type the client does not know, and the types the error names. */
+    private record UnknownType(String kind, boolean stream, String body, List<String> types) {}
+
+    private static final List<UnknownType> UNKNOWN_TYPES =
+            List.of(
+                    new UnknownType("anthropic", true, "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"invented_type\",\"body\":\"quoted\"}}\n{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"invented_delta\",\"body\":\"quoted\"}}", List.of("invented_type", "invented_delta")),
+                    new UnknownType("openai", false, "{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"invented_part\",\"body\":\"quoted\"}]}]}", List.of("invented_part")),
+                    new UnknownType("openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[{\"type\":\"invented_part\",\"body\":\"quoted\"}]}}", List.of("invented_part")));
+
+    @Test
+    void anErrorNamesTheUnknownTypeAndQuotesNothingElse() throws Exception {
+        CancellationToken cancel = CancellationToken.create();
+        for (UnknownType c : UNKNOWN_TYPES) {
+            String detail =
+                    answered(
+                            c.kind(),
+                            c.stream(),
+                            c.body(),
+                            provider -> {
+                                Chat chat = provider.chat().orElseThrow();
+                                LlmProviderException ex =
+                                        assertThrows(
+                                                LlmProviderException.class,
+                                                () -> {
+                                                    if (c.stream()) {
+                                                        chat.dispatchStream(REQUEST, cancel).collect();
+                                                    } else {
+                                                        chat.dispatch(REQUEST, cancel);
+                                                    }
+                                                });
+                                return assertInstanceOf(LlmProviderError.Parse.class, ex.error())
+                                        .detail();
+                            });
+            for (String type : c.types()) {
+                assertTrue(detail.contains(type), detail);
+            }
+            assertFalse(detail.contains("quoted"), detail);
+        }
     }
 
     /**

@@ -13,7 +13,7 @@ parsing message text.
 
 ## Provider error variants
 
-All six languages expose the same `LlmProviderError` kinds and fields. `upstream_timeout` carries a closed
+All five languages expose the same `LlmProviderError` kinds and fields. `upstream_timeout` carries a closed
 `UpstreamTimeoutPhase` value (`request_deadline`, `awaiting_response`, or `stream_idle`).
 
 | Kind | Fields | Category | Retryable | When it occurs |
@@ -27,7 +27,7 @@ All six languages expose the same `LlmProviderError` kinds and fields. `upstream
 | `transient` | `status`, `detail` | Vendor transient | Yes | Vendor returned `5xx`, mid-stream overload or server error, or OpenRouter `408` |
 | `upstream_timeout` | `phase` (`UpstreamTimeoutPhase`) | Network/vendor transient | Yes | Exceeded `request_deadline`, `awaiting_response`, or `stream_idle` |
 | `status` | `status`, `message` | Caller or vendor | No | Other non-2xx HTTP status (such as `400`, `401`, `403`, `404`, or refused `3xx` redirect) |
-| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), [strict transcription output validation](transcription.md#strict-output-validation) failure, [empty image response](images.md#policy-refusals-and-empty-responses), a [decision answer](decisions.md#errors) that breaks a rule, or strict `parse_json` failure |
+| `parse` | `detail` | Wire/parse failure | No | Malformed JSON, SSE `line_too_long` or `event_too_large`, aggregator error, oversized body, incomplete [embeddings](embeddings.md#request-and-response), [strict transcription output validation](transcription.md#strict-output-validation) failure, [empty image response](images.md#policy-refusals-and-empty-responses), a [decision answer](decisions.md#errors) that breaks a rule, an [output block that cannot be kept whole](provider-tools.md#blocks-of-an-unknown-type), or strict `parse_json` failure |
 | `http` | `detail` | Network transport | Caller decides | Transport failure such as DNS failure, TLS error, or connection reset |
 | `internal` | `detail` | Caller/invariant | No | Invariant violation such as unknown `tool_use_id`, multiple `system` messages, or cassette miss |
 
@@ -65,7 +65,7 @@ when invoked inside a provider call.
 | `ProfileError` | 7 (`unknown_field`, `invalid_id`, `missing_base_url`, `invalid_base_url`, `insecure_base_url`, `invalid_azure_config`, `field_not_honoured`) | Profile validation; see [Providers and endpoints](providers.md) |
 | `ModelRouteError` | 3 (`not_in_catalog`, `no_configured_provider`, `ambiguous_provider`) | Catalog routing; see [Models and routing](models-and-routing.md) |
 | `AggregatorError` | 7 (`overlapping_tool_use_start`, `unstarted_tool_use_delta`, `unstarted_tool_use_signature`, `unstarted_tool_use_stop`, `invalid_tool_args`, `missing_finish_reason`, `unterminated_tool_use`) | Stream folding (maps to `parse`); see [Streaming](streaming.md) |
-| `CoercionError` | 2 (`no_tool_use_block`, `tool_name_mismatch`) | Tool-coercion extraction; see [Structured output](structured-output.md) |
+| `CoercionError` | 3 (`no_tool_use_block`, `tool_name_mismatch`, `malformed_output`) | Tool-coercion extraction; see [Structured output](structured-output.md) |
 | `SseParseError` | 2 (`line_too_long` over 32 MiB, `event_too_large` over 32 MiB per event) | Bounded SSE framing (maps to `parse`); see [Streaming](streaming.md) |
 | `DialectViolation` | `path`, `reason` | What `validate_dialect` finds in a schema; see [Structured output](structured-output.md) |
 

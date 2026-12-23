@@ -146,16 +146,23 @@ const (
 	// SpeechFormatPCM is 16-bit samples without a header.
 	SpeechFormatPCM SpeechFormat = "pcm"
 	SpeechFormatMP3 SpeechFormat = "mp3"
+	// SpeechFormatOpus is Opus in an Ogg container.
+	SpeechFormatOpus SpeechFormat = "opus"
+	SpeechFormatAAC  SpeechFormat = "aac"
+	SpeechFormatFLAC SpeechFormat = "flac"
 )
 
 // AllSpeechFormats returns every closed variant of SpeechFormat.
 func AllSpeechFormats() []SpeechFormat {
-	return []SpeechFormat{SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3}
+	return []SpeechFormat{
+		SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3,
+		SpeechFormatOpus, SpeechFormatAAC, SpeechFormatFLAC,
+	}
 }
 
 func (f SpeechFormat) IsValid() bool {
 	switch f {
-	case SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3:
+	case SpeechFormatWAV, SpeechFormatPCM, SpeechFormatMP3, SpeechFormatOpus, SpeechFormatAAC, SpeechFormatFLAC:
 		return true
 	}
 	return false
@@ -337,7 +344,7 @@ func checkSpeechRequest(kind ProviderKind, req SpeechRequest) error {
 		return NewConfigurationError("request.input must not be empty")
 	}
 	if !req.Format.IsValid() {
-		return NewConfigurationError("request.format must be wav, pcm or mp3")
+		return NewConfigurationError("request.format must be wav, pcm, mp3, opus, aac or flac")
 	}
 	for _, field := range []struct {
 		name  string
@@ -404,14 +411,18 @@ func openAISpeechBody(req SpeechRequest, preferences any) (callBody, error) {
 	return jsonCallBody(body, req.ProviderOptions)
 }
 
-func geminiSpeechFormat(format SpeechFormat) string {
+// geminiSpeechFormat is Gemini's name of an audio format; it has none for every format.
+func geminiSpeechFormat(format SpeechFormat) (string, error) {
 	switch format {
 	case SpeechFormatWAV:
-		return "AUDIO_WAV"
+		return "AUDIO_WAV", nil
 	case SpeechFormatPCM:
-		return "AUDIO_L16"
+		return "AUDIO_L16", nil
 	case SpeechFormatMP3:
-		return "AUDIO_MP3"
+		return "AUDIO_MP3", nil
+	case SpeechFormatOpus, SpeechFormatAAC, SpeechFormatFLAC:
+		return "", NewConfigurationError(
+			"this provider cannot make " + string(format) + "; ask for wav, pcm or mp3")
 	}
 	panic("unreachable: unknown speech format " + string(format))
 }
@@ -425,11 +436,21 @@ func speechFormatType(format SpeechFormat) string {
 		return "audio/pcm"
 	case SpeechFormatMP3:
 		return "audio/mpeg"
+	case SpeechFormatOpus:
+		return "audio/ogg"
+	case SpeechFormatAAC:
+		return "audio/aac"
+	case SpeechFormatFLAC:
+		return "audio/flac"
 	}
 	panic("unreachable: unknown speech format " + string(format))
 }
 
 func geminiSpeechBody(req SpeechRequest) (callBody, error) {
+	mimeType, err := geminiSpeechFormat(req.Format)
+	if err != nil {
+		return callBody{}, err
+	}
 	part := map[string]any{"text": req.Input}
 	if req.Instructions != nil {
 		part["speechMetadata"] = map[string]any{"style": *req.Instructions}
@@ -440,7 +461,7 @@ func geminiSpeechBody(req SpeechRequest) (callBody, error) {
 			"voiceConfig": map[string]any{"prebuiltVoiceConfig": map[string]any{"voiceName": *req.Voice}},
 		}
 	}
-	config["responseFormat"] = map[string]any{"audio": map[string]any{"mimeType": geminiSpeechFormat(req.Format)}}
+	config["responseFormat"] = map[string]any{"audio": map[string]any{"mimeType": mimeType}}
 	body := map[string]any{
 		"contents":         []any{map[string]any{"role": "user", "parts": []any{part}}},
 		"generationConfig": config,

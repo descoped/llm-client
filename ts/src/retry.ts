@@ -50,7 +50,8 @@ export type RetryDecision =
  * Decides whether a failed attempt is retried. `decide` and `onSuccess` are synchronous, must not block,
  * and are called concurrently from many calls. A throw inside `decide` is contained and counts as `stop`.
  * A promise is not a decision: an `async` `decide` ends the call with `LlmClientError` kind `internal`.
- * A throw or a rejection inside `onSuccess` is contained and ignored.
+ * A throw or a rejection inside `onSuccess` is contained and ignored. An answer whose `x-should-retry` header is
+ * `false` ends the call without asking the policy (spec §6.2.1).
  */
 export interface RetryPolicy {
   decide(context: RetryContext): RetryDecision;

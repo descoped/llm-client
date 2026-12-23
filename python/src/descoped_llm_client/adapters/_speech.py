@@ -217,6 +217,7 @@ def openai_speech_body(request: SpeechRequest, preferences: Any) -> CallBody:
 
 
 def _gemini_format(format: SpeechFormat) -> str:
+    """Gemini's name of an audio format; it has none for every format."""
     match format:
         case SpeechFormat.WAV:
             return "AUDIO_WAV"
@@ -224,6 +225,10 @@ def _gemini_format(format: SpeechFormat) -> str:
             return "AUDIO_L16"
         case SpeechFormat.MP3:
             return "AUDIO_MP3"
+        case SpeechFormat.OPUS | SpeechFormat.AAC | SpeechFormat.FLAC:
+            raise LlmProviderError.configuration(
+                f"this provider cannot make {format.value}; ask for wav, pcm or mp3"
+            )
         case _:
             assert_never(format)
 
@@ -237,6 +242,12 @@ def _format_type(format: SpeechFormat) -> str:
             return "audio/pcm"
         case SpeechFormat.MP3:
             return "audio/mpeg"
+        case SpeechFormat.OPUS:
+            return "audio/ogg"
+        case SpeechFormat.AAC:
+            return "audio/aac"
+        case SpeechFormat.FLAC:
+            return "audio/flac"
         case _:
             assert_never(format)
 

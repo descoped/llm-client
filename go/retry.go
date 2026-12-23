@@ -22,7 +22,8 @@ const (
 
 // RetryPolicy decides whether a failed attempt is retried (spec §6.2.2). Decide is synchronous, must
 // not block, and is called concurrently from many calls. A panic inside it is recovered and counts as
-// RetryDecisionStop: the call returns the attempt's own error.
+// RetryDecisionStop: the call returns the attempt's own error. An answer whose x-should-retry header is false
+// ends the call without asking the policy (spec §6.2.1).
 //
 // A policy that keeps state across calls also implements SuccessRecorder.
 type RetryPolicy interface {

@@ -100,7 +100,7 @@ public final class GeminiProvider implements Provider {
 
     // Fields of a part, in a request and in an answer.
     private static final String PARTS = "parts";
-    private static final String THOUGHT = "thought";
+    private static final String THOUGHT_KEY = "thought";
     private static final String THOUGHT_SIGNATURE = "thoughtSignature";
     private static final String FUNCTION_CALL = "functionCall";
 
@@ -705,7 +705,7 @@ public final class GeminiProvider implements Provider {
                     Optional.of(
                             withSignature(
                                             JsonValue.objectBuilder()
-                                                    .put(THOUGHT, true)
+                                                    .put(THOUGHT_KEY, true)
                                                     .put("text", text),
                                             signature)
                                     .build());
@@ -735,7 +735,7 @@ public final class GeminiProvider implements Provider {
             // (spec §7), so neither is sent.
             case ContentBlock.ProviderTool(var provider, var data)
                     when provider == ProviderKind.GEMINI
-                            && isProviderToolPart(data)
+                            && !isMetadata(data)
                             && !isUntypedToolPart(data) ->
                     Optional.of(data);
             case ContentBlock.ProviderTool _ -> Optional.empty();
@@ -903,8 +903,8 @@ public final class GeminiProvider implements Provider {
             case "BLOCKLIST" -> FinishReason.filtered(SafetyCategory.BLOCKLIST);
             case "PROHIBITED_CONTENT" -> FinishReason.filtered(SafetyCategory.PROHIBITED_CONTENT);
             case "SPII" -> FinishReason.filtered(SafetyCategory.SENSITIVE_PII);
-            case "MALFORMED_FUNCTION_CALL" ->
-                    FinishReason.filtered(SafetyCategory.MALFORMED_TOOL_CALL);
+            case "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "MALFORMED_RESPONSE" ->
+                    FinishReason.MALFORMED_OUTPUT;
             default -> FinishReason.filtered(SafetyCategory.other(raw));
         };
     }
@@ -1019,19 +1019,47 @@ public final class GeminiProvider implements Provider {
                                         .isPresent());
     }
 
-    private static final List<String> PROVIDER_TOOL_PARTS =
-            List.of(
-                    "toolCall",
-                    "toolResponse",
-                    "executableCode",
-                    "codeExecutionResult",
-                    "inlineData");
-
     /**
-     * A part in which Gemini reports a call of its own tools, the answer to one, or a file one made.
+     * Whether the data of a {@code provider_tool} block is the metadata of an answer, which is no
+     * part of it (spec §7).
      */
-    private static boolean isProviderToolPart(JsonValue.JsonObject part) {
-        return PROVIDER_TOOL_PARTS.stream().anyMatch(part::containsKey);
+    private static boolean isMetadata(JsonValue.JsonObject data) {
+        return Set.of("groundingMetadata", "urlContextMetadata").containsAll(data.fields().keySet());
+    }
+
+    /** What a part of an answer is (spec §7). */
+    private enum PartForm {
+        THOUGHT,
+        CALL,
+        TEXT,
+        /** A part that no other kind of block holds: it is kept whole. */
+        WHOLE,
+        EMPTY;
+
+        /**
+         * Reads what {@code part} is. A field that is {@code null} counts as absent, and a part with
+         * no field but the marks of a thought holds nothing.
+         */
+        static PartForm of(JsonValue.JsonObject part) {
+            boolean hasText = part.getString("text").isPresent();
+            boolean holdsMore =
+                    part.fields().entrySet().stream()
+                            .anyMatch(
+                                    field ->
+                                            !field.getValue().isNull()
+                                                    && !THOUGHT_KEY.equals(field.getKey())
+                                                    && !THOUGHT_SIGNATURE.equals(field.getKey()));
+            if (Boolean.TRUE.equals(part.getBoolean(THOUGHT_KEY).orElse(null))) {
+                return hasText || !holdsMore ? THOUGHT : WHOLE;
+            }
+            if (part.getObject(FUNCTION_CALL).isPresent()) {
+                return CALL;
+            }
+            if (hasText) {
+                return TEXT;
+            }
+            return holdsMore ? WHOLE : EMPTY;
+        }
     }
 
     private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
@@ -1113,50 +1141,54 @@ public final class GeminiProvider implements Provider {
         content.add(block);
     }
 
-    /** The parts of a candidate's content that are objects, in order. */
+    /** The parts of a candidate's content, in order. */
     private static List<JsonValue.JsonObject> candidateParts(JsonValue.JsonObject cand) {
         return cand.getObject("content")
                 .flatMap(c -> c.getArray(PARTS))
                 .map(
                         parts ->
                                 parts.elements().stream()
-                                        .flatMap(p -> p.asObject().stream())
+                                        .map(p -> AdapterSupport.jsonEntry(p, "a Gemini part"))
                                         .toList())
                 .orElse(List.of());
     }
 
-    /** One part of an answer as a content block; empty for a part the client does not read. */
+    /** One part of an answer as a content block; empty for one that holds nothing. */
     private static Optional<ContentBlock> parsePart(
             JsonValue.JsonObject p, GeminiGrounding grounding) {
-        String sig = p.getString(THOUGHT_SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
-        if (Boolean.TRUE.equals(p.getBoolean(THOUGHT).orElse(null))) {
-            String text = p.getString("text").orElse("");
-            return text.isEmpty() && sig == null
-                    ? Optional.empty()
-                    : Optional.of(
-                            new ContentBlock.Thinking(
-                                    text, sig, null, sig == null ? null : ProviderKind.GEMINI));
-        }
-        Optional<JsonValue.JsonObject> call = p.getObject(FUNCTION_CALL);
-        if (call.isPresent()) {
-            JsonValue.JsonObject fc = call.get();
-            String name = fc.getString("name").orElse("");
-            return Optional.of(
-                    new ContentBlock.ToolUse(
-                            callId(fc, name), name, callArgs(fc.get("args")), sig));
-        }
-        Optional<String> text = p.getString("text").filter(t -> !t.isEmpty() || sig != null);
-        if (text.isPresent()) {
-            grounding.addText(text.get());
-            // A signature ends the block, as in a thought.
-            if (sig != null) {
-                grounding.closeText();
+        String sig = AdapterSupport.nonEmpty(p, THOUGHT_SIGNATURE).orElse(null);
+        String text = p.getString("text").orElse("");
+        return switch (PartForm.of(p)) {
+            case THOUGHT ->
+                    text.isEmpty() && sig == null
+                            ? Optional.empty()
+                            : Optional.of(
+                                    new ContentBlock.Thinking(
+                                            text,
+                                            sig,
+                                            null,
+                                            sig == null ? null : ProviderKind.GEMINI));
+            case CALL -> {
+                JsonValue.JsonObject fc = p.getObject(FUNCTION_CALL).orElseThrow();
+                String name = fc.getString("name").orElse("");
+                yield Optional.of(
+                        new ContentBlock.ToolUse(
+                                callId(fc, name), name, callArgs(fc.get("args")), sig));
             }
-            return Optional.of(new ContentBlock.Text(text.get(), List.of(), null, sig));
-        }
-        return isProviderToolPart(p)
-                ? Optional.of(new ContentBlock.ProviderTool(ProviderKind.GEMINI, p))
-                : Optional.empty();
+            case TEXT -> {
+                if (text.isEmpty() && sig == null) {
+                    yield Optional.empty();
+                }
+                grounding.addText(text);
+                // A signature ends the block, as in a thought.
+                if (sig != null) {
+                    grounding.closeText();
+                }
+                yield Optional.of(new ContentBlock.Text(text, List.of(), null, sig));
+            }
+            case WHOLE -> Optional.of(new ContentBlock.ProviderTool(ProviderKind.GEMINI, p));
+            case EMPTY -> Optional.empty();
+        };
     }
 
     /** A {@code functionCall}'s id, or {@code gemini:<name>:<uuid>} when it has none (spec §7). */
@@ -1312,48 +1344,54 @@ public final class GeminiProvider implements Provider {
                     || chunk instanceof StreamingChunk.TextSignature;
         }
 
-        /** The chunks of one part: a thought, a whole function call, a text or a tool part. */
+        /** The chunks of one part. */
         private void translatePart(JsonValue.JsonObject p, List<StreamingChunk> chunks) {
-            String sig = p.getString(THOUGHT_SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
-            if (Boolean.TRUE.equals(p.getBoolean(THOUGHT).orElse(null))) {
-                String t = p.getString("text").orElse("");
-                if (!t.isEmpty()) {
-                    grounding.closeText();
-                    chunks.add(new StreamingChunk.ThinkingDelta(t));
+            String sig = AdapterSupport.nonEmpty(p, THOUGHT_SIGNATURE).orElse(null);
+            String text = p.getString("text").orElse("");
+            switch (PartForm.of(p)) {
+                case THOUGHT -> {
+                    if (!text.isEmpty()) {
+                        grounding.closeText();
+                        chunks.add(new StreamingChunk.ThinkingDelta(text));
+                    }
+                    if (sig != null) {
+                        grounding.closeText();
+                        chunks.add(new StreamingChunk.ThinkingSignature(ProviderKind.GEMINI, sig));
+                    }
                 }
-                if (sig != null) {
+                case CALL -> {
+                    JsonValue.JsonObject fc = p.getObject(FUNCTION_CALL).orElseThrow();
+                    String name = fc.getString("name").orElse("");
+                    String argsStr = AdapterSupport.jsonInString(callArgs(fc.get("args")));
                     grounding.closeText();
-                    chunks.add(new StreamingChunk.ThinkingSignature(ProviderKind.GEMINI, sig));
+                    chunks.add(new StreamingChunk.ToolUseStart(callId(fc, name), name));
+                    chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
+                    if (sig != null) {
+                        chunks.add(new StreamingChunk.ToolUseSignature(sig));
+                    }
+                    chunks.add(StreamingChunk.TOOL_USE_STOP);
                 }
+                case TEXT -> textPart(text, sig, chunks);
+                case WHOLE -> {
+                    grounding.closeText();
+                    chunks.add(new StreamingChunk.ProviderTool(ProviderKind.GEMINI, p));
+                }
+                case EMPTY -> {}
+            }
+        }
+
+        /** A text part: its text and its signature, each when present. */
+        private void textPart(String text, @Nullable String sig, List<StreamingChunk> chunks) {
+            if (text.isEmpty() && sig == null) {
                 return;
             }
-            Optional<JsonValue.JsonObject> call = p.getObject(FUNCTION_CALL);
-            if (call.isPresent()) {
-                JsonValue.JsonObject fc = call.get();
-                String name = fc.getString("name").orElse("");
-                String argsStr = AdapterSupport.jsonInString(callArgs(fc.get("args")));
-                grounding.closeText();
-                chunks.add(new StreamingChunk.ToolUseStart(callId(fc, name), name));
-                chunks.add(new StreamingChunk.ToolUseDelta(argsStr));
-                if (sig != null) {
-                    chunks.add(new StreamingChunk.ToolUseSignature(sig));
-                }
-                chunks.add(StreamingChunk.TOOL_USE_STOP);
-                return;
+            grounding.addText(text);
+            if (!text.isEmpty()) {
+                chunks.add(new StreamingChunk.TextDelta(text));
             }
-            Optional<String> text = p.getString("text").filter(t -> !t.isEmpty() || sig != null);
-            if (text.isPresent()) {
-                grounding.addText(text.get());
-                if (!text.get().isEmpty()) {
-                    chunks.add(new StreamingChunk.TextDelta(text.get()));
-                }
-                if (sig != null) {
-                    grounding.closeText();
-                    chunks.add(new StreamingChunk.TextSignature(sig));
-                }
-            } else if (isProviderToolPart(p)) {
+            if (sig != null) {
                 grounding.closeText();
-                chunks.add(new StreamingChunk.ProviderTool(ProviderKind.GEMINI, p));
+                chunks.add(new StreamingChunk.TextSignature(sig));
             }
         }
     }

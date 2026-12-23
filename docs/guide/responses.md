@@ -62,6 +62,7 @@ in `end_turn` that contains a `tool_use` block normalizes to `tool_use`, in `dis
 | `stop_sequence` | Output matched a stop sequence (Anthropic `stop_sequence`) |
 | `tool_use` | Model emitted one or more tool calls |
 | `paused` | Provider paused mid-turn during provider-executed tool calls (Anthropic `pause_turn`); see [Paused turns](provider-tools.md#paused-turns) |
+| `malformed_output` | Vendor reports that the output broke the requested schema or tool-call format (Anthropic `schema_enforcement_failed`; Gemini `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, or `MALFORMED_RESPONSE`); see [Malformed output](#malformed-output) |
 | `filtered` | Output was blocked or refused; carries `reason: SafetyCategory` |
 
 When an OpenAI Responses reply is `incomplete`, truncated tool calls are dropped while retaining emitted text in both
@@ -83,12 +84,19 @@ returns `promptFeedback.blockReason` with no candidates, `content` is empty and 
 | `blocklist` | Gemini `BLOCKLIST` |
 | `prohibited_content` | Gemini `PROHIBITED_CONTENT` |
 | `sensitive_pii` | Gemini `SPII` |
-| `malformed_tool_call` | Gemini `MALFORMED_FUNCTION_CALL` |
 | `cyber` | Anthropic `stop_details.category = "cyber"` |
 | `bio` | Anthropic `stop_details.category = "bio"` |
 | `frontier_llm` | Anthropic `stop_details.category = "frontier_llm"` |
 | `general_harms` | Anthropic `stop_details.category = "general_harms"` |
 | `other` | Unrecognized vendor stop, filter or refusal category preserved verbatim in `reason` |
+
+### Malformed output
+
+A `malformed_output` response keeps its `content` and `usage` for logging and token accounting. Discard the rest: do not
+run its tool calls or append it to the conversation, because text and tool inputs can be truncated or break the schema.
+A tool call in it never changes the finish reason to `tool_use`. `parse_json()` fails with `parse` and
+`extract_coerced_response` with `malformed_output`, even when the content is valid JSON. llm-client does not retry the
+request; sending it again can succeed.
 
 ## Token usage accounting
 

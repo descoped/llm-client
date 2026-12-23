@@ -19,6 +19,7 @@ from descoped_llm_client.adapters._common import (
     is_openai_context_overflow,
     is_openai_quota_code,
     json_body,
+    json_entry,
     json_in_string,
     mcp_token,
     media_url,
@@ -33,6 +34,7 @@ from descoped_llm_client.adapters._common import (
     set_options,
     tool_arguments,
     tool_result_output,
+    typed_entry,
     url_citation,
     wire_domains,
     wire_location,
@@ -111,6 +113,7 @@ from descoped_llm_client.types import (
     FinishReason,
     FinishReasonEndTurn,
     FinishReasonFiltered,
+    FinishReasonMalformedOutput,
     FinishReasonMaxTokens,
     FinishReasonPaused,
     FinishReasonStopSequence,
@@ -533,18 +536,6 @@ def _parse_annotation(annotation: dict[str, Any]) -> Citation | None:
     return None
 
 
-# Output items of the tools OpenAI runs itself, kept whole.
-_PROVIDER_TOOL_ITEMS = (
-    "web_search_call",
-    "code_interpreter_call",
-    "file_search_call",
-    "mcp_list_tools",
-    "mcp_call",
-    "tool_search_call",
-    "tool_search_output",
-)
-
-
 def _media_part(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
     """An image or a document as one content part."""
     match block:
@@ -884,8 +875,8 @@ class _ResponseOutput:
         # A call cut off (incomplete, or arguments not an object): the stream leaves it open.
         self.saw_cut_call = False
 
-    def add(self, item: dict[str, Any]) -> None:
-        ty = item.get("type")
+    def add(self, raw_item: Any) -> None:
+        item, ty = typed_entry(raw_item, "an OpenAI output item")
         if ty == "message":
             self._message(item)
         elif ty == "reasoning":
@@ -894,21 +885,30 @@ class _ResponseOutput:
             self._function_call(item)
         elif ty == OPENAI_COMPUTER_CALL:
             self._computer_call(item)
-        elif ty in _PROVIDER_TOOL_ITEMS:
-            self.content.append(ProviderToolBlock(provider=ProviderKind.OPENAI, data=item))
         elif ty == "refusal":
             self._refusal(item)
+        else:
+            # Every other item is kept whole, whatever its type is (spec §7).
+            self.content.append(ProviderToolBlock(provider=ProviderKind.OPENAI, data=item))
 
     def _message(self, item: dict[str, Any]) -> None:
+        """Its output text and its refusals. A part of another type cannot go back on its own, so it
+        fails the call (spec §7)."""
         phase = non_empty_str(item.get("phase"))
-        for part in entries(item.get("content")):
-            part_type = part.get("type")
-            text = part.get("text")
-            if part_type == "output_text" and isinstance(text, str) and text:
-                citations = citations_in(part.get("annotations"), _parse_annotation)
-                self.content.append(TextBlock(text=text, citations=citations, phase=phase))
+        parts = item.get("content")
+        for raw_part in parts if isinstance(parts, list) else []:
+            part, part_type = typed_entry(raw_part, "a part of an OpenAI message")
+            if part_type == "output_text":
+                if (text := non_empty_str(part.get("text"))) is not None:
+                    citations = citations_in(part.get("annotations"), _parse_annotation)
+                    self.content.append(TextBlock(text=text, citations=citations, phase=phase))
             elif part_type == "refusal":
                 self._refusal(part, phase)
+            else:
+                raise LlmProviderError.parse(
+                    f"an OpenAI message has a part of type {part_type}, "
+                    "which the client does not know"
+                )
 
     def _refusal(self, refusal: dict[str, Any], phase: str | None = None) -> None:
         """A refusal, as a message part or an item of its own."""
@@ -993,10 +993,11 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     if isinstance(error, dict):
         raise _classify_error_object(error, fallback_model)
     _check_ended(status)
-    if not isinstance(val.get("output"), list):
+    items = val.get("output")
+    if not isinstance(items, list):
         raise no_answer("Responses", "output")
     output = _ResponseOutput()
-    for item in entries(val.get("output")):
+    for item in items:
         output.add(item)
 
     finish_reason: FinishReason
@@ -1020,6 +1021,7 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
                 | FinishReasonToolUse()
                 | FinishReasonStopSequence()
                 | FinishReasonPaused()
+                | FinishReasonMalformedOutput()
             ):
                 raise LlmProviderError.parse("OpenAI function_call cut off in a completed response")
             case _:
@@ -1182,8 +1184,7 @@ class _ResponsesStreamTranslator:
         """An output item ends, whole, by its type. What no delta brought is read from it, also when
         no ``added`` came before it (spec §7)."""
         idx = as_nonneg_int(val.get("output_index"))
-        raw_item = val.get("item")
-        item: dict[str, Any] = raw_item if isinstance(raw_item, dict) else {}
+        item = json_entry(val.get("item"), "an OpenAI output item")
         kind = self._open_items.pop(idx, None) or item.get("type")
         is_streamed = idx in self._streamed
         self._streamed.discard(idx)
@@ -1194,14 +1195,14 @@ class _ResponsesStreamTranslator:
             chunks.extend(breaks)
         if kind == "function_call":
             self._function_call_done(idx, item, chunks)
-        elif not item:
-            return
         elif kind == OPENAI_COMPUTER_CALL:
             self._computer_call_done(item, chunks)
-        elif kind in _PROVIDER_TOOL_ITEMS:
-            chunks.append(ProviderToolChunk(provider=ProviderKind.OPENAI, data=item))
-        else:
+        elif kind in ("message", "refusal", "reasoning"):
             self._content_done(idx, {**item, "type": kind}, chunks, is_streamed=is_streamed)
+        else:
+            # Every other item is kept whole, whatever its type is (spec §7).
+            typed_entry(item, "an OpenAI output item")
+            chunks.append(ProviderToolChunk(provider=ProviderKind.OPENAI, data=item))
 
     def _function_call_done(
         self, idx: int, item: dict[str, Any], chunks: list[StreamingChunk]

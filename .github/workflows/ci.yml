@@ -228,6 +228,9 @@ jobs:
           cargo test --locked
           # another crate of a caller's build can turn this feature on
           cargo test --locked --lib --features serde_json/arbitrary_precision
+          # a caller can turn preserve_order off
+          cargo clippy --all-targets --no-default-features -- -D warnings
+          cargo test --locked --lib --no-default-features
 
       - name: Verify 100% TCK parity report (Draft 2020-12)
         run: |

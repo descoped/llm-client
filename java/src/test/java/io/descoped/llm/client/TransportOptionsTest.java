@@ -1,0 +1,494 @@
+package io.descoped.llm.client;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.descoped.llm.client.error.LlmProviderError;
+import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.internal.egress.HttpEgress;
+import io.descoped.llm.client.json.JsonCodec;
+import io.descoped.llm.client.json.JsonValue;
+import io.descoped.llm.client.streaming.ChunkStream;
+import java.io.File;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Deque;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/**
+ * Trust anchors, client identity and trace context (spec sections 6.6 and 6.7): what the shared
+ * cases do not see.
+ */
+class TransportOptionsTest {
+    private static final LlmRequest PING =
+            LlmRequest.builder("m", List.of(Message.user("ping")), 16).build();
+
+    private static TckServerGuard server;
+    private static HttpClient control;
+
+    @BeforeAll
+    static void startServer() throws Exception {
+        server = TckServerGuard.start(TckServerGuard.repoRoot());
+        control = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+    }
+
+    @AfterAll
+    static void stopServer() {
+        control.close();
+        server.close();
+    }
+
+    @Test
+    void theClientIdentityMayBeClosedOnceTheProviderIsBuilt() throws Exception {
+        TckSession session = new TckSession("wire/transport/client-identity-pkcs8");
+        ClientIdentity identity = identity();
+        try (Provider provider =
+                session.provider(
+                        ClientOptions.builder()
+                                .trustAnchorsPem(TckConformanceTest.tlsFile("authority.pem"))
+                                .clientIdentity(identity))) {
+            identity.close();
+            assertTrue(identity.isClosed());
+            assertEquals(
+                    "Hi from local!",
+                    provider.chat().orElseThrow().dispatch(session.request).text());
+        }
+        session.verify();
+    }
+
+    @Test
+    void aClosedClientIdentityIsConfiguration() throws Exception {
+        ClientIdentity identity = identity();
+        identity.close();
+        ClientOptions options = ClientOptions.builder().clientIdentity(identity).build();
+        assertRefused(
+                "ClientOptions.clientIdentity",
+                () -> LlmProviders.openaiCompatible("https://127.0.0.1:1", options));
+    }
+
+    /** The JDK reads the property once, so a JVM of its own has it. */
+    @Test
+    void theHostNameIsCheckedAlsoWhenAJvmPropertyTurnsThatOff() throws Exception {
+        TckSession session = new TckSession("wire/transport/err-other-host");
+        String classPath =
+                Stream.of("jdk.module.path", "java.class.path")
+                        .map(System::getProperty)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.joining(File.pathSeparator));
+        String testClasses =
+                Path.of(getClass().getProtectionDomain().getCodeSource().getLocation().toURI())
+                        .toString();
+        Process child =
+                new ProcessBuilder(
+                                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                                "-Djdk.internal.httpclient.disableHostnameVerification=true",
+                                "-cp",
+                                testClasses + File.pathSeparator + classPath,
+                                Dispatch.class.getName(),
+                                session.baseUrl,
+                                TckConformanceTest.tlsFile("authority.pem"))
+                        .redirectErrorStream(true)
+                        .start();
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(30),
+                () -> {
+                    String printed = new String(child.getInputStream().readAllBytes(), UTF_8);
+                    assertEquals("Http", printed.strip());
+                });
+    }
+
+    /** Makes one call to {@code args[0]}, trusting {@code args[1]}, and prints how it ended. */
+    static final class Dispatch {
+        public static void main(String[] args) {
+            ClientOptions options = ClientOptions.builder().trustAnchorsPem(args[1]).build();
+            try (Provider provider = LlmProviders.openaiCompatible(args[0], "key", options)) {
+                System.out.println(provider.chat().orElseThrow().dispatch(PING).text());
+            } catch (LlmProviderException ex) {
+                System.out.println(ex.error().getClass().getSimpleName());
+            }
+        }
+    }
+
+    @Test
+    void theOptionsOfAProviderHoldNoTlsMaterial() throws Exception {
+        TraceContextSource source = () -> null;
+        ProviderProfile profile = profile("https://127.0.0.1:1");
+        try (ClientIdentity identity = identity()) {
+            ClientOptions given =
+                    ClientOptions.builder()
+                            .unaryDeadline(Duration.ofSeconds(7))
+                            .trustAnchorsPem(TckConformanceTest.tlsFile("authority.pem"))
+                            .clientIdentity(identity)
+                            .traceContext(source)
+                            .build();
+            try (HttpEgress egress = new HttpEgress(given, profile, () -> null)) {
+                ClientOptions kept = egress.options();
+                assertNull(kept.trustAnchorsPem());
+                assertNull(kept.clientIdentity());
+                assertEquals(
+                        ClientOptions.builder()
+                                .unaryDeadline(Duration.ofSeconds(7))
+                                .traceContext(source)
+                                .build(),
+                        kept);
+            }
+        }
+    }
+
+    @Test
+    void theTraceContextCallbackMayCloseTheProvider() throws Exception {
+        try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            AtomicReference<Provider> built = new AtomicReference<>();
+            AtomicInteger asked = new AtomicInteger();
+            ClientOptions options =
+                    ClientOptions.builder()
+                            .traceContext(
+                                    () -> {
+                                        asked.incrementAndGet();
+                                        built.get().close();
+                                        return null;
+                                    })
+                            .build();
+            String baseUrl = "http://127.0.0.1:" + listener.getLocalPort();
+            try (Provider provider = LlmProviders.openaiCompatible(baseUrl, options)) {
+                built.set(provider);
+                Chat chat = provider.chat().orElseThrow();
+                LlmProviderException ex =
+                        assertTimeoutPreemptively(
+                                Duration.ofSeconds(10),
+                                () ->
+                                        assertThrows(
+                                                LlmProviderException.class,
+                                                () -> chat.dispatch(PING)));
+                assertEquals(
+                        new LlmProviderError.Configuration("provider has been closed"), ex.error());
+            }
+            assertEquals(1, asked.get());
+            listener.setSoTimeout(200);
+            assertThrows(SocketTimeoutException.class, listener::accept, "a request was sent");
+        }
+    }
+
+    @Test
+    void theTraceContextCallbackSeesTheCallersThreadLocals() throws Exception {
+        ThreadLocal<Deque<TraceContext>> span = ThreadLocal.withInitial(ArrayDeque::new);
+        ClientOptions.Builder options =
+                ClientOptions.builder().traceContext(() -> span.get().poll());
+
+        // The server checks the headers of every request against the scenario's, a retry's too.
+        TckSession unary = new TckSession("wire/transport/trace-context-each-attempt");
+        span.get().addAll(unary.traceContexts());
+        try (Provider provider = unary.provider(options)) {
+            provider.chat().orElseThrow().dispatch(unary.request);
+        }
+        assertTrue(span.get().isEmpty(), "each answer of the scenario is asked for");
+        unary.verify();
+
+        TckSession streamed = new TckSession("wire/transport/trace-context-stream");
+        span.get().addAll(streamed.traceContexts());
+        try (Provider provider = streamed.provider(options);
+                ChunkStream stream =
+                        provider.chat().orElseThrow().dispatchStream(streamed.request)) {
+            stream.collect(_ -> {});
+        }
+        assertTrue(span.get().isEmpty(), "each answer of the scenario is asked for");
+        streamed.verify();
+    }
+
+    /** Fails before a request is sent, so there is no attempt to give a trace context to. */
+    @Test
+    void theTraceContextCallbackIsNotAskedForARequestThatCannotBeBuilt() {
+        AtomicInteger asked = new AtomicInteger();
+        ProviderCredential token = ProviderCredential.oauthBearer("mcp-token");
+        ClientOptions options =
+                ClientOptions.builder()
+                        .limiter(
+                                (_, _) -> {
+                                    token.close();
+                                    return _ -> {};
+                                })
+                        .traceContext(
+                                () -> {
+                                    asked.incrementAndGet();
+                                    return null;
+                                })
+                        .build();
+        McpServer server = new McpServer("docs", "https://mcp.example").withAuthorization(token);
+        try (Provider provider =
+                LlmProviders.anthropic("sk-test", "http://127.0.0.1:1", options)) {
+            Chat chat = provider.chat().orElseThrow();
+            LlmRequest request =
+                    LlmRequest.builder("m", List.of(Message.user("ping")), 16)
+                            .providerTools(List.of(new ProviderTool.Mcp(List.of(server))))
+                            .build();
+            LlmProviderException ex =
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request));
+            assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        }
+        assertEquals(0, asked.get());
+    }
+
+    @Test
+    void theKeyCharactersAreWipedAlsoWhenTheyAreRefused() throws Exception {
+        String chain = TckConformanceTest.tlsFile("client-ec.pem");
+        char[] key = TckConformanceTest.tlsFile("client-ec.pkcs8.key").toCharArray();
+        char[] sameKey = key.clone();
+        try (ClientIdentity identity = ClientIdentity.of(chain, key)) {
+            assertEquals("<redacted:client_identity>", identity.toString());
+            assertEquals(SecretStorage.defaultStorage(), identity.secretStorage());
+        }
+        assertArrayEquals(new char[key.length], key);
+        assertRefused(
+                "ClientIdentity.certificateChainPem",
+                () -> ClientIdentity.of("no certificate", sameKey));
+        assertArrayEquals(new char[sameKey.length], sameKey);
+    }
+
+    @Test
+    void anUnusableOptionIsRefusedByName() throws Exception {
+        String chain = TckConformanceTest.tlsFile("client-ec.pem");
+        String key = TckConformanceTest.tlsFile("client-ec.pkcs8.key");
+        assertRefused("ClientIdentity.certificateChainPem", () -> ClientIdentity.of(null, key));
+        assertRefused(
+                "ClientIdentity.privateKeyPem", () -> ClientIdentity.of(chain, (String) null));
+        for (String unreadable :
+                List.of(
+                        key.indent(2),
+                        key.replace("\n", ""),
+                        key.replace("-----END PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"),
+                        key.replace("-----END", "é\n-----END"),
+                        key.replace("-----END", "A\n-----END"),
+                        key + key)) {
+            assertRefused(
+                    "ClientIdentity.privateKeyPem", () -> ClientIdentity.of(chain, unreadable));
+        }
+        assertRefused(
+                "ClientIdentity has a key that does not belong to its certificate",
+                () -> ClientIdentity.of(chain, TckConformanceTest.tlsFile("server.key")));
+        ClientOptions noAnchor = ClientOptions.builder().trustAnchorsPem("no certificate").build();
+        assertRefused(
+                "ClientOptions.trustAnchorsPem",
+                () -> LlmProviders.openaiCompatible("https://127.0.0.1:1", noAnchor));
+    }
+
+    /** The key types JSSE authenticates a client with, beside those the shared cases have. */
+    @ParameterizedTest
+    @CsvSource({"Ed25519, ''", "EC, secp521r1", "RSASSA-PSS, 2048"})
+    void aKeyTypeThatTlsTakesIsAccepted(String algorithm, String size, @TempDir Path dir)
+            throws Exception {
+        String[] pem = keyPair(dir, algorithm, size);
+        try (ClientIdentity identity = ClientIdentity.of(pem[0], pem[1]);
+                Provider provider =
+                        LlmProviders.openaiCompatible(
+                                "https://127.0.0.1:1",
+                                ClientOptions.builder().clientIdentity(identity).build())) {
+            assertNotNull(provider);
+        }
+    }
+
+    @Test
+    void aKeyTypeThatTlsDoesNotTakeIsRefused(@TempDir Path dir) throws Exception {
+        String[] pem = keyPair(dir, "DSA", "2048");
+        assertRefused(
+                "ClientIdentity has a key that TLS does not take",
+                () -> ClientIdentity.of(pem[0], pem[1]));
+    }
+
+    /** The JDK reads a certificate on secp256k1 but has no signature for it, whatever the key is. */
+    @Test
+    void aCurveThatTlsDoesNotTakeIsNamedAsTheCause() throws Exception {
+        String chain =
+                """
+                -----BEGIN CERTIFICATE-----
+                MIIBiDCCAS2gAwIBAgIUfq7iKZsDmSDcBSMPkarCyP1egqswCgYIKoZIzj0EAwIw
+                KjEoMCYGA1UEAwwfbGxtLWNsaWVudCBUQ0sgY2xpZW50LXNlY3AyNTZrMTAgFw0y
+                NjEyMjMwMjQ1MTVaGA8yMTI2MTEyOTAyNDUxNVowKjEoMCYGA1UEAwwfbGxtLWNs
+                aWVudCBUQ0sgY2xpZW50LXNlY3AyNTZrMTBWMBAGByqGSM49AgEGBSuBBAAKA0IA
+                BKYdonRTh1tVnPwf1ZIcJc8C73JvsuEpGINvPUqrrNORC5XKoz6ebZHEFzDryRC2
+                EOjQ8p/4wySwSwf+vZpWIQmjMjAwMB0GA1UdDgQWBBRaJ7Evbld8qGCgQnW+m7Id
+                GSKzWjAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0kAMEYCIQDO7bXIc3Fv
+                Iavr2eUZFh5Sxupm0Z3jXUe95+P5rxnTpQIhAISt+gBd8O+NwNOSSD16C8JaOJ++
+                iBU3URegBF1r5Jy5
+                -----END CERTIFICATE-----
+                """;
+        String key = TckConformanceTest.tlsFile("client-ec.sec1.key");
+        assertRefused(
+                "ClientIdentity has a key that TLS does not take",
+                () -> ClientIdentity.of(chain, key));
+    }
+
+    private interface Refused {
+        AutoCloseable run() throws Exception;
+    }
+
+    /** {@code configuration}, with a text that names the option and holds none of the key. */
+    private static void assertRefused(String option, Refused refused) throws Exception {
+        LlmProviderException ex = assertThrows(LlmProviderException.class, refused::run);
+        LlmProviderError.Configuration error =
+                assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
+        assertTrue(error.message().startsWith(option), error.message());
+        String secret =
+                TckConformanceTest.tlsFile("client-ec.pkcs8.key")
+                        .lines()
+                        .skip(1)
+                        .findFirst()
+                        .orElseThrow();
+        assertFalse(ex.toString().contains(secret), ex.toString());
+        assertNull(ex.getCause());
+    }
+
+    private static ClientIdentity identity() throws IOException {
+        return ClientIdentity.of(
+                TckConformanceTest.tlsFile("client-ec.pem"),
+                TckConformanceTest.tlsFile("client-ec.pkcs8.key"));
+    }
+
+    private static ProviderProfile profile(String baseUrl) {
+        return ProviderProfile.of(
+                ProviderProfileParams.builder("gateway", ProviderKind.OPENAI_COMPATIBLE)
+                        .baseUrl(baseUrl)
+                        .build());
+    }
+
+    /** A self-signed certificate and its key as PEM, made by the JDK's keytool. */
+    private static String[] keyPair(Path dir, String algorithm, String size) throws Exception {
+        Path file = dir.resolve("client.p12");
+        List<String> command =
+                new ArrayList<>(
+                        List.of(
+                                Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+                                "-genkeypair",
+                                "-alias",
+                                "client",
+                                "-dname",
+                                "CN=client",
+                                "-storepass",
+                                "changeit",
+                                "-keystore",
+                                file.toString(),
+                                "-keyalg",
+                                algorithm));
+        if (!size.isEmpty()) {
+            command.addAll(List.of(size.startsWith("secp") ? "-groupname" : "-keysize", size));
+        }
+        Process keytool = new ProcessBuilder(command).redirectErrorStream(true).start();
+        String output = new String(keytool.getInputStream().readAllBytes());
+        assertEquals(0, keytool.waitFor(), output);
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        try (var in = Files.newInputStream(file)) {
+            store.load(in, "changeit".toCharArray());
+        }
+        return new String[] {
+            pem("CERTIFICATE", store.getCertificate("client").getEncoded()),
+            pem("PRIVATE KEY", store.getKey("client", "changeit".toCharArray()).getEncoded())
+        };
+    }
+
+    private static String pem(String label, byte[] der) {
+        return "-----BEGIN %s-----\n%s\n-----END %s-----\n"
+                .formatted(label, Base64.getMimeEncoder().encodeToString(der), label);
+    }
+
+    /** One scenario of {@code tck/wire/transport.json} at the test server. */
+    private static final class TckSession {
+        private final JsonValue.JsonObject scenario;
+        private final String id;
+        private final String baseUrl;
+        final LlmRequest request;
+
+        TckSession(String scenarioId) throws Exception {
+            Path file = TckServerGuard.repoRoot().resolve("tck/wire/transport.json");
+            this.scenario =
+                    JsonCodec.parse(Files.readString(file))
+                            .asObject()
+                            .orElseThrow()
+                            .getArray("scenarios")
+                            .orElseThrow()
+                            .elements()
+                            .stream()
+                            .map(s -> s.asObject().orElseThrow())
+                            .filter(s -> scenarioId.equals(s.getString("id").orElseThrow()))
+                            .findFirst()
+                            .orElseThrow();
+            this.request = LlmRequest.fromJson(scenario.get("request"));
+            JsonValue.JsonObject begun =
+                    post(
+                            "",
+                            JsonCodec.stringify(
+                                    JsonValue.objectBuilder().put("scenario_id", scenarioId).build()));
+            this.id = begun.getString("session_id").orElseThrow();
+            this.baseUrl = begun.getString("base_url").orElseThrow();
+        }
+
+        Provider provider(ClientOptions.Builder options) {
+            String key =
+                    scenario.getObject("credential").flatMap(c -> c.getString("key")).orElse(null);
+            return LlmProviders.openaiCompatible(baseUrl, key, options.build());
+        }
+
+        List<TraceContext> traceContexts() {
+            return scenario.getObject("client_options")
+                    .flatMap(o -> o.getArray("trace_context"))
+                    .orElseThrow()
+                    .elements()
+                    .stream()
+                    .map(answer -> answer.asObject().orElseThrow())
+                    .map(
+                            answer ->
+                                    new TraceContext(
+                                            answer.getString("traceparent").orElseThrow(),
+                                            answer.getString("tracestate").orElse(null)))
+                    .toList();
+        }
+
+        /** The server got the scenario's requests, each as it is written there. */
+        void verify() throws Exception {
+            JsonValue.JsonObject verified = post("/" + id + "/verify", "");
+            assertEquals(true, verified.getBoolean("ok").orElse(null), verified::toString);
+        }
+
+        private JsonValue.JsonObject post(String path, String body) throws Exception {
+            HttpRequest post =
+                    HttpRequest.newBuilder(
+                                    URI.create(server.baseUrl() + "/__tck/session" + path))
+                            .header("content-type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(body))
+                            .build();
+            return JsonCodec.parse(control.send(post, HttpResponse.BodyHandlers.ofString()).body())
+                    .asObject()
+                    .orElseThrow();
+        }
+    }
+}

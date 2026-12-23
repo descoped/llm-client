@@ -15,6 +15,7 @@ import type { AttemptOutcome, CallInfo, Limiter, Permit } from "./limiter.js";
 import {
   CHAT_CHUNKS,
   contain,
+  isThenable,
   reportAttemptEnd,
   type ChunkReading,
   type Operation,
@@ -26,6 +27,8 @@ import { Secrets } from "./redact.js";
 import type { RetryContext } from "./retry.js";
 import { compareCodeUnits } from "./routing.js";
 import { SseParser, SseParserError, type SseEvent } from "./sse.js";
+import { defaultAgent, tlsAgent } from "./tls.js";
+import { traceHeaders } from "./trace_context.js";
 import {
   requireSourceTextAccess,
   type LlmRequest,
@@ -352,6 +355,7 @@ function transportStepFailure(
 
 function sendNodeHttpRequest(
   req: OutboundRequest,
+  httpsAgent: https.Agent | undefined,
   connectTimeoutMs: number,
   stepTimeoutMs: number,
   timeoutPhase: UpstreamTimeoutPhase,
@@ -408,7 +412,8 @@ function sendNodeHttpRequest(
       const httpOpts = urlToHttpOptions(parsedUrl);
       clientReq = transport.request({
         ...httpOpts,
-        ...(isHttps ? {} : { agent: DIRECT_HTTP_AGENT }),
+        // Said on each request, so that NODE_TLS_REJECT_UNAUTHORIZED never turns it off (spec §6.6).
+        ...(isHttps ? { agent: httpsAgent ?? defaultAgent(), rejectUnauthorized: true } : { agent: DIRECT_HTTP_AGENT }),
         path: extractRawRequestTarget(req.url, parsedUrl),
         method: req.method,
         headers,
@@ -809,14 +814,6 @@ function checkDecision(decision: unknown): Decided {
   return { kind: "invalid" };
 }
 
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { then?: unknown }).then === "function"
-  );
-}
-
 function isPermit(value: unknown): value is Permit {
   return (
     typeof value === "object" &&
@@ -896,8 +893,13 @@ const ABANDONED_STREAMS = new FinalizationRegistry<Pick<StreamHead, "permit" | "
   },
 );
 
+/** The options a provider keeps: the TLS options are read once, when it is built (spec §6.6). */
+export type EgressOptions = Omit<ResolvedClientOptions, "trustAnchorsPem" | "clientIdentity">;
+
 export class HttpEgress {
-  readonly #options: ResolvedClientOptions;
+  readonly #options: EgressOptions;
+  /** The provider's own agent, when it has a TLS option; else its `https://` requests use the default one. */
+  readonly #httpsAgent: https.Agent | undefined;
   readonly #provider: string;
   readonly #kind: ProviderKind;
   readonly #credential: () => ProviderCredential | undefined;
@@ -918,7 +920,9 @@ export class HttpEgress {
         "ClientOptions.observer is honoured by createProvider and the direct factories only",
       );
     }
-    this.#options = options;
+    const { trustAnchorsPem, clientIdentity, ...kept } = options;
+    this.#httpsAgent = tlsAgent(profile, trustAnchorsPem, clientIdentity);
+    this.#options = kept;
     this.#provider = profile.id;
     this.#kind = profile.kind;
     this.#credential = credential;
@@ -935,7 +939,7 @@ export class HttpEgress {
     return new Secrets(own !== undefined ? [own, ...call.mcpCredentials] : call.mcpCredentials);
   }
 
-  get options(): ResolvedClientOptions {
+  get options(): EgressOptions {
     return this.#options;
   }
 
@@ -1090,7 +1094,7 @@ export class HttpEgress {
       try {
         stepTimeoutMs = this.#remaining(bounds);
         // Built only once admitted: a provider closed while the call waited fails here and sends nothing.
-        req = buildRequest();
+        req = this.#traced(buildRequest(), signal);
       } catch (err) {
         permit.release(asClientError(err, "building the request failed").error, undefined, undefined);
         throw err;
@@ -1101,6 +1105,7 @@ export class HttpEgress {
       try {
         const { response, controller } = await sendNodeHttpRequest(
           req,
+          this.#httpsAgent,
           this.#options.connectTimeoutMs,
           stepTimeoutMs,
           bounds.phase,
@@ -1172,6 +1177,21 @@ export class HttpEgress {
           assertNever(decided, "unhandled retry decision");
       }
     }
+  }
+
+  /** The attempt's request with its trace context, which the caller's callback gives (spec §6.7). */
+  #traced(req: OutboundRequest, signal: AbortSignal | undefined): OutboundRequest {
+    const source = this.#options.traceContext;
+    if (source === undefined) {
+      return req;
+    }
+    const headers = { ...req.headers, ...traceHeaders(source) };
+    // The callback may have cancelled the call or closed the provider: nothing is sent then.
+    const ended = endedError(signal, this.#closing.signal);
+    if (ended !== undefined) {
+      throw ended;
+    }
+    return { ...req, headers };
   }
 
   /**

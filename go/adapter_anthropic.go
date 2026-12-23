@@ -46,6 +46,10 @@ func NewAnthropicProvider(
 	if profile == nil || profile.Kind() != ProviderKindAnthropic {
 		return nil, NewConfigurationError("AnthropicProvider requires ProviderKindAnthropic")
 	}
+	client, err := newHTTPClient(options, profile)
+	if err != nil {
+		return nil, err
+	}
 	if cred == nil {
 		return nil, NewConfigurationError("anthropic provider requires a credential")
 	}
@@ -77,7 +81,7 @@ func NewAnthropicProvider(
 		authHeaderName:   authHeaderName,
 		authHeaderVal:    newSecretBytes(authHeaderVal),
 		sendOAuthBeta:    sendOAuthBeta,
-		egress:           newHTTPEgress(options, profile, cred),
+		egress:           newHTTPEgress(options, profile, cred, client),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -273,7 +277,7 @@ func (c anthropicChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 	translator := &anthropicStreamTranslator{
 		model: req.Model,
 		usage: make(map[string]any),
-		calls: make(map[uint64]*anthropicOpenCall),
+		open:  make(map[uint64]*anthropicOpenBlock),
 	}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
 }
@@ -425,11 +429,14 @@ func continuesPausedAnswer(msg Message) bool {
 }
 
 // isAnthropicMessageBlock tells a block of a message from the container of an answer, which is none
-// and so is not sent back (spec §7).
+// and so is not sent back (spec §7): it has no type, which every block has.
 func isAnthropicMessageBlock(data map[string]any) bool {
-	_, isContainer := data["container"]
-	return !isContainer
+	_, isBlock := data["type"]
+	return isBlock
 }
+
+// anthropicBlock names a block of an answer in an error.
+const anthropicBlock = "an Anthropic block"
 
 // anthropicCitations gives back the citations Anthropic gave, which it wants with their text.
 func anthropicCitations(citations []Citation) []any {
@@ -874,18 +881,6 @@ func parseAnthropicCitation(location map[string]any) (Citation, bool) {
 	}, true
 }
 
-// isAnthropicProviderTool reports whether a block is of a tool Anthropic runs itself, which is kept
-// whole.
-func isAnthropicProviderTool(blockType string) bool {
-	switch blockType {
-	case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result",
-		"bash_code_execution_tool_result", "text_editor_code_execution_tool_result",
-		"mcp_tool_listing", "mcp_tool_use", "mcp_tool_result", "tool_search_tool_result":
-		return true
-	}
-	return false
-}
-
 func mapAnthropicStopReason(stopReason string, stopDetails map[string]any) FinishReason {
 	switch stopReason {
 	case "end_turn":
@@ -898,6 +893,8 @@ func mapAnthropicStopReason(stopReason string, stopDetails map[string]any) Finis
 		return FinishReasonToolUse{}
 	case "pause_turn":
 		return FinishReasonPaused{}
+	case "schema_enforcement_failed":
+		return FinishReasonMalformedOutput{}
 	case "refusal":
 		cat, named := jsonString(stopDetails, "category")
 		var reason SafetyCategory
@@ -932,11 +929,7 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 		return nil, noAnswer("Anthropic", "content")
 	}
 	for _, rawBlock := range blocks {
-		b, ok := rawBlock.(map[string]any)
-		if !ok {
-			continue
-		}
-		block, err := parseAnthropicContentBlock(b)
+		block, err := parseAnthropicContentBlock(rawBlock)
 		if err != nil {
 			return nil, err
 		}
@@ -984,9 +977,12 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	}, nil
 }
 
-// parseAnthropicContentBlock reads one block of an answer's content, nil for one that is not kept.
-func parseAnthropicContentBlock(b map[string]any) (ContentBlock, error) {
-	ty, _ := jsonString(b, "type")
+// parseAnthropicContentBlock reads one block of an answer's content, nil for one that holds nothing.
+func parseAnthropicContentBlock(raw any) (ContentBlock, error) {
+	b, ty, err := typedEntry(raw, anthropicBlock)
+	if err != nil {
+		return nil, err
+	}
 	switch ty {
 	case "text":
 		if t, ok := jsonString(b, "text"); ok && t != "" {
@@ -1012,9 +1008,8 @@ func parseAnthropicContentBlock(b map[string]any) (ContentBlock, error) {
 	case "tool_use":
 		return parseAnthropicToolUse(b)
 	default:
-		if isAnthropicProviderTool(ty) {
-			return ProviderToolBlock{Provider: ProviderKindAnthropic, Data: b}, nil
-		}
+		// Every other block is kept whole, whatever its type is (spec §7).
+		return ProviderToolBlock{Provider: ProviderKindAnthropic, Data: b}, nil
 	}
 	return nil, nil
 }
@@ -1049,31 +1044,56 @@ func parseAnthropicToolUse(b map[string]any) (ContentBlock, error) {
 }
 
 // endsInAnthropicCall says whether the last block of an answer is a call: the caller's own, or one of a tool
-// Anthropic runs.
+// Anthropic runs, which has an input.
 func endsInAnthropicCall(blocks []any) bool {
 	if len(blocks) == 0 {
 		return false
 	}
 	last, _ := blocks[len(blocks)-1].(map[string]any)
-	kind, _ := jsonString(last, "type")
-	return kind == "tool_use" || kind == "server_tool_use" || kind == "mcp_tool_use"
+	_, hasInput := last["input"]
+	return hasInput || last["type"] == "tool_use"
 }
 
-// anthropicOpenCall is an open tool_use or provider tool block: as it started, and the joined pieces of its input.
-type anthropicOpenCall struct {
+// anthropicOpenBlock is an open tool_use block, or one that is kept whole: as it started, and the joined pieces of
+// its input.
+type anthropicOpenBlock struct {
+	kind  string
 	block map[string]any
 	input strings.Builder
 }
 
-func (c *anthropicOpenCall) isToolUse() bool { return c.block["type"] == "tool_use" }
+func (c *anthropicOpenBlock) isToolUse() bool { return c.kind == "tool_use" }
 
-// end is the chunks that end the call: the stop of a caller's tool, or a provider tool's block whole.
-func (c *anthropicOpenCall) end() ([]StreamingChunk, error) {
+// add puts a delta into a block that is kept whole. One it has no place for fails the call: the block would not
+// be what a unary answer gives (spec §7).
+func (c *anthropicOpenBlock) add(delta map[string]any) error {
+	kind, _ := jsonString(delta, "type")
+	switch {
+	case kind == "input_json_delta":
+		partial, err := toolArguments(delta, "partial_json")
+		c.input.WriteString(partial)
+		return err
+	case kind == "compaction_delta" && c.kind == "compaction":
+		for _, name := range []string{"content", "encrypted_content"} {
+			if value := delta[name]; value != nil {
+				c.block[name] = value
+			}
+		}
+		return nil
+	case kind == "":
+		kind = "(none)"
+	}
+	return NewParseError(fmt.Sprintf(
+		"a delta of type %s for an Anthropic block of type %s, which has no place for it", kind, c.kind))
+}
+
+// end is the chunks that end the block: the stop of a call, or a block that is kept whole.
+func (c *anthropicOpenBlock) end() ([]StreamingChunk, error) {
 	if !c.isToolUse() {
 		if c.input.Len() > 0 {
 			input, err := decodeJSONMap([]byte(c.input.String()))
 			if err != nil {
-				return nil, NewParseError("the input of an Anthropic server tool call must be a JSON object")
+				return nil, NewParseError("the input of an Anthropic block must be a JSON object")
 			}
 			c.block["input"] = input
 		}
@@ -1101,8 +1121,8 @@ type anthropicStreamTranslator struct {
 	model string
 	// usage holds the counts so far: those of message_delta replace those before them.
 	usage map[string]any
-	// calls holds the open calls by the index of their block.
-	calls  map[uint64]*anthropicOpenCall
+	// open holds the open calls and the open blocks that are kept whole, by the index of their block.
+	open   map[uint64]*anthropicOpenBlock
 	blocks streamBlocks
 	// citations are those not sent yet: they arrive before the text they follow.
 	citations []anthropicHeldCitation
@@ -1160,15 +1180,13 @@ func (t *anthropicStreamTranslator) messageStart(val map[string]any) []Streaming
 	return chunks
 }
 
-// contentBlockStart opens a block: a call of a caller's tool starts, redacted thinking comes whole, and a
-// block of a tool Anthropic runs is kept until it closes.
+// contentBlockStart opens a block, with what it already has.
 func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(val, "index")
-	cb, ok := jsonMap(val, "content_block")
-	if !ok {
-		return nil, nil
+	cb, kind, err := typedEntry(val["content_block"], anthropicBlock)
+	if err != nil {
+		return nil, err
 	}
-	kind, _ := jsonString(cb, "type")
 	chunks := t.sendCitations(nil)
 	switch kind {
 	// What the start already has comes before the deltas (spec §7).
@@ -1190,7 +1208,7 @@ func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) ([]Str
 		if _, err := anthropicToolInput(cb); err != nil {
 			return nil, err
 		}
-		t.calls[idx] = &anthropicOpenCall{block: cb}
+		t.open[idx] = &anthropicOpenBlock{kind: kind, block: cb}
 		id, _ := jsonString(cb, "id")
 		name, _ := jsonString(cb, "name")
 		chunks = append(chunks, ToolUseStartChunk{ID: id, Name: name, Toolset: toolsetOf(cb)})
@@ -1199,9 +1217,8 @@ func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) ([]Str
 			chunks = append(chunks, RedactedThinkingChunk{Data: d})
 		}
 	default:
-		if isAnthropicProviderTool(kind) {
-			t.calls[idx] = &anthropicOpenCall{block: cb}
-		}
+		// Every other block is kept whole, whatever its type is (spec §7).
+		t.open[idx] = &anthropicOpenBlock{kind: kind, block: cb}
 	}
 	return chunks, nil
 }
@@ -1209,21 +1226,20 @@ func (t *anthropicStreamTranslator) contentBlockStart(val map[string]any) ([]Str
 // contentBlockDelta adds to the open block: text, a citation of it, thinking, its signature, or a fragment
 // of a call's input.
 func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) ([]StreamingChunk, error) {
-	delta, ok := jsonMap(val, "delta")
-	if !ok {
-		return nil, nil
+	idx, _ := jsonUint64(val, "index")
+	delta, _ := jsonMap(val, "delta")
+	if block, open := t.open[idx]; open && !block.isToolUse() {
+		return nil, block.add(delta)
 	}
 	dt, _ := jsonString(delta, "type")
 	switch dt {
 	case "text_delta":
 		if text, ok := jsonString(delta, "text"); ok && text != "" {
-			idx, _ := jsonUint64(val, "index")
 			return t.blocks.push(nil, textBlockKey{idx}, text), nil
 		}
 	case "citations_delta":
 		location, _ := jsonMap(delta, "citation")
 		if citation, ok := parseAnthropicCitation(location); ok {
-			idx, _ := jsonUint64(val, "index")
 			t.citations = append(t.citations, anthropicHeldCitation{idx, citation})
 		}
 	case "thinking_delta":
@@ -1235,38 +1251,33 @@ func (t *anthropicStreamTranslator) contentBlockDelta(val map[string]any) ([]Str
 			return []StreamingChunk{ThinkingSignatureChunk{Provider: ProviderKindAnthropic, Signature: sig}}, nil
 		}
 	case "input_json_delta":
-		idx, _ := jsonUint64(val, "index")
 		return t.inputJSONDelta(idx, delta)
 	}
 	return nil, nil
 }
 
-// inputJSONDelta is a piece of the input of the open call at idx: that of a tool Anthropic runs is kept until its
-// block closes.
+// inputJSONDelta is a piece of the input of the open call at idx.
 func (t *anthropicStreamTranslator) inputJSONDelta(idx uint64, delta map[string]any) ([]StreamingChunk, error) {
 	partial, err := toolArguments(delta, "partial_json")
 	if err != nil || partial == "" {
 		return nil, err
 	}
-	call, open := t.calls[idx]
+	call, open := t.open[idx]
 	if !open {
 		return nil, noOpenCall()
 	}
 	call.input.WriteString(partial)
-	if !call.isToolUse() {
-		return nil, nil
-	}
 	return []StreamingChunk{ToolUseDeltaChunk{PartialArgs: partial}}, nil
 }
 
-// contentBlockStop closes a block: the call with its index ends, or a text block gives its citations.
+// contentBlockStop closes a block: the one with its index ends, or a text block gives its citations.
 func (t *anthropicStreamTranslator) contentBlockStop(val map[string]any) ([]StreamingChunk, error) {
 	idx, _ := jsonUint64(val, "index")
 	chunks := t.sendCitations(nil)
 	t.citations = slices.DeleteFunc(t.citations, func(held anthropicHeldCitation) bool { return held.idx == idx })
-	if call, open := t.calls[idx]; open {
-		delete(t.calls, idx)
-		ended, err := call.end()
+	if block, open := t.open[idx]; open {
+		delete(t.open, idx)
+		ended, err := block.end()
 		if err != nil {
 			return nil, err
 		}

@@ -32,7 +32,6 @@ fn unit_variants_refuse_unknown_keys() {
         "blocklist",
         "prohibited_content",
         "sensitive_pii",
-        "malformed_tool_call",
         "cyber",
         "bio",
         "frontier_llm",
@@ -40,7 +39,14 @@ fn unit_variants_refuse_unknown_keys() {
     ] {
         refused::<SafetyCategory>(json!({ "kind": kind, "reason": "x" }));
     }
-    for kind in ["end_turn", "max_tokens", "stop_sequence", "tool_use"] {
+    for kind in [
+        "end_turn",
+        "max_tokens",
+        "stop_sequence",
+        "tool_use",
+        "paused",
+        "malformed_output",
+    ] {
         refused::<FinishReason>(json!({ "kind": kind, "x": 1 }));
     }
     refused::<StreamingChunk>(json!({ "kind": "tool_use_stop", "id": "call_1" }));

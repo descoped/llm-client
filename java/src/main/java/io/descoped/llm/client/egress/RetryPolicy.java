@@ -20,6 +20,9 @@ import java.util.Optional;
  * onSuccess} throws, the egress contains the fault and ignores it. A {@link RetryDecision.Retry} whose delay is negative or not
  * a whole number of milliseconds ends the call with {@code LlmProviderError.Internal}.
  *
+ * <p>An answer whose {@code x-should-retry} header is {@code false} ends the call without asking the
+ * policy ({@code spec/v0.3.md} §6.2.1).
+ *
  * <p>llm-client ships {@link RateLimitRetry} (the default), {@link ResilientRetry} and {@link
  * NoRetry}; a caller may pass its own through {@code ClientOptions.retryPolicy}.
  */

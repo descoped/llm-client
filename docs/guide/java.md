@@ -416,7 +416,8 @@ See [Structured output](structured-output.md) for the cross-provider schema dial
 returns an `Optional<DialectViolation>` (`path()`, `reason()`), empty when valid, without throwing.
 `ToolCoercion.coerceViaToolUse(name, description, schema)` returns a `CoercedTool` (`tool()`, `toolChoice()`), and
 `ToolCoercion.extractCoercedResponse(reply, name)` extracts the tool arguments as a `JsonValue.JsonObject` or throws
-`CoercionException`, whose sealed `error()` is `NoToolUseBlock` or `ToolNameMismatch(expected, found)`.
+`CoercionException`, whose sealed `error()` is `NoToolUseBlock`, `ToolNameMismatch(expected, found)`, or
+`MalformedOutput`.
 
 ```java
 import io.descoped.llm.client.*;
@@ -452,6 +453,7 @@ try (var provider = LlmProviders.openai(
     System.out.println(switch (e.error()) {
         case CoercionError.NoToolUseBlock _ -> "no tool call in the answer";
         case CoercionError.ToolNameMismatch(var expected, var found) -> found + " called, not " + expected;
+        case CoercionError.MalformedOutput _ -> "the provider says that the output is malformed";
     });
 }
 ```
@@ -798,6 +800,34 @@ Output from both cancellation paths:
 token cancel -> cancelled
 thread interrupt -> cancelled flag=true
 ```
+
+## Certificates and trace context
+
+See [Certificates of one provider](providers.md#certificates-of-one-provider) and
+[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+
+`ClientIdentity.of` takes the key as a `String` or as a `char[]`, which it wipes, and an optional `SecretStorage`.
+`traceContext` is a `TraceContextSource`, called on the thread that performs the call; it may return `null`.
+
+```java
+import io.descoped.llm.client.*;
+import java.util.function.Supplier;
+
+static Provider gateway(
+        String apiKey, String ca, String chain, char[] key, Supplier<String> traceparent) {
+    try (ClientIdentity identity = ClientIdentity.of(chain, key)) {
+        ClientOptions options = ClientOptions.builder()
+                .trustAnchorsPem(ca)
+                .clientIdentity(identity)
+                .traceContext(() -> new TraceContext(traceparent.get()))
+                .build();
+        return LlmProviders.openaiCompatible("https://gateway.example", apiKey, options);
+    }
+}
+```
+
+A provider with `trustAnchorsPem` uses its own TLS settings, so a client certificate set with the JVM property
+`javax.net.ssl.keyStore` is not presented. Set `clientIdentity` instead.
 
 ## Observer and cassettes
 

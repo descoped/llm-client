@@ -6705,6 +6705,112 @@
           "kind": "parse"
         }
       }
+    },
+    {
+      "id": "wire/transcription/err-gemini-malformed-response",
+      "description": "An answer that Gemini calls malformed is parse and not a refusal",
+      "mode": "transcribe",
+      "profile": {
+        "id": "gemini-stt",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-transcribe-1",
+        "audio": {
+          "kind": "base64",
+          "media_type": "audio/mpeg",
+          "data": "UklGRv8NCi0tAA0K"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-transcribe-1:generateContent",
+            "required_headers": {
+              "x-goog-api-key": "AIza-tck"
+            },
+            "body": {
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "inlineData": {
+                        "mimeType": "audio/mpeg",
+                        "data": "UklGRv8NCi0tAA0K"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "generationConfig": {
+                "audioTranscriptionConfig": {}
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "Good morning, Ben.",
+                        "audioTranscription": {
+                          "text": "Good morning, Ben.",
+                          "languageCode": "nl"
+                        }
+                      },
+                      {
+                        "text": "Did",
+                        "audioTranscription": {
+                          "text": "Did",
+                          "languageCode": "en"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "MALFORMED_RESPONSE",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 240,
+                "candidatesTokenCount": 6,
+                "totalTokenCount": 246,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 1
+                  },
+                  {
+                    "modality": "AUDIO",
+                    "tokenCount": 239
+                  }
+                ],
+                "serviceTier": "standard"
+              },
+              "modelVersion": "gemini-transcribe-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

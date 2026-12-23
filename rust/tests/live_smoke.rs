@@ -287,7 +287,10 @@ impl Drop for SmokeTckServerGuard {
 fn is_text_finish_reason(reason: &FinishReason) -> bool {
     match reason {
         FinishReason::EndTurn | FinishReason::MaxTokens | FinishReason::StopSequence => true,
-        FinishReason::ToolUse | FinishReason::Paused | FinishReason::Filtered { .. } => false,
+        FinishReason::ToolUse
+        | FinishReason::Paused
+        | FinishReason::MalformedOutput
+        | FinishReason::Filtered { .. } => false,
     }
 }
 

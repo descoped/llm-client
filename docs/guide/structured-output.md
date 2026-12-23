@@ -90,7 +90,8 @@ strictness rules via `is_strict_conformant`; see [Tool use](tool-use.md).
 ahead of the answer. `response.text` still has all of it.
 
 `parse_json()` never strips Markdown code fences or surrounding prose. Empty text, fenced JSON, malformed JSON, or
-numbers that overflow IEEE 754 double precision (such as `1e400`) fail closed with `LlmProviderError` kind `parse`.
+numbers that overflow IEEE 754 double precision (such as `1e400`) fail closed with `LlmProviderError` kind `parse`. So
+does a response that finished with [`malformed_output`](responses.md#malformed-output), whatever its text is.
 
 In Go, `DecodeJSON(&dst)` decodes directly into a caller-supplied pointer; see [Names across languages](names.md) for
 every language spelling.
@@ -166,10 +167,11 @@ selection fail with HTTP `400` (`status`); use `json_schema` for those models. A
 `extract_coerced_response(response, expected_name)` returns the JSON object `input` of the first `tool_use` block
 matching `expected_name`.
 
-Extraction fails closed with a closed two-variant `CoercionError` (see [Errors](errors.md) and
+Extraction fails closed with a closed three-variant `CoercionError` (see [Errors](errors.md) and
 [Names across languages](names.md)):
 
 | Variant | Fields | Meaning |
 | --- | --- | --- |
 | `no_tool_use_block` | *(none)* | The response contained no `tool_use` content block. |
 | `tool_name_mismatch` | `expected`, `found` | The response contained `tool_use` blocks, none named `expected`; `found` is the first name seen. |
+| `malformed_output` | *(none)* | The response finished with [`malformed_output`](responses.md#malformed-output); its blocks were not read. |

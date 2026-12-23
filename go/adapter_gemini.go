@@ -40,6 +40,10 @@ func NewGeminiProvider(
 	if profile == nil || profile.Kind() != ProviderKindGemini {
 		return nil, NewConfigurationError("GeminiProvider requires ProviderKindGemini")
 	}
+	client, err := newHTTPClient(options, profile)
+	if err != nil {
+		return nil, err
+	}
 	if cred == nil {
 		return nil, NewConfigurationError("gemini provider requires a credential")
 	}
@@ -86,7 +90,7 @@ func NewGeminiProvider(
 		isVertex:         isVertex,
 		vertexProject:    vertexProject,
 		vertexLocation:   vertexLocation,
-		egress:           newHTTPEgress(options, profile, cred),
+		egress:           newHTTPEgress(options, profile, cred, client),
 		chatCapabilities: caps,
 	}, nil
 }
@@ -659,7 +663,7 @@ func geminiMessageParts(msg Message, idToName map[string]string) ([]any, error) 
 		case ProviderToolBlock:
 			// The metadata of an answer is not a part, and Gemini refuses an MCP call back (spec §7),
 			// so neither is sent.
-			if b.Provider == ProviderKindGemini && isGeminiProviderToolPart(b.Data) && !isUntypedGeminiToolPart(b.Data) {
+			if b.Provider == ProviderKindGemini && !isGeminiMetadata(b.Data) && !isUntypedGeminiToolPart(b.Data) {
 				parts = append(parts, b.Data)
 			}
 		case RedactedThinkingBlock:
@@ -867,8 +871,8 @@ func mapGeminiFinishReason(raw string) FinishReason {
 		return FinishReasonFiltered{Reason: SafetyCategoryProhibitedContent{}}
 	case "SPII":
 		return FinishReasonFiltered{Reason: SafetyCategorySensitivePII{}}
-	case "MALFORMED_FUNCTION_CALL":
-		return FinishReasonFiltered{Reason: SafetyCategoryMalformedToolCall{}}
+	case "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "MALFORMED_RESPONSE":
+		return FinishReasonMalformedOutput{}
 	default:
 		return FinishReasonFiltered{Reason: SafetyCategoryOther{Reason: raw}}
 	}
@@ -917,15 +921,50 @@ func isUntypedGeminiToolPart(part map[string]any) bool {
 	return false
 }
 
-// isGeminiProviderToolPart reports whether Gemini tells in part of a call of its own tools, of the
-// answer to one, or of a file one made.
-func isGeminiProviderToolPart(part map[string]any) bool {
-	for _, name := range []string{"toolCall", "toolResponse", "executableCode", "codeExecutionResult", "inlineData"} {
-		if _, ok := part[name]; ok {
-			return true
+// isGeminiMetadata reports whether the data of a provider_tool block is the metadata of an answer, which is no part
+// of it (spec §7).
+func isGeminiMetadata(data map[string]any) bool {
+	for name := range data {
+		if name != "groundingMetadata" && name != "urlContextMetadata" {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// geminiPartForm is what a part of an answer is (spec §7).
+type geminiPartForm int
+
+const (
+	geminiThought geminiPartForm = iota
+	geminiCall
+	geminiText
+	// geminiWhole is a part that no other kind of block holds: it is kept whole.
+	geminiWhole
+	geminiEmpty
+)
+
+// geminiFormOf reads what p is. A field that is null counts as absent, and a part with no field but the marks of
+// a thought holds nothing.
+func geminiFormOf(p map[string]any) geminiPartForm {
+	_, hasText := jsonString(p, "text")
+	_, hasCall := jsonMap(p, "functionCall")
+	isThought, _ := jsonBool(p, "thought")
+	holdsMore := false
+	for name, value := range p {
+		holdsMore = holdsMore || value != nil && name != "thought" && name != "thoughtSignature"
+	}
+	switch {
+	case isThought && (hasText || !holdsMore):
+		return geminiThought
+	case !isThought && hasCall:
+		return geminiCall
+	case !isThought && hasText:
+		return geminiText
+	case holdsMore:
+		return geminiWhole
+	}
+	return geminiEmpty
 }
 
 func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, error) {
@@ -957,7 +996,11 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	content := []ContentBlock{}
 	var grounding geminiGrounding
 	sawToolCall := false
-	for _, p := range geminiCandidateParts(cand) {
+	parts, err := geminiCandidateParts(cand)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range parts {
 		block, err := parseGeminiPart(p, &grounding)
 		if err != nil {
 			return nil, err
@@ -1015,17 +1058,19 @@ func geminiBlockReason(val map[string]any) FinishReason {
 	return nil
 }
 
-// geminiCandidateParts is the parts of a candidate's content, those that are objects.
-func geminiCandidateParts(cand map[string]any) []map[string]any {
+// geminiCandidateParts is the parts of a candidate's content.
+func geminiCandidateParts(cand map[string]any) ([]map[string]any, error) {
 	contentObj, _ := jsonMap(cand, "content")
 	rawParts, _ := jsonSlice(contentObj, "parts")
 	parts := make([]map[string]any, 0, len(rawParts))
 	for _, rawPart := range rawParts {
-		if p, ok := rawPart.(map[string]any); ok {
-			parts = append(parts, p)
+		p, err := jsonEntry(rawPart, "a Gemini part")
+		if err != nil {
+			return nil, err
 		}
+		parts = append(parts, p)
 	}
-	return parts
+	return parts, nil
 }
 
 // geminiCallIdentity is the id and the tool name of a functionCall; a call without an id gets a minted
@@ -1039,12 +1084,12 @@ func geminiCallIdentity(fc map[string]any) (id, name string) {
 	return id, name
 }
 
-// parseGeminiPart reads one part of a candidate, nil for one that is not kept: a thought, a call of a
-// caller's tool, a text, which the grounding follows, or a part of a tool Gemini runs itself.
+// parseGeminiPart reads one part of a candidate, nil for one that holds nothing; the grounding follows the text.
 func parseGeminiPart(p map[string]any, grounding *geminiGrounding) (ContentBlock, error) {
 	sig := nonEmptyString(p, "thoughtSignature")
-	if isThought, _ := jsonBool(p, "thought"); isThought {
-		text, _ := jsonString(p, "text")
+	text, _ := jsonString(p, "text")
+	switch geminiFormOf(p) {
+	case geminiThought:
 		if text == "" && sig == nil {
 			return nil, nil
 		}
@@ -1052,20 +1097,22 @@ func parseGeminiPart(p map[string]any, grounding *geminiGrounding) (ContentBlock
 			return ThinkingBlock{Text: text}, nil
 		}
 		return ThinkingBlock{Text: text, Signature: sig, Provider: ProviderKindGemini}, nil
-	}
-	if fc, ok := jsonMap(p, "functionCall"); ok {
-		return parseGeminiFunctionCall(fc, sig)
-	}
-	if text, ok := jsonString(p, "text"); ok && (text != "" || sig != nil) {
+	case geminiCall:
+		call, _ := jsonMap(p, "functionCall")
+		return parseGeminiFunctionCall(call, sig)
+	case geminiText:
+		if text == "" && sig == nil {
+			return nil, nil
+		}
 		grounding.addText(text)
 		// A signature ends the block, as in a thought.
 		if sig != nil {
 			grounding.closeText()
 		}
 		return TextBlock{Text: text, Signature: sig}, nil
-	}
-	if isGeminiProviderToolPart(p) {
+	case geminiWhole:
 		return ProviderToolBlock{Provider: ProviderKindGemini, Data: p}, nil
+	case geminiEmpty:
 	}
 	return nil, nil
 }
@@ -1210,7 +1257,11 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 func (t *geminiStreamTranslator) candidateChunks(
 	chunks []StreamingChunk, cand map[string]any,
 ) ([]StreamingChunk, FinishReason, error) {
-	for _, p := range geminiCandidateParts(cand) {
+	parts, err := geminiCandidateParts(cand)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range parts {
 		part, err := t.partChunks(nil, p)
 		if err != nil {
 			return nil, nil, err
@@ -1250,32 +1301,40 @@ func isTextPiece(chunk StreamingChunk) bool {
 	return isText || isSignature
 }
 
-// partChunks is the chunks of one part of a candidate: a thought, a whole call of a caller's tool, a text,
-// which the grounding follows, or a part of a tool Gemini runs itself.
+// partChunks is the chunks of one part of a candidate.
 func (t *geminiStreamTranslator) partChunks(chunks []StreamingChunk, p map[string]any) ([]StreamingChunk, error) {
 	sig := nonEmptyString(p, "thoughtSignature")
-	if isThought, _ := jsonBool(p, "thought"); isThought {
+	switch geminiFormOf(p) {
+	case geminiThought:
 		return t.thoughtChunks(chunks, p, sig), nil
-	}
-	if fc, ok := jsonMap(p, "functionCall"); ok {
-		return t.functionCallChunks(chunks, fc, sig)
-	}
-	if text, ok := jsonString(p, "text"); ok && (text != "" || sig != nil) {
-		t.grounding.addText(text)
-		if text != "" {
-			chunks = append(chunks, TextDeltaChunk{Text: text})
-		}
-		if sig != nil {
-			t.grounding.closeText()
-			chunks = append(chunks, TextSignatureChunk{Signature: *sig})
-		}
-		return chunks, nil
-	}
-	if isGeminiProviderToolPart(p) {
+	case geminiCall:
+		call, _ := jsonMap(p, "functionCall")
+		return t.functionCallChunks(chunks, call, sig)
+	case geminiText:
+		return t.textChunks(chunks, p, sig), nil
+	case geminiWhole:
 		t.grounding.closeText()
 		return append(chunks, ProviderToolChunk{Provider: ProviderKindGemini, Data: p}), nil
+	case geminiEmpty:
 	}
 	return chunks, nil
+}
+
+// textChunks is a text and its signature, each when present; the grounding follows the text.
+func (t *geminiStreamTranslator) textChunks(chunks []StreamingChunk, p map[string]any, sig *string) []StreamingChunk {
+	text, _ := jsonString(p, "text")
+	if text == "" && sig == nil {
+		return chunks
+	}
+	t.grounding.addText(text)
+	if text != "" {
+		chunks = append(chunks, TextDeltaChunk{Text: text})
+	}
+	if sig != nil {
+		t.grounding.closeText()
+		chunks = append(chunks, TextSignatureChunk{Signature: *sig})
+	}
+	return chunks
 }
 
 // thoughtChunks is the text and the signature of a thought, which ends the text before it.

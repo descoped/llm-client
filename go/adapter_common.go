@@ -1253,6 +1253,28 @@ func noAnswer(what, field string) error {
 	return NewParseError(fmt.Sprintf("the %s answer has no %s", what, field))
 }
 
+// jsonEntry is one entry of an answer's content, as what calls it: the object it must be (spec §7).
+func jsonEntry(entry any, what string) (map[string]any, error) {
+	object, ok := entry.(map[string]any)
+	if !ok {
+		return nil, NewParseError(what + " is not a JSON object")
+	}
+	return object, nil
+}
+
+// typedEntry is an entry that must state its type, and that type.
+func typedEntry(entry any, what string) (map[string]any, string, error) {
+	object, err := jsonEntry(entry, what)
+	if err != nil {
+		return nil, "", err
+	}
+	kind := nonEmptyString(object, "type")
+	if kind == nil {
+		return nil, "", NewParseError(what + " has no type")
+	}
+	return object, *kind, nil
+}
+
 // readAnswer is the JSON object of an answer; what names the answer.
 func readAnswer(raw []byte, what string) (map[string]any, error) {
 	answer, err := decodeJSONMap(raw)
@@ -1296,6 +1318,8 @@ func readGeminiCandidate(answer map[string]any, what string) (candidate map[stri
 			return nil, false, NewFilteredError(f.Reason)
 		case FinishReasonMaxTokens:
 			return nil, false, NewParseError("the " + what + " answer is cut off at the model's output limit")
+		case FinishReasonMalformedOutput:
+			return nil, false, NewParseError("Gemini says that the " + what + " answer is malformed")
 		case FinishReasonEndTurn, FinishReasonStopSequence, FinishReasonToolUse, FinishReasonPaused:
 		}
 	}

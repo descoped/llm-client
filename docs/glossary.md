@@ -93,8 +93,9 @@ provider's `Embedder`. See [Embeddings](guide/embeddings.md).
 ## Finish reason
 
 The closed `FinishReason` value on `LlmResponse` stating why generation stopped (`end_turn`, `max_tokens`,
-`stop_sequence`, `tool_use`, `paused`, or `filtered` with a `SafetyCategory`). Both unary and streaming paths normalize
-`end_turn` to `tool_use` when the response contains tool calls. See [Responses](guide/responses.md).
+`stop_sequence`, `tool_use`, `paused`, `malformed_output`, or `filtered` with a `SafetyCategory`). Both unary and
+streaming paths normalize `end_turn` to `tool_use` when the response contains tool calls. See
+[Responses](guide/responses.md).
 
 ## Image generation
 

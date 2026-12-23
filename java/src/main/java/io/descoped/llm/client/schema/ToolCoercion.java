@@ -1,6 +1,7 @@
 package io.descoped.llm.client.schema;
 
 import io.descoped.llm.client.ContentBlock;
+import io.descoped.llm.client.FinishReason;
 import io.descoped.llm.client.LlmResponse;
 import io.descoped.llm.client.ToolChoice;
 import io.descoped.llm.client.ToolDefinition;
@@ -52,13 +53,17 @@ public final class ToolCoercion {
      * @param response completion response
      * @param expectedName expected tool name
      * @return extracted JSON object input
-     * @throws io.descoped.llm.client.error.CoercionException if no tool_use block or name mismatch
+     * @throws io.descoped.llm.client.error.CoercionException if no tool_use block, name mismatch or
+     *     malformed output
      */
     public static JsonValue.JsonObject extractCoercedResponse(
             LlmResponse response, String expectedName) {
         Objects.requireNonNull(response, "response");
         Objects.requireNonNull(expectedName, "expectedName");
 
+        if (response.finishReason() instanceof FinishReason.MalformedOutput) {
+            throw new CoercionError.MalformedOutput().toException();
+        }
         String firstSeen = null;
         for (ContentBlock block : response.content()) {
             if (block instanceof ContentBlock.ToolUse(_, var name, var input, _, _, _)) {

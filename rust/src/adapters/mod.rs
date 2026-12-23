@@ -38,6 +38,13 @@ pub(crate) fn canonical_json(value: impl Into<Value>) -> String {
 /// I-JSON interoperable range (RFC 7493 §2.2). A larger count is unreported (spec §7).
 pub(crate) const MAX_TOKEN_COUNT: u64 = (1 << 53) - 1;
 
+/// Takes a key out of an object and keeps the order of the others, whether `serde_json` keeps an order or sorts.
+pub(crate) fn take_key(object: &mut Map<String, Value>, key: &str) -> Option<Value> {
+    let value = object.get_mut(key).map(Value::take)?;
+    object.retain(|name, _| name != key);
+    Some(value)
+}
+
 /// Takes the token counts of `next`, the later of two `usage` objects of one stream, into `counts`: a
 /// count it leaves out, or that is no token count, keeps its earlier value (spec §7).
 pub(crate) fn merge_counts(counts: &mut Map<String, Value>, next: &Map<String, Value>) {
@@ -870,6 +877,30 @@ pub(crate) fn event_object(data: &str, what: &str) -> Result<Value, LlmProviderE
 /// The error of a `2xx` answer that lacks the field its content is in (spec §7).
 pub(crate) fn no_answer(what: &str, field: &str) -> LlmProviderError {
     LlmProviderError::parse(format!("the {what} answer has no {field}"))
+}
+
+/// One entry of an answer's content, as `what` calls it: the object it must be (spec §7).
+pub(crate) fn json_entry<'a>(
+    entry: Option<&'a Value>,
+    what: &str,
+) -> Result<&'a Map<String, Value>, LlmProviderError> {
+    entry
+        .and_then(Value::as_object)
+        .ok_or_else(|| LlmProviderError::parse(format!("{what} is not a JSON object")))
+}
+
+/// An entry that must state its type, and that type.
+pub(crate) fn typed_entry<'a>(
+    entry: Option<&'a Value>,
+    what: &str,
+) -> Result<(&'a Map<String, Value>, &'a str), LlmProviderError> {
+    let object = json_entry(entry, what)?;
+    let kind = object
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|kind| !kind.is_empty())
+        .ok_or_else(|| LlmProviderError::parse(format!("{what} has no type")))?;
+    Ok((object, kind))
 }
 
 /// The JSON object an answer about `what` must be.

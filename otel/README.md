@@ -48,6 +48,10 @@ Each call gives one span, made when the call ends. It starts `duration_ms` earli
 the whole stream. Its parent is the span that is active where the call ends: for a stream, where the caller reads its
 end or closes it. In Go it is the span in the context passed to the call. A call still running is not visible.
 
+The span does not exist yet when the request is sent. A server that joins the trace through
+[`trace_context`](../docs/guide/observer.md#joining-the-callers-trace) therefore gets the caller's active span as its
+parent: its span stands beside the call's span, not under it.
+
 The kind is `CLIENT`, and the name is the operation name and the model with a space between them, or the operation name
 alone for `list_models`.
 

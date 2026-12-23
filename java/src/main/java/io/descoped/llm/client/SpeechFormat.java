@@ -9,7 +9,13 @@ public enum SpeechFormat {
     /** 16-bit samples without a header. */
     PCM("pcm"),
     /** MP3. */
-    MP3("mp3");
+    MP3("mp3"),
+    /** Opus in an Ogg container. */
+    OPUS("opus"),
+    /** AAC. */
+    AAC("aac"),
+    /** FLAC. */
+    FLAC("flac");
 
     private final String wireValue;
 
@@ -39,6 +45,9 @@ public enum SpeechFormat {
             case "wav" -> WAV;
             case "pcm" -> PCM;
             case "mp3" -> MP3;
+            case "opus" -> OPUS;
+            case "aac" -> AAC;
+            case "flac" -> FLAC;
             default -> throw new IllegalArgumentException("Unknown SpeechFormat: '" + raw + "'");
         };
     }

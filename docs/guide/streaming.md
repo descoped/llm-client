@@ -110,9 +110,11 @@ languages.
 - **Tool calls complete at stop.** A tool call accumulates `partial_args` until `tool_use_stop`, where empty arguments
   or JSON `null` normalize to `{}` and all other inputs must parse as a JSON object.
 - **Truncated tool calls.** If a tool call is still open at `finalize`, it is dropped when `finish_reason` is
-  `max_tokens`, `stop_sequence` or `filtered`, and rejected otherwise.
+  `max_tokens`, `stop_sequence`, `malformed_output` or `filtered`, and rejected otherwise.
 - **Finish reason parity.** When at least one tool call completes and `finish_reason` is `end_turn`, `finalize`
   normalizes `finish_reason` to `tool_use` to match `dispatch`.
+  A `message_delta` chunk keeps the reason as the provider sent it, and Gemini sends `STOP` after a tool call too.
+  Decide whether to run tools by the finish reason of the response, not by the one of a chunk.
 - **Aggregator errors.** The `AggregatorError` variants (`overlapping_tool_use_start`, `unstarted_tool_use_delta`,
   `unstarted_tool_use_signature`, `unstarted_tool_use_stop`, `invalid_tool_args`, `missing_finish_reason`, and
   `unterminated_tool_use`) surface from `collect_stream` as `LlmProviderError` with kind `parse`.

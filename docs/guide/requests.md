@@ -45,7 +45,7 @@ values.
 | `tool_result` | `tool_use_id`, `output`, `is_error`, optional `media`, optional `data` | Tool execution reply in `user` turns; see [Tool use](tool-use.md) |
 | `thinking` | `text`, optional `signature`, optional `encrypted`, `provider` when one of them is set | Model reasoning in `assistant` turns; see [Reasoning](reasoning.md) |
 | `redacted_thinking` | `data` | Opaque vendor reasoning token in `assistant` turns; see [Reasoning](reasoning.md) |
-| `provider_tool` | `provider`, `data` | Provider-executed tool output in `assistant` turns; see [Provider tools](provider-tools.md) |
+| `provider_tool` | `provider`, `data` | Provider-executed tool output, or a block of a type llm-client does not know, in `assistant` turns; see [Provider tools](provider-tools.md#provider-tool-blocks-and-replay) |
 
 `Message` provides constructor helpers for common turns: `system`, `user`, `assistant`, `tool_result`, `tool_error`,
 and `tool_results`. `tool_results` groups parallel `tool_result` blocks into one `user` turn and fails with

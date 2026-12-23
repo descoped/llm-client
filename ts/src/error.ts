@@ -264,7 +264,8 @@ export class StreamAggregatorError extends Error {
 
 export type CoercionError =
   | { readonly kind: "no_tool_use_block" }
-  | { readonly kind: "tool_name_mismatch"; readonly expected: string; readonly found: string };
+  | { readonly kind: "tool_name_mismatch"; readonly expected: string; readonly found: string }
+  | { readonly kind: "malformed_output" };
 
 export function formatCoercionError(err: CoercionError): string {
   switch (err.kind) {
@@ -272,6 +273,8 @@ export function formatCoercionError(err: CoercionError): string {
       return "response contained no tool_use block";
     case "tool_name_mismatch":
       return `expected tool '${err.expected}', found '${err.found}'`;
+    case "malformed_output":
+      return "the provider says that the output is malformed";
     default:
       return assertNever(err, "unhandled CoercionError");
   }

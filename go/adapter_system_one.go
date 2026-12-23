@@ -65,6 +65,10 @@ func NewSystemOneProvider(
 	if profile == nil || profile.Kind() != ProviderKindSystemOne {
 		return nil, NewConfigurationError("NewSystemOneProvider requires ProviderKindSystemOne")
 	}
+	client, err := newHTTPClient(options, profile)
+	if err != nil {
+		return nil, err
+	}
 	if cred == nil && !profile.AllowsAuthless() {
 		return nil, NewConfigurationError(
 			"system_one requires an api_key or oauth_bearer credential unless its base_url is a loopback address")
@@ -77,7 +81,7 @@ func NewSystemOneProvider(
 		}
 		p.authMode, p.authHeader, p.hasAuth = cred.AuthMode(), newSecretBytes(header), true
 	}
-	p.egress = newHTTPEgress(options, profile, cred)
+	p.egress = newHTTPEgress(options, profile, cred, client)
 	return p, nil
 }
 

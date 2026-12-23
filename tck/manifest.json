@@ -109,6 +109,50 @@
       ]
     },
     {
+      "name": "client-tls",
+      "layer": "vectors",
+      "file": "vectors/client-tls.json",
+      "cases": [
+        "vectors/client-tls/ok-identity-pkcs8",
+        "vectors/client-tls/ok-identity-sec1",
+        "vectors/client-tls/ok-identity-sec1-with-parameters",
+        "vectors/client-tls/ok-identity-pkcs1",
+        "vectors/client-tls/ok-identity-chain",
+        "vectors/client-tls/err-identity-empty-chain",
+        "vectors/client-tls/err-identity-empty-key",
+        "vectors/client-tls/err-identity-not-pem-key",
+        "vectors/client-tls/err-identity-certificate-as-key",
+        "vectors/client-tls/err-identity-key-as-chain",
+        "vectors/client-tls/err-identity-key-beside-chain",
+        "vectors/client-tls/err-identity-two-keys",
+        "vectors/client-tls/err-identity-encrypted-key",
+        "vectors/client-tls/err-identity-encrypted-sec1-key",
+        "vectors/client-tls/err-identity-chain-one-unreadable",
+        "vectors/client-tls/err-identity-key-of-another-certificate",
+        "vectors/client-tls/err-identity-key-of-another-certificate-ec",
+        "vectors/client-tls/err-identity-rsa-key-for-ec-certificate",
+        "vectors/client-tls/err-identity-chain-in-the-wrong-order",
+        "vectors/client-tls/err-identity-unreadable-key",
+        "vectors/client-tls/err-identity-unreadable-certificate",
+        "vectors/client-tls/ok-identity-p384",
+        "vectors/client-tls/ok-identity-crlf",
+        "vectors/client-tls/ok-identity-byte-order-mark",
+        "vectors/client-tls/ok-anchors-non-ascii-comment",
+        "vectors/client-tls/ok-anchors-byte-order-mark",
+        "vectors/client-tls/ok-anchors-bundle",
+        "vectors/client-tls/ok-anchors-commented-out",
+        "vectors/client-tls/err-anchors-empty",
+        "vectors/client-tls/err-anchors-not-pem",
+        "vectors/client-tls/err-anchors-indented",
+        "vectors/client-tls/err-anchors-key",
+        "vectors/client-tls/err-anchors-unreadable",
+        "vectors/client-tls/err-anchors-cut-off",
+        "vectors/client-tls/err-anchors-one-unreadable",
+        "vectors/client-tls/err-anchors-on-http",
+        "vectors/client-tls/err-identity-on-http"
+      ]
+    },
+    {
       "name": "message-helpers",
       "layer": "vectors",
       "file": "vectors/message-helpers.json",
@@ -453,7 +497,8 @@
         "vectors/response-helpers/parse-json-err-number-overflows-double",
         "vectors/response-helpers/parse-json-err-non-finite",
         "vectors/response-helpers/parse-json-err-integer-overflows-double",
-        "vectors/response-helpers/parse-json-err-lone-surrogate"
+        "vectors/response-helpers/parse-json-err-lone-surrogate",
+        "vectors/response-helpers/parse-json-err-malformed-output"
       ]
     },
     {
@@ -800,7 +845,8 @@
         "vectors/schema/coerce-named-call-beside-another",
         "vectors/schema/coerce-first-of-two-named-calls",
         "vectors/schema/err-coerce-only-other-calls",
-        "vectors/schema/err-coerce-no-call"
+        "vectors/schema/err-coerce-no-call",
+        "vectors/schema/err-coerce-malformed-output"
       ]
     },
     {
@@ -876,7 +922,9 @@
         "vectors/aggregator/err-invalid-tool-args-lone-surrogate",
         "vectors/aggregator/err-invalid-tool-args-lone-surrogate-key",
         "vectors/aggregator/tool-args-surrogate-pair-escape",
-        "vectors/aggregator/tool-args-nested-100-levels"
+        "vectors/aggregator/tool-args-nested-100-levels",
+        "vectors/aggregator/malformed-output-discards-open-tool",
+        "vectors/aggregator/malformed-output-with-tool-use"
       ]
     },
     {
@@ -1124,7 +1172,16 @@
         "wire/anthropic/err-401-repeats-the-oauth-token",
         "wire/anthropic/err-400-repeats-the-mcp-token",
         "wire/anthropic/stop-reason-schema-enforcement-failed",
-        "wire/anthropic/err-context-exceeded-input-too-long"
+        "wire/anthropic/err-context-exceeded-input-too-long",
+        "wire/anthropic/unknown-blocks-unary",
+        "wire/anthropic/unknown-blocks-stream",
+        "wire/anthropic/unknown-blocks-replayed",
+        "wire/anthropic/compaction-stream",
+        "wire/anthropic/err-stream-unknown-delta-of-unknown-block",
+        "wire/anthropic/unknown-call-cut-off-unary",
+        "wire/anthropic/stop-reason-unknown",
+        "wire/anthropic/schema-enforcement-failed-earlier-call-unary",
+        "wire/anthropic/schema-enforcement-failed-earlier-call-stream"
       ]
     },
     {
@@ -1307,7 +1364,7 @@
         "wire/gemini/message-phase-left-out",
         "wire/gemini/err-tool-result-unknown-id",
         "wire/gemini/streaming-sse-empty-signed-thought-and-tool",
-        "wire/gemini/malformed-function-call-filtered",
+        "wire/gemini/malformed-function-call",
         "wire/gemini/err-context-exceeded-400",
         "wire/gemini/streaming-prompt-blocked-filtered",
         "wire/gemini/prompt-blocked-unary",
@@ -1412,7 +1469,12 @@
         "wire/gemini/path-segment-reserved-characters",
         "wire/gemini/unary-without-model-version",
         "wire/gemini/unary-picture-without-code-execution",
-        "wire/gemini/unary-empty-thought-signature"
+        "wire/gemini/unary-empty-thought-signature",
+        "wire/gemini/unknown-parts-unary",
+        "wire/gemini/unknown-parts-stream",
+        "wire/gemini/unknown-parts-replayed",
+        "wire/gemini/unexpected-tool-call-unary",
+        "wire/gemini/malformed-response-stream"
       ]
     },
     {
@@ -1781,7 +1843,12 @@
         "wire/openai-responses/unary-incomplete-without-details",
         "wire/openai-responses/request-tool-defer-loading-off",
         "wire/openai-responses/base-url-with-a-path",
-        "wire/openai-responses/head-later-than-connect-timeout"
+        "wire/openai-responses/head-later-than-connect-timeout",
+        "wire/openai-responses/unknown-items-unary",
+        "wire/openai-responses/unknown-items-stream",
+        "wire/openai-responses/unknown-items-replayed",
+        "wire/openai-responses/err-unary-unknown-message-part",
+        "wire/openai-responses/err-stream-unknown-message-part"
       ]
     },
     {
@@ -2008,6 +2075,13 @@
       "file": "wire/speech.json",
       "cases": [
         "wire/speech/compat-wav",
+        "wire/speech/compat-opus",
+        "wire/speech/compat-aac",
+        "wire/speech/compat-flac",
+        "wire/speech/err-gemini-opus",
+        "wire/speech/err-gemini-aac",
+        "wire/speech/err-gemini-flac",
+        "wire/speech/err-stream-gemini-flac",
         "wire/speech/err-content-encoded",
         "wire/speech/err-redirect-307-not-followed",
         "wire/speech/compat-every-field",
@@ -2097,7 +2171,9 @@
         "wire/speech/stream-compat-outlasts-unary-deadline",
         "wire/speech/err-stream-compat-cancel-mid-stream",
         "wire/speech/err-body-over-256mib",
-        "wire/speech/stream-compat-json-error-typed-as-audio"
+        "wire/speech/stream-compat-json-error-typed-as-audio",
+        "wire/speech/err-gemini-malformed-response",
+        "wire/speech/err-stream-gemini-malformed-response"
       ]
     },
     {
@@ -2196,7 +2272,8 @@
         "wire/transcription/err-500-not-retried",
         "wire/transcription/err-200-html",
         "wire/transcription/err-200-empty-body",
-        "wire/transcription/err-body-over-32mib"
+        "wire/transcription/err-body-over-32mib",
+        "wire/transcription/err-gemini-malformed-response"
       ]
     },
     {
@@ -2290,7 +2367,43 @@
         "wire/images/err-500-not-retried",
         "wire/images/err-200-html",
         "wire/images/err-200-empty-body",
-        "wire/images/err-provider-options-stream"
+        "wire/images/err-provider-options-stream",
+        "wire/images/err-gemini-malformed-response"
+      ]
+    },
+    {
+      "name": "wire-transport",
+      "layer": "wire",
+      "file": "wire/transport.json",
+      "cases": [
+        "wire/transport/trust-anchor",
+        "wire/transport/trust-anchor-stream",
+        "wire/transport/two-trust-anchors",
+        "wire/transport/err-untrusted-authority",
+        "wire/transport/err-other-authority",
+        "wire/transport/err-other-host",
+        "wire/transport/intermediate-trust-anchor",
+        "wire/transport/trust-anchor-above-intermediate",
+        "wire/transport/client-identity-other-names",
+        "wire/transport/client-identity-chain",
+        "wire/transport/client-identity-pkcs8",
+        "wire/transport/client-identity-sec1",
+        "wire/transport/client-identity-pkcs1",
+        "wire/transport/client-identity-stream",
+        "wire/transport/err-no-client-identity",
+        "wire/transport/trace-context",
+        "wire/transport/trace-context-without-tracestate",
+        "wire/transport/trace-context-none",
+        "wire/transport/trace-context-unset",
+        "wire/transport/trace-context-each-attempt",
+        "wire/transport/trace-context-stream",
+        "wire/transport/trace-context-callback-fails",
+        "wire/transport/trace-context-invalid-traceparent",
+        "wire/transport/trace-context-invalid-tracestate",
+        "wire/transport/trace-context-embed",
+        "wire/transport/trace-context-decide",
+        "wire/transport/trace-context-speech-stream",
+        "wire/transport/trace-context-list-models-pages"
       ]
     }
   ],

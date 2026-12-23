@@ -4713,6 +4713,68 @@
           "kind": "configuration"
         }
       }
+    },
+    {
+      "id": "wire/images/err-gemini-malformed-response",
+      "description": "An answer that Gemini calls malformed is parse and not a refusal",
+      "mode": "generate_image",
+      "profile": {
+        "id": "gemini-image",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck"
+      },
+      "request": {
+        "model": "gemini-3.1-flash-lite-image",
+        "prompt": "a red circle on white"
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.1-flash-lite-image:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": {
+                          "mimeType": "image/jpeg",
+                          "data": "/9j/4AAQSkZJRgAB"
+                        }
+                      }
+                    ],
+                    "role": "model"
+                  },
+                  "finishReason": "MALFORMED_RESPONSE",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 7,
+                "totalTokenCount": 1410,
+                "candidatesTokenCount": 1403
+              },
+              "modelVersion": "gemini-3.1-flash-lite-image"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        }
+      }
     }
   ]
 }

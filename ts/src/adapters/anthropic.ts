@@ -73,6 +73,7 @@ import {
   jsonInString,
   toolArguments,
   mergeCounts,
+  typedEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { withOptions } from "./provider_options.js";
@@ -398,9 +399,9 @@ function continuesPausedAnswer(message: Message): boolean {
   );
 }
 
-/** The `container` of an answer is no block of its message, so it is not sent back as one (spec §7). */
+/** The `container` of an answer is no block of its message, so it is not sent back as one (spec §7). It has no `type`, which every block has. */
 function isMessageBlock(data: JsonObject): boolean {
-  return !("container" in data);
+  return "type" in data;
 }
 
 /** The citations Anthropic gave, which it wants back with their text. */
@@ -791,22 +792,6 @@ function parseCitation(location: Record<string, unknown>): Citation | undefined 
     : undefined;
 }
 
-/** Blocks of the tools Anthropic runs itself, kept whole. */
-const PROVIDER_TOOL_BLOCKS: ReadonlySet<string | undefined> = new Set([
-  "server_tool_use",
-  "web_search_tool_result",
-  "web_fetch_tool_result",
-  "bash_code_execution_tool_result",
-  "text_editor_code_execution_tool_result",
-  "mcp_tool_listing",
-  "mcp_tool_use",
-  "mcp_tool_result",
-  "tool_search_tool_result",
-]);
-
-/** The blocks of a call of Anthropic's tools, whose `input` comes in `input_json_delta` fragments. */
-const SERVER_CALL_BLOCKS: ReadonlySet<unknown> = new Set(["server_tool_use", "mcp_tool_use"]);
-
 function mapAnthropicStopReason(
   stopReason: string,
   stopDetails: unknown,
@@ -823,6 +808,8 @@ function mapAnthropicStopReason(
       return { kind: "tool_use" };
     case "pause_turn":
       return { kind: "paused" };
+    case "schema_enforcement_failed":
+      return { kind: "malformed_output" };
     case "refusal": {
       const rawCat = asString(asRecord(stopDetails)?.["category"]);
       let category: SafetyCategory;
@@ -853,10 +840,10 @@ function mapAnthropicStopReason(
   }
 }
 
-/** One block of `content`, or `undefined` for an empty text and for a kind llm-client does not keep. */
-function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined {
-  const bType = asString(b["type"]);
-  switch (bType) {
+/** One block of `content`, or `undefined` for one that holds nothing. */
+function parseContentBlock(raw: unknown): ContentBlock | undefined {
+  const [b, type] = typedEntry(raw, "an Anthropic block");
+  switch (type) {
     case "text": {
       const t = asNonEmptyString(b["text"]);
       return t === undefined ? undefined : citedText(t, citationsIn(b["citations"], parseCitation));
@@ -879,8 +866,9 @@ function parseContentBlock(b: Record<string, unknown>): ContentBlock | undefined
     }
     case "tool_use":
       return parseToolUse(b);
+    // Every other block is kept whole, whatever its type is (spec §7).
     default:
-      return PROVIDER_TOOL_BLOCKS.has(bType) ? providerToolBlock("anthropic", b) : undefined;
+      return providerToolBlock("anthropic", b);
   }
 }
 
@@ -918,8 +906,7 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
     throw noAnswer("Anthropic", "content");
   }
   for (const rawBlock of blocks) {
-    const b = asRecord(rawBlock);
-    const block = b === undefined ? undefined : parseContentBlock(b);
+    const block = parseContentBlock(rawBlock);
     if (block !== undefined) {
       content.push(block);
     }
@@ -935,11 +922,8 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
     finishReason = { kind: "tool_use" };
   }
   // A call cut off by the token limit: a stream never closes its block (spec §7).
-  const lastKind = asRecord(blocks.at(-1))?.["type"];
-  if (
-    finishReason.kind === "max_tokens" &&
-    (lastKind === "tool_use" || SERVER_CALL_BLOCKS.has(lastKind))
-  ) {
+  const last = asRecord(blocks.at(-1)) ?? {};
+  if (finishReason.kind === "max_tokens" && (last["type"] === "tool_use" || "input" in last)) {
     content.pop();
   }
   const container = asRecord(root["container"]);
@@ -956,7 +940,7 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
   };
 }
 
-function serverToolInput(json: string): JsonObject {
+function blockInput(json: string): JsonObject {
   let input: unknown;
   try {
     input = parseWireJson(json);
@@ -964,11 +948,38 @@ function serverToolInput(json: string): JsonObject {
     input = undefined;
   }
   if (!isPlainObject(input)) {
-    throw LlmClientError.parse(
-      "the input of an Anthropic server tool call must be a JSON object",
-    );
+    throw LlmClientError.parse("the input of an Anthropic block must be a JSON object");
   }
   return input as JsonObject;
+}
+
+/** An open `tool_use` block, or one that is kept whole: as it started, and the joined pieces of its input. */
+interface OpenBlock {
+  block: Record<string, unknown>;
+  readonly type: string;
+  input: string;
+}
+
+/**
+ * Puts a delta into a block that is kept whole. One it has no place for fails the call: the block would not
+ * be what `dispatch` gives (spec §7).
+ */
+function addToWhole(open: OpenBlock, delta: Record<string, unknown>): void {
+  const type = asNonEmptyString(delta["type"]);
+  if (type === "input_json_delta") {
+    open.input += toolArguments(delta["partial_json"]);
+  } else if (type === "compaction_delta" && open.type === "compaction") {
+    for (const name of ["content", "encrypted_content"]) {
+      const value = delta[name];
+      if (value !== undefined && value !== null) {
+        open.block = { ...open.block, [name]: value };
+      }
+    }
+  } else {
+    throw LlmClientError.parse(
+      `a delta of type ${type ?? "(none)"} for an Anthropic block of type ${open.type}, which has no place for it`,
+    );
+  }
 }
 
 class AnthropicStreamTranslator {
@@ -978,8 +989,8 @@ class AnthropicStreamTranslator {
   readonly #blocks = new StreamBlocks();
   /** The citations not sent yet, by the index of their text block: they arrive before the text they follow. */
   #citations: { readonly idx: number; readonly citation: Citation }[] = [];
-  /** The open `tool_use` and provider tool blocks by index: as each started, and the joined pieces of its input. */
-  readonly #calls = new Map<number, { readonly block: Record<string, unknown>; input: string }>();
+  /** The open calls and the open blocks that are kept whole, by the index of their block. */
+  readonly #open = new Map<number, OpenBlock>();
 
   constructor(model: string) {
     this.#model = model;
@@ -1034,15 +1045,11 @@ class AnthropicStreamTranslator {
     this.#counts = mergeCounts(this.#counts, asRecord(msg["usage"]) ?? {});
   }
 
-  /** `content_block_start`: a tool call begins, a redacted thinking block arrives whole, or a provider tool block opens. */
+  /** `content_block_start`: a block opens, with what it already has. */
   #contentBlockStart(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const idx = nonNegIntField(root, "index") ?? 0;
-    const cb = asRecord(root["content_block"]);
-    if (cb === undefined) {
-      return;
-    }
+    const [cb, kind] = typedEntry(root["content_block"], "an Anthropic block");
     this.#sendCitations(chunks);
-    const kind = asString(cb["type"]) ?? "";
     // What the start already has comes before the deltas (spec §7).
     if (kind === "text") {
       this.#holdCitations(idx, cb["citations"]);
@@ -1052,7 +1059,7 @@ class AnthropicStreamTranslator {
       this.#blockDelta(idx, { type: "signature_delta", signature: cb["signature"] }, chunks);
     } else if (kind === "tool_use") {
       const { id, name, toolset } = parseToolUse(cb);
-      this.#calls.set(idx, { block: cb, input: "" });
+      this.#open.set(idx, { block: cb, type: kind, input: "" });
       chunks.push({
         kind: "tool_use_start",
         id,
@@ -1064,16 +1071,21 @@ class AnthropicStreamTranslator {
       if (d !== undefined) {
         chunks.push({ kind: "redacted_thinking", data: d });
       }
-    } else if (PROVIDER_TOOL_BLOCKS.has(kind)) {
-      this.#calls.set(idx, { block: cb, input: "" });
+    } else {
+      // Every other block is kept whole, whatever its type is (spec §7).
+      this.#open.set(idx, { block: cb, type: kind, input: "" });
     }
   }
 
   /** `content_block_delta`: a fragment of text, a citation, thinking, a signature or a call's input. */
   #contentBlockDelta(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
-    const delta = asRecord(root["delta"]);
-    if (delta !== undefined) {
-      this.#blockDelta(nonNegIntField(root, "index") ?? 0, delta, chunks);
+    const idx = nonNegIntField(root, "index") ?? 0;
+    const delta = asRecord(root["delta"]) ?? {};
+    const open = this.#open.get(idx);
+    if (open !== undefined && open.type !== "tool_use") {
+      addToWhole(open, delta);
+    } else {
+      this.#blockDelta(idx, delta, chunks);
     }
   }
 
@@ -1112,28 +1124,26 @@ class AnthropicStreamTranslator {
     }
   }
 
-  /** A piece of the input of the open call at `idx`; that of a caller's tool is sent on too. */
+  /** A piece of the input of the open call at `idx`. */
   #inputJsonDelta(idx: number, partial: string, chunks: StreamingChunk[]): void {
     if (partial === "") {
       return;
     }
-    const call = this.#calls.get(idx);
+    const call = this.#open.get(idx);
     if (call === undefined) {
       throw noOpenCall();
     }
     call.input += partial;
-    if (call.block["type"] === "tool_use") {
-      chunks.push({ kind: "tool_use_delta", partial_args: partial });
-    }
+    chunks.push({ kind: "tool_use_delta", partial_args: partial });
   }
 
-  /** The end of a call: a caller's tool's stop, or a provider tool block whole. */
-  #closeCall(block: Record<string, unknown>, input: string, chunks: StreamingChunk[]): void {
-    if (block["type"] !== "tool_use") {
+  /** The end of an open block: the stop of a call, or a block that is kept whole. */
+  #closeBlock({ block, type, input }: OpenBlock, chunks: StreamingChunk[]): void {
+    if (type !== "tool_use") {
       chunks.push(
         providerToolBlock(
           "anthropic",
-          input.length > 0 ? { ...block, input: serverToolInput(input) } : block,
+          input.length > 0 ? { ...block, input: blockInput(input) } : block,
         ),
       );
       return;
@@ -1146,15 +1156,15 @@ class AnthropicStreamTranslator {
     chunks.push({ kind: "tool_use_stop" });
   }
 
-  /** `content_block_stop`: the call with its index ends, or a text block's citations follow it. */
+  /** `content_block_stop`: the block with its index ends, or a text block's citations follow it. */
   #contentBlockStop(root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const idx = nonNegIntField(root, "index") ?? 0;
     this.#sendCitations(chunks);
     this.#citations = this.#citations.filter((held) => held.idx !== idx);
-    const call = this.#calls.get(idx);
-    if (call !== undefined) {
-      this.#calls.delete(idx);
-      this.#closeCall(call.block, call.input, chunks);
+    const open = this.#open.get(idx);
+    if (open !== undefined) {
+      this.#open.delete(idx);
+      this.#closeBlock(open, chunks);
     }
   }
 

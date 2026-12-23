@@ -3134,7 +3134,11 @@ final class LiveSmokeTest {
         return switch (reason) {
             case FinishReason.EndTurn _, FinishReason.MaxTokens _, FinishReason.StopSequence _ ->
                     true;
-            case FinishReason.ToolUse _, FinishReason.Paused _, FinishReason.Filtered _ -> false;
+            case FinishReason.ToolUse _,
+                    FinishReason.Paused _,
+                    FinishReason.MalformedOutput _,
+                    FinishReason.Filtered _ ->
+                    false;
         };
     }
 

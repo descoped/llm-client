@@ -927,7 +927,6 @@ final class SecurityAndRegressionTest {
                         SafetyCategory.BLOCKLIST,
                         SafetyCategory.PROHIBITED_CONTENT,
                         SafetyCategory.SENSITIVE_PII,
-                        SafetyCategory.MALFORMED_TOOL_CALL,
                         SafetyCategory.CYBER,
                         SafetyCategory.BIO,
                         SafetyCategory.FRONTIER_LLM,
@@ -941,12 +940,11 @@ final class SecurityAndRegressionTest {
                         case SafetyCategory.Blocklist _ -> 3;
                         case SafetyCategory.ProhibitedContent _ -> 4;
                         case SafetyCategory.SensitivePii _ -> 5;
-                        case SafetyCategory.MalformedToolCall _ -> 6;
-                        case SafetyCategory.Cyber _ -> 7;
-                        case SafetyCategory.Bio _ -> 8;
-                        case SafetyCategory.FrontierLlm _ -> 9;
-                        case SafetyCategory.GeneralHarms _ -> 10;
-                        case SafetyCategory.Other _ -> 11;
+                        case SafetyCategory.Cyber _ -> 6;
+                        case SafetyCategory.Bio _ -> 7;
+                        case SafetyCategory.FrontierLlm _ -> 8;
+                        case SafetyCategory.GeneralHarms _ -> 9;
+                        case SafetyCategory.Other _ -> 10;
                     };
             assertTrue(tag > 0);
         }
@@ -957,6 +955,7 @@ final class SecurityAndRegressionTest {
                         FinishReason.STOP_SEQUENCE,
                         FinishReason.TOOL_USE,
                         FinishReason.PAUSED,
+                        FinishReason.MALFORMED_OUTPUT,
                         FinishReason.filtered(SafetyCategory.SAFETY));
         for (FinishReason fr : reasons) {
             int tag =
@@ -967,6 +966,7 @@ final class SecurityAndRegressionTest {
                         case FinishReason.ToolUse _ -> 4;
                         case FinishReason.Filtered _ -> 5;
                         case FinishReason.Paused _ -> 6;
+                        case FinishReason.MalformedOutput _ -> 7;
                     };
             assertTrue(tag > 0);
         }
@@ -1030,6 +1030,7 @@ final class SecurityAndRegressionTest {
         List<CoercionError> coercionErrors =
                 List.of(
                         new CoercionError.NoToolUseBlock(),
+                        new CoercionError.MalformedOutput(),
                         new CoercionError.ToolNameMismatch("a", "b"));
         for (CoercionError ce : coercionErrors) {
             assertFalse(ce.message().isEmpty());

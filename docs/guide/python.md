@@ -402,6 +402,7 @@ from typing import assert_never
 from descoped_llm_client import (
     CoercionError,
     LlmRequest,
+    MalformedOutputDetail,
     Message,
     NoToolUseBlockDetail,
     ToolNameMismatchDetail,
@@ -441,6 +442,8 @@ async def main() -> None:
                 print("the model answered without the tool")
             case ToolNameMismatchDetail(found=found):
                 print(f"the model called {found}")
+            case MalformedOutputDetail():
+                print("the provider says that the output is malformed")
             case _:
                 assert_never(err.detail)
 
@@ -812,6 +815,14 @@ Observed output against a slow `tck/server` session:
 token: cancelled
 timeout: asyncio.timeout fired
 ```
+
+## Certificates and trace context
+
+See [Certificates of one provider](providers.md#certificates-of-one-provider) and
+[Joining the caller's trace](observer.md#joining-the-callers-trace) for the rules.
+
+The examples on those pages are in Python. `ClientIdentity` is a context manager, and `trace_context` is a plain
+function that runs in the task of the call, so a `ContextVar` is visible. A coroutine function gives no headers.
 
 ## Observer and cassettes
 

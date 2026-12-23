@@ -222,8 +222,8 @@ pub enum ContentBlock {
     RedactedThinking {
         data: String,
     },
-    /// What a provider did with a tool it runs itself, as its own JSON object. Send it back
-    /// unchanged; only the same provider reads it.
+    /// A piece of an answer in the provider's own JSON: what it did with a tool it runs itself, or a
+    /// block that has no other kind here. Send it back unchanged; only the same provider reads it.
     ProviderTool {
         provider: ProviderKind,
         data: Map<String, Value>,
@@ -904,8 +904,6 @@ pub enum SafetyCategory {
     #[serde(deserialize_with = "no_fields")]
     SensitivePii,
     #[serde(deserialize_with = "no_fields")]
-    MalformedToolCall,
-    #[serde(deserialize_with = "no_fields")]
     Cyber,
     #[serde(deserialize_with = "no_fields")]
     Bio,
@@ -933,6 +931,10 @@ pub enum FinishReason {
     /// message to continue it.
     #[serde(deserialize_with = "no_fields")]
     Paused,
+    /// The provider says that the output broke the form it had to have: the schema of the request, or that
+    /// of a tool call. Discard the answer and run none of its tool calls (`spec/v0.3.md` §2.4).
+    #[serde(deserialize_with = "no_fields")]
+    MalformedOutput,
     Filtered {
         reason: SafetyCategory,
     },
@@ -1447,12 +1449,19 @@ pub enum SpeechFormat {
     /// 16-bit samples without a header.
     Pcm,
     Mp3,
+    /// Opus in an Ogg container.
+    Opus,
+    Aac,
+    Flac,
 }
 
 closed_names!(SpeechFormat, "speech format", {
     Wav => "wav",
     Pcm => "pcm",
     Mp3 => "mp3",
+    Opus => "opus",
+    Aac => "aac",
+    Flac => "flac",
 });
 
 impl SpeechFormat {
@@ -1462,6 +1471,9 @@ impl SpeechFormat {
             Self::Wav => "audio/wav",
             Self::Pcm => "audio/pcm",
             Self::Mp3 => "audio/mpeg",
+            Self::Opus => "audio/ogg",
+            Self::Aac => "audio/aac",
+            Self::Flac => "audio/flac",
         }
     }
 }
@@ -1760,8 +1772,14 @@ impl LlmResponse {
     }
 
     /// Parses the text of the final answer strictly as JSON (no markdown-fence stripping), failing closed
-    /// with [`LlmProviderError::Parse`] on empty or malformed JSON.
+    /// with [`LlmProviderError::Parse`] on empty or malformed JSON, and on an answer that ended as
+    /// [`FinishReason::MalformedOutput`], whatever its text is.
     pub fn parse_json(&self) -> Result<Value, LlmProviderError> {
+        if self.finish_reason == FinishReason::MalformedOutput {
+            return Err(LlmProviderError::parse(
+                "the provider says that the output is malformed",
+            ));
+        }
         let text = self.final_text();
         serde_json::from_str::<Value>(&text)
             .map_err(|e| LlmProviderError::parse(format!("response text is not valid JSON: {e}")))

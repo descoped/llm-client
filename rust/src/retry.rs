@@ -23,7 +23,8 @@ pub const DEFAULT_BUDGET_SUCCESS_CREDIT: u32 = 1;
 
 /// Decides whether a failed attempt is retried. `decide` and `on_success` are synchronous, must
 /// not block, and are called concurrently from many calls. A panic inside `decide` is contained
-/// and counts as `Stop`; one inside `on_success` is contained and ignored.
+/// and counts as `Stop`; one inside `on_success` is contained and ignored. An answer whose
+/// `x-should-retry` header is `false` ends the call without asking the policy (spec §6.2.1).
 pub trait RetryPolicy: Send + Sync + fmt::Debug {
     fn decide(&self, context: &RetryContext) -> RetryDecision;
 

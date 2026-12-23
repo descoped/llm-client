@@ -424,23 +424,40 @@ func proxyUnlessPlainHTTP(r *http.Request) (*url.URL, error) {
 	return http.ProxyFromEnvironment(r)
 }
 
-// newHTTPEgress is the egress of one provider's profile: the retry policy and limiter are told its id
-// and kind. The secret of cred, nil for a provider without one, is kept out of every error.
-func newHTTPEgress(options ClientOptions, profile *ProviderProfile, cred *ProviderCredential) *httpEgress {
-	opts := options.withDefaults()
+// newHTTPClient is the HTTP client of one provider: no provider shares a connection with another.
+func newHTTPClient(options ClientOptions, profile *ProviderProfile) (*http.Client, error) {
+	tlsConfig, err := options.tlsConfig(profile)
+	if err != nil {
+		return nil, err
+	}
+	connectTimeout := options.withDefaults().ConnectTimeout
 	dialer := &net.Dialer{
-		Timeout:   opts.ConnectTimeout,
+		Timeout:   connectTimeout,
 		KeepAlive: 30 * time.Second,
 	}
-	transport := &http.Transport{
-		Proxy:                 proxyUnlessPlainHTTP,
-		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          100,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   opts.ConnectTimeout,
-		ExpectContinueTimeout: 1 * time.Second,
-	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 proxyUnlessPlainHTTP,
+			DialContext:           dialer.DialContext,
+			TLSClientConfig:       tlsConfig,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   connectTimeout,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
+}
+
+// newHTTPEgress is the egress of one provider's profile over client: the retry policy and limiter are told its id
+// and kind. The secret of cred, nil for a provider without one, is kept out of every error.
+func newHTTPEgress(options ClientOptions, profile *ProviderProfile, cred *ProviderCredential, client *http.Client) *httpEgress {
+	opts := options.withDefaults()
+	// client has read both; no copy of the key stays here (spec §6.6).
+	opts.TrustAnchorsPEM, opts.ClientIdentity = nil, nil
 	redacted := ""
 	if cred != nil {
 		redacted = cred.RedactedString()
@@ -449,17 +466,12 @@ func newHTTPEgress(options ClientOptions, profile *ProviderProfile, cred *Provid
 	return &httpEgress{
 		closing:    closing,
 		beginClose: beginClose,
-		client: &http.Client{
-			Transport: transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-		options:  opts,
-		provider: profile.ID(),
-		kind:     profile.Kind(),
-		redacted: redacted,
-		secret:   newSecretBytes(cred.exposeSecret()),
+		client:     client,
+		options:    opts,
+		provider:   profile.ID(),
+		kind:       profile.Kind(),
+		redacted:   redacted,
+		secret:     newSecretBytes(cred.exposeSecret()),
 	}
 }
 
@@ -987,6 +999,11 @@ func (e *httpEgress) attempts(
 		// Built only once admitted: what was closed while the call waited fails here and sends nothing.
 		reqCtx, cancelReq := context.WithCancel(ctx)
 		req, err := build(reqCtx)
+		if err == nil {
+			if refused := e.addTraceContext(ctx, req); refused != nil {
+				err = refused
+			}
+		}
 		if err != nil {
 			cancelReq()
 			buildErr := secrets.clean(asProviderError(err))
@@ -1226,7 +1243,7 @@ func (e *httpEgress) admit(ctx context.Context, call *callSpec, b bounds) (*perm
 		return nil, nil, nil
 	}
 	info := e.callInfo(call)
-	acquireCtx, cancel := context.WithCancel(ctx)
+	acquireCtx, cancel := context.WithCancel(callerContext(ctx))
 	defer cancel()
 	defer context.AfterFunc(e.closing, cancel)()
 	if !b.deadline.IsZero() {
