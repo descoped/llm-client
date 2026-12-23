@@ -1,9 +1,9 @@
 use crate::adapters::errors::{error_after_head, upstream_error};
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    StreamBlocks, canonical_json, encode_query_value, event_object, extract_single_system_text,
-    json_object, merge_counts, no_answer, no_open_call, non_empty, put, text_and_media,
-    token_count, tool_arguments, typed_entry, wire_location,
+    StreamBlocks, canonical_json, encode_query_value, event_object, json_object, merge_counts,
+    no_answer, no_open_call, non_empty, put, split_opening_system, text_and_media, token_count,
+    tool_arguments, typed_entry, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -717,14 +717,10 @@ fn wire_block(
 }
 
 fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, LlmProviderError> {
-    let system_text = extract_single_system_text(&request.messages)?;
-    let non_system: Vec<_> = request
-        .messages
+    let (system_text, conversation) = split_opening_system(&request.messages)?;
+    if !conversation
         .iter()
-        .filter(|m| m.role != Role::System)
-        .collect();
-    if !non_system
-        .last()
+        .rfind(|m| m.role != Role::System)
         .is_some_and(|m| m.role == Role::User || continues_paused_answer(m))
     {
         return Err(LlmProviderError::configuration(
@@ -733,12 +729,12 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     }
 
     let toolsets = toolsets_by_id(&request.messages);
-    let mut messages = Vec::with_capacity(non_system.len());
-    for msg in non_system {
+    let mut messages = Vec::with_capacity(conversation.len());
+    for msg in conversation {
         let role = match msg.role {
             Role::User => "user",
             Role::Assistant => "assistant",
-            Role::System => unreachable!(),
+            Role::System => "system",
         };
         let mut blocks = Vec::new();
         for block in &msg.content {

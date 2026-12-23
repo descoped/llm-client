@@ -1,8 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
     StreamBlocks, canonical_json, embeddings, encode_path_segment, encode_query_value,
-    event_object, extract_single_system_text, images, json_entry, json_object, merge_counts,
-    no_answer, non_empty, put, speech, token_count, token_sum, transcription, upstream_error,
+    event_object, images, json_entry, json_object, merge_counts, no_answer, non_empty, put, speech,
+    split_opening_system, token_count, token_sum, transcription, upstream_error,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -697,7 +697,7 @@ fn wire_part(
 }
 
 fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
-    let system_text = extract_single_system_text(&request.messages)?;
+    let (system_text, conversation) = split_opening_system(&request.messages)?;
 
     let id_to_name: HashMap<&str, &str> = request
         .messages
@@ -712,10 +712,15 @@ fn build_gemini_body(request: &LlmRequest) -> Result<Value, LlmProviderError> {
         .collect();
 
     let mut contents: Vec<Value> = Vec::new();
-    for msg in &request.messages {
-        // The system message goes as `systemInstruction`.
+    for msg in conversation {
         let role = match msg.role {
-            Role::System => continue,
+            // Never moved to `systemInstruction`, which holds from the start (spec §7).
+            Role::System => {
+                return Err(LlmProviderError::configuration(
+                    "Gemini takes a system message only before the first user or assistant message: \
+                     contents has only the roles user and model",
+                ));
+            }
             Role::User => "user",
             Role::Assistant => "model",
         };
