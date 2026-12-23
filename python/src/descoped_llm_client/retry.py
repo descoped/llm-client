@@ -85,7 +85,8 @@ RetryDecision: TypeAlias = RetryDecisionStop | RetryDecisionRetry
 class RetryPolicy(Protocol):
     """Decides whether a failed attempt is retried. `decide` is synchronous, must not block, and
     may be called concurrently from many calls. An exception inside it is contained and counts as
-    a stop.
+    a stop. An answer whose ``x-should-retry`` header is ``false`` ends the call without asking
+    the policy (spec §6.2.1).
 
     A policy may also define ``on_success(self, info: CallInfo) -> None`` (spec §6.2.2): the
     egress calls it once for each attempt that gets a `2xx` response head, whatever follows it,
