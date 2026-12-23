@@ -1858,7 +1858,7 @@ class RecordingLimiter implements Limiter {
         }
         this.events.push({
           release: {
-            usage: outcome.usage !== undefined,
+            ...(outcome.usage !== undefined ? { usage: outcome.usage } : {}),
             ...(outcome.http_status !== undefined ? { http_status: outcome.http_status } : {}),
             ...(error !== undefined ? { error } : {}),
             ...(outcome.retry_after_ms !== undefined

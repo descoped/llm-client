@@ -13,7 +13,7 @@ use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::decision::{
     DecisionCapabilities, DecisionRequest, DecisionResponse, check_decision_request,
 };
-use crate::egress::{CallSpec, ErrorResponse, HttpEgress, sensitive_header_value};
+use crate::egress::{CallSpec, ErrorResponse, HttpEgress, Translator, sensitive_header_value};
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile, ReasoningField};
 use crate::provider::{
@@ -384,7 +384,7 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model),
+                &CallSpec::dispatch(model, read_usage),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| openai_dialect_error(resp, model),
                 |raw_body| {
@@ -438,12 +438,10 @@ impl Chat for Connection {
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
-        let mut translator = ChatStreamTranslator::new(self.profile.kind(), request.model);
+        let translator = ChatStreamTranslator::new(self.profile.kind(), request.model);
         Ok(self
             .egress
-            .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
-                translator.translate(ev)
-            }))
+            .spawn_sse_stream(head, initial, cancel.clone(), translator))
     }
 }
 
@@ -502,7 +500,9 @@ impl ImageGenerator for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::generate_image(&request.model),
+                &CallSpec::generate_image(&request.model, |answer| {
+                    images::openai_usage(answer).and_then(ImageUsage::tokens)
+                }),
                 |client| self.post(client, &url, &body),
                 |resp| openai_dialect_error(resp, &request.model),
                 |raw_body| images::parse_openai(kind, raw_body, &request),
@@ -528,7 +528,7 @@ impl SpeechGenerator for Connection {
         self.egress
             .unary_typed(
                 cancel,
-                &CallSpec::generate_speech(&request.model),
+                &CallSpec::generate_speech(&request.model, |_| None),
                 |client| self.post(client, &url, &body),
                 |resp| openai_dialect_error(resp, &request.model),
                 |content_type, raw_body| {
@@ -613,7 +613,9 @@ impl Transcriber for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::transcribe(&request.model),
+                &CallSpec::transcribe(&request.model, |answer| {
+                    transcription::openai_usage(answer).and_then(TranscriptionUsage::tokens)
+                }),
                 |client| self.post(client, &url, &body),
                 |resp| openai_dialect_error(resp, &request.model),
                 |raw_body| transcription::parse_openai(kind, raw_body, &request),
@@ -649,7 +651,9 @@ impl Embedder for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::embed(&request.model),
+                &CallSpec::embed(&request.model, |answer| {
+                    embeddings::openai_usage(answer).map(Into::into)
+                }),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| embeddings::openai_error(resp, &request.model),
                 |raw_body| embeddings::parse_openai(kind, raw_body, &request),
@@ -686,7 +690,7 @@ impl Decider for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::decide(&request.model),
+                &CallSpec::decide(&request.model, system_one::answer_usage),
                 |client| {
                     let req = client.post(&url).body(body.clone());
                     self.apply_headers(req, false)
@@ -1191,6 +1195,11 @@ impl ReasoningDetails {
     }
 }
 
+/// The usage of a unary answer.
+fn read_usage(answer: &Value) -> Option<TokenUsage> {
+    parse_chat_usage(answer.get("usage"))
+}
+
 fn parse_chat_usage(usage: Option<&Value>) -> Option<TokenUsage> {
     let usage = usage?;
     let count = |path: &str| usage.pointer(path).and_then(super::token_count);
@@ -1567,7 +1576,7 @@ fn parse_chat_body(
     Ok(LlmResponse {
         content,
         finish_reason,
-        usage: parse_chat_usage(val.get("usage")),
+        usage: read_usage(val),
         model_id,
         upstream_route: if is_openrouter {
             parse_openrouter_route(val)
@@ -1756,6 +1765,12 @@ impl ChatStreamTranslator {
         });
         Ok(())
     }
+}
+
+impl Translator<StreamingChunk> for ChatStreamTranslator {
+    fn usage(&self) -> Option<TokenUsage> {
+        parse_chat_usage(Some(&Value::Object(self.usage.clone())))
+    }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
@@ -1769,6 +1784,11 @@ impl ChatStreamTranslator {
         }
 
         let val = event_object(data, "Chat")?;
+        // Before anything that can fail: an event that fails states its usage too (spec §6.5).
+        let counts = val.get("usage").and_then(Value::as_object);
+        if let Some(counts) = counts {
+            merge_counts(&mut self.usage, counts);
+        }
 
         upstream_error(self.kind, val.get("error"), |resp| {
             openai_dialect_error(resp, &self.model)
@@ -1829,14 +1849,11 @@ impl ChatStreamTranslator {
             self.finish(fr_str, &mut chunks)?;
         }
 
-        if let Some(usage) = val.get("usage").and_then(Value::as_object) {
-            merge_counts(&mut self.usage, usage);
-            if let Some(usage) = parse_chat_usage(Some(&Value::Object(self.usage.clone()))) {
-                chunks.push(StreamingChunk::MessageDelta {
-                    finish_reason: None,
-                    usage: Some(usage),
-                });
-            }
+        if let Some(usage) = counts.and_then(|_| self.usage()) {
+            chunks.push(StreamingChunk::MessageDelta {
+                finish_reason: None,
+                usage: Some(usage),
+            });
         }
 
         Ok(chunks)

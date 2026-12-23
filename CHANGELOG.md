@@ -128,6 +128,13 @@ All notable changes to `descoped/llm-client` are documented here.
   Cargo then turns on for every crate of the build. It is now a feature that is on by default. With
   `default-features = false`, `serde_json` keeps the setting of the caller's build, and without it a schema goes out
   with its keys sorted.
+- **The token counts of a call that failed or was closed early are reported.** A provider can bill an answer that then
+  fails. `usage` of the call event (`on_call_end`) and of `AttemptOutcome` has the latest counts the provider stated in
+  the `2xx` answer, for every outcome; it was absent on `error` and `abandoned`. This holds for a stream that fails, is
+  cancelled or is closed early, and for a `2xx` body with usage that ends the call with an error, in every operation.
+  The counts of a stream that did not end can be lower than those billed, because a provider may state the output tokens
+  only at the end. Nothing is estimated, and the errors are unchanged. The OpenTelemetry packages count these tokens
+  too.
 
 ## 0.3.2 - 2026-12-23
 

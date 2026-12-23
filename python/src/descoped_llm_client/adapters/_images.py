@@ -15,7 +15,6 @@ from descoped_llm_client.adapters._call_body import (
     json_call_body,
 )
 from descoped_llm_client.adapters._common import (
-    as_token_count_or_none,
     decode_base64,
     entries,
     finished_gemini_candidate,
@@ -23,8 +22,15 @@ from descoped_llm_client.adapters._common import (
     media_url,
     non_empty_str,
     refuse_empty_texts,
+    reported,
+    usage_count,
 )
-from descoped_llm_client.egress import CallSpec, ErrorResponse, HttpEgress
+from descoped_llm_client.egress import (
+    CallSpec,
+    ErrorResponse,
+    HttpEgress,
+    ReadUsage,
+)
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import (
@@ -43,6 +49,7 @@ from descoped_llm_client.types import (
     ImageSize,
     ImageUsage,
     ProviderKind,
+    TokenUsage,
     UrlSource,
     _check_image_source,
 )
@@ -62,6 +69,7 @@ class ImageConnection:
     body: Callable[[ImageRequest], CallBody]
     classify_error: Callable[[ErrorResponse, str], LlmProviderError]
     read: Callable[[bytes, str], ImageResponse]
+    read_usage: ReadUsage
 
 
 class HttpImageGenerator(ImageGenerator):
@@ -78,7 +86,7 @@ class HttpImageGenerator(ImageGenerator):
         body = connection.body(req)
         return await connection.egress.unary(
             cancel,
-            CallSpec.generate_image(req.model),
+            CallSpec.generate_image(req.model, connection.read_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -287,19 +295,20 @@ def read_openai_images(val: dict[str, Any]) -> ImageResponse:
         _image(entry.get("b64_json"), non_empty_str(entry.get("media_type")) or stated)
         for entry in entries(val.get("data"))
     ]
-    found = val.get("usage")
-    counts = found if isinstance(found, dict) else {}
+    return _response(images, val.get("model"), *_openai_counts(val))
 
+
+def openai_image_usage(answer: dict[str, Any]) -> TokenUsage | None:
+    """The tokens of an answer of OpenAI's dialect."""
+    return reported(TokenUsage(*_openai_counts(answer)))
+
+
+def _openai_counts(answer: dict[str, Any]) -> tuple[int | None, int | None]:
     def count(name: str, other: str) -> int | None:
-        tokens = as_token_count_or_none(counts.get(name))
-        return as_token_count_or_none(counts.get(other)) if tokens is None else tokens
+        tokens = usage_count(answer, "usage", name)
+        return usage_count(answer, "usage", other) if tokens is None else tokens
 
-    return _response(
-        images,
-        val.get("model"),
-        count("input_tokens", "prompt_tokens"),
-        count("output_tokens", "completion_tokens"),
-    )
+    return count("input_tokens", "prompt_tokens"), count("output_tokens", "completion_tokens")
 
 
 def read_gemini_images(

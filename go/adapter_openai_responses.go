@@ -223,7 +223,7 @@ func (c responsesChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model).withMCPTokens(req),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readResponsesUsage).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -282,7 +282,7 @@ func (c responsesChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 		phases:    make(map[uint64]*string),
 		callArgs:  make(map[uint64]*strings.Builder),
 	}
-	return p.egress.spawnSSEStream(ctx, head, initial, translator.translate), nil
+	return p.egress.spawnSSEStream(ctx, head, initial, translator), nil
 }
 
 func (p *OpenAIResponsesProvider) ListModels(ctx context.Context) ([]ModelInfo, error) {
@@ -324,6 +324,7 @@ func (p *OpenAIResponsesProvider) Embedder() (Embedder, bool) {
 		read: func(raw []byte, req EmbeddingRequest) (*EmbeddingResponse, error) {
 			return parseOpenAIEmbeddings(ProviderKindOpenAI, raw, req)
 		},
+		readUsage: readOpenAIEmbeddingUsage,
 	}, true
 }
 
@@ -341,6 +342,7 @@ func (p *OpenAIResponsesProvider) Transcriber() (Transcriber, bool) {
 		read: func(raw []byte, model string) (*TranscriptionResponse, error) {
 			return parseOpenAITranscript(ProviderKindOpenAI, raw, model)
 		},
+		readUsage: readOpenAITranscriptUsage,
 	}, true
 }
 
@@ -362,6 +364,7 @@ func (p *OpenAIResponsesProvider) ImageGenerator() (ImageGenerator, bool) {
 		read: func(raw []byte, model string) (*ImageResponse, error) {
 			return parseOpenAIImages(ProviderKindOpenAI, raw, model)
 		},
+		readUsage: readOpenAIImageUsage,
 	}, true
 }
 
@@ -781,7 +784,9 @@ func responsesCodeInterpreter(tool CodeExecutionTool) map[string]any {
 	return map[string]any{"type": "code_interpreter", "container": container}
 }
 
-func parseResponsesUsage(usageVal map[string]any) *TokenUsage {
+// readResponsesUsage is the usage of a response object.
+func readResponsesUsage(response map[string]any) *TokenUsage {
+	usageVal, _ := jsonMap(response, "usage")
 	details, _ := jsonMap(usageVal, "input_tokens_details")
 	return reportedUsage(TokenUsage{
 		InputTokens: tokenCount(usageVal, "input_tokens"),
@@ -833,12 +838,11 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	if !ok || modelID == "" {
 		modelID = fallbackModel
 	}
-	usageMap, _ := jsonMap(val, "usage")
 
 	return &LlmResponse{
 		Content:      output.content,
 		FinishReason: finishReason,
-		Usage:        parseResponsesUsage(usageMap),
+		Usage:        readResponsesUsage(val),
 		ModelID:      modelID,
 	}, nil
 }
@@ -1104,7 +1108,11 @@ type responsesStreamTranslator struct {
 	sawRefusal  bool
 	sawToolCall bool
 	blocks      streamBlocks
+	// stated is the usage of the event that ended the answer.
+	stated *TokenUsage
 }
+
+func (t *responsesStreamTranslator) usage() *TokenUsage { return t.stated }
 
 // responsesPart names the part an event is about.
 func responsesPart(event map[string]any) textBlockKey {
@@ -1457,6 +1465,7 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 	if !ok {
 		resp = val
 	}
+	t.stated = readResponsesUsage(resp)
 	status, _ := jsonString(resp, "status")
 	if status == "failed" || eventName == eventResponseFailed {
 		return nil, failedResponseError(resp, t.model)
@@ -1477,9 +1486,8 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 	default:
 		finishReason = FinishReasonEndTurn{}
 	}
-	usageMap, _ := jsonMap(resp, "usage")
 	return append(chunks, MessageDeltaChunk{
 		FinishReason: finishReason,
-		Usage:        parseResponsesUsage(usageMap),
+		Usage:        t.stated,
 	}), nil
 }

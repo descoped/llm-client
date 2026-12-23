@@ -10,6 +10,7 @@ import {
   HttpEgress,
   type ClassifyError,
   type ErrorResponse,
+  type Translator,
 } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
@@ -177,7 +178,7 @@ export class AnthropicProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request),
+      CallSpec.dispatch(request, readUsage),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(),
@@ -210,7 +211,7 @@ export class AnthropicProvider implements Provider {
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
     const translator = new AnthropicStreamTranslator(request.model);
-    return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
+    return this.#egress.createSseStream(head, initial, signal, translator);
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ModelInfo[]> {
@@ -758,6 +759,11 @@ function wireReasoning(reasoning: ReasoningEffort): {
   }
 }
 
+/** The usage of a unary answer. */
+function readUsage(root: Record<string, unknown>): TokenUsage | undefined {
+  return parseAnthropicUsage(root["usage"]);
+}
+
 function parseAnthropicUsage(usage: unknown): TokenUsage | undefined {
   const counts = asRecord(usage);
   return reportedUsage({
@@ -938,7 +944,7 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
   return {
     content,
     finish_reason: finishReason,
-    ...defined("usage", parseAnthropicUsage(root["usage"])),
+    ...defined("usage", readUsage(root)),
     model_id: modelId,
   };
 }
@@ -985,7 +991,7 @@ function addToWhole(open: OpenBlock, delta: Record<string, unknown>): void {
   }
 }
 
-class AnthropicStreamTranslator {
+class AnthropicStreamTranslator implements Translator<StreamingChunk> {
   readonly #model: string;
   /** The counts of `usage` so far. */
   #counts: Record<string, unknown> = {};
@@ -997,6 +1003,10 @@ class AnthropicStreamTranslator {
 
   constructor(model: string) {
     this.#model = model;
+  }
+
+  usage(): TokenUsage | undefined {
+    return parseAnthropicUsage(this.#counts);
   }
 
   translate(ev: SseEvent): StreamingChunk[] {
@@ -1203,7 +1213,7 @@ class AnthropicStreamTranslator {
       stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;
     // Without a new count those of `message_start` stand (spec §7).
     this.#counts = mergeCounts(this.#counts, asRecord(root["usage"]) ?? {});
-    const usage = parseAnthropicUsage(this.#counts);
+    const usage = this.usage();
     chunks.push({
       kind: "message_delta",
       ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),

@@ -276,20 +276,11 @@ pub(crate) fn parse_openai(
             )
         })
         .collect::<Result<_, _>>()?;
-    let count = |names: [&str; 2]| {
-        let usage = answer.get("usage")?;
-        names
-            .iter()
-            .find_map(|name| usage.get(name).and_then(token_count))
-    };
     response(
         images,
         ImageResponse {
             model: non_empty(&answer, "model"),
-            usage: usage(
-                count(["input_tokens", "prompt_tokens"]),
-                count(["output_tokens", "completion_tokens"]),
-            ),
+            usage: openai_usage(&answer),
             upstream_route: (kind == ProviderKind::Openrouter)
                 .then(|| parse_openrouter_route(&answer))
                 .flatten(),
@@ -364,6 +355,20 @@ fn sniff(data: &[u8]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// The usage of an answer of OpenAI's dialect.
+pub(crate) fn openai_usage(answer: &Value) -> Option<ImageUsage> {
+    let counts = answer.get("usage")?;
+    let count = |names: [&str; 2]| {
+        names
+            .iter()
+            .find_map(|name| counts.get(name).and_then(token_count))
+    };
+    usage(
+        count(["input_tokens", "prompt_tokens"]),
+        count(["output_tokens", "completion_tokens"]),
+    )
 }
 
 fn usage(input_tokens: Option<u64>, output_tokens: Option<u64>) -> Option<ImageUsage> {

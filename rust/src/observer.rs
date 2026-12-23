@@ -12,9 +12,9 @@ use crate::provider::{
 };
 use crate::retry::RetrySource;
 use crate::types::{
-    ChatCapability, EmbeddingRequest, EmbeddingResponse, ImageRequest, ImageResponse, ImageUsage,
-    LlmRequest, LlmResponse, ModelInfo, SpeechRequest, SpeechResponse, SpeechUsage, TokenUsage,
-    TranscriptionRequest, TranscriptionResponse, TranscriptionUsage,
+    ChatCapability, EmbeddingRequest, EmbeddingResponse, ImageRequest, ImageResponse, LlmRequest,
+    LlmResponse, ModelInfo, SpeechRequest, SpeechResponse, TokenUsage, TranscriptionRequest,
+    TranscriptionResponse,
 };
 use futures_core::Stream;
 use reqwest::header::HeaderMap;
@@ -22,8 +22,8 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -124,8 +124,9 @@ pub struct CallEndEvent {
     /// Streaming only: start of the call to the first output chunk.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
-    /// With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input tokens.
-    /// Absent for `list_models`, and when the provider reports no count.
+    /// The latest usage the provider stated in the call's `2xx` answer, whatever the outcome; for `embed`, its input
+    /// tokens. Absent for `list_models`, and when the provider stated none. The counts of a stream that did not end can
+    /// be lower than those the provider bills.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<TokenUsage>,
     /// `transcribe` only: the length of the recording, when the provider reports it.
@@ -137,7 +138,7 @@ pub struct CallEndEvent {
     pub timeout_phase: Option<&'static str>,
 }
 
-struct CallState {
+pub(crate) struct CallState {
     observer: Arc<dyn LlmObserver>,
     call_id: u64,
     operation: Operation,
@@ -145,6 +146,14 @@ struct CallState {
     provider_kind: ProviderKind,
     model: Option<String>,
     attempts: AtomicU32,
+    /// What the provider stated in the `2xx` answer so far.
+    usage: Mutex<Option<TokenUsage>>,
+}
+
+impl CallState {
+    pub(crate) fn stated(&self, usage: TokenUsage) {
+        *self.usage.lock().unwrap_or_else(PoisonError::into_inner) = Some(usage);
+    }
 }
 
 tokio::task_local! {
@@ -158,6 +167,11 @@ fn contain(f: impl FnOnce()) {
 
 fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The observed call in scope, for a stream that outlives the scope.
+pub(crate) fn current() -> Option<Arc<CallState>> {
+    CALL.try_with(Arc::clone).ok()
 }
 
 /// Reports one finished HTTP attempt of the call in scope; a no-op outside an observed call.
@@ -263,11 +277,15 @@ impl Call {
         outcome: CallOutcome,
         error: Option<&LlmProviderError>,
         ttft: Option<Duration>,
-        usage: Option<TokenUsage>,
     ) {
         if std::mem::replace(&mut self.finished, true) {
             return;
         }
+        let usage = *self
+            .state
+            .usage
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let event = CallEndEvent {
             call_id: self.state.call_id,
             operation: self.state.operation,
@@ -302,14 +320,10 @@ impl Call {
         contain(|| self.state.observer.on_call_end(&event));
     }
 
-    fn finish_result<T>(
-        &mut self,
-        result: &Result<T, LlmProviderError>,
-        usage: impl FnOnce(&T) -> Option<TokenUsage>,
-    ) {
+    fn finish_result<T>(&mut self, result: &Result<T, LlmProviderError>) {
         match result {
-            Ok(value) => self.finish(CallOutcome::Ok, None, None, usage(value)),
-            Err(e) => self.finish(CallOutcome::Error, Some(e), None, None),
+            Ok(_) => self.finish(CallOutcome::Ok, None, None),
+            Err(e) => self.finish(CallOutcome::Error, Some(e), None),
         }
     }
 }
@@ -324,6 +338,7 @@ impl Calls {
             provider_kind: self.provider_kind,
             model,
             attempts: AtomicU32::new(0),
+            usage: Mutex::new(None),
         });
         Call {
             state,
@@ -336,12 +351,7 @@ impl Calls {
 
 impl Drop for Call {
     fn drop(&mut self) {
-        self.finish(
-            CallOutcome::Error,
-            Some(&LlmProviderError::Cancelled),
-            None,
-            None,
-        );
+        self.finish(CallOutcome::Error, Some(&LlmProviderError::Cancelled), None);
     }
 }
 
@@ -367,7 +377,7 @@ impl Provider for ObservedProvider {
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.list_models(cancel))
             .await;
-        call.finish_result(&result, |_| None);
+        call.finish_result(&result);
         result
     }
 
@@ -444,7 +454,7 @@ impl Chat for ObservedChat {
                 self.inner.dispatch(request, cancel),
             )
             .await;
-        call.finish_result(&result, |response| response.usage);
+        call.finish_result(&result);
         result
     }
 
@@ -465,7 +475,7 @@ impl Chat for ObservedChat {
         match result {
             Ok(inner) => Ok(Box::pin(ObservedStream::new(inner, call))),
             Err(e) => {
-                call.finish(CallOutcome::Error, Some(&e), None, None);
+                call.finish(CallOutcome::Error, Some(&e), None);
                 Err(e)
             }
         }
@@ -488,9 +498,7 @@ impl SpeechGenerator for ObservedSpeechGenerator {
                 self.inner.generate_speech(request, cancel),
             )
             .await;
-        call.finish_result(&result, |response| {
-            response.usage.and_then(SpeechUsage::tokens)
-        });
+        call.finish_result(&result);
         result
     }
 
@@ -511,7 +519,7 @@ impl SpeechGenerator for ObservedSpeechGenerator {
         match result {
             Ok(inner) => Ok(Box::pin(ObservedStream::new(inner, call))),
             Err(e) => {
-                call.finish(CallOutcome::Error, Some(&e), None, None);
+                call.finish(CallOutcome::Error, Some(&e), None);
                 Err(e)
             }
         }
@@ -534,9 +542,7 @@ impl ImageGenerator for ObservedImageGenerator {
                 self.inner.generate_image(request, cancel),
             )
             .await;
-        call.finish_result(&result, |response| {
-            response.usage.and_then(ImageUsage::tokens)
-        });
+        call.finish_result(&result);
         result
     }
 }
@@ -559,7 +565,7 @@ impl Transcriber for ObservedTranscriber {
             .await;
         let usage = result.as_ref().ok().and_then(|response| response.usage);
         call.audio_seconds = usage.and_then(|usage| usage.audio_seconds);
-        call.finish_result(&result, |_| usage.and_then(TranscriptionUsage::tokens));
+        call.finish_result(&result);
         result
     }
 }
@@ -577,7 +583,7 @@ impl Embedder for ObservedEmbedder {
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.embed(request, cancel))
             .await;
-        call.finish_result(&result, |response| response.usage.map(Into::into));
+        call.finish_result(&result);
         result
     }
 }
@@ -599,7 +605,7 @@ impl Decider for ObservedDecider {
         let result = CALL
             .scope(Arc::clone(&call.state), self.inner.decide(request, cancel))
             .await;
-        call.finish_result(&result, |response| response.usage.as_ref().map(Into::into));
+        call.finish_result(&result);
         result
     }
 }
@@ -610,8 +616,6 @@ struct ObservedStream<C> {
     inner: Pin<Box<dyn Stream<Item = Result<C, LlmProviderError>> + Send>>,
     call: Call,
     first_output: Option<Duration>,
-    /// The latest usage a chunk stated: for `dispatch_stream` what `StreamAggregator` keeps.
-    usage: Option<TokenUsage>,
 }
 
 impl<C: StreamItem> ObservedStream<C> {
@@ -623,7 +627,6 @@ impl<C: StreamItem> ObservedStream<C> {
             inner,
             call,
             first_output: None,
-            usage: None,
         }
     }
 }
@@ -638,17 +641,14 @@ impl<C: StreamItem> Stream for ObservedStream<C> {
                 if self.first_output.is_none() && chunk.is_output() {
                     self.first_output = Some(self.call.started.elapsed());
                 }
-                if let Some(usage) = chunk.usage() {
-                    self.usage = Some(usage);
-                }
             }
             Poll::Ready(Some(Err(e))) => {
                 let ttft = self.first_output;
-                self.call.finish(CallOutcome::Error, Some(e), ttft, None);
+                self.call.finish(CallOutcome::Error, Some(e), ttft);
             }
             Poll::Ready(None) => {
-                let (ttft, usage) = (self.first_output, self.usage);
-                self.call.finish(CallOutcome::Ok, None, ttft, usage);
+                let ttft = self.first_output;
+                self.call.finish(CallOutcome::Ok, None, ttft);
             }
             _ => {}
         }
@@ -659,6 +659,6 @@ impl<C: StreamItem> Stream for ObservedStream<C> {
 impl<C> Drop for ObservedStream<C> {
     fn drop(&mut self) {
         let ttft = self.first_output;
-        self.call.finish(CallOutcome::Abandoned, None, ttft, None);
+        self.call.finish(CallOutcome::Abandoned, None, ttft);
     }
 }

@@ -37,6 +37,7 @@ public final class CallObservation {
     private final AtomicInteger attempts = new AtomicInteger();
     private final AtomicBoolean ended = new AtomicBoolean();
     private volatile long ttftNanos = -1L;
+    private volatile @Nullable TokenUsage usage;
 
     CallObservation(
             LlmObserver observer,
@@ -89,6 +90,16 @@ public final class CallObservation {
         }
     }
 
+    /**
+     * Notes the usage the provider's answer has stated so far, which the call event has however the
+     * call ends.
+     *
+     * @param stated the latest usage
+     */
+    public void stated(TokenUsage stated) {
+        usage = stated;
+    }
+
     /** Records the first output chunk of a stream; later calls keep the first. */
     void firstOutput() {
         if (ttftNanos < 0L) {
@@ -96,29 +107,23 @@ public final class CallObservation {
         }
     }
 
-    /**
-     * Ends the call successfully. Only the first of the {@code end*} methods reports.
-     *
-     * @param usage the usage of the response the call produced, or {@code null} for {@code
-     *     list_models} and when the provider reports no count
-     */
-    void endOk(TokenUsage usage) {
-        end(CallOutcome.OK, usage, null, null);
+    /** Ends the call successfully. Only the first of the {@code end*} methods reports. */
+    void endOk() {
+        end(CallOutcome.OK, null, null);
     }
 
     /**
      * Ends a {@code transcribe} call successfully.
      *
-     * @param usage the tokens, or {@code null} when the provider reports none
      * @param audioSeconds the length of the recording, or {@code null}
      */
-    void endOk(TokenUsage usage, Double audioSeconds) {
-        end(CallOutcome.OK, usage, audioSeconds, null);
+    void endOk(Double audioSeconds) {
+        end(CallOutcome.OK, audioSeconds, null);
     }
 
     /** Ends the call as abandoned (a stream closed before its end). */
     void endAbandoned() {
-        end(CallOutcome.ABANDONED, null, null, null);
+        end(CallOutcome.ABANDONED, null, null);
     }
 
     /**
@@ -127,11 +132,10 @@ public final class CallObservation {
      * @param failure what the call threw
      */
     void endError(Throwable failure) {
-        end(CallOutcome.ERROR, null, null, failure);
+        end(CallOutcome.ERROR, null, failure);
     }
 
-    private void end(
-            CallOutcome outcome, TokenUsage usage, Double audioSeconds, Throwable failure) {
+    private void end(CallOutcome outcome, Double audioSeconds, Throwable failure) {
         if (!ended.compareAndSet(false, true)) {
             return;
         }

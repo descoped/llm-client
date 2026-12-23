@@ -7,7 +7,8 @@ use crate::adapters::{
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
-    CallSpec, ErrorResponse, HttpEgress, classify_generic_status, sensitive_header_value,
+    CallSpec, ErrorResponse, HttpEgress, Translator, classify_generic_status,
+    sensitive_header_value,
 };
 use crate::error::LlmProviderError;
 use crate::profile::{ProviderKind, ProviderProfile};
@@ -235,7 +236,7 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model).with_mcp_tokens(&request),
+                &CallSpec::dispatch(model, read_usage).with_mcp_tokens(&request),
                 |client| {
                     Ok(self
                         .apply_headers(client.post(&url), false, mcp)?
@@ -285,15 +286,13 @@ impl Chat for Connection {
         let initial = vec![StreamingChunk::ModelId {
             model: request.model.clone(),
         }];
-        let mut translator = AnthropicStreamTranslator {
+        let translator = AnthropicStreamTranslator {
             model: request.model,
             ..Default::default()
         };
         Ok(self
             .egress
-            .spawn_sse_stream(head, initial, cancel.clone(), move |ev| {
-                translator.translate(ev)
-            }))
+            .spawn_sse_stream(head, initial, cancel.clone(), translator))
     }
 }
 
@@ -821,6 +820,11 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     with_options(Value::Object(body), &request.provider_options)
 }
 
+/// The usage of a unary answer.
+fn read_usage(answer: &Value) -> Option<TokenUsage> {
+    parse_anthropic_usage(answer.get("usage"))
+}
+
 fn parse_anthropic_usage(usage: Option<&Value>) -> Option<TokenUsage> {
     let usage = usage?;
     let count = |path: &str| usage.pointer(path).and_then(super::token_count);
@@ -1023,7 +1027,7 @@ fn parse_anthropic_body(
     Ok(LlmResponse {
         content,
         finish_reason,
-        usage: parse_anthropic_usage(val.get("usage")),
+        usage: read_usage(val),
         model_id,
         upstream_route: None,
     })
@@ -1253,6 +1257,12 @@ impl AnthropicStreamTranslator {
         }
         Ok(())
     }
+}
+
+impl Translator<StreamingChunk> for AnthropicStreamTranslator {
+    fn usage(&self) -> Option<TokenUsage> {
+        parse_anthropic_usage(Some(&Value::Object(self.usage.clone())))
+    }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
         let data = ev.data.trim();
@@ -1311,10 +1321,9 @@ impl AnthropicStreamTranslator {
                     merge_counts(&mut self.usage, usage);
                 }
                 // Without a new count those of `message_start` stand (spec §7).
-                let usage = parse_anthropic_usage(Some(&Value::Object(self.usage.clone())));
                 chunks.push(StreamingChunk::MessageDelta {
                     finish_reason,
-                    usage,
+                    usage: self.usage(),
                 });
             }
             "error" => {

@@ -222,6 +222,14 @@ from descoped_llm_client.adapters.openai_responses import _ResponsesStreamTransl
 from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead, cancel_or
 
 
+class _NoChunks:
+    def translate(self, ev: SseEvent) -> list[StreamingChunk]:
+        return []
+
+    def usage(self) -> None:
+        return None
+
+
 def _chat(provider: Provider) -> Chat:
     """The provider's chat, which every adapter gives out."""
     chat = provider.chat()
@@ -1307,7 +1315,9 @@ class _RecordingPermit:
         self._events = events
 
     def release(self, outcome: AttemptOutcome) -> None:
-        release: dict[str, Any] = {"usage": outcome.usage is not None}
+        release: dict[str, Any] = {}
+        if outcome.usage is not None:
+            release["usage"] = outcome.usage.to_dict()
         if outcome.http_status is not None:
             release["http_status"] = outcome.http_status
         if outcome.error is not None:
@@ -2833,7 +2843,7 @@ async def test_uniterated_chunk_stream_aclose_closes_response() -> None:
     egress = HttpEgress(ClientOptions(), profile, None)
     try:
         head = StreamHead(resp, PermitGuard(None), egress._enter(None))
-        stream: ChunkStream = egress.iter_sse_stream(head, [], None, lambda _ev: [])
+        stream: ChunkStream = egress.iter_sse_stream(head, [], None, _NoChunks())
         assert not closed
         await stream.aclose()
         assert closed

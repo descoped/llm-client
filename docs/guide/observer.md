@@ -87,7 +87,7 @@ hits without inspecting the response.
 | `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (stream closed or dropped before finishing) |
 | `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
 | `attempts` | integer | HTTP attempts made; `0` when refused before any network call |
-| `usage` | `TokenUsage` or absent | On `ok` outcomes, the counts the provider reports, each absent when it does not; absent as a whole when it reports none, on errors, abandoned streams, and `list_models`. Has `input_tokens` only on `embed` |
+| `usage` | `TokenUsage` or absent | The latest counts the provider stated in the call's `2xx` answer, for every outcome (see [Usage of a call that did not finish](#usage-of-a-call-that-did-not-finish)); each count is absent when the provider did not state it, and `usage` is absent when it stated none, and on `list_models`. Has `input_tokens` only on `embed` |
 | `audio_seconds` | `float` or absent | Transcribed audio duration in seconds on `ok` `transcribe` calls, when reported by the provider |
 | `ttft_ms` | integer or absent | Streaming only; milliseconds to first `text_delta`, `thinking_delta`, `tool_use_start`, `redacted_thinking`, or `provider_tool`, or to the first `audio` chunk of `generate_speech_stream` |
 | `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |
@@ -96,6 +96,23 @@ hits without inspecting the response.
 The synthetic `model_id` chunk emitted at stream start does not count as output for `ttft_ms`. If a caller neither
 finishes nor closes a stream, no `CallEndEvent` fires; closing an unfinished stream emits `abandoned` (see
 [Streaming](streaming.md)).
+
+### Usage of a call that did not finish
+
+A provider can bill an answer that fails, is cancelled, or is closed early. `usage` therefore has the counts the
+provider stated before the call ended, with the outcomes `error` and `abandoned` too. The error the caller gets does not
+carry them. Nothing is estimated:
+
+- A `2xx` body that ends the call with an error, such as one cut off at the token limit in `decide`, gives the counts
+  that are in it. A body that is not JSON gives none, and neither does an answer without a `2xx` status.
+- A stream that is cancelled or closed early gives the counts stated up to the last chunk the caller read. A stream that
+  fails gives all counts stated before the failure and in the event that failed.
+- When a call makes several attempts, only the last one can have a `2xx` answer. `usage` is from that attempt, never a
+  sum.
+
+The counts of a stream that did not reach its end can be lower than those the provider bills. Anthropic states the input
+tokens in its first event and all output tokens only in its last one. A provider that states usage only at the end has
+stated none before it, and `usage` is then absent.
 
 ## Privacy and fault containment
 

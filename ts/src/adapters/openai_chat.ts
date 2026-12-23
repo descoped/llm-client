@@ -17,6 +17,7 @@ import {
   HttpEgress,
   type EgressOptions,
   type ErrorResponse,
+  type Translator,
 } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
@@ -99,6 +100,7 @@ import {
 import { chatCapabilities, HttpChat } from "./chat.js";
 import { openAiDialectError, openRouterErrorMessage, refuseUpstreamError } from "./errors.js";
 import {
+  decisionAnswerUsage,
   readDecision,
   readDecisionBody,
   systemOneBody,
@@ -111,11 +113,13 @@ import {
   openAiEmbeddingBody,
   HttpEmbedder,
   openAiEmbeddingError,
+  openAiEmbeddingUsage,
   vectorsInOrder,
 } from "./embeddings.js";
 import {
   compatImageBody,
   HttpImageGenerator,
+  openAiImageUsage,
   openRouterImageBody,
   readOpenAiImages,
 } from "./images.js";
@@ -130,6 +134,7 @@ import type { CallBody } from "./call_body.js";
 import {
   HttpTranscriber,
   openAiTranscriptionBody,
+  openAiTranscriptUsage,
   openRouterTranscriptionBody,
   readOpenAiTranscript,
   type Audio,
@@ -202,6 +207,7 @@ export class OpenAiChatProvider implements Provider {
       body: (request) => this.#embeddingBody(request),
       classifyError: openAiEmbeddingError,
       read: (raw, request) => parseOpenAiEmbeddings(profile.kind, raw, request),
+      usage: openAiEmbeddingUsage,
     });
     this.transcriber = new HttpTranscriber({
       kind: profile.kind,
@@ -212,6 +218,7 @@ export class OpenAiChatProvider implements Provider {
       body: (request, audio) => this.#transcriptionBody(request, audio),
       classifyError: openAiDialectError,
       read: (raw, { model }) => parseOpenAiTranscript(profile.kind, raw, model),
+      usage: openAiTranscriptUsage,
     });
     this.imageGenerator = new HttpImageGenerator({
       kind: profile.kind,
@@ -222,6 +229,7 @@ export class OpenAiChatProvider implements Provider {
       body: (request) => this.#imageBody(request),
       classifyError: openAiDialectError,
       read: (raw, { model }) => parseOpenAiImages(profile.kind, raw, model),
+      usage: openAiImageUsage,
     });
     this.speechGenerator = new HttpSpeechGenerator({
       kind: profile.kind,
@@ -236,6 +244,8 @@ export class OpenAiChatProvider implements Provider {
         ),
       classifyError: openAiDialectError,
       read: (raw, contentType, request) => readAudio(raw, contentType, request, profile.kind),
+      // The dialect's speech answers state no usage.
+      usage: () => undefined,
       decoder: (contentType, { format }) => {
         const mediaType = audioType(contentType, format);
         return mediaType === undefined ? undefined : new AudioDecoder(mediaType);
@@ -334,7 +344,7 @@ export class OpenAiChatProvider implements Provider {
     const isOpenRouter = this.#dialect === "openrouter";
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request),
+      CallSpec.dispatch(request, readUsage),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl("chat/completions"),
@@ -378,7 +388,7 @@ export class OpenAiChatProvider implements Provider {
 
     const initial: StreamingChunk[] = [{ kind: "model_id", model: request.model }];
     const translator = new ChatStreamTranslator(this.#profile.kind, request.model);
-    return this.#egress.createSseStream(head, initial, signal, (ev) => translator.translate(ev));
+    return this.#egress.createSseStream(head, initial, signal, translator);
   }
 
   /**
@@ -394,7 +404,7 @@ export class OpenAiChatProvider implements Provider {
     const body = systemOneBody(request, this.#egress.options.openrouterProviderPreferences);
     return this.#egress.unary(
       signal,
-      CallSpec.decide(request.model),
+      CallSpec.decide(request.model, decisionAnswerUsage),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl("decisions"),
@@ -1103,6 +1113,11 @@ class StreamedReasoningDetails {
   }
 }
 
+/** The usage of a unary answer. */
+function readUsage(root: Record<string, unknown>): TokenUsage | undefined {
+  return parseChatUsage(root["usage"]);
+}
+
 function parseChatUsage(usage: unknown): TokenUsage | undefined {
   const counts = asRecord(usage);
   return reportedUsage({
@@ -1224,7 +1239,7 @@ function parseChatBody(
   return {
     content,
     finish_reason: finishReason,
-    ...defined("usage", parseChatUsage(root["usage"])),
+    ...defined("usage", readUsage(root)),
     model_id: modelId,
     ...(upstreamRoute !== undefined ? { upstream_route: upstreamRoute } : {}),
   };
@@ -1510,7 +1525,7 @@ export function parseOpenAiEmbeddings(
   };
 }
 
-class ChatStreamTranslator {
+class ChatStreamTranslator implements Translator<StreamingChunk> {
   readonly #kind: ProviderKind;
   readonly #isOpenRouter: boolean;
   readonly #model: string;
@@ -1531,6 +1546,10 @@ class ChatStreamTranslator {
     this.#model = model;
   }
 
+  usage(): TokenUsage | undefined {
+    return parseChatUsage(this.#usage);
+  }
+
   translate(ev: SseEvent): StreamingChunk[] {
     const data = ev.data.trim();
     if (data.length === 0) {
@@ -1541,6 +1560,11 @@ class ChatStreamTranslator {
     }
 
     const root = eventObject(data, "Chat");
+    // Before anything that can fail: an event that fails states its usage too (spec §6.5).
+    const stated = asRecord(root["usage"]);
+    if (stated !== undefined) {
+      this.#usage = mergeCounts(this.#usage, stated);
+    }
 
     refuseUpstreamError(this.#kind, root["error"], (resp) => openAiDialectError(resp, this.#model));
 
@@ -1560,13 +1584,9 @@ class ChatStreamTranslator {
       this.#choice(choice, chunks);
     }
 
-    const stated = asRecord(root["usage"]);
-    if (stated !== undefined) {
-      this.#usage = mergeCounts(this.#usage, stated);
-      const usage = parseChatUsage(this.#usage);
-      if (usage !== undefined) {
-        chunks.push({ kind: "message_delta", usage });
-      }
+    const usage = stated !== undefined ? this.usage() : undefined;
+    if (usage !== undefined) {
+      chunks.push({ kind: "message_delta", usage });
     }
 
     return chunks;

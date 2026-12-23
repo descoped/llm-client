@@ -177,7 +177,7 @@ pub(crate) fn parse_openai(
             .and_then(Value::as_str)
             .filter(|m| !m.is_empty())
             .map(ToOwned::to_owned),
-        usage: usage(rest.pointer("/usage/prompt_tokens")),
+        usage: openai_usage(&rest),
         upstream_route: (kind == ProviderKind::Openrouter)
             .then(|| parse_openrouter_route(&rest))
             .flatten(),
@@ -196,9 +196,17 @@ pub(crate) fn parse_gemini(
     Ok(EmbeddingResponse {
         embeddings: in_order(answer.entries, request)?,
         model: None,
-        usage: usage(rest.pointer("/usageMetadata/promptTokenCount")),
+        usage: gemini_usage(&rest),
         upstream_route: None,
     })
+}
+
+pub(crate) fn openai_usage(answer: &Value) -> Option<EmbeddingUsage> {
+    usage(answer.pointer("/usage/prompt_tokens"))
+}
+
+pub(crate) fn gemini_usage(answer: &Value) -> Option<EmbeddingUsage> {
+    usage(answer.pointer("/usageMetadata/promptTokenCount"))
 }
 
 fn usage(count: Option<&Value>) -> Option<EmbeddingUsage> {

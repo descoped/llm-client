@@ -126,12 +126,21 @@ final class Embeddings {
         return new EmbeddingResponse(
                 vectorsInOrder(answer.taken(), "values", request),
                 null,
-                usage(answer.rest(), "usageMetadata", "promptTokenCount"),
+                geminiUsage(answer.rest()),
                 null);
     }
 
-    /** The usage of a response, or {@code null} when the provider reports no count. */
-    static @Nullable EmbeddingUsage usage(
+    /** The usage of an answer of OpenAI's dialect, or {@code null} when it reports no count. */
+    static @Nullable EmbeddingUsage openAiUsage(JsonValue.JsonObject answer) {
+        return usage(answer, "usage", "prompt_tokens");
+    }
+
+    /** The usage of an answer of Gemini, or {@code null} when it reports no count. */
+    static @Nullable EmbeddingUsage geminiUsage(JsonValue.JsonObject answer) {
+        return usage(answer, "usageMetadata", "promptTokenCount");
+    }
+
+    private static @Nullable EmbeddingUsage usage(
             JsonValue.JsonObject answer, String usageKey, String countKey) {
         return answer.getObject(usageKey)
                 .flatMap(counts -> AdapterSupport.tokenCount(counts, countKey))

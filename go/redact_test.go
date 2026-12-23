@@ -295,12 +295,12 @@ func TestAStreamWipesItsSecretsHoweverItEnds(t *testing.T) {
 			if string(held) != redactTestKey {
 				t.Fatalf("the call holds %d bytes, not the key", len(held))
 			}
-			stream := egress.spawnSSEStream(ctx, head, nil, func(event SSEEvent) ([]StreamingChunk, error) {
+			stream := egress.spawnSSEStream(ctx, head, nil, translatorFunc(func(event SSEEvent) ([]StreamingChunk, error) {
 				if strings.Contains(event.Data, "late") {
 					return nil, NewParseError("late")
 				}
 				return []StreamingChunk{ModelIDChunk{Model: "m"}}, nil
-			})
+			}))
 			end(stream, cancel, release)
 			if strings.Trim(string(held), "\x00") != "" {
 				t.Fatal("the call's copy is not wiped")
@@ -308,6 +308,12 @@ func TestAStreamWipesItsSecretsHoweverItEnds(t *testing.T) {
 		})
 	}
 }
+
+// translatorFunc is a translator of a stream that states no usage.
+type translatorFunc func(SSEEvent) ([]StreamingChunk, error)
+
+func (f translatorFunc) translate(ev SSEEvent) ([]StreamingChunk, error) { return f(ev) }
+func (translatorFunc) usage() *TokenUsage                                { return nil }
 
 // encoding/json names at most the character it stopped at, never the rest of a token: a piece of a key would not be
 // found by a search for the whole key.

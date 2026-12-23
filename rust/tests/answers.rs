@@ -2,17 +2,17 @@
 //! TCK has no case.
 
 use descoped_llm_client::{
-    CancellationToken, ClientOptions, DecisionRequest, DecisionState, EmbeddingRequest,
-    ImageRequest, LlmProviderError, LlmRequest, LlmResponse, MediaSource, Message, Provider,
-    ProviderCredential, ProviderKind, ProviderProfile, ProviderProfileParams, Question,
-    SpeechFormat, SpeechRequest, TranscriptionRequest, collect_stream, create_provider,
-    parse_decision,
+    AttemptEndEvent, CallEndEvent, CallOutcome, CancellationToken, ClientOptions, DecisionRequest,
+    DecisionState, EmbeddingRequest, ImageRequest, LlmObserver, LlmProviderError, LlmRequest,
+    LlmResponse, MediaSource, Message, Provider, ProviderCredential, ProviderKind, ProviderProfile,
+    ProviderProfileParams, Question, SpeechFormat, SpeechRequest, TranscriptionRequest,
+    collect_stream, create_provider, parse_decision,
 };
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio_stream::{Stream, StreamExt};
 
 /// Name, kind, whether it is a stream, the body or one event a line, and what the call gives.
@@ -2066,19 +2066,24 @@ fn describe(result: Result<LlmResponse, LlmProviderError>) -> String {
 }
 
 /// A provider whose server answers one request with the body, or with the events, one a line.
-fn answering_provider(kind: &str, stream: bool, body: &str) -> Arc<dyn Provider> {
+fn answering_provider(
+    kind: &str,
+    stream: bool,
+    body: &str,
+    options: ClientOptions,
+) -> Arc<dyn Provider> {
     let kind: ProviderKind = serde_json::from_value(Value::from(kind)).unwrap();
     let profile = ProviderProfile::new(
         ProviderProfileParams::new("loopback", kind).with_base_url(answer_once(stream, body)),
     )
     .unwrap();
     let credential = ProviderCredential::api_key("k").unwrap();
-    create_provider(profile, Some(credential), ClientOptions::default()).unwrap()
+    create_provider(profile, Some(credential), options).unwrap()
 }
 
 /// What a chat of `kind` gives for the body or the events.
 async fn answer(kind: &str, stream: bool, body: &str) -> Result<LlmResponse, LlmProviderError> {
-    let provider = answering_provider(kind, stream, body);
+    let provider = answering_provider(kind, stream, body, ClientOptions::default());
     let chat = provider.chat().expect("a chat provider");
     let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
     let cancel = CancellationToken::new();
@@ -2483,6 +2488,15 @@ async fn run(provider: &dyn Provider, call: &str) -> String {
             let chat = provider.chat().unwrap();
             describe_chunks(chat.dispatch_stream(request, &cancel).await).await
         }
+        "dispatch" => {
+            let request = LlmRequest::new("m", vec![Message::user("hi")], 16);
+            outcome(provider.chat().unwrap().dispatch(request, &cancel).await)
+        }
+        "decide" => {
+            let questions = vec![Question::yes_no("q", "Q?")];
+            let request = DecisionRequest::new("m", DecisionState::text("s"), questions);
+            outcome(provider.decider().unwrap().decide(request, &cancel).await)
+        }
         "embed" => {
             let request = EmbeddingRequest::new("m", ["a"]);
             outcome(provider.embedder().unwrap().embed(request, &cancel).await)
@@ -2528,11 +2542,151 @@ async fn calls_are_read_by_the_common_rules() {
     let mut wrong = Vec::new();
     for (name, kind, call, body, expected) in CALLS {
         let stream = matches!(*call, "chunks" | "generate_speech_stream");
-        let provider = answering_provider(kind, stream, body);
+        let provider = answering_provider(kind, stream, body, ClientOptions::default());
         let got = run(provider.as_ref(), call).await;
         if got != *expected {
             wrong.push(format!(
                 "{kind} {call}, {name}: got {got}, expected {expected}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Name, kind, call, the body or one event a line, and the input and output tokens stated in it. The body
+/// fails the call.
+const FAILED: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "a block without a type",
+        "anthropic",
+        "dispatch",
+        r#"{"content":[{"text":"a"}],"stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "no answer to a question",
+        "openai",
+        "decide",
+        r#"{"usage":{"input_tokens":7,"output_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "no answer to a question",
+        "openrouter",
+        "decide",
+        r#"{"usage":{"input_tokens":7,"output_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "a repeated key",
+        "openrouter",
+        "decide",
+        r#"{"answers":{},"answers":{},"usage":{"input_tokens":7,"output_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "no text",
+        "openai",
+        "transcribe",
+        r#"{"usage":{"input_tokens":7,"output_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "no text",
+        "openai_compatible",
+        "transcribe",
+        r#"{"usage":{"input_tokens":7,"output_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "no image",
+        "openai",
+        "generate_image",
+        r#"{"data":[],"usage":{"input_tokens":7,"output_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "no image",
+        "openai_compatible",
+        "generate_image",
+        r#"{"data":[],"usage":{"input_tokens":7,"output_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "no vector",
+        "openai_compatible",
+        "embed",
+        r#"{"data":[],"usage":{"prompt_tokens":7}}"#,
+        "7/-",
+    ),
+    (
+        "no vector",
+        "gemini",
+        "embed",
+        r#"{"embeddings":[],"usageMetadata":{"promptTokenCount":7}}"#,
+        "7/-",
+    ),
+    (
+        "a call whose args are no object",
+        "gemini",
+        "chunks",
+        r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":[1]}}]}}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":2}}"#,
+        "7/2",
+    ),
+    (
+        "an error object beside the usage",
+        "openai_compatible",
+        "chunks",
+        r#"{"error":{"message":"m"},"usage":{"prompt_tokens":7,"completion_tokens":2}}"#,
+        "7/2",
+    ),
+    (
+        "a failed response",
+        "openai",
+        "chunks",
+        r#"{"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"m"},"usage":{"input_tokens":7,"output_tokens":2}}}"#,
+        "7/2",
+    ),
+    (
+        "an error after an event without a chunk",
+        "anthropic",
+        "chunks",
+        "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"m\"}}",
+        "7/1",
+    ),
+];
+
+#[derive(Debug, Default)]
+struct Ended(Mutex<Vec<CallEndEvent>>);
+
+impl LlmObserver for Ended {
+    fn on_attempt_end(&self, _event: &AttemptEndEvent) {}
+    fn on_call_end(&self, event: &CallEndEvent) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+#[tokio::test]
+async fn a_failed_answer_reports_the_usage_in_it() {
+    let mut wrong = Vec::new();
+    for (name, kind, call, body, expected) in FAILED {
+        let ended = Arc::new(Ended::default());
+        let options = ClientOptions {
+            observer: Some(ended.clone()),
+            ..ClientOptions::default()
+        };
+        let provider = answering_provider(kind, *call == "chunks", body, options);
+        run(provider.as_ref(), call).await;
+        let ended = ended.0.lock().unwrap();
+        let (outcome, usage) = (ended[0].outcome, ended[0].usage.unwrap_or_default());
+        let got = format!(
+            "{}/{}",
+            or_dash(usage.input_tokens),
+            or_dash(usage.output_tokens)
+        );
+        if outcome != CallOutcome::Error || got != *expected {
+            wrong.push(format!(
+                "{kind} {call}, {name}: got {outcome:?} {got}, expected {expected}"
             ));
         }
     }

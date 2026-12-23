@@ -2465,7 +2465,7 @@ func smokeSpeakStream(t *testing.T, ctx context.Context, provider Provider, targ
 	if audioBytes == 0 {
 		t.Fatalf("%s/speech_stream: the stream has no audio", targetName)
 	}
-	return speechChunks.usage(*end)
+	return speechCallUsage(&SpeechResponse{Usage: end.Usage})
 }
 
 func envTrimmed(key string) string {

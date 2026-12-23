@@ -5,13 +5,15 @@ import {
   CallSpec,
   type ErrorResponse,
   type HttpEgress,
+  type ReadUsage,
   firstHeader,
   type OutboundRequest,
+  type Stated,
   type StreamDecoder,
 } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
-import { countedTokens, SPEECH_CHUNKS } from "../observer.js";
+import { countedTokens } from "../observer.js";
 import type { ProviderKind } from "../profile.js";
 import { isBlank, refuseCancelledOrClosed, type SpeechGenerator, type SpeechStream } from "../provider.js";
 import { SseParser, type SseEvent } from "../sse.js";
@@ -25,6 +27,7 @@ import {
   type SpeechRequest,
   type SpeechResponse,
   type SpeechUsage,
+  type TokenUsage,
 } from "../types.js";
 import { jsonCallBody, type CallBody } from "./call_body.js";
 import { openAiDialectError, refuseUpstreamError } from "./errors.js";
@@ -53,6 +56,8 @@ export interface SpeechConnection {
   body(request: SpeechRequest): CallBody;
   classifyError(resp: ErrorResponse, model: string): LlmClientError;
   read(raw: Uint8Array, contentType: string | null, request: SpeechRequest): SpeechResponse;
+  /** The usage in the JSON of an answer. */
+  readonly usage: ReadUsage;
   /**
    * The reader of a stream's body, given the `Content-Type` of its `2xx` head; `undefined` when the head says
    * the answer is not audio, which `read` then refuses whole.
@@ -72,7 +77,7 @@ export class HttpSpeechGenerator implements SpeechGenerator {
     const request = preflight(connection, unchecked, signal);
     return connection.egress.unary(
       signal,
-      CallSpec.generateSpeech(request.model),
+      CallSpec.generateSpeech(request.model, connection.usage),
       requestBuilder(connection, request, false),
       (resp) => connection.classifyError(resp, request.model),
       (raw, type) => connection.read(raw, type, request),
@@ -103,7 +108,7 @@ export class HttpSpeechGenerator implements SpeechGenerator {
         return LlmClientError.parse("the answer is not audio");
       });
     }
-    return egress.createStream(head, [], signal, decoder, SPEECH_CHUNKS);
+    return egress.createStream(head, [], signal, decoder);
   }
 }
 
@@ -372,20 +377,26 @@ export class AudioDecoder implements StreamDecoder<SpeechChunk> {
     this.#mediaType = mediaType;
   }
 
-  push(bytes: Uint8Array, out: SpeechChunk[]): void {
+  push(bytes: Uint8Array, out: Stated<SpeechChunk>[]): void {
     if (bytes.length === 0) {
       return;
     }
     this.#heard = true;
     // A copy: the egress may hand out a view of memory that others share.
-    out.push({ type: "audio", data: new Uint8Array(bytes), media_type: this.#mediaType });
+    const chunk = { type: "audio", data: new Uint8Array(bytes), media_type: this.#mediaType } as const;
+    out.push({ chunk, usage: undefined });
   }
 
-  finish(out: SpeechChunk[]): void {
+  finish(out: Stated<SpeechChunk>[]): void {
     if (!this.#heard) {
       throw LlmClientError.parse("the answer has no audio");
     }
-    out.push({ type: "end" });
+    out.push({ chunk: { type: "end" }, usage: undefined });
+  }
+
+  /** Audio states no usage. */
+  usage(): undefined {
+    return undefined;
   }
 }
 
@@ -411,11 +422,11 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     this.#refuseError = refuseError;
   }
 
-  push(bytes: Uint8Array, out: SpeechChunk[]): void {
+  push(bytes: Uint8Array, out: Stated<SpeechChunk>[]): void {
     this.#events(this.#parser.pushBytes(bytes), out);
   }
 
-  finish(out: SpeechChunk[]): void {
+  finish(out: Stated<SpeechChunk>[]): void {
     this.#events(this.#parser.finish(), out);
     if (!this.#heard) {
       throw LlmClientError.parse("the answer has no audio");
@@ -423,14 +434,19 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     if (!this.#finished) {
       throw noAnswer("speech", "finishReason");
     }
-    out.push({
+    const chunk = {
       type: "end",
       ...defined("model", this.#model),
       ...defined("usage", speechUsage({ usageMetadata: this.#usage })),
-    });
+    } as const;
+    out.push({ chunk, usage: this.usage() });
   }
 
-  #events(events: readonly SseEvent[], out: SpeechChunk[]): void {
+  usage(): TokenUsage | undefined {
+    return countedTokens(speechUsage({ usageMetadata: this.#usage }));
+  }
+
+  #events(events: readonly SseEvent[], out: Stated<SpeechChunk>[]): void {
     for (const event of events) {
       const data = event.data.trim();
       if (data.length > 0) {
@@ -440,15 +456,16 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
   }
 
   /** One event's JSON: an error ends the stream; else its model, usage and audio are taken. */
-  #event(data: string, out: SpeechChunk[]): void {
+  #event(data: string, out: Stated<SpeechChunk>[]): void {
     const val = parseVendorJson(data, "Gemini SSE");
     const root = asRecord(val);
     if (root === undefined) {
       throw LlmClientError.parse("a Gemini SSE event is not a JSON object");
     }
+    // Before anything that can fail: an event that fails states its usage too (spec §6.5).
+    this.#usage = mergeCounts(this.#usage, asRecord(root["usageMetadata"]) ?? {});
     this.#refuseError(root["error"]);
     this.#model = asNonEmptyString(root["modelVersion"]) ?? this.#model;
-    this.#usage = mergeCounts(this.#usage, asRecord(root["usageMetadata"]) ?? {});
     if (root["candidates"] === undefined && root["promptFeedback"] === undefined) {
       return;
     }
@@ -457,8 +474,9 @@ export class GeminiSpeechDecoder implements StreamDecoder<SpeechChunk> {
     const files = inlineData(candidate).map(readAudioPart);
     this.#finished ||= finished;
     this.#heard ||= files.length > 0;
+    const usage = this.usage();
     for (const { mediaType, audio } of files) {
-      out.push({ type: "audio", data: audio, media_type: mediaType });
+      out.push({ chunk: { type: "audio", data: audio, media_type: mediaType }, usage });
     }
   }
 }

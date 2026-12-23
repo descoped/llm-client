@@ -1037,8 +1037,7 @@
           },
           {
             "release": {
-              "http_status": 200,
-              "usage": false
+              "http_status": 200
             }
           }
         ],
@@ -1125,8 +1124,7 @@
           },
           {
             "release": {
-              "http_status": 200,
-              "usage": false
+              "http_status": 200
             }
           },
           {
@@ -3539,8 +3537,7 @@
                 "kind": "rate_limited",
                 "reason": "rate"
               },
-              "retry_after_ms": 1,
-              "usage": false
+              "retry_after_ms": 1
             }
           },
           {
@@ -3552,8 +3549,7 @@
           },
           {
             "release": {
-              "http_status": 200,
-              "usage": false
+              "http_status": 200
             }
           }
         ]

@@ -178,7 +178,8 @@ public final class OpenAiResponsesProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model).with(tokens::copies),
+                    HttpEgress.CallSpec.dispatch(model, OpenAiResponsesProvider::readUsage)
+                            .with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
                     () -> postRequest(endpointUri(), "application/json", tokens.encode(wire)),
@@ -213,7 +214,7 @@ public final class OpenAiResponsesProvider implements Provider {
 
             List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
             ResponsesStreamTranslator translator = new ResponsesStreamTranslator(request.model());
-            return egress.openSseStream(head, initial, cancel, translator::translate);
+            return egress.openSseStream(head, initial, cancel, translator);
         }
     }
 
@@ -265,7 +266,7 @@ public final class OpenAiResponsesProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.decide(model),
+                    HttpEgress.CallSpec.decide(model, SystemOneProvider::readUsage),
                     // Built at each attempt, once it is admitted (spec §6.2.1).
                     () ->
                             postRequest(
@@ -363,6 +364,11 @@ public final class OpenAiResponsesProvider implements Provider {
         }
 
         @Override
+        public @Nullable TokenUsage readEmbeddingUsage(JsonValue.JsonObject answer) {
+            return HttpEmbedder.callUsage(Embeddings.openAiUsage(answer));
+        }
+
+        @Override
         public URI transcriptionUri(String model) {
             return URI.create(
                     profile.baseUrl().orElse(DEFAULT_BASE_URL) + "/v1/audio/transcriptions");
@@ -382,6 +388,11 @@ public final class OpenAiResponsesProvider implements Provider {
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
             return OpenAiChatProvider.parseTranscript(kind(), body, model);
+        }
+
+        @Override
+        public @Nullable TokenUsage readTranscriptUsage(JsonValue.JsonObject answer) {
+            return HttpTranscriber.callUsage(Transcriptions.openAiUsage(answer));
         }
 
         @Override
@@ -407,6 +418,11 @@ public final class OpenAiResponsesProvider implements Provider {
         @Override
         public ImageResponse readImages(byte[] body, String model) {
             return OpenAiChatProvider.parseImages(kind(), body, model);
+        }
+
+        @Override
+        public @Nullable TokenUsage readImageUsage(JsonValue.JsonObject answer) {
+            return HttpImageGenerator.callUsage(Images.openAiUsage(answer));
         }
     }
 
@@ -844,7 +860,10 @@ public final class OpenAiResponsesProvider implements Provider {
         }
     }
 
-    private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject usage) {
+    /** The usage of a response object. */
+    private static @Nullable TokenUsage readUsage(JsonValue.JsonObject response) {
+        JsonValue.JsonObject usage =
+                response.getObject("usage").orElseGet(JsonValue::emptyObject);
         return AdapterSupport.reported(
                 new TokenUsage(
                         AdapterSupport.tokenCount(usage, "input_tokens").orElse(null),
@@ -1067,7 +1086,7 @@ public final class OpenAiResponsesProvider implements Provider {
         return new LlmResponse(
                 content,
                 finishReason,
-                parseUsage(obj.getObject("usage").orElseGet(JsonValue::emptyObject)),
+                readUsage(obj),
                 modelId,
                 null);
     }
@@ -1122,7 +1141,7 @@ public final class OpenAiResponsesProvider implements Provider {
         }
     }
 
-    private static final class ResponsesStreamTranslator {
+    private static final class ResponsesStreamTranslator implements HttpEgress.Translator {
         private final String requestedModel;
         private final Map<Long, String> openItems = new HashMap<>();
         /** The joined argument deltas of each open {@code function_call}, by output index. */
@@ -1154,6 +1173,8 @@ public final class OpenAiResponsesProvider implements Provider {
         private boolean sawRefusal;
         private boolean sawToolCall;
         private final StreamBlocks<Part> blocks = new StreamBlocks<>();
+        /** The usage of the event that ended the answer. */
+        private @Nullable TokenUsage usage;
 
         /** The part an event is about. */
         private record Part(long outputIndex, long contentIndex) {
@@ -1168,7 +1189,13 @@ public final class OpenAiResponsesProvider implements Provider {
             this.requestedModel = requestedModel;
         }
 
-        List<StreamingChunk> translate(SseEvent ev) {
+        @Override
+        public @Nullable TokenUsage usage() {
+            return usage;
+        }
+
+        @Override
+        public List<StreamingChunk> translate(SseEvent ev) {
             String data = ev.data().trim();
             // OpenRouter ends a stream with [DONE], after the event that ends the answer (spec §7).
             if (data.isEmpty() || "[DONE]".equals(data)) {
@@ -1231,6 +1258,7 @@ public final class OpenAiResponsesProvider implements Provider {
                         thinkingDelta(val, ThinkingForm.SUMMARY, chunks);
                 case "response.completed", "response.incomplete", "response.failed" -> {
                     JsonValue.JsonObject resp = val.getObject("response").orElse(val);
+                    usage = readUsage(resp);
                     String status = resp.getString("status").orElse("");
                     if ("failed".equals(status) || "response.failed".equals(eventName)) {
                         throw failedResponseError(resp, requestedModel).toException();
@@ -1255,8 +1283,6 @@ public final class OpenAiResponsesProvider implements Provider {
                     } else {
                         finishReason = FinishReason.END_TURN;
                     }
-                    TokenUsage usage =
-                            parseUsage(resp.getObject("usage").orElseGet(JsonValue::emptyObject));
                     chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
                 }
                 case "error" -> throw errorObject(withoutType(val), requestedModel).toException();

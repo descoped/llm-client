@@ -309,7 +309,7 @@ public final class OpenAiChatProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model),
+                    HttpEgress.CallSpec.dispatch(model, OpenAiChatProvider::readUsage),
                     // Built at each attempt, once it is admitted (spec §6.2.1).
                     () ->
                             buildHttpRequest(
@@ -354,7 +354,7 @@ public final class OpenAiChatProvider implements Provider {
             List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
             ChatStreamTranslator translator =
                     new ChatStreamTranslator(kind(), request.model());
-            return egress.openSseStream(head, initial, cancel, translator::translate);
+            return egress.openSseStream(head, initial, cancel, translator);
         }
     }
 
@@ -401,7 +401,7 @@ public final class OpenAiChatProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.decide(model),
+                    HttpEgress.CallSpec.decide(model, SystemOneProvider::readUsage),
                     // Built at each attempt, once it is admitted (spec §6.2.1).
                     () ->
                             buildHttpRequest(
@@ -524,6 +524,11 @@ public final class OpenAiChatProvider implements Provider {
         }
 
         @Override
+        public @Nullable TokenUsage readEmbeddingUsage(JsonValue.JsonObject answer) {
+            return HttpEmbedder.callUsage(Embeddings.openAiUsage(answer));
+        }
+
+        @Override
         public URI transcriptionUri(String model) {
             return endpointUri("audio/transcriptions");
         }
@@ -548,6 +553,11 @@ public final class OpenAiChatProvider implements Provider {
         @Override
         public TranscriptionResponse readTranscript(byte[] body, String model) {
             return parseTranscript(kind(), body, model);
+        }
+
+        @Override
+        public @Nullable TokenUsage readTranscriptUsage(JsonValue.JsonObject answer) {
+            return HttpTranscriber.callUsage(Transcriptions.openAiUsage(answer));
         }
 
         @Override
@@ -582,6 +592,11 @@ public final class OpenAiChatProvider implements Provider {
         }
 
         @Override
+        public @Nullable TokenUsage readImageUsage(JsonValue.JsonObject answer) {
+            return HttpImageGenerator.callUsage(Images.openAiUsage(answer));
+        }
+
+        @Override
         public URI speechUri(SpeechRequest request) {
             return endpointUri("audio/speech");
         }
@@ -605,6 +620,12 @@ public final class OpenAiChatProvider implements Provider {
         public SpeechResponse readSpeech(
                 @Nullable String contentType, byte[] body, SpeechRequest request) {
             return HttpSpeechGenerator.readAudio(contentType, body, request, kind());
+        }
+
+        /** The dialect's speech answers state no usage. */
+        @Override
+        public @Nullable TokenUsage readSpeechUsage(JsonValue.JsonObject answer) {
+            return null;
         }
 
         @Override
@@ -1014,6 +1035,11 @@ public final class OpenAiChatProvider implements Provider {
                 .or(() -> obj.getString("reasoning").filter(s -> !s.isEmpty()));
     }
 
+    /** The usage of a unary answer. */
+    private static @Nullable TokenUsage readUsage(JsonValue.JsonObject answer) {
+        return parseUsage(answer.getObject("usage").orElseGet(JsonValue::emptyObject));
+    }
+
     private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject usage) {
         return AdapterSupport.reported(
                 new TokenUsage(
@@ -1052,7 +1078,7 @@ public final class OpenAiChatProvider implements Provider {
         return new EmbeddingResponse(
                 Embeddings.vectorsInOrder(answer.taken(), "embedding", request),
                 rest.getString("model").filter(name -> !name.isEmpty()).orElse(null),
-                Embeddings.usage(rest, "usage", "prompt_tokens"),
+                Embeddings.openAiUsage(rest),
                 kind == ProviderKind.OPENROUTER ? parseOpenRouterRoute(rest) : null);
     }
 
@@ -1252,7 +1278,7 @@ public final class OpenAiChatProvider implements Provider {
         return new LlmResponse(
                 content,
                 finishReason,
-                parseUsage(obj.getObject("usage").orElseGet(JsonValue::emptyObject)),
+                readUsage(obj),
                 modelId,
                 isOpenRouter ? parseOpenRouterRoute(obj) : null);
     }
@@ -1366,7 +1392,7 @@ public final class OpenAiChatProvider implements Provider {
         }
     }
 
-    private static final class ChatStreamTranslator {
+    private static final class ChatStreamTranslator implements HttpEgress.Translator {
         private final ProviderKind kind;
         private final boolean isOpenRouter;
         private final String requestedModel;
@@ -1417,7 +1443,13 @@ public final class OpenAiChatProvider implements Provider {
             }
         }
 
-        List<StreamingChunk> translate(SseEvent ev) {
+        @Override
+        public @Nullable TokenUsage usage() {
+            return parseUsage(new JsonValue.JsonObject(usageCounts));
+        }
+
+        @Override
+        public List<StreamingChunk> translate(SseEvent ev) {
             String data = ev.data().trim();
             if (data.isEmpty()) {
                 return List.of();
@@ -1442,6 +1474,9 @@ public final class OpenAiChatProvider implements Provider {
             }
 
             JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Chat");
+            // Before anything that can fail: an event that fails states its usage too (spec §6.5).
+            Optional<JsonValue.JsonObject> counts = val.getObject("usage");
+            counts.ifPresent(next -> AdapterSupport.mergeCounts(usageCounts, next));
 
             VendorErrors.refuse(
                     kind, val, resp -> VendorErrors.openAiDialect(resp, requestedModel));
@@ -1549,13 +1584,9 @@ public final class OpenAiChatProvider implements Provider {
                 }
             }
 
-            Optional<JsonValue.JsonObject> stated = val.getObject("usage");
-            if (stated.isPresent()) {
-                AdapterSupport.mergeCounts(usageCounts, stated.get());
-                TokenUsage usage = parseUsage(new JsonValue.JsonObject(usageCounts));
-                if (usage != null) {
-                    chunks.add(new StreamingChunk.MessageDelta(null, usage));
-                }
+            TokenUsage usage = counts.isPresent() ? usage() : null;
+            if (usage != null) {
+                chunks.add(new StreamingChunk.MessageDelta(null, usage));
             }
 
             return chunks;

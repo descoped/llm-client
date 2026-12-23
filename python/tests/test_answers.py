@@ -14,6 +14,10 @@ import pytest
 
 from descoped_llm_client import (
     ApiKeyCredential,
+    AttemptEndEvent,
+    CallEndEvent,
+    CallOutcome,
+    ClientOptions,
     LlmProviderError,
     LlmRequest,
     LlmResponse,
@@ -1931,7 +1935,11 @@ def _describe(response: LlmResponse) -> str:
 
 
 async def _answered(
-    kind: str, stream: bool, body: str, call: Callable[[Provider], Awaitable[str]]
+    kind: str,
+    stream: bool,
+    body: str,
+    call: Callable[[Provider], Awaitable[str]],
+    options: ClientOptions | None = None,
 ) -> str:
     """Runs ``call`` on a provider whose server answers with the body, or with the events, one a
     line."""
@@ -1955,7 +1963,7 @@ async def _answered(
         base_url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
         params = ProviderProfileParams(id="loopback", kind=ProviderKind(kind), base_url=base_url)
         async with create_provider(
-            ProviderProfile.create(params), ApiKeyCredential("k")
+            ProviderProfile.create(params), ApiKeyCredential("k"), options
         ) as provider:
             return await call(provider)
     finally:
@@ -2334,7 +2342,7 @@ async def _describe_chunks(stream: Awaitable[AsyncIterator[StreamingChunk | Spee
 async def _run(provider: Provider, call: str) -> str:
     chat, embedder = provider.chat(), provider.embedder()
     transcriber, images = provider.transcriber(), provider.image_generator()
-    speaker = provider.speech_generator()
+    speaker, decider = provider.speech_generator(), provider.decider()
     speech = {"model": "m", "input": "a", "format": "mp3"}
     audio = {"kind": "base64", "media_type": "audio/wav", "data": "AAAA"}
     try:
@@ -2342,6 +2350,14 @@ async def _run(provider: Provider, call: str) -> str:
             case "chunks":
                 assert chat
                 return await _describe_chunks(chat.dispatch_stream(_REQUEST))
+            case "dispatch":
+                assert chat
+                await chat.dispatch(_REQUEST)
+            case "decide":
+                assert decider
+                question = {"kind": "yes_no", "id": "q", "instructions": "Q?"}
+                state = {"kind": "text", "text": "s"}
+                await decider.decide({"model": "m", "state": state, "questions": [question]})
             case "generate_speech_stream":
                 assert speaker
                 return await _describe_chunks(speaker.generate_speech_stream(speech))
@@ -2377,6 +2393,148 @@ async def test_call(kind: str, call: str, body: str, expected: str) -> None:
     stream = call in ("chunks", "generate_speech_stream")
     outcome = await _answered(kind, stream, body, lambda provider: _run(provider, call))
     assert outcome == expected
+
+
+#: Name, kind, call, the body or one event a line, and the input and output tokens stated in it. The
+#: body fails the call.
+FAILED: list[tuple[str, str, str, str, str]] = [
+    (
+        "a block without a type",
+        "anthropic",
+        "dispatch",
+        '{"content":[{"text":"a"}],"stop_reason":"end_turn","usage":{"input_tokens":7,'
+        '"output_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "no answer to a question",
+        "openai",
+        "decide",
+        '{"usage":{"input_tokens":7,"output_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "no answer to a question",
+        "openrouter",
+        "decide",
+        '{"usage":{"input_tokens":7,"output_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "a repeated key",
+        "openrouter",
+        "decide",
+        '{"answers":{},"answers":{},"usage":{"input_tokens":7,"output_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "no text",
+        "openai",
+        "transcribe",
+        '{"usage":{"input_tokens":7,"output_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "no text",
+        "openai_compatible",
+        "transcribe",
+        '{"usage":{"input_tokens":7,"output_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "no image",
+        "openai",
+        "generate_image",
+        '{"data":[],"usage":{"input_tokens":7,"output_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "no image",
+        "openai_compatible",
+        "generate_image",
+        '{"data":[],"usage":{"input_tokens":7,"output_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "no vector",
+        "openai_compatible",
+        "embed",
+        '{"data":[],"usage":{"prompt_tokens":7}}',
+        "7/-",
+    ),
+    (
+        "no vector",
+        "gemini",
+        "embed",
+        '{"embeddings":[],"usageMetadata":{"promptTokenCount":7}}',
+        "7/-",
+    ),
+    (
+        "a call whose args are no object",
+        "gemini",
+        "chunks",
+        '{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":[1]}}]}}],'
+        '"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":2}}',
+        "7/2",
+    ),
+    (
+        "an error object beside the usage",
+        "openai_compatible",
+        "chunks",
+        '{"error":{"message":"m"},"usage":{"prompt_tokens":7,"completion_tokens":2}}',
+        "7/2",
+    ),
+    (
+        "a failed response",
+        "openai",
+        "chunks",
+        '{"type":"response.failed","response":{"status":"failed",'
+        '"error":{"code":"server_error","message":"m"},"usage":{"input_tokens":7,"output_tokens":2}}}',
+        "7/2",
+    ),
+    (
+        "an error after an event without a chunk",
+        "anthropic",
+        "chunks",
+        "\n".join(
+            (
+                '{"type":"message_start","message":{"usage":{"input_tokens":7,"output_tokens":1}}}',
+                '{"type":"error","error":{"type":"overloaded_error","message":"m"}}',
+            )
+        ),
+        "7/1",
+    ),
+]
+
+
+class _Ended:
+    def __init__(self) -> None:
+        self.event: CallEndEvent | None = None
+
+    def on_attempt_end(self, event: AttemptEndEvent) -> None:
+        pass
+
+    def on_call_end(self, event: CallEndEvent) -> None:
+        self.event = event
+
+
+async def test_a_failed_answer_reports_the_usage_in_it() -> None:
+    def text(count: int | None) -> str:
+        return "-" if count is None else str(count)
+
+    wrong: list[str] = []
+    for name, kind, call, body, expected in FAILED:
+        ended = _Ended()
+        options = ClientOptions(observer=ended)
+        await _answered(
+            kind, call == "chunks", body, lambda provider, call=call: _run(provider, call), options
+        )
+        assert ended.event is not None
+        usage = ended.event.usage or TokenUsage()
+        got = f"{text(usage.input_tokens)}/{text(usage.output_tokens)}"
+        if ended.event.outcome is not CallOutcome.ERROR or got != expected:
+            wrong.append(f"{kind} {call}, {name}: {ended.event.outcome} {got}, not {expected}")
+    assert not wrong, "\n".join(wrong)
 
 
 def test_usage_nested_too_deeply_is_a_parse_error() -> None:

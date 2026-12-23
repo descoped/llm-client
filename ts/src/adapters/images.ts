@@ -1,7 +1,7 @@
 // The image generator of every adapter that has one (`spec/v0.3.md` §7.4): the pre-flight, the request bodies
 // and the answer.
 
-import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
+import { CallSpec, type ErrorResponse, type HttpEgress, type ReadUsage } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { countedTokens } from "../observer.js";
@@ -16,6 +16,7 @@ import {
   type ImageResponse,
   type JsonValue,
   type MediaSource,
+  type TokenUsage,
 } from "../types.js";
 import {
   asNonEmptyString,
@@ -25,6 +26,7 @@ import {
   geminiTokenCounts,
   mediaUrl,
   nonNegIntField,
+  reportedUsage,
   strictBase64,
 } from "./shared.js";
 import { formCallBody, jsonCallBody, type CallBody } from "./call_body.js";
@@ -40,6 +42,8 @@ export interface ImageConnection {
   body(request: ImageRequest): CallBody;
   classifyError(resp: ErrorResponse, model: string): LlmClientError;
   read(raw: Uint8Array, request: ImageRequest): ImageResponse;
+  /** The usage in the JSON of an answer. */
+  readonly usage: ReadUsage;
 }
 
 export class HttpImageGenerator implements ImageGenerator {
@@ -55,7 +59,7 @@ export class HttpImageGenerator implements ImageGenerator {
     const body = connection.body(request);
     return connection.egress.unary(
       signal,
-      CallSpec.generateImage(request.model),
+      CallSpec.generateImage(request.model, connection.usage),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: connection.url(request),
@@ -283,13 +287,16 @@ export function readOpenAiImages(root: Record<string, unknown>): ImageResponse {
   const images = entries(root["data"]).map((entry) =>
     generatedImage(entry["b64_json"], asNonEmptyString(entry["media_type"]) ?? stated),
   );
+  return imageResponse(images, root["model"], openAiImageUsage(root));
+}
+
+/** The tokens of an answer of OpenAI's dialect. */
+export function openAiImageUsage(root: Record<string, unknown>): TokenUsage | undefined {
   const counts = asRecord(root["usage"]);
-  return imageResponse(
-    images,
-    root["model"],
-    nonNegIntField(counts, "input_tokens") ?? nonNegIntField(counts, "prompt_tokens"),
-    nonNegIntField(counts, "output_tokens") ?? nonNegIntField(counts, "completion_tokens"),
-  );
+  return reportedUsage({
+    input_tokens: nonNegIntField(counts, "input_tokens") ?? nonNegIntField(counts, "prompt_tokens"),
+    output_tokens: nonNegIntField(counts, "output_tokens") ?? nonNegIntField(counts, "completion_tokens"),
+  });
 }
 
 /** The images in an answer of Gemini; `finishReason` maps its reasons (spec §7). */
@@ -304,23 +311,22 @@ export function readGeminiImages(
     .map((part) => asRecord(part["inlineData"]))
     .filter((file) => file !== undefined)
     .map((file) => generatedImage(file["data"], asNonEmptyString(file["mimeType"])));
-  return imageResponse(images, root["modelVersion"], ...geminiTokenCounts(root));
+  const [input_tokens, output_tokens] = geminiTokenCounts(root);
+  return imageResponse(images, root["modelVersion"], reportedUsage({ input_tokens, output_tokens }));
 }
 
 function imageResponse(
   images: readonly GeneratedImage[],
   model: unknown,
-  inputTokens: number | undefined,
-  outputTokens: number | undefined,
+  usage: TokenUsage | undefined,
 ): ImageResponse {
   if (images.length === 0) {
     throw LlmClientError.parse("the answer has no image");
   }
-  const usage = { ...defined("input_tokens", inputTokens), ...defined("output_tokens", outputTokens) };
   return {
     images,
     ...defined("model", asNonEmptyString(model)),
-    ...(Object.keys(usage).length > 0 ? { usage } : {}),
+    ...defined("usage", usage),
   };
 }
 

@@ -1,7 +1,7 @@
 // The transcriber of every adapter that has one (`spec/v0.3.md` §7.3): the pre-flight, the request bodies
 // and the answer.
 
-import { CallSpec, type ErrorResponse, type HttpEgress } from "../egress.js";
+import { CallSpec, type ErrorResponse, type HttpEgress, type ReadUsage } from "../egress.js";
 import { LlmClientError } from "../error.js";
 import { assertNever } from "../exhaustive.js";
 import { countedTokens } from "../observer.js";
@@ -13,6 +13,7 @@ import {
   type FinishReason,
   type JsonValue,
   type MediaSource,
+  type TokenUsage,
   type TranscriptionRequest,
   type TranscriptionResponse,
   type TranscriptSegment,
@@ -45,6 +46,8 @@ export interface TranscriptionConnection {
   body(request: TranscriptionRequest, audio: Audio): CallBody;
   classifyError(resp: ErrorResponse, model: string): LlmClientError;
   read(raw: Uint8Array, request: TranscriptionRequest): TranscriptionResponse;
+  /** The usage in the JSON of an answer. */
+  readonly usage: ReadUsage;
 }
 
 export class HttpTranscriber implements Transcriber {
@@ -63,7 +66,7 @@ export class HttpTranscriber implements Transcriber {
     const body = connection.body(request, audio);
     return connection.egress.unary(
       signal,
-      CallSpec.transcribe(request.model),
+      CallSpec.transcribe(request.model, connection.usage),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: connection.url(request.model),
@@ -313,20 +316,29 @@ export function readOpenAiTranscript(root: Record<string, unknown>): Transcripti
   const words = entries(root["words"]).map((w) =>
     word(w, seconds(w["start"]), seconds(w["end"]), speakerOf(w)),
   );
-  const counts = asRecord(root["usage"]);
-  const audioSeconds = counts?.["seconds"];
   return {
     text,
     languages,
     segments,
     words,
     ...defined("model", asNonEmptyString(root["model"])),
-    ...usage(
-      typeof audioSeconds === "number" && audioSeconds >= 0 ? audioSeconds : undefined,
-      nonNegIntField(counts, "input_tokens"),
-      nonNegIntField(counts, "output_tokens"),
-    ),
+    ...openAiUsage(root),
   };
+}
+
+/** The tokens of an answer of OpenAI's dialect. */
+export function openAiTranscriptUsage(root: Record<string, unknown>): TokenUsage | undefined {
+  return countedTokens(openAiUsage(root).usage);
+}
+
+function openAiUsage(root: Record<string, unknown>): Pick<TranscriptionResponse, "usage"> {
+  const counts = asRecord(root["usage"]);
+  const audioSeconds = counts?.["seconds"];
+  return usage(
+    typeof audioSeconds === "number" && audioSeconds >= 0 ? audioSeconds : undefined,
+    nonNegIntField(counts, "input_tokens"),
+    nonNegIntField(counts, "output_tokens"),
+  );
 }
 
 /** The transcript in an answer of Gemini; `finishReason` maps its reasons (spec §7). */

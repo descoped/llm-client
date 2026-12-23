@@ -28,8 +28,14 @@ import httpx
 from descoped_llm_client._redact import Secrets
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError, UpstreamTimeoutPhase
 from descoped_llm_client.limiter import AttemptOutcome, CallInfo, Limiter, Permit
-from descoped_llm_client.observed import CHAT_CHUNKS, StreamItem
-from descoped_llm_client.observer import Operation, RetrySource, RetryWait, active, attempt_end
+from descoped_llm_client.observer import (
+    Operation,
+    RetrySource,
+    RetryWait,
+    active,
+    attempt_end,
+    current,
+)
 from descoped_llm_client.provider import CancellationToken, ClientOptions, SpeechStream
 from descoped_llm_client.retry import (
     RetryContext,
@@ -450,6 +456,23 @@ def _mcp_credentials(tool: ProviderTool) -> list[ProviderCredential]:
             assert_never(tool)
 
 
+#: Reads the usage in the JSON object of a `2xx` answer, as an event and a limiter get it.
+ReadUsage = Callable[[dict[str, Any]], TokenUsage | None]
+
+
+def _no_usage(_answer: dict[str, Any]) -> None:
+    return None
+
+
+def _usage_in(body: bytes, read_usage: ReadUsage) -> TokenUsage | None:
+    """The usage in the body of a `2xx` answer that failed; None when the body is not JSON."""
+    try:
+        answer = _loads_strict_json(body)
+    except (ValueError, RecursionError):
+        return None
+    return read_usage(answer) if isinstance(answer, dict) else None
+
+
 @dataclass(frozen=True, slots=True)
 class CallSpec:
     """The call an egress request belongs to: what the retry policy and the limiter are told."""
@@ -461,47 +484,49 @@ class CallSpec:
     #: The credentials the call sends beside the provider's own: those of the request's MCP
     #: servers.
     mcp_credentials: tuple[ProviderCredential, ...] = ()
+    #: Reads the usage of a unary answer that failed (spec §6.5).
+    read_usage: ReadUsage = _no_usage
 
     @classmethod
-    def dispatch(cls, request: LlmRequest) -> CallSpec:
-        return cls._chat(Operation.DISPATCH, request)
+    def dispatch(cls, request: LlmRequest, read_usage: ReadUsage) -> CallSpec:
+        return cls._chat(Operation.DISPATCH, request, read_usage)
 
     @classmethod
     def dispatch_stream(cls, request: LlmRequest) -> CallSpec:
-        return cls._chat(Operation.DISPATCH_STREAM, request)
+        return cls._chat(Operation.DISPATCH_STREAM, request, _no_usage)
 
     @classmethod
-    def _chat(cls, operation: Operation, request: LlmRequest) -> CallSpec:
+    def _chat(cls, operation: Operation, request: LlmRequest, read_usage: ReadUsage) -> CallSpec:
         credentials = tuple(c for t in request.provider_tools for c in _mcp_credentials(t))
-        return cls(operation, request.model, time.monotonic(), credentials)
+        return cls(operation, request.model, time.monotonic(), credentials, read_usage)
 
     @classmethod
     def list_models(cls) -> CallSpec:
         return cls(Operation.LIST_MODELS, None, time.monotonic())
 
     @classmethod
-    def embed(cls, model: str) -> CallSpec:
-        return cls(Operation.EMBED, model, time.monotonic())
+    def embed(cls, model: str, read_usage: ReadUsage) -> CallSpec:
+        return cls(Operation.EMBED, model, time.monotonic(), read_usage=read_usage)
 
     @classmethod
-    def transcribe(cls, model: str) -> CallSpec:
-        return cls(Operation.TRANSCRIBE, model, time.monotonic())
+    def transcribe(cls, model: str, read_usage: ReadUsage) -> CallSpec:
+        return cls(Operation.TRANSCRIBE, model, time.monotonic(), read_usage=read_usage)
 
     @classmethod
-    def generate_image(cls, model: str) -> CallSpec:
-        return cls(Operation.GENERATE_IMAGE, model, time.monotonic())
+    def generate_image(cls, model: str, read_usage: ReadUsage) -> CallSpec:
+        return cls(Operation.GENERATE_IMAGE, model, time.monotonic(), read_usage=read_usage)
 
     @classmethod
-    def generate_speech(cls, model: str) -> CallSpec:
-        return cls(Operation.GENERATE_SPEECH, model, time.monotonic())
+    def generate_speech(cls, model: str, read_usage: ReadUsage) -> CallSpec:
+        return cls(Operation.GENERATE_SPEECH, model, time.monotonic(), read_usage=read_usage)
 
     @classmethod
     def generate_speech_stream(cls, model: str) -> CallSpec:
         return cls(Operation.GENERATE_SPEECH_STREAM, model, time.monotonic())
 
     @classmethod
-    def decide(cls, model: str) -> CallSpec:
-        return cls(Operation.DECIDE, model, time.monotonic())
+    def decide(cls, model: str, read_usage: ReadUsage) -> CallSpec:
+        return cls(Operation.DECIDE, model, time.monotonic(), read_usage=read_usage)
 
     @property
     def body_limit(self) -> int:
@@ -564,12 +589,15 @@ async def _discard_permit(permit: Permit) -> None:
 
 class PermitGuard:
     """An admitted attempt's permit (spec §6.2.5). It is released exactly once: explicitly with
-    the attempt's outcome, or, when garbage collected first, with `cancelled`."""
+    the attempt's outcome, or, when garbage collected first, with `cancelled`. The usage the
+    attempt's answer states goes to the permit and to the observed call alike."""
 
-    __slots__ = ("_headers", "_loop", "_permit", "_status")
+    __slots__ = ("_call", "_headers", "_loop", "_permit", "_status", "_usage")
 
     def __init__(self, permit: Permit | None) -> None:
         self._permit = permit
+        self._call = current()
+        self._usage: TokenUsage | None = None
         self._status: int | None = None
         self._headers: dict[str, str] = {}
         self._loop = asyncio.get_running_loop() if permit is not None else None
@@ -580,12 +608,15 @@ class PermitGuard:
             self._status = status
             self._headers = capture_safe_headers(headers)
 
-    def release(
-        self,
-        error: LlmProviderError | None,
-        retry_after_ms: int | None = None,
-        usage: TokenUsage | None = None,
-    ) -> None:
+    def stated(self, usage: TokenUsage | None) -> None:
+        """Notes the usage the answer has stated so far; None when it has stated none."""
+        if usage is None:
+            return
+        self._usage = usage
+        if self._call is not None:
+            self._call.usage = usage
+
+    def release(self, error: LlmProviderError | None, retry_after_ms: int | None = None) -> None:
         permit = self._permit
         if permit is None:
             return
@@ -597,7 +628,7 @@ class PermitGuard:
                 error=error,
                 retry_after_ms=retry_after_ms,
                 safe_headers=self._headers,
-                usage=usage,
+                usage=self._usage,
             ),
         )
 
@@ -610,6 +641,7 @@ class PermitGuard:
             http_status=self._status,
             error=LlmProviderError.cancelled(),
             safe_headers=self._headers,
+            usage=self._usage,
         )
         # Released on the loop, not inside the garbage collector, which may run while the
         # limiter's own lock is held.
@@ -773,18 +805,32 @@ class Decoder(Protocol[C_co]):
         """The last chunks, once the body ended."""
         ...
 
+    def usage(self) -> TokenUsage | None:
+        """The usage the body has stated so far, also in a piece that failed."""
+        ...
+
+
+class Translator(Protocol[C_co]):
+    """Turns the events of one stream into chunks."""
+
+    def translate(self, ev: SseEvent) -> Iterable[C_co]: ...
+
+    def usage(self) -> TokenUsage | None:
+        """The usage the events have stated so far, the one that failed included."""
+        ...
+
 
 class SseDecoder(Generic[C]):
-    """Reads `text/event-stream`, each event through ``translate``; ``end`` gives the chunks after
+    """Reads `text/event-stream`, each event through its translator; ``end`` gives the chunks after
     the last event, once the body ended."""
 
     def __init__(
         self,
-        translate: Callable[[SseEvent], Iterable[C]],
+        translator: Translator[C],
         end: Callable[[], Iterable[C]] = tuple,
     ) -> None:
         self._parser = SseParser()
-        self._translate = translate
+        self._translator = translator
         self._end = end
 
     def push(self, data: bytes) -> Iterator[C]:
@@ -800,7 +846,10 @@ class SseDecoder(Generic[C]):
         except SseParseError as exc:
             raise exc.to_provider_error() from exc
         for event in events:
-            yield from self._translate(event)
+            yield from self._translator.translate(event)
+
+    def usage(self) -> TokenUsage | None:
+        return self._translator.usage()
 
 
 #: A failure of the connection. The alert of a server that refuses the client's certificate arrives
@@ -954,7 +1003,8 @@ class HttpEgress:
         """Runs a unary request through the attempt loop (spec §6.2.1) within one
         `unary_deadline`, then reads and parses the 2xx body. ``classify`` turns a non-2xx
         response into the call's error; ``parse`` turns the 2xx body into the result, whose
-        ``usage`` is reported to the limiter."""
+        ``usage`` is reported to the limiter and the observer. When it fails, ``call`` reads the
+        usage that is in the body."""
         return await self.unary_typed(
             cancel, call, build_request, classify, lambda _type, body: parse(body), usage
         )
@@ -979,14 +1029,15 @@ class HttpEgress:
                 cancel, call, secrets, deadline, phase, build_request, classify
             )
             try:
-                result = await self._read_answer(cancel, call, resp, deadline, parse)
+                result = await self._read_answer(cancel, call, resp, permit, deadline, parse)
             except LlmProviderError as exc:
                 error = secrets.clean(exc)
             except BaseException as exc:
                 permit.release(_outcome_error(exc))
                 raise
             else:
-                permit.release(None, None, usage(result))
+                permit.stated(usage(result))
+                permit.release(None)
                 return result
             permit.release(error)
             raise error  # outside the handler, so the error as the vendor wrote it is not chained
@@ -999,11 +1050,12 @@ class HttpEgress:
         cancel: CancellationToken | None,
         call: CallSpec,
         resp: httpx.Response,
+        permit: PermitGuard,
         deadline: float,
         parse: Callable[[str | None, bytes], T],
     ) -> T:
         """Reads the body of a unary call's 2xx answer within ``deadline`` (loop time), and what
-        ``parse`` makes of it."""
+        ``parse`` makes of it; ``permit`` is told the usage in a body that ``parse`` refuses."""
         try:
             if cancel is not None and cancel.is_cancelled:
                 raise LlmProviderError.cancelled()
@@ -1013,7 +1065,11 @@ class HttpEgress:
             body = await cancel_or(cancel, self._read_unary_body(resp, remaining, call.body_limit))
         finally:
             await resp.aclose()
-        return parse(_first_header(resp.headers, "content-type"), body)
+        try:
+            return parse(_first_header(resp.headers, "content-type"), body)
+        except BaseException:
+            permit.stated(_usage_in(body, call.read_usage))
+            raise
 
     async def _read_unary_body(self, resp: httpx.Response, remaining: float, limit: int) -> bytes:
         try:
@@ -1421,13 +1477,13 @@ class HttpEgress:
         head: StreamHead,
         initial_chunks: Sequence[StreamingChunk],
         cancel: CancellationToken | None,
-        translate: Callable[[SseEvent], list[StreamingChunk]],
+        translator: Translator[StreamingChunk],
     ) -> ChunkStream:
         """Drive an HTTP SSE stream with raw-byte stream_idle liveness and biased cancellation.
         The permit is released when the stream ends, fails, or is closed."""
         return ChunkStream(
             head,
-            self.decode_stream(head, initial_chunks, cancel, SseDecoder(translate), CHAT_CHUNKS),
+            self.decode_stream(head, initial_chunks, cancel, SseDecoder(translator)),
         )
 
     async def decode_stream(
@@ -1436,15 +1492,12 @@ class HttpEgress:
         initial_chunks: Sequence[C],
         cancel: CancellationToken | None,
         decoder: Decoder[C],
-        items: StreamItem[C],
     ) -> AsyncGenerator[C, None]:
         """The chunks ``decoder`` reads from the body of a stream's `2xx` head, as
-        `iter_sse_stream` drives them. The permit is released when the stream ends, with the
-        stream's usage, fails, or is closed; the call's secrets are wiped with it."""
+        `iter_sse_stream` drives them. The permit is released when the stream ends, fails, or is
+        closed, with the usage stated in what was read; the call's secrets are wiped with it."""
         resp, permit, secrets = head.response, head.permit, head.secrets
         idle = self._options.stream_idle
-        # The latest usage a chunk stated, reported to the limiter when the stream ends.
-        usage: TokenUsage | None = None
         # The initial chunks first, then each piece the decoder reads from the body.
         pending: Iterable[C] = initial_chunks
         ended = False
@@ -1454,16 +1507,20 @@ class HttpEgress:
                 for c in pending:
                     if cancel is not None and cancel.is_cancelled:
                         raise LlmProviderError.cancelled()
-                    usage = items.usage(c) or usage
+                    permit.stated(decoder.usage())
                     yield c
                 if ended:
-                    permit.release(None, None, usage)
+                    permit.stated(decoder.usage())
+                    permit.release(None)
                     return
                 raw_bytes = await cancel_or(cancel, self._next_chunk_with_idle(byte_iter, idle))
                 ended = raw_bytes is None
                 pending = decoder.finish() if raw_bytes is None else decoder.push(raw_bytes)
                 del raw_bytes  # an error's traceback shows this frame
         except LlmProviderError as exc:
+            # What arrived but was not read when the call was cancelled does not count (spec §6.5).
+            if not _is_cancelled(exc):
+                permit.stated(decoder.usage())
             # Released before the error reaches the consumer.
             error = secrets.clean(exc)
             permit.release(error)

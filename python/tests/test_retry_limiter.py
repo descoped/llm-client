@@ -42,6 +42,7 @@ from descoped_llm_client import (
     RetryDecision,
     RetryDecisionRetry,
     RetrySource,
+    StreamingChunk,
     UpstreamTimeoutErrorDetail,
     UpstreamTimeoutPhase,
     anthropic,
@@ -53,6 +54,15 @@ from descoped_llm_client import (
     parse_delay_hint,
 )
 from descoped_llm_client.egress import HttpEgress, PermitGuard, StreamHead
+from descoped_llm_client.sse import SseEvent
+
+
+class _NoChunks:
+    def translate(self, ev: SseEvent) -> list[StreamingChunk]:
+        return []
+
+    def usage(self) -> None:
+        return None
 
 
 def _chat(provider: Provider) -> Chat:
@@ -357,7 +367,7 @@ async def test_a_stream_closed_before_it_ended_releases_as_cancelled_with_its_st
     egress = HttpEgress(ClientOptions(), profile, None)
     try:
         head = StreamHead(resp, guard, egress._enter(None))
-        stream = egress.iter_sse_stream(head, [], None, lambda _ev: [])
+        stream = egress.iter_sse_stream(head, [], None, _NoChunks())
         await stream.aclose()
         await stream.aclose()
     finally:

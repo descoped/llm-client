@@ -18,6 +18,7 @@ from descoped_llm_client.adapters._common import (
     non_empty_str,
     read_gemini_candidate,
     refuse_empty_texts,
+    reported,
 )
 from descoped_llm_client.adapters._errors import openai_dialect_error, refuse_upstream_error
 from descoped_llm_client.egress import (
@@ -26,10 +27,11 @@ from descoped_llm_client.egress import (
     ErrorResponse,
     HttpEgress,
     HttpSpeechStream,
+    ReadUsage,
     SseDecoder,
 )
 from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
-from descoped_llm_client.observed import SPEECH_CHUNKS, counted_tokens
+from descoped_llm_client.observed import counted_tokens
 from descoped_llm_client.provider import (
     CancellationToken,
     SpeechGenerator,
@@ -47,6 +49,7 @@ from descoped_llm_client.types import (
     SpeechRequest,
     SpeechResponse,
     SpeechUsage,
+    TokenUsage,
     _loads_strict_json,
     is_finite,
 )
@@ -82,6 +85,7 @@ class SpeechConnection:
     body: Callable[[SpeechRequest], CallBody]
     classify_error: Callable[[ErrorResponse, str], LlmProviderError]
     read: Callable[[str | None, bytes, SpeechRequest], SpeechResponse]
+    read_usage: ReadUsage
     streaming: SpeechStreaming
 
 
@@ -99,7 +103,7 @@ class HttpSpeechGenerator(SpeechGenerator):
         body = connection.body(req)
         return await connection.egress.unary_typed(
             cancel,
-            CallSpec.generate_speech(req.model),
+            CallSpec.generate_speech(req.model, connection.read_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -154,7 +158,7 @@ class HttpSpeechGenerator(SpeechGenerator):
             await egress.refuse_stream(cancel, call, head, refuse)
         return HttpSpeechStream(
             head,
-            egress.decode_stream(head, (), cancel, decoder, SPEECH_CHUNKS),
+            egress.decode_stream(head, (), cancel, decoder),
         )
 
 
@@ -335,6 +339,10 @@ class AudioDecoder:
             raise LlmProviderError.parse(_NO_AUDIO)
         return [SpeechEndChunk()]
 
+    def usage(self) -> None:
+        """Audio states no usage."""
+        return None
+
 
 def _json_object(raw: bytes) -> dict[str, Any]:
     """The body as a JSON object, or an empty one when it is not one."""
@@ -407,10 +415,13 @@ class GeminiSpeechEvents:
         self._finished = False
 
     def decoder(self) -> SseDecoder[SpeechChunk]:
-        return SseDecoder(self._event, self._end)
+        return SseDecoder(self, self._end)
 
-    def _event(self, event: SseEvent) -> Iterator[SpeechChunk]:
-        data = event.data.strip()
+    def usage(self) -> TokenUsage | None:
+        return reported(TokenUsage(*gemini_token_counts({"usageMetadata": self._usage})))
+
+    def translate(self, ev: SseEvent) -> Iterator[SpeechChunk]:
+        data = ev.data.strip()
         if not data:
             return
         try:
@@ -419,13 +430,13 @@ class GeminiSpeechEvents:
             raise LlmProviderError.parse(f"invalid Gemini SSE JSON: {exc}") from exc
         if not isinstance(val, dict):
             raise LlmProviderError.parse("a Gemini SSE event is not a JSON object")
+        # Before anything that can fail: an event that fails states its usage too (spec §6.5).
+        if isinstance(usage := val.get("usageMetadata"), dict):
+            self._usage = merge_counts(self._usage, usage)
         self._refuse_error(val.get("error"))
         model = non_empty_str(val.get("modelVersion"))
         if model is not None:
             self._model = model
-        usage = val.get("usageMetadata")
-        if isinstance(usage, dict):
-            self._usage = merge_counts(self._usage, usage)
         if "candidates" not in val and "promptFeedback" not in val:
             return
         candidate, finished = read_gemini_candidate(val, "speech", self._finish_reason)

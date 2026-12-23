@@ -2827,8 +2827,10 @@ final class TckConformanceTest {
                             .build());
             cancel.sleepCancellable(wait);
             return outcome -> {
-                JsonValue.JsonObject.Builder release =
-                        JsonValue.objectBuilder().put("usage", outcome.usage() != null);
+                JsonValue.JsonObject.Builder release = JsonValue.objectBuilder();
+                if (outcome.usage() != null) {
+                    release.put("usage", outcome.usage().toJson());
+                }
                 if (outcome.httpStatus() != null) {
                     release.put("http_status", (long) outcome.httpStatus());
                 }

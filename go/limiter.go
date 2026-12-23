@@ -57,7 +57,7 @@ type AttemptOutcome struct {
 	RetryAfter *time.Duration
 	// SafeHeaders are the response headers filtered through spec §6.3.
 	SafeHeaders map[string]string
-	// Usage is present when the attempt produced a response.
+	// Usage is stated in the attempt's 2xx answer, with or without an error; it is read as CallEndEvent.Usage is.
 	Usage *TokenUsage
 }
 

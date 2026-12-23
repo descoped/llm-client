@@ -266,7 +266,7 @@ func (d systemOneDecider) Decide(ctx context.Context, req DecisionRequest) (*Dec
 	if err != nil {
 		return nil, err
 	}
-	return unaryCall(p.egress, ctx, decideCall(req.Model),
+	return unaryCall(p.egress, ctx, decideCall(req.Model, readDecisionUsage),
 		// Built at each attempt, once admitted (spec §6.2.1).
 		attemptPost{
 			request: req,
@@ -500,6 +500,11 @@ func readSystemOneDecision(req DecisionRequest, body map[string]any) (*DecisionR
 		resp.Answers = append(resp.Answers, answer)
 	}
 	return resp, nil
+}
+
+// readDecisionUsage is the usage of an answer as an event and a limiter get it.
+func readDecisionUsage(answer map[string]any) *TokenUsage {
+	return decideCallUsage(&DecisionResponse{Usage: decisionUsage(answer)})
 }
 
 // decisionUsage reads usage.input_tokens, usage.output_tokens and usage.input_tokens_details.cached_tokens as

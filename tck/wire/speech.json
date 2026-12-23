@@ -1463,7 +1463,8 @@
         "outcome": "error",
         "error": {
           "kind": "parse"
-        }
+        },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "generate_speech", "outcome": "error", "error_kind": "parse", "attempts": 1, "usage": { "input_tokens": 4, "output_tokens": 0 } } }
       }
     },
     {
@@ -3735,7 +3736,8 @@
           "reason": {
             "kind": "safety"
           }
-        }
+        },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "generate_speech_stream", "outcome": "error", "error_kind": "filtered", "attempts": 1, "usage": { "input_tokens": 4 } } }
       }
     },
     {
@@ -3892,7 +3894,8 @@
         ],
         "error": {
           "kind": "parse"
-        }
+        },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "generate_speech_stream", "outcome": "error", "error_kind": "parse", "attempts": 1, "usage": { "input_tokens": 4, "output_tokens": 30 } } }
       }
     },
     {
@@ -4387,7 +4390,8 @@
             "outcome": "error",
             "attempts": 1,
             "has_ttft": true,
-            "error_kind": "transient"
+            "error_kind": "transient",
+            "usage": { "input_tokens": 4 }
           }
         }
       }
@@ -4486,8 +4490,7 @@
           },
           {
             "release": {
-              "http_status": 200,
-              "usage": false
+              "http_status": 200
             }
           }
         ],
@@ -4576,8 +4579,7 @@
               "error": {
                 "kind": "transient",
                 "status": 500
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -4950,8 +4952,7 @@
                 "kind": "rate_limited",
                 "reason": "rate"
               },
-              "retry_after_ms": 1,
-              "usage": false
+              "retry_after_ms": 1
             }
           },
           {
@@ -4964,8 +4965,7 @@
           },
           {
             "release": {
-              "http_status": 200,
-              "usage": false
+              "http_status": 200
             }
           }
         ]

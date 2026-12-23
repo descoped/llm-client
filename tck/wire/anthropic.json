@@ -1267,7 +1267,8 @@
           {"kind": "model_id", "model": "claude-sonnet-4-5"},
           {"kind": "text_delta", "text": "Hel"}
         ],
-        "error": { "kind": "transient", "status": 529, "detail": "overloaded_error: Overloaded" }
+        "error": { "kind": "transient", "status": 529, "detail": "overloaded_error: Overloaded" },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch_stream", "outcome": "error", "error_kind": "transient", "attempts": 1, "usage": { "input_tokens": 5, "output_tokens": 0 } } }
       }
     },
     {
@@ -2430,10 +2431,372 @@
                 "kind": "transient",
                 "status": 529
               },
-              "usage": false
+              "usage": { "input_tokens": 5, "output_tokens": 0 }
             }
           }
-        ]
+        ],
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch_stream", "outcome": "error", "error_kind": "transient", "attempts": 1, "usage": { "input_tokens": 5, "output_tokens": 0 } } }
+      }
+    },
+    {
+      "id": "wire/anthropic/stream-abandoned-after-usage",
+      "description": "A stream closed early has the usage of the events its reader had read: the later output count, which had arrived too, is not in it",
+      "mode": "stream",
+      "abandon_after_chunks": 3,
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":25,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":15}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "abandoned",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-sonnet-4-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-sonnet-4-5"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ],
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "anthropic-tck",
+              "provider_kind": "anthropic",
+              "model": "claude-sonnet-4-5"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "cancelled"
+              },
+              "usage": {
+                "input_tokens": 25,
+                "output_tokens": 1,
+                "cached_tokens": 0
+              }
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            { "attempt": 1, "http_status": 200 }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "abandoned",
+            "attempts": 1,
+            "has_ttft": true,
+            "usage": {
+              "input_tokens": 25,
+              "output_tokens": 1,
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-stream-cancelled-after-usage",
+      "description": "A cancelled stream has the usage stated before the cancellation: call_end and the release carry it",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "cancel_after_ms": 500,
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":25,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n"
+              },
+              {
+                "delay_ms": 2000,
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":15}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-sonnet-4-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-sonnet-4-5"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ],
+        "error": {
+          "kind": "cancelled"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "anthropic-tck",
+              "provider_kind": "anthropic",
+              "model": "claude-sonnet-4-5"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "cancelled"
+              },
+              "usage": {
+                "input_tokens": 25,
+                "output_tokens": 1,
+                "cached_tokens": 0
+              }
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            { "attempt": 1, "http_status": 200 }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "has_ttft": true,
+            "usage": {
+              "input_tokens": 25,
+              "output_tokens": 1,
+              "cached_tokens": 0
+            },
+            "error_kind": "cancelled"
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/anthropic/err-stream-idle-after-usage",
+      "description": "A stream that stalls has the usage its message_start stated: call_end and the release carry it with the timeout",
+      "mode": "stream",
+      "profile": {
+        "id": "anthropic-tck",
+        "kind": "anthropic"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-ant-tck"
+      },
+      "client_options": {
+        "awaiting_response_ms": 2000,
+        "stream_idle_ms": 150,
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "claude-sonnet-4-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/messages"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":25,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n"
+              },
+              {
+                "delay_ms": 600,
+                "data": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":15}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "claude-sonnet-4-5"
+          },
+          {
+            "kind": "model_id",
+            "model": "claude-sonnet-4-5"
+          },
+          {
+            "kind": "text_delta",
+            "text": "Hel"
+          }
+        ],
+        "error": {
+          "kind": "upstream_timeout",
+          "phase": "stream_idle"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch_stream",
+              "provider": "anthropic-tck",
+              "provider_kind": "anthropic",
+              "model": "claude-sonnet-4-5"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "upstream_timeout"
+              },
+              "usage": {
+                "input_tokens": 25,
+                "output_tokens": 1,
+                "cached_tokens": 0
+              }
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            { "attempt": 1, "http_status": 200 }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "error",
+            "attempts": 1,
+            "has_ttft": true,
+            "usage": {
+              "input_tokens": 25,
+              "output_tokens": 1,
+              "cached_tokens": 0
+            },
+            "error_kind": "upstream_timeout",
+            "timeout_phase": "stream_idle"
+          }
+        }
       }
     },
     {
@@ -2518,7 +2881,8 @@
             "operation": "dispatch_stream",
             "outcome": "error",
             "attempts": 1,
-            "error_kind": "rate_limited"
+            "error_kind": "rate_limited",
+            "usage": { "input_tokens": 5, "output_tokens": 0 }
           }
         }
       }
@@ -2611,7 +2975,8 @@
             "operation": "dispatch_stream",
             "outcome": "error",
             "attempts": 1,
-            "error_kind": "rate_limited"
+            "error_kind": "rate_limited",
+            "usage": { "input_tokens": 5, "output_tokens": 0 }
           }
         }
       }
@@ -3448,7 +3813,8 @@
             "operation": "dispatch_stream",
             "outcome": "error",
             "attempts": 1,
-            "error_kind": "rate_limited"
+            "error_kind": "rate_limited",
+            "usage": { "input_tokens": 5, "output_tokens": 0 }
           }
         }
       }
@@ -6632,7 +6998,8 @@
             "finish_reason": { "kind": "end_turn" },
             "usage": { "input_tokens": 4, "output_tokens": 2 }
           }
-        ]
+        ],
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch_stream", "outcome": "error", "error_kind": "http", "attempts": 1, "usage": { "input_tokens": 4, "output_tokens": 2 } } }
       }
     },
     {
@@ -12360,7 +12727,8 @@
         "outcome": "error",
         "error": {
           "kind": "parse"
-        }
+        },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch", "outcome": "error", "error_kind": "parse", "attempts": 1, "has_usage": false } }
       }
     },
     {

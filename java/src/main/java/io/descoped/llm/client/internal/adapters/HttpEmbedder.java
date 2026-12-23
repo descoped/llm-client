@@ -42,6 +42,9 @@ public final class HttpEmbedder implements Embedder {
         LlmProviderError classifyEmbeddingError(HttpEgress.ErrorResponse resp, String model);
 
         EmbeddingResponse read(byte[] body, EmbeddingRequest request);
+
+        /** The usage of an answer, as {@link #callUsage} gives it. */
+        @Nullable TokenUsage readEmbeddingUsage(JsonValue.JsonObject answer);
     }
 
     private final Connection connection;
@@ -63,7 +66,7 @@ public final class HttpEmbedder implements Embedder {
                 .egress()
                 .unary(
                         cancel,
-                        HttpEgress.CallSpec.embed(model),
+                        HttpEgress.CallSpec.embed(model, connection::readEmbeddingUsage),
                         // Built at each attempt, once it is admitted (spec §6.2.1).
                         () ->
                                 connection.post(
@@ -80,7 +83,10 @@ public final class HttpEmbedder implements Embedder {
      * @return its usage, or {@code null} when the provider reports no count
      */
     public static @Nullable TokenUsage callUsage(EmbeddingResponse response) {
-        EmbeddingUsage usage = response.usage();
+        return callUsage(response.usage());
+    }
+
+    static @Nullable TokenUsage callUsage(@Nullable EmbeddingUsage usage) {
         return usage == null ? null : new TokenUsage(usage.inputTokens(), null, null);
     }
 

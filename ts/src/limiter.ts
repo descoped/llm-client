@@ -44,7 +44,7 @@ export interface AttemptOutcome {
   readonly retry_after_ms?: number;
   /** Response headers filtered through §6.3. */
   readonly safe_headers: Readonly<Record<string, string>>;
-  /** Present when the attempt produced a response. */
+  /** Stated in the attempt's `2xx` answer, with or without an error; read as `CallEndEvent.usage` is. */
   readonly usage?: TokenUsage;
 }
 

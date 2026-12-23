@@ -176,7 +176,7 @@ public final class SystemOneProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.decide(model),
+                    HttpEgress.CallSpec.decide(model, SystemOneProvider::readUsage),
                     // Built at each attempt, once it is admitted (spec §6.2.1).
                     () -> {
                         HttpRequest.Builder builder =
@@ -201,8 +201,16 @@ public final class SystemOneProvider implements Provider {
      * @return its usage, or {@code null} when the provider reports none
      */
     public static @Nullable TokenUsage callUsage(DecisionResponse response) {
-        DecisionUsage usage = response.usage();
+        return callUsage(response.usage());
+    }
+
+    private static @Nullable TokenUsage callUsage(@Nullable DecisionUsage usage) {
         return usage == null ? null : usage.toTokenUsage();
+    }
+
+    /** The usage of an answer, as {@link #callUsage} gives it. */
+    static @Nullable TokenUsage readUsage(JsonValue.JsonObject answer) {
+        return callUsage(takeUsage(new LinkedHashMap<>(answer.fields())));
     }
 
     /**

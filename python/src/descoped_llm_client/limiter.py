@@ -71,7 +71,8 @@ class AttemptOutcome:
     retry_after_ms: int | None = None
     #: Response headers filtered through spec §6.3.
     safe_headers: dict[str, str] = field(default_factory=dict)
-    #: Present when the attempt produced a response.
+    #: Stated in the attempt's `2xx` answer, with or without an error; read as
+    #: `CallEndEvent.usage` is.
     usage: TokenUsage | None = None
 
 

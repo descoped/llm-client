@@ -66,6 +66,9 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         /** Reads the answer; {@code contentType} is its header, {@code null} when it has none. */
         SpeechResponse readSpeech(@Nullable String contentType, byte[] body, SpeechRequest request);
 
+        /** The tokens of a unary answer, as {@link #callUsage} gives them. */
+        @Nullable TokenUsage readSpeechUsage(JsonValue.JsonObject answer);
+
         URI speechStreamUri(SpeechRequest request);
 
         HttpRequest postStream(URI uri, CallBody body);
@@ -100,7 +103,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                 .egress()
                 .unaryTyped(
                         cancel,
-                        HttpEgress.CallSpec.generateSpeech(model),
+                        HttpEgress.CallSpec.generateSpeech(model, connection::readSpeechUsage),
                         // Built at each attempt, once it is admitted (spec §6.2.1).
                         () -> connection.post(connection.speechUri(request), payload),
                         resp -> connection.classifySpeechError(resp, model),
@@ -147,13 +150,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         return callUsage(response.usage());
     }
 
-    /**
-     * The tokens of a count as a limiter and an observer get them.
-     *
-     * @param usage the count, or {@code null}
-     * @return its tokens, or {@code null} when there are none
-     */
-    public static @Nullable TokenUsage callUsage(@Nullable SpeechUsage usage) {
+    private static @Nullable TokenUsage callUsage(@Nullable SpeechUsage usage) {
         return usage == null
                 ? null
                 : AdapterSupport.countedTokens(usage.inputTokens(), usage.outputTokens());
@@ -363,17 +360,17 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         }
 
         @Override
-        public void push(byte[] bytes, List<SpeechChunk> out) {
+        public void push(byte[] bytes, List<HttpEgress.Stated<SpeechChunk>> out) {
             heard = true;
-            out.add(new SpeechChunk.Audio(bytes, mediaType));
+            out.add(new HttpEgress.Stated<>(new SpeechChunk.Audio(bytes, mediaType), null));
         }
 
         @Override
-        public void finish(List<SpeechChunk> out) {
+        public void finish(List<HttpEgress.Stated<SpeechChunk>> out) {
             if (!heard) {
                 throw malformed(NO_AUDIO);
             }
-            out.add(new SpeechChunk.End(null, null));
+            out.add(new HttpEgress.Stated<>(new SpeechChunk.End(null, null), null));
         }
 
         @Override
@@ -415,7 +412,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         }
 
         @Override
-        public void push(byte[] bytes, List<SpeechChunk> out) {
+        public void push(byte[] bytes, List<HttpEgress.Stated<SpeechChunk>> out) {
             List<SseEvent> events;
             try {
                 events = parser.pushBytes(bytes);
@@ -426,7 +423,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         }
 
         @Override
-        public void finish(List<SpeechChunk> out) {
+        public void finish(List<HttpEgress.Stated<SpeechChunk>> out) {
             List<SseEvent> events;
             try {
                 events = parser.finish();
@@ -440,7 +437,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             if (!finished) {
                 throw AdapterSupport.noAnswer(OPERATION, "finishReason");
             }
-            out.add(new SpeechChunk.End(model, usage));
+            out.add(new HttpEgress.Stated<>(new SpeechChunk.End(model, usage), usage()));
         }
 
         @Override
@@ -448,7 +445,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
             return callUsage(usage);
         }
 
-        private void read(List<SseEvent> events, List<SpeechChunk> out) {
+        private void read(List<SseEvent> events, List<HttpEgress.Stated<SpeechChunk>> out) {
             for (SseEvent event : events) {
                 String data = event.data().strip();
                 if (!data.isEmpty()) {
@@ -458,13 +455,12 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
         }
 
         /** Reads one frame of the stream: an error, the usage, the model, and the audio. */
-        private void readFrame(String data, List<SpeechChunk> out) {
+        private void readFrame(String data, List<HttpEgress.Stated<SpeechChunk>> out) {
             JsonValue.JsonObject answer =
                     AdapterSupport.parseJson(data, "Gemini SSE")
                             .asObject()
                             .orElseThrow(() -> malformed("Gemini SSE frame must be a JSON object"));
-            VendorErrors.refuse(ProviderKind.GEMINI, answer, classify);
-            AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
+            // Before anything that can fail: an event that fails states its usage too (spec §6.5).
             answer.getObject("usageMetadata")
                     .ifPresent(
                             next -> {
@@ -475,6 +471,8 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                                                         "usageMetadata",
                                                         new JsonValue.JsonObject(counts)));
                             });
+            VendorErrors.refuse(ProviderKind.GEMINI, answer, classify);
+            AdapterSupport.nonEmpty(answer, "modelVersion").ifPresent(found -> model = found);
             if (!answer.containsKey("candidates") && !answer.containsKey("promptFeedback")) {
                 return;
             }
@@ -490,7 +488,7 @@ public final class HttpSpeechGenerator implements SpeechGenerator {
                             });
             finished |= candidate.finished();
             heard |= !audio.isEmpty();
-            out.addAll(audio);
+            audio.forEach(chunk -> out.add(new HttpEgress.Stated<>(chunk, usage())));
         }
     }
 

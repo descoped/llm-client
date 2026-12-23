@@ -53,7 +53,13 @@ from descoped_llm_client.error import _PROVIDER_CLOSED, LlmProviderError
 from descoped_llm_client.observed import decision_call_usage
 from descoped_llm_client.profile import ProviderProfile
 from descoped_llm_client.provider import CancellationToken, ClientOptions, Decider, Provider
-from descoped_llm_client.types import ModelInfo, ProviderAuthMode, ProviderKind, _loads_strict_json
+from descoped_llm_client.types import (
+    ModelInfo,
+    ProviderAuthMode,
+    ProviderKind,
+    TokenUsage,
+    _loads_strict_json,
+)
 
 SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai"
 
@@ -231,7 +237,7 @@ class _SystemOneDecider(Decider):
         url = connection.url("/v1/systemone")
         return await connection.egress.unary(
             cancel,
-            CallSpec.decide(req.model),
+            CallSpec.decide(req.model, decision_usage),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -390,6 +396,12 @@ def _read_decision(request: DecisionRequest, body: dict[str, Any]) -> DecisionRe
         usage=usage,
         vendor=body,
     )
+
+
+def decision_usage(answer: dict[str, Any]) -> TokenUsage | None:
+    """The tokens of a decision answer's ``usage``."""
+    usage = _usage(answer.get("usage"))
+    return None if usage is None else usage.to_token_usage()
 
 
 def _usage(usage: object) -> DecisionUsage | None:

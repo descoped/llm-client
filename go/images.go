@@ -217,6 +217,7 @@ type httpImageGenerator struct {
 	applyHeaders  func(req *http.Request, stream bool) error
 	classifyError func(r errorResponse, model string) *LlmProviderError
 	read          func(raw []byte, model string) (*ImageResponse, error)
+	readUsage     usageReader
 }
 
 func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest) (*ImageResponse, error) {
@@ -233,7 +234,7 @@ func (g *httpImageGenerator) GenerateImage(ctx context.Context, req ImageRequest
 	if err != nil {
 		return nil, err
 	}
-	return unaryCall(g.egress, ctx, generateImageCall(req.Model),
+	return unaryCall(g.egress, ctx, generateImageCall(req.Model, g.readUsage),
 		// Built at each attempt, once admitted (spec §6.2.1).
 		attemptPost{
 			request:     req,
@@ -538,14 +539,8 @@ func parseOpenAIImages(kind ProviderKind, raw []byte, model string) (*ImageRespo
 		}
 		images = append(images, image)
 	}
-	usage, _ := jsonMap(answer, "usage")
-	count := func(name, other string) *uint64 {
-		if tokens := tokenCountSum(usage, name); tokens != nil {
-			return tokens
-		}
-		return tokenCountSum(usage, other)
-	}
-	resp, err := imageResponse(images, count("input_tokens", "prompt_tokens"), count("output_tokens", "completion_tokens"))
+	inputTokens, outputTokens := openAIImageTokens(answer)
+	resp, err := imageResponse(images, inputTokens, outputTokens)
 	if err != nil {
 		return nil, err
 	}
@@ -588,6 +583,23 @@ func parseGeminiImages(raw []byte, model string) (*ImageResponse, error) {
 	}
 	resp.Model = nonEmptyString(answer, "modelVersion")
 	return resp, nil
+}
+
+// openAIImageTokens is the input and output tokens of an answer of OpenAI's dialect, nil when it reports none.
+func openAIImageTokens(answer map[string]any) (inputTokens, outputTokens *uint64) {
+	usage, _ := jsonMap(answer, "usage")
+	count := func(name, other string) *uint64 {
+		if tokens := tokenCountSum(usage, name); tokens != nil {
+			return tokens
+		}
+		return tokenCountSum(usage, other)
+	}
+	return count("input_tokens", "prompt_tokens"), count("output_tokens", "completion_tokens")
+}
+
+// readOpenAIImageUsage is openAIImageTokens as an event and a limiter get them.
+func readOpenAIImageUsage(answer map[string]any) *TokenUsage {
+	return countedTokens(openAIImageTokens(answer))
 }
 
 func imageResponse(images []GeneratedImage, inputTokens, outputTokens *uint64) (*ImageResponse, error) {

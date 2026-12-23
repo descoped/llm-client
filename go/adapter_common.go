@@ -1179,6 +1179,11 @@ func countedTokens(inputTokens, outputTokens *uint64) *TokenUsage {
 	return reportedUsage(TokenUsage{InputTokens: inputTokens, OutputTokens: outputTokens})
 }
 
+// readGeminiTokenCounts is the input and output tokens of a Gemini answer that is an image, speech or a transcript.
+func readGeminiTokenCounts(answer map[string]any) *TokenUsage {
+	return countedTokens(geminiTokenCounts(answer))
+}
+
 // decodeBase64 is the bytes, or false when there are none or the text is not base64.
 func decodeBase64(text string) ([]byte, bool) {
 	data, err := base64.StdEncoding.Strict().DecodeString(text)

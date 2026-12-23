@@ -16,7 +16,9 @@ import org.jspecify.annotations.Nullable;
  * @param error what the attempt failed with, or {@code null} when it succeeded
  * @param retryAfter the delay hint (§6.2.4) in whole milliseconds, or {@code null}
  * @param safeHeaders the response headers filtered through §6.3; empty without a response
- * @param usage the token usage when the attempt produced a response, or {@code null}
+ * @param usage the usage stated in the attempt's {@code 2xx} answer, with or without an error, read
+ *     as that of {@link io.descoped.llm.client.observer.CallEndEvent} is; {@code null} when it
+ *     stated none
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record AttemptOutcome(

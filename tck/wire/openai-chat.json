@@ -2858,7 +2858,8 @@
         "outcome": "error",
         "error": {
           "kind": "parse"
-        }
+        },
+        "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch", "outcome": "error", "error_kind": "parse", "attempts": 1, "usage": { "input_tokens": 5, "output_tokens": 3 } } }
       }
     },
     {
@@ -9507,8 +9508,7 @@
               "error": {
                 "kind": "status",
                 "status": 401
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -9623,8 +9623,7 @@
               "error": {
                 "kind": "status",
                 "status": 401
-              },
-              "usage": false
+              }
             }
           }
         ],
@@ -11501,7 +11500,149 @@
           }
         }
       ],
-      "expected": { "outcome": "error", "error": { "kind": "parse" } }
+      "expected": { "outcome": "error", "error": { "kind": "parse" }, "observer": { "attempts": [{ "attempt": 1, "http_status": 200 }], "call_end": { "operation": "dispatch", "outcome": "error", "error_kind": "parse", "attempts": 1, "usage": { "input_tokens": 3, "output_tokens": 2 } } } }
+    },
+    {
+      "id": "wire/openai-chat/recording-limiter-429-then-unusable-answer",
+      "description": "The usage of a call of several attempts is that of its last one: the 429 states none, and the 2xx answer that fails as parse states its own",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "client_options": {
+        "limiter": {
+          "kind": "recording"
+        }
+      },
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 429,
+            "headers": {
+              "content-type": "application/json",
+              "retry-after-ms": "1"
+            },
+            "body_json": {
+              "error": {
+                "message": "Rate limit reached",
+                "type": "requests",
+                "param": null,
+                "code": "rate_limit_exceeded"
+              }
+            }
+          }
+        },
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "c1",
+              "object": "chat.completion",
+              "model": "local-model",
+              "choices": [],
+              "usage": {
+                "prompt_tokens": 3,
+                "completion_tokens": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "error",
+        "error": {
+          "kind": "parse"
+        },
+        "limiter_events": [
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "ollama-local",
+              "provider_kind": "openai_compatible",
+              "model": "qwen3-coder"
+            }
+          },
+          {
+            "release": {
+              "http_status": 429,
+              "error": {
+                "kind": "rate_limited",
+                "reason": "rate"
+              },
+              "retry_after_ms": 1
+            }
+          },
+          {
+            "acquire": {
+              "operation": "dispatch",
+              "provider": "ollama-local",
+              "provider_kind": "openai_compatible",
+              "model": "qwen3-coder"
+            }
+          },
+          {
+            "release": {
+              "http_status": 200,
+              "error": {
+                "kind": "parse"
+              },
+              "usage": {
+                "input_tokens": 3,
+                "output_tokens": 2
+              }
+            }
+          }
+        ],
+        "observer": {
+          "attempts": [
+            { "attempt": 1, "http_status": 429, "retry": { "delay_ms": 1, "source": "retry_after" } },
+            { "attempt": 2, "http_status": 200 }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "error",
+            "error_kind": "parse",
+            "attempts": 2,
+            "usage": {
+              "input_tokens": 3,
+              "output_tokens": 2
+            }
+          }
+        }
+      }
     },
     {
       "id": "wire/openai-chat/content-parts-thinking-and-text",
@@ -13354,8 +13495,7 @@
           },
           {
             "release": {
-              "http_status": 200,
-              "usage": false
+              "http_status": 200
             }
           }
         ]
@@ -13484,8 +13624,7 @@
           },
           {
             "release": {
-              "http_status": 200,
-              "usage": false
+              "http_status": 200
             }
           }
         ]

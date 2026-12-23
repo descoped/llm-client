@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.descoped.llm.client.error.LlmProviderError;
 import io.descoped.llm.client.error.LlmProviderException;
+import io.descoped.llm.client.observer.CallEndEvent;
+import io.descoped.llm.client.observer.CallOutcome;
+import io.descoped.llm.client.observer.LlmObserver;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.io.IOException;
@@ -21,6 +24,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.StringJoiner;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -335,6 +339,12 @@ class AnswersTest {
     /** Runs {@code call} on a provider whose server answers with the body, or with the events. */
     private static String answered(String kind, boolean stream, String body, Outcome call)
             throws IOException {
+        return answered(kind, stream, body, ClientOptions.builder().build(), call);
+    }
+
+    private static String answered(
+            String kind, boolean stream, String body, ClientOptions options, Outcome call)
+            throws IOException {
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             Thread.ofVirtual().start(() -> answerOnce(server, stream, body));
             ProviderProfile profile =
@@ -343,9 +353,7 @@ class AnswersTest {
                                     .baseUrl("http://127.0.0.1:" + server.getLocalPort())
                                     .build());
             try (ProviderCredential credential = ProviderCredential.apiKey("k");
-                    Provider provider =
-                            LlmProviders.create(
-                                    profile, credential, ClientOptions.builder().build())) {
+                    Provider provider = LlmProviders.create(profile, credential, options)) {
                 return call.of(provider);
             } catch (LlmProviderException ex) {
                 return describe(ex.error());
@@ -477,6 +485,55 @@ class AnswersTest {
                 answered(c.kind(), stream, c.body(), provider -> run(provider, c.call())));
     }
 
+    /**
+     * The body fails the call; {@code expected} is the input and output tokens stated in it. A
+     * stream's events are one a line.
+     */
+    static Stream<Call> failedAnswers() {
+        return Stream.of(
+                new Call("a block without a type", "anthropic", "dispatch", "{\"content\":[{\"text\":\"a\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}", "7/2"),
+                new Call("no answer to a question", "openai", "decide", "{\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}", "7/2"),
+                new Call("no answer to a question", "openrouter", "decide", "{\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}", "7/2"),
+                new Call("a repeated key", "openrouter", "decide", "{\"answers\":{},\"answers\":{},\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}", "7/2"),
+                new Call("no text", "openai", "transcribe", "{\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}", "7/2"),
+                new Call("no text", "openai_compatible", "transcribe", "{\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}", "7/2"),
+                new Call("no image", "openai", "generate_image", "{\"data\":[],\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}", "7/2"),
+                new Call("no image", "openai_compatible", "generate_image", "{\"data\":[],\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}", "7/2"),
+                new Call("no vector", "openai_compatible", "embed", "{\"data\":[],\"usage\":{\"prompt_tokens\":7}}", "7/-"),
+                new Call("no vector", "gemini", "embed", "{\"embeddings\":[],\"usageMetadata\":{\"promptTokenCount\":7}}", "7/-"),
+                new Call("a call whose args are no object", "gemini", "chunks", "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"f\",\"args\":[1]}}]}}],\"usageMetadata\":{\"promptTokenCount\":7,\"candidatesTokenCount\":2}}", "7/2"),
+                new Call("an error object beside the usage", "openai_compatible", "chunks", "{\"error\":{\"message\":\"m\"},\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2}}", "7/2"),
+                new Call("a failed response", "openai", "chunks", "{\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"m\"},\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}}", "7/2"),
+                new Call("an error after an event without a chunk", "anthropic", "chunks", "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"m\"}}", "7/1"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("failedAnswers")
+    void aFailedAnswerReportsTheUsageInIt(Call c) throws Exception {
+        List<CallEndEvent> ended = new CopyOnWriteArrayList<>();
+        LlmObserver observer =
+                new LlmObserver() {
+                    @Override
+                    public void onCallEnd(CallEndEvent event) {
+                        ended.add(event);
+                    }
+                };
+        answered(
+                c.kind(),
+                c.call().equals("chunks"),
+                c.body(),
+                ClientOptions.builder().observer(observer).build(),
+                provider -> run(provider, c.call()));
+        CallEndEvent event = ended.getFirst();
+        TokenUsage usage = event.usage();
+        assertEquals(CallOutcome.ERROR, event.outcome());
+        assertEquals(
+                c.expected(),
+                orDash(usage == null ? null : usage.inputTokens())
+                        + "/"
+                        + orDash(usage == null ? null : usage.outputTokens()));
+    }
+
     private static String run(Provider provider, String call) {
         CancellationToken cancel = CancellationToken.create();
         SpeechRequest speech = new SpeechRequest("m", "a", SpeechFormat.MP3);
@@ -503,6 +560,16 @@ class AnswersTest {
                 }
                 return told.toString();
             }
+            case "dispatch" -> provider.chat().orElseThrow().dispatch(REQUEST, cancel);
+            case "decide" ->
+                    provider.decider()
+                            .orElseThrow()
+                            .decide(
+                                    new DecisionRequest(
+                                            "m",
+                                            DecisionState.text("s"),
+                                            List.of(Question.yesNo("q", "Q?"))),
+                                    cancel);
             case "embed" ->
                     provider.embedder()
                             .orElseThrow()

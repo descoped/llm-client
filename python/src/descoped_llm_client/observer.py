@@ -101,8 +101,9 @@ class CallEndEvent:
     attempts: int
     #: Streaming only: start of the call to the first output chunk.
     ttft_ms: int | None = None
-    #: With outcome `ok`: the `usage` of the response the call produced; for `embed`, its input
-    #: tokens. None for `list_models`, and when the provider reports no count.
+    #: The latest usage the provider stated in the call's `2xx` answer, whatever the outcome; for
+    #: `embed`, its input tokens. None for `list_models`, and when the provider stated none. The
+    #: counts of a stream that did not end can be lower than those the provider bills.
     usage: TokenUsage | None = None
     #: `transcribe` only: the length of the recording, when the provider reports it.
     audio_seconds: float | None = None
@@ -140,7 +141,7 @@ class LlmObserver(Protocol):
         """Exactly once per call, after its last attempt event."""
 
 
-class _CallState:
+class CallState:
     __slots__ = (
         "attempts",
         "call_id",
@@ -149,6 +150,7 @@ class _CallState:
         "operation",
         "provider",
         "provider_kind",
+        "usage",
     )
 
     def __init__(
@@ -167,9 +169,11 @@ class _CallState:
         self.provider_kind = provider_kind
         self.model = model
         self.attempts = 0
+        #: What the provider stated in the `2xx` answer so far.
+        self.usage: TokenUsage | None = None
 
 
-_CURRENT: ContextVar[_CallState | None] = ContextVar("descoped_llm_client_call", default=None)
+_CURRENT: ContextVar[CallState | None] = ContextVar("descoped_llm_client_call", default=None)
 
 
 def _ms(seconds: float) -> int:
@@ -179,6 +183,11 @@ def _ms(seconds: float) -> int:
 def active() -> bool:
     """True inside an observed call (so callers can skip building event data otherwise)."""
     return _CURRENT.get() is not None
+
+
+def current() -> CallState | None:
+    """The observed call in scope, for a stream that outlives the scope."""
+    return _CURRENT.get()
 
 
 def attempt_end(
@@ -223,7 +232,7 @@ class Call:
         provider_kind: ProviderKind,
         model: str | None,
     ) -> None:
-        self._state = _CallState(observer, call_id, operation, provider, provider_kind, model)
+        self._state = CallState(observer, call_id, operation, provider, provider_kind, model)
         self._started = time.monotonic()
         self._finished = False
 
@@ -231,12 +240,12 @@ class Call:
     def started(self) -> float:
         return self._started
 
-    def enter(self) -> Token[_CallState | None]:
+    def enter(self) -> Token[CallState | None]:
         """Makes this call current for the attempts made by the code that follows."""
         return _CURRENT.set(self._state)
 
     @staticmethod
-    def leave(token: Token[_CallState | None]) -> None:
+    def leave(token: Token[CallState | None]) -> None:
         _CURRENT.reset(token)
 
     def finish(
@@ -244,7 +253,6 @@ class Call:
         outcome: CallOutcome,
         error: BaseException | None = None,
         ttft: float | None = None,
-        usage: TokenUsage | None = None,
         audio_seconds: float | None = None,
     ) -> None:
         """Reports the call's end; only the first report of a call is delivered."""
@@ -272,7 +280,7 @@ class Call:
             duration_ms=_ms(time.monotonic() - self._started),
             attempts=self._state.attempts,
             ttft_ms=None if ttft is None else _ms(ttft),
-            usage=usage,
+            usage=self._state.usage,
             audio_seconds=audio_seconds,
             error_kind=error_kind,
             timeout_phase=timeout_phase,

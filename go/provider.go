@@ -144,29 +144,11 @@ func (o ClientOptions) withDefaults() ClientOptions {
 type chunkItem[C any] struct {
 	chunk C
 	err   error
+	// usage is what the provider's answer had stated by then, nil when it had stated none.
+	usage *TokenUsage
 	// panicked is what a caller's sequence panicked with (NewChunkStream, NewSpeechStream): the consumer panics
 	// with it again, as iter.Pull2's next does.
 	panicked any
-}
-
-// chunkKind is what the egress and the observer read of the chunks of one kind of stream.
-type chunkKind[C any] struct {
-	// isOutput is whether a chunk is output, for the time to the first one.
-	isOutput func(C) bool
-	// usage is the usage a chunk states, nil when it states none; the last one stated is the stream's.
-	usage func(C) *TokenUsage
-}
-
-// chatChunks is the kind of DispatchStream: its usage is that of the latest message_delta chunk with one, what
-// StreamAggregator keeps.
-var chatChunks = chunkKind[StreamingChunk]{
-	isOutput: isOutputChunk,
-	usage: func(chunk StreamingChunk) *TokenUsage {
-		if delta, ok := chunk.(MessageDeltaChunk); ok && delta.Usage != nil {
-			return cloneUsage(delta.Usage)
-		}
-		return nil
-	},
 }
 
 // chunkReader is the consumer's side of a stream: what ChunkStream and SpeechStream share.
@@ -177,24 +159,27 @@ type chunkReader[C any] struct {
 	ch        <-chan chunkItem[C]
 	closeOnce sync.Once
 	closeFn   func()
-	kind      chunkKind[C]
+	// isOutput is whether a chunk is output, for the time to the first one.
+	isOutput func(C) bool
+	// stated is told the usage of each item the consumer took, nil when it has none. Nil for a caller's own sequence.
+	stated func(*TokenUsage)
 	// settle is told what the consumer read last, before it gets it: the error, or nil for the end. Nil for a caller's
 	// own sequence.
 	settle func(error)
 	watch  *streamWatch // set only by an observed provider
 }
 
-func newChunkReader[C any](ctx context.Context, ch <-chan chunkItem[C], closeFn func(), kind chunkKind[C]) *chunkReader[C] {
+func newChunkReader[C any](ctx context.Context, ch <-chan chunkItem[C], closeFn func(), isOutput func(C) bool) *chunkReader[C] {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &chunkReader[C]{ctx: ctx, ch: ch, closeFn: closeFn, kind: kind}
+	return &chunkReader[C]{ctx: ctx, ch: ch, closeFn: closeFn, isOutput: isOutput}
 }
 
 // sequenceReader reads a caller's sequence of chunks: the sequence runs in a goroutine of its own and hands over
 // one item at a time, so it never runs ahead of the consumer. Its yield returns false once the stream is closed or
 // ctx is done, and after an error. Close waits for the sequence to return, as the stop function of iter.Pull2 does.
-func sequenceReader[C any](ctx context.Context, seq iter.Seq2[C, error], kind chunkKind[C]) *chunkReader[C] {
+func sequenceReader[C any](ctx context.Context, seq iter.Seq2[C, error], isOutput func(C) bool) *chunkReader[C] {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -238,7 +223,7 @@ func sequenceReader[C any](ctx context.Context, seq iter.Seq2[C, error], kind ch
 		if panicked != nil && !delivered {
 			panic(panicked)
 		}
-	}, kind)
+	}, isOutput)
 }
 
 // noStream is the error of every method of a stream that was not made by its constructor.
@@ -267,6 +252,9 @@ func (s *chunkReader[C]) receive() (chunkItem[C], bool) {
 		return chunkItem[C]{}, false
 	}
 	item, ok := s.take()
+	if s.stated != nil {
+		s.stated(item.usage)
+	}
 	if s.done && s.settle != nil {
 		s.settle(item.err)
 	}
@@ -316,7 +304,7 @@ func (s *chunkReader[C]) next() (C, bool, error) {
 
 func (s *chunkReader[C]) sawChunk(chunk C) {
 	if s.watch != nil {
-		s.watch.saw(s.kind.isOutput(chunk), s.kind.usage(chunk))
+		s.watch.saw(s.isOutput(chunk))
 	}
 }
 
@@ -386,7 +374,7 @@ func NewChunkStream(ctx context.Context, chunks iter.Seq2[StreamingChunk, error]
 	if chunks == nil {
 		return &ChunkStream{}
 	}
-	return &ChunkStream{r: sequenceReader(ctx, chunks, chatChunks)}
+	return &ChunkStream{r: sequenceReader(ctx, chunks, isOutputChunk)}
 }
 
 // Next pulls the next StreamingChunk from the stream.

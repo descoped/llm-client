@@ -23,6 +23,7 @@ import io.descoped.llm.client.limiter.Limiter;
 import io.descoped.llm.client.limiter.Permit;
 import io.descoped.llm.client.streaming.ChunkStream;
 import io.descoped.llm.client.streaming.StreamAggregator;
+import io.descoped.llm.client.streaming.SseEvent;
 import io.descoped.llm.client.streaming.StreamingChunk;
 import java.io.EOFException;
 import java.io.IOException;
@@ -455,11 +456,19 @@ class RepeatedSecretTest {
                             head,
                             List.of(),
                             cancel,
-                            event -> {
-                                if (event.data().contains("late")) {
-                                    throw new LlmProviderError.Parse("late").toException();
+                            new HttpEgress.Translator() {
+                                @Override
+                                public List<StreamingChunk> translate(SseEvent event) {
+                                    if (event.data().contains("late")) {
+                                        throw new LlmProviderError.Parse("late").toException();
+                                    }
+                                    return List.of(new StreamingChunk.ModelId("m"));
                                 }
-                                return List.of(new StreamingChunk.ModelId("m"));
+
+                                @Override
+                                public TokenUsage usage() {
+                                    return null;
+                                }
                             });
             assertTrue(stream.next().isPresent());
             assertEquals(KEY.length(), copy.<Integer>withBytes(bytes -> bytes.length));
