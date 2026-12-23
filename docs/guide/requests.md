@@ -67,11 +67,12 @@ message: it sends it in its place or refuses the request.
 | `gemini` | At most one, sent as `systemInstruction` | Refused with `configuration`: `contents` has only the roles `user` and `model` |
 | `openai_compatible`, `openrouter` | Any number, sent in their places in `messages` | Sent in its place in `messages` |
 
-- A `system` message holds only `text` blocks. Any other block fails with `configuration` before HTTP send, and so does a
+- A `system` message holds only `text` blocks. Any other block fails with `configuration` before HTTP send. So does a
   second opening message on `openai`, `anthropic` and `gemini`.
-- Anthropic takes a later message only on [some models](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages),
-  and only right after a `user` turn, such as the one with the tool results, or after a paused answer. The next message,
-  if there is one, must be an `assistant` turn. llm-client does not check this: Anthropic's `400` comes back as `status`.
+- Anthropic takes a later message only on
+  [some models](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages), and only right
+  after a `user` turn, such as the one with the tool results, or after a paused answer. The next message, if there is
+  one, must be an `assistant` turn. llm-client does not check this: Anthropic's `400` comes back as `status`.
 - For a request that works on every provider, use one opening `system` message and no later one.
 
 ## Images and PDFs
