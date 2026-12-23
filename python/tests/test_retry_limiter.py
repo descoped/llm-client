@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from descoped_llm_client import (
+    AimdCore,
     AimdLimiter,
     AimdParams,
     AttemptEndEvent,
@@ -37,6 +38,7 @@ from descoped_llm_client import (
     ProviderProfileParams,
     RateLimitedErrorDetail,
     RateLimitReason,
+    RateLimitRetry,
     ResilientRetry,
     RetryContext,
     RetryDecision,
@@ -787,3 +789,30 @@ def test_a_rate_limit_prints_the_text_of_the_provider() -> None:
     assert (
         str(LlmProviderError.rate_limited(RateLimitReason.LIMITER, 2)) == "rate limited (limiter)"
     )
+
+
+def test_the_parameters_of_a_policy_and_a_limiter_are_read_back() -> None:
+    def draw() -> float:
+        return 0.25
+
+    shared: dict[str, Any] = {
+        "max_retries": 2,
+        "backoff_base": 0.1,
+        "backoff_ceiling": 1.0,
+        "max_retry_after": 30.0,
+        "random": draw,
+    }
+    resilient: dict[str, Any] = {
+        "max_elapsed": 20.0,
+        "budget_capacity": 50,
+        "budget_retry_cost": 10,
+        "budget_success_credit": 2,
+    }
+    rate_limit = RateLimitRetry(**shared)
+    assert {name: getattr(rate_limit, name) for name in shared} == shared
+    policy = ResilientRetry(**shared, **resilient)
+    assert {name: getattr(policy, name) for name in shared | resilient} == shared | resilient
+    params = AimdParams(initial_limit=3)
+    assert AimdCore(params).params == params
+    assert AimdLimiter(params).params == params
+    assert AimdLimiter().params == AimdParams()

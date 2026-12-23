@@ -332,11 +332,8 @@ class AimdCore:
 
     @property
     def params(self) -> AimdParams:
+        """The parameters in use, the defaults included."""
         return self._params
-
-    @property
-    def max_queue_wait_ms(self) -> int:
-        return self._max_queue_wait_ms
 
     def _key_of(self, info: CallInfo) -> _KeyId:
         key = self._params.key
@@ -479,10 +476,16 @@ class AimdLimiter:
 
     def __init__(self, params: AimdParams | None = None) -> None:
         self._core = AimdCore(params)
+        self._max_queue_wait_ms = round(self._core.params.max_queue_wait * 1000)
         self._lock = threading.Lock()
         self._waiters: dict[int, _Waiter] = {}
         self._ids = itertools.count(1)
         self._started = time.monotonic()
+
+    @property
+    def params(self) -> AimdParams:
+        """The parameters in use, the defaults included."""
+        return self._core.params
 
     def _now_ms(self) -> int:
         return math.floor((time.monotonic() - self._started) * 1000)
@@ -530,7 +533,7 @@ class AimdLimiter:
                     self._waiters[attempt_id] = waiter
                 case _:
                     assert_never(admission)
-            queue_end = queued_at + self._core.max_queue_wait_ms
+            queue_end = queued_at + self._max_queue_wait_ms
         taken = False
         try:
             while True:

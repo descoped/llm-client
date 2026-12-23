@@ -556,11 +556,22 @@ async def test_a_forgotten_stream_of_a_closed_provider_closes_the_client() -> No
 
 
 async def test_a_stream_dropped_before_its_first_read_closes_its_connection() -> None:
+    ended: list[str] = []
+
+    class Observer:
+        def on_attempt_end(self, event: AttemptEndEvent) -> None:
+            pass
+
+        def on_call_end(self, event: CallEndEvent) -> None:
+            ended.append(event.outcome)
+
+    options = ClientOptions(observer=Observer())
     with _open_streams() as (url, gone):
-        async with openai_compatible(url) as provider:
-            await _stream(provider)
+        async with openai_compatible(url, options=options) as provider:
+            await _chat(provider).dispatch_stream(REQUEST)
             gc.collect()
             assert await _is_gone(gone)
+        assert ended == []
 
 
 @pytest.mark.parametrize("location", ["mailto:x", "https://gateway.example.com:port/login"])

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import StrEnum
 from typing import Any, Literal, TypeAlias, assert_never
 
-from descoped_llm_client.types import ChatCapability, ProviderKind, SafetyCategory
+from descoped_llm_client.types import (
+    ChatCapability,
+    ProviderKind,
+    SafetyCategory,
+    safety_category_to_dict,
+)
 
 
 class UpstreamTimeoutPhase(StrEnum):
@@ -193,6 +198,18 @@ class LlmProviderError(Exception):
                 return self.detail.kind
             case _:
                 assert_never(self.detail)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form (`spec/v0.3.md` §1.5): ``kind``, and the fields of the detail that have a
+        value. Nothing reads it back."""
+        out: dict[str, Any] = {"kind": self.kind}
+        for field in fields(self.detail):
+            value = getattr(self.detail, field.name)
+            if value is not None:
+                out[field.name] = value.value if isinstance(value, StrEnum) else value
+        if isinstance(self.detail, FilteredErrorDetail):
+            out["reason"] = safety_category_to_dict(self.detail.reason)
+        return out
 
     @classmethod
     def cancelled(cls) -> LlmProviderError:

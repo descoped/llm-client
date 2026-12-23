@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from typing import Any, assert_never
 
@@ -22,12 +22,20 @@ from descoped_llm_client.types import (
     _check_unknown_keys,
     _config_error,
     _media_source_from_dict,
+    _media_source_to_dict,
     _optional_list,
+    _optional_nonneg_int,
+    _optional_number,
+    _optional_route,
     _optional_str,
     _present,
     _provider_options,
+    _require_list,
     _require_mapping,
+    _require_nonneg_int,
+    _require_number,
     _require_str,
+    _route_to_dict,
 )
 
 #: The most options of a choice question: TypeSafe's bound.
@@ -67,6 +75,18 @@ class ImagePart:
 
 
 StatePart = TextPart | JsonPart | ImagePart
+
+
+def _state_part_to_dict(part: StatePart) -> dict[str, Any]:
+    match part:
+        case TextPart(text=text):
+            return {"kind": "text", "text": text}
+        case JsonPart(value=value):
+            return {"kind": "json", "value": value}
+        case ImagePart(source=source):
+            return {"kind": "image", "source": _media_source_to_dict(source)}
+        case _:
+            assert_never(part)
 
 
 def _state_part_from_dict(value: Any) -> StatePart:
@@ -115,6 +135,18 @@ class PartsState:
 
 
 DecisionState = TextState | JsonState | PartsState
+
+
+def _state_to_dict(state: DecisionState) -> dict[str, Any]:
+    match state:
+        case TextState(text=text):
+            return {"kind": "text", "text": text}
+        case JsonState(value=value):
+            return {"kind": "json", "value": value}
+        case PartsState(parts=parts):
+            return {"kind": "parts", "parts": [_state_part_to_dict(part) for part in parts]}
+        case _:
+            assert_never(state)
 
 
 def _state_from_dict(value: Any) -> DecisionState:
@@ -220,6 +252,24 @@ def _option_from_dict(value: Any) -> ChoiceOption:
     )
 
 
+def _question_to_dict(question: Question) -> dict[str, Any]:
+    common = {
+        "kind": question_type(question).value,
+        "id": question.id,
+        "instructions": question.instructions,
+    }
+    match question:
+        case YesNoQuestion(true_means=true_means, false_means=false_means):
+            return common | _present(true_means=true_means, false_means=false_means)
+        case ChoiceQuestion(options=options):
+            described = [_present(name=o.name, description=o.description) for o in options]
+            return {**common, "options": described}
+        case ScoreQuestion(levels=levels):
+            return {**common, "levels": list(levels)}
+        case _:
+            assert_never(question)
+
+
 def _question_from_dict(value: Any) -> Question:
     context = "Question"
     data = _require_mapping(value, context)
@@ -274,6 +324,15 @@ class DecisionRequest:
     #: Settings of the provider that the request has no field for, by its own names
     #: (`spec/v0.3.md` §7).
     provider_options: Mapping[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form (`spec/v0.3.md` §7.6)."""
+        return _present(
+            model=self.model,
+            state=_state_to_dict(self.state),
+            questions=[_question_to_dict(question) for question in self.questions],
+            provider_options=self.provider_options or None,
+        )
 
     @classmethod
     def from_dict(cls, value: Any) -> DecisionRequest:
@@ -401,6 +460,72 @@ def answer_to_dict(answer: Answer) -> dict[str, Any]:
             assert_never(answer)
 
 
+def _vendor(data: Mapping[str, Any], context: str) -> dict[str, Any]:
+    vendor = data.get("vendor")
+    return {} if vendor is None else dict(_require_mapping(vendor, f"{context}.vendor"))
+
+
+def _probability_from_dict(value: Any) -> ChoiceProbability:
+    context = "ChoiceProbability"
+    data = _require_mapping(value, context)
+    _check_unknown_keys(data, frozenset({"name", "probability"}), context)
+    return ChoiceProbability(
+        name=_require_str(data, "name", context),
+        probability=_require_number(data, "probability", context),
+    )
+
+
+def answer_from_dict(value: Any) -> Answer:
+    """The answer from its JSON form."""
+    context = "Answer"
+    data = _require_mapping(value, context)
+
+    def id_of(*names: str) -> str:
+        """Refuses a key outside ``kind``, ``id``, ``vendor`` and ``names``; gives the id."""
+        _check_unknown_keys(data, frozenset({"kind", "id", "vendor", *names}), context)
+        return _require_str(data, "id", context)
+
+    match data.get("kind"):
+        case "yes_no":
+            return YesNoAnswer(
+                id=id_of("probability", "confidence"),
+                probability=_optional_number(data, "probability", context),
+                confidence=_optional_number(data, "confidence", context),
+                vendor=_vendor(data, context),
+            )
+        case "choice":
+            id_ = id_of("choice", "probabilities", "confidence")
+            options = _optional_list(data, "probabilities", context)
+            return ChoiceAnswer(
+                id=id_,
+                choice=_optional_str(data, "choice", context),
+                probabilities=None
+                if options is None
+                else tuple(_probability_from_dict(option) for option in options),
+                confidence=_optional_number(data, "confidence", context),
+                vendor=_vendor(data, context),
+            )
+        case "score":
+            id_ = id_of("score", "probabilities", "confidence")
+            levels = _optional_list(data, "probabilities", context)
+            return ScoreAnswer(
+                id=id_,
+                score=_optional_number(data, "score", context),
+                probabilities=None
+                if levels is None
+                else tuple(
+                    _require_number({"probabilities": level}, "probabilities", context)
+                    for level in levels
+                ),
+                confidence=_optional_number(data, "confidence", context),
+                vendor=_vendor(data, context),
+            )
+        case "refused":
+            return RefusedAnswer(id=id_of(), vendor=_vendor(data, context))
+        case other:
+            raise _config_error(f"unknown {context} kind {other!r}")
+
+
 # --- Response ---
 
 
@@ -413,6 +538,27 @@ class DecisionUsage:
     cached_input_tokens: int | None = None
     #: The fields of the provider's ``usage`` that no count here names, as received (a cost).
     vendor: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form; an empty ``vendor`` is left out."""
+        return _present(
+            input_tokens=self.input_tokens,
+            output_tokens=self.output_tokens,
+            cached_input_tokens=self.cached_input_tokens,
+            vendor=self.vendor or None,
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> DecisionUsage:
+        context = "DecisionUsage"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        return cls(
+            input_tokens=_require_nonneg_int(data, "input_tokens", context),
+            output_tokens=_optional_nonneg_int(data, "output_tokens", context),
+            cached_input_tokens=_optional_nonneg_int(data, "cached_input_tokens", context),
+            vendor=_vendor(data, context),
+        )
 
     def to_token_usage(self) -> TokenUsage:
         """The observer's and the limiter's usage (spec §6.5)."""
@@ -446,22 +592,26 @@ class DecisionResponse:
     def to_dict(self) -> dict[str, Any]:
         """The JSON form (`spec/v0.3.md` §7.6); an empty ``vendor``, here or in ``usage``, is left
         out."""
-        usage = (
-            None
-            if self.usage is None
-            else _present(
-                input_tokens=self.usage.input_tokens,
-                output_tokens=self.usage.output_tokens,
-                cached_input_tokens=self.usage.cached_input_tokens,
-                vendor=self.usage.vendor or None,
-            )
-        )
         return _present(
             model=self.model,
             answers=[answer_to_dict(answer) for answer in self.answers],
-            usage=usage,
-            upstream_route=None if self.upstream_route is None else self.upstream_route.to_dict(),
+            usage=None if self.usage is None else self.usage.to_dict(),
+            upstream_route=_route_to_dict(self.upstream_route),
             vendor=self.vendor or None,
+        )
+
+    @classmethod
+    def from_dict(cls, value: Any) -> DecisionResponse:
+        context = "DecisionResponse"
+        data = _require_mapping(value, context)
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), context)
+        usage = data.get("usage")
+        return cls(
+            answers=tuple(answer_from_dict(a) for a in _require_list(data, "answers", context)),
+            model=_optional_str(data, "model", context),
+            usage=None if usage is None else DecisionUsage.from_dict(usage),
+            upstream_route=_optional_route(data),
+            vendor=_vendor(data, context),
         )
 
 

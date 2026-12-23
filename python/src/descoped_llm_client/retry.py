@@ -227,14 +227,42 @@ def _retried_by(error: LlmProviderError, *, resilient: bool) -> bool:
             assert_never(detail)
 
 
-class RateLimitRetry:
+class _SharedParams:
+    """Reads back the parameters both shipped retrying policies share. A duration is the one
+    honoured, to the millisecond."""
+
+    __slots__ = ("_params",)
+    _params: _RetryParams
+
+    @property
+    def max_retries(self) -> int:
+        return self._params.max_retries
+
+    @property
+    def backoff_base(self) -> float:
+        return self._params.backoff_base_ms / 1000
+
+    @property
+    def backoff_ceiling(self) -> float:
+        return self._params.backoff_ceiling_ms / 1000
+
+    @property
+    def max_retry_after(self) -> float:
+        return self._params.max_retry_after_ms / 1000
+
+    @property
+    def random(self) -> Callable[[], float]:
+        return self._params.random
+
+
+class RateLimitRetry(_SharedParams):
     """The default policy: retries `rate_limited` with reason `rate` only.
 
     Durations are in seconds and honoured to the millisecond. ``random`` returns a number in
     ``[0, 1)``; it is a parameter so that tests can fix it.
     """
 
-    __slots__ = ("_params",)
+    __slots__ = ()
 
     def __init__(
         self,
@@ -295,7 +323,7 @@ class _RetryBudget:
             self._tokens = min(self._tokens + self.success_credit, self.capacity)
 
 
-class ResilientRetry:
+class ResilientRetry(_SharedParams):
     """Retries `rate_limited` with reason `rate`, `transient` and `http`, within `max_elapsed`.
 
     The retries of `transient` and `http` are paid from a retry budget (spec §6.2.3): it starts
@@ -306,7 +334,7 @@ class ResilientRetry:
     uses it. The three are integers ``>= 0``; otherwise construction fails with `configuration`.
     """
 
-    __slots__ = ("_budget", "_max_elapsed_ms", "_params")
+    __slots__ = ("_budget", "_max_elapsed_ms")
 
     def __init__(
         self,
@@ -326,6 +354,22 @@ class ResilientRetry:
         )
         self._max_elapsed_ms = _duration("ResilientRetry", "max_elapsed", max_elapsed)
         self._budget = _RetryBudget(budget_capacity, budget_retry_cost, budget_success_credit)
+
+    @property
+    def max_elapsed(self) -> float:
+        return self._max_elapsed_ms / 1000
+
+    @property
+    def budget_capacity(self) -> int:
+        return self._budget.capacity
+
+    @property
+    def budget_retry_cost(self) -> int:
+        return self._budget.retry_cost
+
+    @property
+    def budget_success_credit(self) -> int:
+        return self._budget.success_credit
 
     @property
     def budget_tokens(self) -> int:

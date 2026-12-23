@@ -7,7 +7,6 @@ import asyncio
 import pytest
 
 from descoped_llm_client import (
-    OPENROUTER_DEFAULT_BASE_URL,
     LlmProviderError,
     LlmRequest,
     Message,
@@ -19,6 +18,7 @@ from descoped_llm_client import (
     openrouter,
     system_one,
 )
+from descoped_llm_client.adapters.openai_chat import OPENROUTER_DEFAULT_BASE_URL
 
 
 async def test_loopback_http_request_bypasses_environment_proxy(
