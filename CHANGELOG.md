@@ -4,6 +4,17 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+### Added
+
+- **Quality gate:** a comparison of the five clients on generated requests and responses, run by hand like the load
+  check. It reports every case in which one language sends or returns something else than the others.
+
+### Fixed
+
+- **OpenAI Responses:** a `thinking` block that is not sent, because another provider created it or it is empty, no
+  longer splits the texts around it into two assistant messages. Rust did this for an empty block, the other languages
+  for both.
+
 ## 0.4.1 - 2026-12-24
 
 Published: Python, Java, Go

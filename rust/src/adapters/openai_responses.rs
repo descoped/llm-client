@@ -649,10 +649,10 @@ fn message_items(
                 provider: None | Some(ProviderKind::Openai),
                 ..
             } => {
-                flush_parts(&mut pending_parts, pending_phase, input_items);
                 if text.is_empty() && encrypted.is_none() {
                     continue;
                 }
+                flush_parts(&mut pending_parts, pending_phase, input_items);
                 let mut item = Map::new();
                 item.insert("type".into(), json!("reasoning"));
                 if text.is_empty() {
@@ -1438,7 +1438,7 @@ impl ResponsesStreamTranslator {
         val: &Value,
         chunks: &mut Vec<StreamingChunk>,
     ) -> Result<(), LlmProviderError> {
-        let resp = val.get("response").unwrap_or(val);
+        let resp = val.get("response").filter(|r| r.is_object()).unwrap_or(val);
         self.usage = read_usage(resp);
         let status = resp.get("status").and_then(Value::as_str).unwrap_or("");
         if status == "failed" || event_name == "response.failed" {

@@ -2092,6 +2092,7 @@
         "wire/openai-responses/replay-empty-thinking-summary-array",
         "wire/openai-responses/replay-thinking-without-content",
         "wire/openai-responses/conversation-of-another-provider",
+        "wire/openai-responses/left-out-thinking-between-texts",
         "wire/openai-responses/err-encrypted-thinking-without-provider",
         "wire/openai-responses/reasoning-and-search-replayed-in-place",
         "wire/openai-responses/unary-reasoning-summary-parts",

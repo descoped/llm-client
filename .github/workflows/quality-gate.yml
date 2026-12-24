@@ -16,10 +16,18 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  load:
-    name: Load
+  check:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Client comparison
+            check: compare
+          - name: Load
+            check: load
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -28,7 +36,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
-          workspaces: gate/load/rust -> target
+          workspaces: gate/${{ matrix.check }}/rust -> target
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
@@ -62,5 +70,5 @@ jobs:
           go-version: stable
           cache: false
 
-      - name: Load check of the five clients
-        run: python3 gate/load/run.py
+      - name: Run the check
+        run: python3 gate/${{ matrix.check }}/run.py
