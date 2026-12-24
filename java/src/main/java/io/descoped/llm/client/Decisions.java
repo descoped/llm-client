@@ -33,10 +33,10 @@ public final class Decisions {
     public static final int MAX_STATE_DEPTH = 64;
 
     /** The longest question id, in ASCII characters. */
-    public static final int MAX_QUESTION_ID_LENGTH = 64;
+    public static final int MAX_QUESTION_ID_LEN = 64;
 
     private static final Pattern QUESTION_ID =
-            Pattern.compile("[A-Za-z0-9_-]{1," + MAX_QUESTION_ID_LENGTH + "}");
+            Pattern.compile("[A-Za-z0-9_-]{1," + MAX_QUESTION_ID_LEN + "}");
 
     private Decisions() {}
 
@@ -189,7 +189,7 @@ public final class Decisions {
             throw refused(
                     named
                             + " must have an id of 1 to "
-                            + MAX_QUESTION_ID_LENGTH
+                            + MAX_QUESTION_ID_LEN
                             + " of A-Z, a-z, 0-9, _ and -");
         }
         if (AdapterSupport.isBlank(question.instructions())) {

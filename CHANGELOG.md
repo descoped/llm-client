@@ -8,6 +8,14 @@ All notable changes to `descoped/llm-client` are documented here.
 
 - **Quality gate:** a comparison of the five clients on generated requests and responses, run by hand like the load
   check. It reports every case in which one language sends or returns something else than the others.
+- **Tests:** a check that the five languages have the same public names and the same fields in their record types. It
+  runs on every pull request.
+- **Rust:** `MAX_CHOICE_OPTIONS`, `MAX_SCORE_LEVELS`, `MAX_STATE_DEPTH` and `MAX_QUESTION_ID_LEN` are exported from the
+  crate root.
+
+### Changed
+
+- **TypeScript, Java:** `MAX_QUESTION_ID_LENGTH` is now `MAX_QUESTION_ID_LEN`, the name the other languages use.
 
 ### Fixed
 

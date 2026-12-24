@@ -50,6 +50,11 @@ The server verifies the HTTP method, path, query parameters, `required_headers`,
 `body_contains` and `body_absent_keys` instead of `body`. The server then replays scripted status codes,
 `delay_headers_ms`, JSON or text bodies, and chunked `stream_chunks` with a `delay_ms` per chunk.
 
+### Public names (`tck/verify_names.py`)
+
+`python3 tck/verify_names.py` compares the tables of `docs/guide/names.md` with the public names in the sources of the
+five languages, and the fields of the record types with each other. It fails when a language lacks a name or a field.
+
 ### Parity gate (`tck/verify_parity.py`)
 
 Every language runner emits a `tck-report-<lang>.json` that conforms to

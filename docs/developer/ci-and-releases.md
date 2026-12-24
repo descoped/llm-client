@@ -30,7 +30,8 @@ Pull requests diff against their base branch. Pushes to `main` diff from the hea
 `ci.yml` run on `main`, so commits from cancelled or failed runs are tested again. Without a prior successful run, every
 target runs. The `tck` job validates JSON schemas (Draft 2020-12), TCK vectors, wire scenarios, and `tck/manifest.json`
 with `tck/verify_parity.py --require-jsonschema`. It also runs `cargo fmt --check`,
-`cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` on `tck/server`.
+`cargo clippy --all-targets -- -D warnings`, and `cargo test --locked` on `tck/server`. The `names` job runs
+`tck/verify_names.py` on every pull request that starts the workflow; see [Public names](tck.md#public-names).
 
 Per-language jobs run after `changes`, and after `tck` when it is enabled. Each job runs the steps below and verifies
 its `tck-report-<lang>.json` against `tck/manifest.json`.

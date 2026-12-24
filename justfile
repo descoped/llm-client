@@ -1,12 +1,16 @@
 set shell := ["sh", "-eu", "-c"]
 
 # Run all conformance, TCK server, and implemented language checks.
-check: tck-validate tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-ts tck-python tck-java tck-go otel
+check: tck-validate tck-names tck-server-fmt tck-server-clippy tck-server-test tck-rust tck-ts tck-python tck-java tck-go otel
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root . --reports tck-report-rust.json tck-report-ts.json tck-report-python.json tck-report-java.json tck-report-go.json
 
 # Validate Draft 2020-12 JSON schemas, TCK vectors, wire scenarios, and manifest parity.
 tck-validate:
     python3 tck/verify_parity.py --manifest tck/manifest.json --repo-root .
+
+# Compare the public names of the five languages with docs/guide/names.md.
+tck-names:
+    python3 tck/verify_names.py
 
 # Check formatting of the shared loopback TCK server.
 tck-server-fmt:
