@@ -119,12 +119,12 @@ fn answer_once(
             }
         }
         reader.read_exact(&mut vec![0; length]).unwrap();
-        write!(
-            conn,
+        // In one write: the client may close the connection as soon as it has read the head.
+        let answer = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
             body.len()
-        )
-        .unwrap();
+        );
+        conn.write_all(answer.as_bytes()).unwrap();
     });
     (base_url, server)
 }
@@ -1005,11 +1005,10 @@ fn a_stream_whose_runtime_has_shut_down_fails() {
         let (mut conn, _) = listener.accept().unwrap();
         let mut request = [0; 8192];
         let _ = conn.read(&mut request).unwrap();
-        write!(
-            conn,
-            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n{STREAM_CHUNK}\n\n"
-        )
-        .unwrap();
+        // In one write: the client closes the connection as soon as it has read the head.
+        let answer =
+            format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n{STREAM_CHUNK}\n\n");
+        conn.write_all(answer.as_bytes()).unwrap();
         // Until the client closes the connection, with its runtime.
         while conn.read(&mut request).is_ok_and(|read| read > 0) {}
     });
