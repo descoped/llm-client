@@ -2770,9 +2770,10 @@
       {"rule": "A streaming adapter sends `thinking_stop` before the first chunk of", "cases": ["wire/openai-responses/streaming-adjacent-reasoning-items"]},
       {"rule": "A block without text, signature and encrypted value is left out", "tests": ["answers"]}
     ] },
-    { "section": "7", "digest": "b0f78ea6d712", "text": "- **Blocks of another provider:** A conversation can go on with another provider", "rules": [
+    { "section": "7", "digest": "313e05503404", "text": "- **Blocks of another provider:** A conversation can go on with another provider", "rules": [
       {"rule": "a `thinking` block whose `provider` is not its own kind", "cases": ["wire/gemini/conversation-of-another-provider", "wire/anthropic/conversation-of-another-provider", "wire/openai-responses/conversation-of-another-provider", "wire/openai-chat/conversation-of-another-provider", "wire/openrouter/reasoning-text-replayed"]},
-      {"rule": "a `text` block with a `signature` and no text on every kind but `gemini`", "cases": ["wire/anthropic/conversation-of-another-provider", "wire/openai-responses/conversation-of-another-provider"]}
+      {"rule": "a `text` block with a `signature` and no text on every kind but `gemini`", "cases": ["wire/anthropic/conversation-of-another-provider", "wire/openai-responses/conversation-of-another-provider"]},
+      {"rule": "A block that is left out changes nothing else", "cases": ["wire/openai-responses/left-out-thinking-between-texts"]}
     ] },
     { "section": "7", "digest": "fb97aa13fd45", "text": "- An output item of any type but `message`, `reasoning`, `function_call`, `compu", "rules": [
       {"rule": "becomes a `provider_tool` block with the whole item as `data`", "cases": ["wire/openai-responses/web-search-replayed", "wire/openai-responses/web-search-stream", "wire/openai-responses/web-search-unary", "wire/openai-responses/code-execution-replayed", "wire/openai-responses/code-execution-stream", "wire/openai-responses/code-execution-unary", "wire/openai-responses/file-search-stream", "wire/openai-responses/file-search-unary", "wire/openai-responses/mcp-stream", "wire/openai-responses/mcp-unary", "wire/openai-responses/mcp-url-upper-case-scheme", "wire/openai-responses/tool-search-replayed", "wire/openai-responses/tool-search-stream", "wire/openai-responses/tool-search-unary", "wire/openai-responses/unknown-items-unary", "wire/openai-responses/unknown-items-stream"]},

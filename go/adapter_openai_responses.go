@@ -634,8 +634,8 @@ func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, erro
 			}
 			items = append(items, result)
 		case ThinkingBlock:
-			flushParts()
 			if reasoning, ok := responsesReasoningItem(b); ok {
+				flushParts()
 				items = append(items, reasoning)
 			}
 		case ProviderToolBlock:

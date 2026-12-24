@@ -67,6 +67,11 @@ language against a loopback server, with hundreds of concurrent calls over HTTP/
 connections, and the clients close and cancel streams. Every call must produce the same outcome in all five languages
 and reach the server exactly once, and no request may remain open.
 
+The client comparison (`just gate-compare`, [`gate/compare/README.md`](../../gate/compare/README.md)) generates
+thousands of requests and responses by changing the wire scenarios of the shared test suite at random, and runs them
+through all five clients. The clients must send the same requests and return the same results, errors, chunks and
+events. Each run prints its seed, so it can be repeated.
+
 ## Code scanning (CodeQL)
 
 `.github/workflows/codeql.yml` replaces GitHub's default setup so that documentation, site, and non-code changes do not

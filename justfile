@@ -130,6 +130,10 @@ load *args:
 gate-load *args:
     python3 gate/load/run.py {{args}}
 
+# Compare the five clients on generated requests and responses: `just gate-compare [--seed N] [--case case-N] [--no-build]`.
+gate-compare *args:
+    python3 gate/compare/run.py {{args}}
+
 # Run the documentation site (site/, krantho static, docs/ as pages) on http://localhost:3000.
 site-dev:
     pnpm --dir site install --frozen-lockfile

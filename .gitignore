@@ -33,5 +33,5 @@ coverage.out
 # TCK parity run outputs
 tck-report-*.json
 
-# Copied from rust/ by gate/load/run.py
-gate/load/rust/Cargo.lock
+# Copied from rust/ by the checks in gate/
+gate/*/rust/Cargo.lock

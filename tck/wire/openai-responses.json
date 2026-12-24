@@ -4805,6 +4805,176 @@
       }
     },
     {
+      "id": "wire/openai-responses/left-out-thinking-between-texts",
+      "description": "Two thinking blocks that are left out, one of Gemini and one without text, each between two texts: the texts are parts of one message",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck-openai"
+      },
+      "request": {
+        "model": "gpt-6.2-sol",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather in Oslo and Bergen?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "kind": "text",
+                "text": "I will check."
+              },
+              {
+                "kind": "thinking",
+                "text": "Two calls.",
+                "signature": "sig-1",
+                "provider": "gemini"
+              },
+              {
+                "kind": "text",
+                "text": "One moment."
+              },
+              {
+                "kind": "thinking",
+                "text": "",
+                "provider": "openai"
+              },
+              {
+                "kind": "text",
+                "text": "It is 4 C."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Thanks"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 32,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses",
+            "body": {
+              "model": "gpt-6.2-sol",
+              "input": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Weather in Oslo and Bergen?"
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "I will check."
+                    },
+                    {
+                      "type": "output_text",
+                      "text": "One moment."
+                    },
+                    {
+                      "type": "output_text",
+                      "text": "It is 4 C."
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "input_text",
+                      "text": "Thanks"
+                    }
+                  ]
+                }
+              ],
+              "max_output_tokens": 32,
+              "store": false,
+              "stream": false
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_rep_1",
+              "model": "gpt-6.2-sol",
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "Done step 2"
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 20,
+                "output_tokens": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "Done step 2"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 4
+          },
+          "model_id": "gpt-6.2-sol"
+        }
+      }
+    },
+    {
       "id": "wire/openai-responses/err-encrypted-thinking-without-provider",
       "description": "An encrypted thinking block that does not say whose it is: configuration, and nothing is sent",
       "mode": "unary",

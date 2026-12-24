@@ -679,11 +679,11 @@ public final class OpenAiResponsesProvider implements Provider {
                                         .build());
                     }
                     case ContentBlock.Thinking(var text, _, var encrypted, var provider) -> {
-                        flushParts(roleStr, pendingPhase, pendingParts, inputItems);
                         boolean isForeign = provider != null && provider != ProviderKind.OPENAI;
                         if (isForeign || (text.isEmpty() && encrypted == null)) {
                             continue;
                         }
+                        flushParts(roleStr, pendingPhase, pendingParts, inputItems);
                         JsonValue.JsonObject.Builder item =
                                 JsonValue.objectBuilder().put("type", "reasoning");
                         if (!text.isEmpty()) {

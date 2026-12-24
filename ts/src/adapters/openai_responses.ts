@@ -524,9 +524,9 @@ function messageItems(
         inputItems.push(callOutputItem(block, toolsets));
         break;
       case "thinking": {
-        flushParts();
         const item = reasoningItem(block);
         if (item !== undefined) {
+          flushParts();
           inputItems.push(item);
         }
         break;

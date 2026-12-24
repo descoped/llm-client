@@ -695,9 +695,9 @@ def _message_items(msg: Message, toolsets: Mapping[str, str]) -> list[dict[str, 
                 flush_parts()
                 items.append(_tool_result_item(block, toolsets))
             case ThinkingBlock():
-                flush_parts()
                 reasoning = _reasoning_item(block)
                 if reasoning is not None:
+                    flush_parts()
                     items.append(reasoning)
             case RedactedThinkingBlock():
                 # Only Anthropic can read a redacted thinking block; OpenAI is sent nothing.
