@@ -2,9 +2,10 @@
 
 import base64
 import copy
+import itertools
 import json
 import random
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -23,10 +24,15 @@ VALUES: list[Any] = [
 ]
 KEYS = ["error", "type", "status", "code", "usage", "content", "zzz"]
 STATUSES = [200, 201, 400, 401, 402, 403, 404, 408, 409, 413, 422, 429, 500, 502, 503, 504, 529]
+DELAY_HEADERS = ["retry-after", "retry-after-ms"]
 DELAYS = ["0", "1", "7", "-1", "1.5", "007", " 3 ", "60", "61", "abc", "", "1e2", "+5", "5;q=1"]
 DELAYS += ["86400", "Wed, 21 Oct 2015 07:28:00 GMT"]
 CONTENT_TYPES = ["", "x", "text/html", "text/event-stream", "application/json", "audio/mpeg"]
 CONTENT_TYPES += ["Audio/PCM; rate=8000", "application/json; charset=latin-1"]
+
+
+# What every run does to every field.
+STEPS = ("removed", "null", "empty", "another type")
 
 
 def scenarios(wire: Path) -> list[dict[str, Any]]:
@@ -76,6 +82,21 @@ class Generator:
         for scenario in self.asked:
             self.collect(scenario["request"])
         self.fields = sorted({key for scenario in self.asked for key in scenario["request"]})
+        self.request_places = self.places(self.asked, lambda s: paths(s["request"]))
+        self.answer_places = self.places(self.answered, answer_places)
+
+    @staticmethod
+    def places(
+        scenarios: list[dict[str, Any]], inside: Callable[[dict[str, Any]], Iterator[tuple]]
+    ) -> list[list[tuple[dict[str, Any], tuple]]]:
+        """Where every field occurs, one list for each field of each provider and operation."""
+        fields: dict[tuple, list[tuple[dict[str, Any], tuple]]] = {}
+        for scenario in scenarios:
+            for path in inside(scenario):
+                names = tuple(key for key in path if isinstance(key, str))
+                field = (scenario["profile"]["kind"], scenario["mode"], names)
+                fields.setdefault(field, []).append((scenario, path))
+        return list(fields.values())
 
     def collect(self, request: Any) -> None:
         """Keeps the values each key has in the scenarios, to replace others of that key with."""
@@ -94,17 +115,14 @@ class Generator:
             return path[-1]
         return f"{path[-2]}[]" if len(path) > 1 else "[]"
 
-    def changed(self, value: Any, seen: dict[str, list[Any]]) -> Any:
-        """The value with one part removed, replaced, repeated, cut short or added."""
+    def changed(self, value: Any, seen: dict[str, list[Any]], path: tuple | None = None) -> Any:
+        """The value with the part at `path`, or any part, removed, replaced, repeated or added."""
         value = copy.deepcopy(value)
         places = list(paths(value)) if isinstance(value, dict | list) else []
         if not places:
             return copy.deepcopy(self.random.choice(VALUES))
-        path = self.random.choice(places)
-        parent = value
-        for key in path[:-1]:
-            parent = parent[key]
-        key = path[-1]
+        path = path or self.random.choice(places)
+        parent, key = parent_of(value, path)
         old = parent[key]
         change = self.random.random()
         if change < 0.18:
@@ -148,7 +166,7 @@ class Generator:
     def events(self, body: str) -> str:
         """The event stream with events lost, repeated, swapped, cut short or changed."""
         end = "\n\n" if body.endswith("\n\n") else ""
-        events = [event for event in body.split("\n\n") if event]
+        events = split(body)
         if not events:
             return body
         at = self.random.randrange(len(events))
@@ -170,79 +188,201 @@ class Generator:
         return "\n\n".join(events) + end
 
     def line(self, line: str) -> str:
-        if not line.startswith("data:"):
-            return line
-        try:
-            data = json.loads(line[5:])
-        except ValueError:
-            return line
-        return "data: " + json_text(self.changed(data, {}))
+        data = event_data(line)
+        return line if data is None else "data: " + json_text(self.changed(data, {}))
 
     def headers(self, headers: dict[str, str]) -> dict[str, str]:
         kept = {key.lower(): value for key, value in headers.items()}
         if self.random.random() < 0.8:
-            name = self.random.choice(["retry-after", "retry-after-ms"])
+            name = self.random.choice(DELAY_HEADERS)
             return {**kept, name: self.random.choice(DELAYS)}
         return {**kept, "content-type": self.random.choice(CONTENT_TYPES)}
 
-    def answer(self, response: dict[str, Any], change: bool) -> dict[str, Any]:
-        """The answer of the server; the body in base64, because it can hold any bytes."""
-        headers = response["headers"]
-        status = response["status"]
+    def answer(self, response: dict[str, Any]) -> dict[str, Any]:
+        """The response with its body changed, and now and then its headers and status."""
         if "body_json" in response:
             body = response["body_json"]
-            for _ in range(self.random.choice([1, 1, 2, 3]) if change else 0):
+            for _ in range(self.random.choice([1, 1, 2, 3])):
                 body = self.changed(body, {})
             data = json_text(body).encode()
-            if change and self.random.random() < 0.02:
+            if self.random.random() < 0.02:
                 data = data[: self.random.randrange(len(data) + 1)]
-        elif "stream_chunks" in response:
-            data = b"".join(
-                base64.b64decode(chunk["data_base64"])
-                if "data_base64" in chunk
-                else chunk["data"].encode()
-                for chunk in response["stream_chunks"]
-            )
-            if change:
-                data = self.events(data.decode()).encode() if text(data) else self.cut(data)
         else:
-            data = base64.b64decode(response.get("body_base64", ""))
-            data = data or response.get("body_text", "").encode()
-            data = self.cut(data) if change else data
-        if change and self.random.random() < 0.12:
+            data = body_of(response)
+            if "stream_chunks" in response and is_text(data):
+                data = self.events(data.decode()).encode()
+            else:
+                data = self.cut(data)
+        headers = response["headers"]
+        if self.random.random() < 0.12:
             headers = self.headers(headers)
-        if change and self.random.random() < 0.08:
+        status = response["status"]
+        if self.random.random() < 0.08:
             status = self.random.choice(STATUSES)
-        return {"status": status, "headers": headers, "body": base64.b64encode(data).decode()}
+        return answer(status, headers, data)
 
     def cut(self, data: bytes) -> bytes:
         return data[: self.random.randrange(len(data) + 1)] if self.random.random() < 0.3 else data
 
-    def cases(self, count: int) -> Iterator[dict[str, Any]]:
-        """Every scenario as it is, then changed answers and changed requests in turn."""
-        for number in range(count):
-            unchanged = number < len(self.scenarios)
-            answers = number % 2 == 0
-            if unchanged:
-                scenario = self.scenarios[number]
+    def heads(self) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+        """Every status on every provider, every delay, every content type on every operation."""
+        failed: dict[str, list[dict[str, Any]]] = {}
+        answered: dict[str, list[dict[str, Any]]] = {}
+        limited = []
+        for scenario in self.answered:
+            status = scenario["exchanges"][0]["response"]["status"]
+            if status >= 400:
+                failed.setdefault(scenario["profile"]["kind"], []).append(scenario)
             else:
-                scenario = self.random.choice(self.answered if answers else self.asked)
-            request = scenario.get("request")
-            if not unchanged and not answers:
-                request = self.request(request)
-            exchanges = scenario.get("exchanges")
-            response = {"status": 400, "headers": {}, "body_text": "{}"}
-            if exchanges:
-                response = exchanges[0]["response"]
-            yield {
-                "id": f"case-{number}",
-                "scenario": scenario["id"],
-                "operation": scenario["mode"],
-                "profile": scenario["profile"],
-                "key": (scenario.get("credential") or {}).get("key"),
-                "request": request,
-                "answer": self.answer(response, change=answers and not unchanged),
-            }
+                answered.setdefault(scenario["mode"], []).append(scenario)
+            if status == 429:
+                limited.append(scenario)
+        for several, status in itertools.product(failed.values(), STATUSES):
+            yield self.random.choice(several), {"status": status}
+        for name, delay in itertools.product(DELAY_HEADERS, DELAYS):
+            yield self.random.choice(limited), {"headers": {name: delay}}
+        for several, content_type in itertools.product(answered.values(), CONTENT_TYPES):
+            yield self.random.choice(several), {"headers": {"content-type": content_type}}
+
+    def cases(self, count: int) -> Iterator[dict[str, Any]]:
+        """Every scenario as it is, the fixed changes, and `count` random ones."""
+        numbers = itertools.count()
+        for scenario in self.scenarios:
+            yield case(next(numbers), scenario)
+        for scenario, head in self.heads():
+            response = {**scenario["exchanges"][0]["response"], **head}
+            changed = answer(response["status"], response["headers"], body_of(response))
+            yield case(next(numbers), scenario, response=changed)
+        for step in STEPS:
+            for field in self.request_places:
+                scenario, path = self.random.choice(field)
+                request = stepped(scenario["request"], path, step)
+                yield case(next(numbers), scenario, request=request)
+            for field in self.answer_places:
+                scenario, path = self.random.choice(field)
+                response = scenario["exchanges"][0]["response"]
+                if "body_json" in response:
+                    data = json_text(stepped(response["body_json"], path, step)).encode()
+                else:
+                    data = stepped_event(body_of(response).decode(), path, step).encode()
+                changed = answer(response["status"], response["headers"], data)
+                yield case(next(numbers), scenario, response=changed)
+        for number in range(count):
+            if number % 2:
+                scenario = self.random.choice(self.asked)
+                yield case(next(numbers), scenario, request=self.request(scenario["request"]))
+            else:
+                scenario = self.random.choice(self.answered)
+                changed = self.answer(scenario["exchanges"][0]["response"])
+                yield case(next(numbers), scenario, response=changed)
+
+
+def case(
+    number: int,
+    scenario: dict[str, Any],
+    request: dict[str, Any] | None = None,
+    response: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A case of the scenario, with its own request and response where none is given."""
+    if response is None and scenario.get("exchanges"):
+        own = scenario["exchanges"][0]["response"]
+        response = answer(own["status"], own["headers"], body_of(own))
+    return {
+        "id": f"case-{number}",
+        "scenario": scenario["id"],
+        "operation": scenario["mode"],
+        "profile": scenario["profile"],
+        "key": (scenario.get("credential") or {}).get("key"),
+        "request": scenario.get("request") if request is None else request,
+        "answer": response or answer(400, {}, b"{}"),
+    }
+
+
+def answer(status: int, headers: dict[str, str], body: bytes) -> dict[str, Any]:
+    """The answer of the server; the body in base64, because it can hold any bytes."""
+    return {"status": status, "headers": headers, "body": base64.b64encode(body).decode()}
+
+
+def body_of(response: dict[str, Any]) -> bytes:
+    if "body_json" in response:
+        return json_text(response["body_json"]).encode()
+    if "body_base64" in response:
+        return base64.b64decode(response["body_base64"])
+    if "stream_chunks" not in response:
+        return response.get("body_text", "").encode()
+    return b"".join(
+        base64.b64decode(chunk["data_base64"]) if "data_base64" in chunk else chunk["data"].encode()
+        for chunk in response["stream_chunks"]
+    )
+
+
+def parent_of(value: Any, path: tuple) -> tuple[Any, Any]:
+    """The object or array that holds the part at `path`, and the part's key in it."""
+    for key in path[:-1]:
+        value = value[key]
+    return value, path[-1]
+
+
+def empty(value: Any) -> Any:
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, int | float):
+        return 0
+    return type(value)() if value is not None else ""
+
+
+def stepped(value: Any, path: tuple, step: str) -> Any:
+    """The value with the part at `path` removed or replaced, as `step` says."""
+    value = copy.deepcopy(value)
+    parent, key = parent_of(value, path)
+    old = parent[key]
+    if step == "removed":
+        del parent[key]
+    elif step == "null":
+        parent[key] = None
+    elif step == "empty":
+        parent[key] = empty(old)
+    else:
+        parent[key] = 7 if isinstance(old, str) else "zzz"
+    return value
+
+
+def stepped_event(body: str, path: tuple, step: str) -> str:
+    """As `stepped`, for an event stream: the path starts with the number of the event."""
+    number, *inside = path
+    events = split(body)
+    lines = events[number].split("\n")
+    for index, line in enumerate(lines):
+        if (data := event_data(line)) is not None:
+            lines[index] = "data: " + json_text(stepped(data, tuple(inside), step))
+    events[number] = "\n".join(lines)
+    return "\n\n".join(events) + ("\n\n" if body.endswith("\n\n") else "")
+
+
+def split(body: str) -> list[str]:
+    return [event for event in body.split("\n\n") if event]
+
+
+def event_data(line: str) -> Any:
+    """The JSON object or array of a `data:` line; None for any other line."""
+    if not line.startswith("data:"):
+        return None
+    try:
+        data = json.loads(line[5:])
+    except ValueError:
+        return None
+    return data if isinstance(data, dict | list) else None
+
+
+def answer_places(scenario: dict[str, Any]) -> Iterator[tuple]:
+    """The path of every value in a JSON answer; in a stream, after the number of its event."""
+    response = scenario["exchanges"][0]["response"]
+    if isinstance(response.get("body_json"), dict | list):
+        yield from paths(response["body_json"])
+    elif "stream_chunks" in response and is_text(data := body_of(response)):
+        for number, event in enumerate(split(data.decode())):
+            for value in filter(None, map(event_data, event.split("\n"))):
+                yield from ((number, *path) for path in paths(value))
 
 
 def json_text(value: Any) -> str:
@@ -251,7 +391,7 @@ def json_text(value: Any) -> str:
     return json.dumps(value) if any("\ud800" <= c <= "\udfff" for c in written) else written
 
 
-def text(data: bytes) -> bool:
+def is_text(data: bytes) -> bool:
     try:
         data.decode()
     except UnicodeDecodeError:

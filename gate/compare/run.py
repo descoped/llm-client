@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The comparison: generated requests and answers, the same for all five clients.
 
-    python3 gate/compare/run.py [--seed N] [--cases N] [--case case-N] [--no-build]
+    python3 gate/compare/run.py [--seed N] [--random N] [--case case-N] [--no-build]
 
 README.md says what is compared. The exit code is 1 when two clients did something different.
 """
@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 WORK = HERE / "target"
 LANGUAGES = ("rust", "ts", "python", "java", "go")
-CASES = 10_000
+RANDOM_CASES = 5_000
 # Creating a provider takes Python longest, so several processes share its cases.
 PROCESSES = {"rust": 1, "ts": 1, "python": 4, "java": 1, "go": 1}
 CLIENT_SECONDS = 600
@@ -218,15 +218,15 @@ def show(case: dict[str, Any], answer: dict[str, Any], done: dict[str, Any]) -> 
 def main() -> int:
     parser = argparse.ArgumentParser(description="The comparison of the five clients, on loopback.")
     parser.add_argument("--seed", type=int, default=random.randrange(1_000_000))
-    parser.add_argument("--cases", type=int, default=CASES)
+    parser.add_argument("--random", type=int, default=RANDOM_CASES, help="cases changed at random")
     parser.add_argument("--case", help="run one case of the seed and show it in full")
     parser.add_argument("--no-build", action="store_true", help="use what the last run built")
     args = parser.parse_args()
 
-    generated = Generator(args.seed, REPO / "tck" / "wire").cases(args.cases)
+    generated = Generator(args.seed, REPO / "tck" / "wire").cases(args.random)
     cases = [case for case in generated if args.case in (None, case["id"])]
     if not cases:
-        parser.error(f"no {args.case} in {args.cases} cases")
+        parser.error(f"seed {args.seed} has no {args.case}")
     answers = {case["id"]: case.pop("answer") for case in cases}
     print(f"seed {args.seed}, {len(cases)} cases", flush=True)
 

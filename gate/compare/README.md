@@ -5,14 +5,16 @@ finds inputs that the shared test suite does not cover and that one language han
 network access and no API key.
 
 `cases.py` generates the cases from the wire scenarios of the shared test suite (`tck/wire`) that use one exchange and
-no client option or timing. It first runs every such scenario unchanged, then changes scenarios at random:
+no client option or timing:
 
-- **Changed responses:** fields removed, replaced, repeated or cut short; stream events lost, repeated, swapped or cut
-  short; other status codes, `Retry-After` values and content types
-- **Changed requests:** fields removed, replaced or added
-
-A replaced field gets a value that it has in another scenario, a value close to its own (an empty or padded text, a
-number at the limit of its type), or a value of another type.
+- **Every scenario unchanged**
+- **Every field changed in four ways:** each field of a request and of a response, for every provider kind and
+  operation, is removed, set to `null`, emptied (`""`, `0`, `[]`) and replaced with a value of another type
+- **Other response heads:** a list of status codes on every provider kind, delays in `Retry-After` and `Retry-After-Ms`, and
+  content types on every operation
+- **Random changes:** up to three fields removed, repeated, added or replaced; stream events lost, repeated, swapped or
+  cut short; other status codes and headers. A replaced field gets a value from another scenario, a value close to its
+  own, or a value of another type
 
 Each client runs every case with `NoRetry` against its own loopback server (`server.py`), which returns the response of
 the case and records the request. For each case, the clients must agree on:
@@ -31,7 +33,8 @@ A crash is always reported. These differences are not:
 | Durations and call ids in events, and generated tool call ids | They differ between two runs of the same client |
 | Headers that the HTTP client of each language adds, such as `User-Agent` | They are not part of the library's request |
 
-Every run uses a new seed and prints it. The same seed generates the same cases as long as `tck/wire` does not change:
+The seed decides the random changes and the scenario in which a field is changed. Every run uses a new seed and prints
+it. The same seed generates the same cases as long as `tck/wire` does not change:
 
 ```console
 $ just gate-compare --seed 7                    # repeat a run
