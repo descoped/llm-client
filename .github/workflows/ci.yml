@@ -143,6 +143,7 @@ jobs:
                 ts/README.md) ts=true ;;
                 python/README.md) python=true ;;
                 spec/v0.3.md) tck=true ;;
+                docs/guide/names.md) ;; # only the `names` job, which always runs
                 *.md) ;;
                 spec/schemas/*|tck/*|.github/workflows/ci.yml) run_all ;;
                 # An OpenTelemetry package is tested against the client in this repository.

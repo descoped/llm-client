@@ -11,12 +11,16 @@ sources and needs no build. It reports:
 - a public name of a language that is in no table and follows none of the conventions in OWN
 - a type of a table whose fields are not the same in every language
 
+A member of a type, such as a method or a nested type in Java, is only looked up as a word in the code of the language.
+
 The exit code is 1 when it reports something.
 """
 
 import ast
+import io
 import re
 import sys
+import tokenize
 from functools import cache
 from pathlib import Path
 
@@ -78,8 +82,8 @@ def snake(name: str) -> str:
 
 
 def identifiers(cell: str) -> set[str]:
-    """The names in the code of a cell, without a variable before a dot and without `with_*`."""
-    code = re.sub(r"\b[a-z]\w*\.(?=\w)", "", "\n".join(re.findall(r"`([^`]*)`", cell)))
+    """The names in the code of a cell, without a variable before a dot, a string argument and `with_*`."""
+    code = re.sub(r"\b[a-z]\w*\.(?=\w)|(?<=\()\"\w*\"", "", "\n".join(re.findall(r"`([^`]*)`", cell)))
     return {name for name in re.findall(r"[A-Za-z_]\w*", code) if name.strip("_") == name}
 
 
@@ -101,6 +105,14 @@ def read_sources(language: str) -> dict[Path, str]:
 @cache
 def without_comments(text: str) -> str:
     return re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.DOTALL)
+
+
+def words_in(language: str, text: str) -> set[str]:
+    """The words of the code, without its comments."""
+    if language == "python":
+        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+        return {token.string for token in tokens if token.type == tokenize.NAME}
+    return set(re.findall(r"[A-Za-z_]\w*", without_comments(text)))
 
 
 def exported(language: str, sources: dict[Path, str]) -> set[str]:
@@ -218,8 +230,7 @@ def main() -> int:
     for language, texts in sources.items():
         listed = set().union(*(row[language] for row in rows))
         public = exported(language, texts)
-        code = "\n".join(texts.values())
-        words = set(re.findall(r"[A-Za-z_]\w*", code if language == "python" else without_comments(code)))
+        words = set().union(*(words_in(language, text) for text in texts.values()))
         problems += [f"{language}: `{name}` in the tables does not exist" for name in sorted(listed - words)]
         hidden = (listed & declared(language, texts)) - public
         problems += [f"{language}: `{name}` in the tables is not exported" for name in sorted(hidden)]
