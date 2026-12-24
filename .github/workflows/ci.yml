@@ -19,6 +19,7 @@ on:
       - 'rust/README.md'
       - 'ts/README.md'
       - 'python/README.md'
+      - 'docs/guide/names.md'
   # Keep in sync with `push.paths` above and the `changes` job `case` list below.
   pull_request:
     branches: [main]
@@ -37,6 +38,7 @@ on:
       - 'rust/README.md'
       - 'ts/README.md'
       - 'python/README.md'
+      - 'docs/guide/names.md'
   workflow_dispatch:
 
 permissions:
@@ -174,6 +176,19 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Targets: tck=$tck rust=$rust ts=$ts python=$python java=$java go=$go"
           echo "OpenTelemetry: rust=$otel_rust ts=$otel_ts python=$otel_python java=$otel_java go=$otel_go"
+
+  names:
+    name: Public names
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the public names of the five languages
+        run: python3 tck/verify_names.py
 
   tck:
     name: Spec & Conformance TCK
@@ -606,7 +621,7 @@ jobs:
   # request. Should a release version still be built on main, the job skips the deploy and takes no credentials.
   snapshot:
     name: Publish Java SNAPSHOTs
-    needs: [changes, tck, rust, ts, python, go, java]
+    needs: [changes, names, tck, rust, ts, python, go, java]
     if: >-
       !cancelled()
       && github.ref == 'refs/heads/main'

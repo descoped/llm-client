@@ -120,6 +120,18 @@ changed text, add a case for each new rule, and then update the block's entry. T
 case or test does not exist, and when no rule references a case: such a case enforces behaviour that the specification
 does not define.
 
+## Public names
+
+[Names across languages](../guide/names.md) lists the name of every concept in each language, and
+`tck/verify_names.py` compares its tables with the sources. It needs no build and takes a few seconds. It fails on:
+
+- a name in a table that the language does not have;
+- a public name that is in no table and follows none of the language conventions listed in the script, such as
+  `parse…` functions in TypeScript or constructors in Go;
+- a record type, such as `ClientOptions`, whose fields differ between languages.
+
+A new public name therefore needs a row in the table, with its counterpart in every language.
+
 ## Running the suite
 
 The `just` recipes at the repository root validate fixtures, test the loopback server, and run the language gates.
@@ -127,6 +139,7 @@ The `just` recipes at the repository root validate fixtures, test the loopback s
 ```sh
 just check            # validate fixtures, test tck/server, run every implementation and parity gate
 just tck-validate     # run tck/verify_parity.py on schemas, manifest, vectors, and wire files
+just tck-names        # compare the public names of the five languages
 just tck-server-test  # run unit tests for llm-client-tck-server
 just tck-rust         # lint, test, and verify parity for Rust (also tck-ts, tck-python, tck-java, tck-go)
 ```

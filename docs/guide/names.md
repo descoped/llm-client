@@ -47,17 +47,20 @@ default, `SAFE_BUFFERS` opt-in) to select the storage backend for secret bytes.
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Wire protocol enum | `ProviderKind` | `ProviderKind` | `ProviderKind` | `ProviderKind` | `ProviderKind` |
+| Catalog key of a kind | `kind.catalog_provider()` | `catalogProviderForKind(kind)` | `kind.catalog_provider()` | `kind.catalogProvider()` | `kind.CatalogProvider()` |
 | Profile params | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` | `ProviderProfileParams` |
 | Validated profile | `ProviderProfile` | `ProviderProfile` | `ProviderProfile` | `ProviderProfile` | `ProviderProfile` |
 | Build profile | `ProviderProfile::new` | `ProviderProfile.create` | `ProviderProfile.create` | `ProviderProfile.of` | `NewProviderProfile` |
+| Normalized profile as JSON | `serde_json::to_value` | `toJSON()` (`NormalizedProviderProfileJson`) | `to_dict()` | `toJson()` | `json.Marshal` |
 | Parse profile JSON | `ProviderProfile::from_json_value` | `ProviderProfile.fromJson` | `ProviderProfile.from_dict` | `ProviderProfile.fromJson`, `fromMap` | `ParseProviderProfileJSON` |
-| Credential container | `ProviderCredential` | `ProviderCredential` | `ProviderCredential` | `ProviderCredential` | `ProviderCredential` |
+| Credential container | `ProviderCredential` | `ProviderCredential` (`kind`: `ProviderCredentialKind`) | `ProviderCredential` | `ProviderCredential` | `ProviderCredential` |
 | API key credential | `ProviderCredential::api_key` | `ProviderCredential.apiKey` | `ApiKeyCredential` | `ProviderCredential.apiKey` | `NewAPIKeyCredential` |
 | OAuth bearer credential | `ProviderCredential::oauth_bearer` | `ProviderCredential.oauthBearer` | `OauthBearerCredential` | `ProviderCredential.oauthBearer` | `NewOAuthBearerCredential` |
 | GCP ADC credential | `ProviderCredential::gcp_adc` | `ProviderCredential.gcpAdc` | `GcpAdcCredential` | `ProviderCredential.gcpAdc` | `NewGCPADCCredential` |
 | GCP ADC project and location | `gcp_project()`, `gcp_location()` (`Option`) | `gcpProject`, `gcpLocation` | `project`, `location` | `project()`, `location()` | `GCPProject()`, `GCPLocation()` (and a `bool`) |
 | Credential closed state | None (closed on `Drop`) | `isClosed` | `is_closed` | `isClosed()` | `IsClosed()` |
 | Auth mode projection | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` | `ProviderAuthMode` |
+| Auth mode of a credential | `credential.auth_mode()` | `credential.authMode()` | `credential_auth_mode(credential)` | `credential.authMode()` | `credential.AuthMode()` |
 | Secret storage backend | `Drop` zeroization | `Uint8Array` zeroed on `close` | `bytearray` zeroed on `close` | `SecretStorage` (`HEAP`, `SAFE_BUFFERS`) | `[]byte` cleared on `Close` |
 
 ## Closed vocabularies by name
@@ -92,11 +95,13 @@ closing methods and scoped resource syntax.
 | Decider accessor | `decider()` (`Option`) | `decider` (optional property) | `decider()` (or `None`) | `decider()` (`Optional`) | `Decider()` (and a `bool`) |
 | No call interfaces (custom provider) | trait defaults | properties omitted | method defaults | interface defaults | embed `NoCalls` |
 | List models | `list_models` | `listModels` | `list_models` | `listModels` | `ListModels` |
+| Page limit of a model list | `MAX_MODEL_LIST_PAGES` | `MAX_MODEL_LIST_PAGES` | `MAX_MODEL_LIST_PAGES` | `Provider.MAX_MODEL_LIST_PAGES` | `MaxModelListPages` |
 | Chat interface | `Chat` | `Chat` | `Chat` | `Chat` | `Chat` |
 | Chat capability enum | `ChatCapability` | `ChatCapability` | `ChatCapability` | `ChatCapability` | `ChatCapability` |
 | Chat capabilities | `capabilities()` | `capabilities()` | `capabilities()` | `capabilities()` | `Capabilities()` |
 | Multiple opening system messages capability | `ChatCapability::MultipleOpeningSystemMessages` | `"multiple_opening_system_messages"` | `ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES` | `ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES` | `CapabilityMultipleOpeningSystemMessages` |
 | Later system message capability | `ChatCapability::LaterSystemMessage` | `"later_system_message"` | `ChatCapability.LATER_SYSTEM_MESSAGE` | `ChatCapability.LATER_SYSTEM_MESSAGE` | `CapabilityLaterSystemMessage` |
+| Set of chat capabilities | `BTreeSet<ChatCapability>` | `ReadonlySet<ChatCapability>` | `frozenset[ChatCapability]` | `Set<ChatCapability>` | `ChatCapabilitySet` |
 | Minimum output tokens | `min_output_tokens()` | `minOutputTokens()` | `min_output_tokens()` | `minOutputTokens()` | `MinOutputTokens()` |
 | Unary call | `dispatch` | `dispatch` | `dispatch` | `dispatch` | `Dispatch` |
 | Streaming call | `dispatch_stream` | `dispatchStream` | `dispatch_stream` | `dispatchStream` | `DispatchStream` |
@@ -109,7 +114,7 @@ closing methods and scoped resource syntax.
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Completion request | `LlmRequest` | `LlmRequest` | `LlmRequest` | `LlmRequest` | `LlmRequest` |
-| Request constructor | `LlmRequest::new` + `with_*` | `createRequest` | `LlmRequest(...)` | `LlmRequest.builder` | `LlmRequest{...}` |
+| Request constructor | `LlmRequest::new` + `with_*` | `createRequest(LlmRequestInput)` | `LlmRequest(...)` | `LlmRequest.builder` | `LlmRequest{...}` |
 | Provider options | `with_provider_options(Map<String, Value>)` | `provider_options` (`JsonObject`) | `provider_options` (`Mapping`) | `providerOptions(JsonObject)`, `withProviderOptions(JsonObject)` | `ProviderOptions` (`map[string]any`) |
 | Message | `Message` | `Message` | `Message` | `Message` | `Message` |
 | Role enum | `Role` | `Role` | `Role` | `Role` | `Role` |
@@ -120,8 +125,10 @@ closing methods and scoped resource syntax.
 | Tool error message | `Message::tool_error` | `toolErrorMessage` | `Message.tool_error` | `Message.toolError` | `ToolErrorMessage` |
 | Parallel tool results | `Message::tool_results` | `toolResultsMessage` | `Message.tool_results` | `Message.toolResults` | `ToolResultsMessage` |
 | Content block union | `ContentBlock` | `ContentBlock` | `ContentBlock` | `ContentBlock` | `ContentBlock` |
+| Text block | `ContentBlock::text` | `textBlock` | `TextBlock` | `ContentBlock.text` | `TextBlock` |
 | Image block | `ContentBlock::image` | `imageBlock` | `ImageBlock` | `ContentBlock.image` | `ImageBlock` |
 | Document block | `ContentBlock::document`, `ContentBlock::document_with_filename` | `documentBlock` | `DocumentBlock` | `ContentBlock.document` | `DocumentBlock` |
+| Image or document block | `ContentBlock::Image`, `ContentBlock::Document` | `MediaBlock` | `ImageBlock`, `DocumentBlock` | `ContentBlock.Media` | `MediaBlock` |
 | Tool result with media | `ContentBlock::tool_result_with_media` | `toolResultBlock(..., media)` | `ToolResultBlock(..., media=...)` | `ContentBlock.toolResult(..., media)` | `ToolResultBlock{..., Media: ...}` |
 | Tool result with provider data | `ContentBlock::tool_result_with_data` | `toolResultBlock(..., media, data)` | `ToolResultBlock(..., data=...)` | `ContentBlock.toolResult(..., media, data)` | `ToolResultBlock{..., Data: ...}` |
 | Media source union | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` | `MediaSource` |
@@ -132,13 +139,13 @@ closing methods and scoped resource syntax.
 | Provider web search | `ProviderTool::web_search`, `WebSearch` | `{ kind: "web_search", ... }` | `WebSearch` | `ProviderTool.webSearch`, `ProviderTool.WebSearch` | `WebSearchTool` |
 | Provider web fetch | `ProviderTool::web_fetch`, `WebFetch` | `{ kind: "web_fetch", ... }` | `WebFetch` | `ProviderTool.webFetch`, `ProviderTool.WebFetch` | `WebFetchTool` |
 | Provider code execution | `ProviderTool::code_execution`, `CodeExecution` | `{ kind: "code_execution", ... }` | `CodeExecution` | `ProviderTool.codeExecution`, `ProviderTool.CodeExecution` | `CodeExecutionTool` |
-| Provider file search | `ProviderTool::file_search`, `FileSearch`, `FileFilter` | `{ kind: "file_search", ... }` | `FileSearch` | `ProviderTool.fileSearch`, `ProviderTool.FileSearch` | `FileSearchTool`, `FileFilter` |
+| Provider file search | `ProviderTool::file_search`, `FileSearch`, `FileFilter` | `{ kind: "file_search", ... }` | `FileSearch` | `ProviderTool.fileSearch`, `ProviderTool.FileSearch` | `FileSearchTool`, `FileFilter` (`FileFilterObject`, `FileFilterExpression`) |
 | Provider MCP servers | `ProviderTool::mcp`, `Mcp`, `McpServer` | `{ kind: "mcp", servers }`, `McpServer` | `Mcp`, `McpServer` | `ProviderTool.mcp`, `ProviderTool.Mcp`, `McpServer` | `MCPTool`, `MCPServer` |
 | Provider tool search | `ProviderTool::tool_search`, `ToolSearch` | `{ kind: "tool_search" }` | `ToolSearch` | `ProviderTool.toolSearch`, `ProviderTool.ToolSearch` | `ToolSearchTool` |
 | Deferred tool or server | `defer_loading` | `defer_loading` | `defer_loading` | `withDeferLoading`, `deferLoading()` | `DeferLoading` |
 | Search user location | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` | `UserLocation` |
 | Search time range | `TimeRange` | `TimeRange` | `TimeRange` | `TimeRange` | `TimeRange` |
-| Computer use | `ComputerUse`, `with_computer_use` | `computer_use: { ... }` | `ComputerUse` | `ComputerUse`, `computerUse(...)` | `ComputerUse` |
+| Computer use | `ComputerUse`, `with_computer_use` | `ComputerUse` (`computer_use: { ... }`) | `ComputerUse` | `ComputerUse`, `computerUse(...)` | `ComputerUse` |
 | Computer environment | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` | `ComputerEnvironment` |
 | Provider tool block | `ContentBlock::ProviderTool` | `{ kind: "provider_tool", ... }` | `ProviderToolBlock` | `ContentBlock.ProviderTool` | `ProviderToolBlock` |
 | Text citation | `Citation` | `Citation` | `Citation` | `Citation` | `Citation` |
@@ -269,17 +276,22 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Call | `decide` | `decide` | `decide` | `decide` | `Decide` |
 | Capabilities | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` | `DecisionCapabilities` |
 | Request | `DecisionRequest::new` + `with_provider_options` | `DecisionRequest` | `DecisionRequest(...)` | `new DecisionRequest(...)` + `withProviderOptions` | `DecisionRequest{...}` |
+| State union | `DecisionState` | `DecisionState` | `DecisionState` | `DecisionState` | `DecisionState` |
 | Text state | `DecisionState::text` | `{ kind: "text" }` | `TextState` | `DecisionState.text` | `TextState` |
 | JSON state | `DecisionState::json` | `{ kind: "json" }` | `JsonState` | `DecisionState.json` | `JSONState` |
 | Parts state | `DecisionState::parts` | `{ kind: "parts" }` | `PartsState` | `DecisionState.parts` | `PartsState` |
-| State part union | `StatePart::text`, `json`, `image` | `StatePart` (`{ kind: "text" \| "json" \| "image" }`) | `TextPart`, `JsonPart`, `ImagePart` | `StatePart.text`, `json`, `image` | `TextPart`, `JSONPart`, `ImagePart` |
+| State part union | `StatePart::text`, `json`, `image` | `StatePart` (`{ kind: "text" \| "json" \| "image" }`) | `StatePart` (`TextPart`, `JsonPart`, `ImagePart`) | `StatePart.text`, `json`, `image` | `StatePart` (`TextPart`, `JSONPart`, `ImagePart`) |
+| Question union | `Question` | `Question` | `Question` | `Question` | `Question` |
 | Yes/no question | `Question::yes_no`, or `Question::YesNo { .. }` with `true_means`, `false_means` | `{ kind: "yes_no" }` | `YesNoQuestion` | `Question.yesNo` + `withDefinitions` | `YesNoQuestion` |
 | Choice question | `Question::choice` | `{ kind: "choice" }` | `ChoiceQuestion` | `Question.choice` | `ChoiceQuestion` |
 | Score question | `Question::score` | `{ kind: "score" }` | `ScoreQuestion` | `Question.score` | `ScoreQuestion` |
 | Choice option | `ChoiceOption::new` + `with_description` | `ChoiceOption` | `ChoiceOption` | `ChoiceOption.of` + `withDescription` | `ChoiceOption` |
 | Question kind enum | `QuestionType` | `QuestionType` | `QuestionType` | `QuestionType` | `QuestionType` |
+| Kind of a question | `question.question_type()` | `question.kind` | `question_type(question)` | `question.type()` | `question.QuestionType()` |
+| Set of question kinds | `BTreeSet<QuestionType>` | `ReadonlySet<QuestionType>` | `frozenset[QuestionType]` | `Set<QuestionType>` | `QuestionTypeSet` |
 | Response | `DecisionResponse` | `DecisionResponse` | `DecisionResponse` | `DecisionResponse` | `*DecisionResponse` |
 | Answer by id | `answer(id)` (`Option`) | `decisionAnswer(response, id)` | `answer(id)` (or `None`) | `answer(id)` (`Optional`) | `Answer(id)` (and a `bool`) |
+| Answer union | `Answer` | `Answer` | `Answer` | `Answer` | `Answer` |
 | Yes/no answer | `Answer::YesNo` | `{ kind: "yes_no" }` | `YesNoAnswer` | `Answer.YesNo` | `YesNoAnswer` |
 | Choice answer | `Answer::Choice` | `{ kind: "choice" }` | `ChoiceAnswer` | `Answer.Choice` | `ChoiceAnswer` |
 | Score answer | `Answer::Score` | `{ kind: "score" }` | `ScoreAnswer` | `Answer.Score` | `ScoreAnswer` |
@@ -289,6 +301,7 @@ Java's `ModelRouter`, `ResolvedModelRoute` and `CatalogReconciliation` live in `
 | Settled cost and receipt | `upstream_route` | `upstream_route` | `upstream_route` | `upstreamRoute()` | `UpstreamRoute` |
 | Request preflight | `check_decision_request` | `checkDecisionRequest` | `check_decision_request` | `Decisions.checkRequest` | `CheckDecisionRequest` |
 | Parse a response body | `parse_decision` | `parseDecision` | `parse_decision` | `Decisions.parse` | `ParseDecision` |
+| Limits of a request | `MAX_CHOICE_OPTIONS`, `MAX_SCORE_LEVELS`, `MAX_STATE_DEPTH`, `MAX_QUESTION_ID_LEN` | `MAX_CHOICE_OPTIONS`, `MAX_SCORE_LEVELS`, `MAX_STATE_DEPTH`, `MAX_QUESTION_ID_LEN` | `MAX_CHOICE_OPTIONS`, `MAX_SCORE_LEVELS`, `MAX_STATE_DEPTH`, `MAX_QUESTION_ID_LEN` | `Decisions.MAX_CHOICE_OPTIONS`, `MAX_SCORE_LEVELS`, `MAX_STATE_DEPTH`, `MAX_QUESTION_ID_LEN` | `MaxChoiceOptions`, `MaxScoreLevels`, `MaxStateDepth`, `MaxQuestionIDLen` |
 
 ## Structured output helpers
 
@@ -313,7 +326,7 @@ In TypeScript, `ClientOptions` keys use camelCase with `Ms` suffixes. Observer e
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
 | Client options type | `ClientOptions` | `ClientOptions` | `ClientOptions` | `ClientOptions` | `ClientOptions` |
-| Default options | `ClientOptions::default()` | `{}` (`resolveClientOptions`) | `ClientOptions()` | `ClientOptions.DEFAULTS` | `DefaultClientOptions()` |
+| Default options | `ClientOptions::default()` | `{}` (`resolveClientOptions`, `ResolvedClientOptions`) | `ClientOptions()` | `ClientOptions.DEFAULTS` | `DefaultClientOptions()` |
 | Timeout fields | `connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle` | `connectTimeoutMs`, `unaryDeadlineMs`, `awaitingResponseMs`, `streamIdleMs` | `connect_timeout`, `unary_deadline`, `awaiting_response`, `stream_idle` | `connectTimeout`, `unaryDeadline`, `awaitingResponse`, `streamIdle` | `ConnectTimeout`, `UnaryDeadline`, `AwaitingResponse`, `StreamIdle` |
 | Retry policy and limiter fields | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `retry_policy`, `limiter` | `retryPolicy`, `limiter` | `RetryPolicy`, `Limiter` |
 | OpenRouter options | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `openrouter_referer`, `openrouter_title`, `openrouter_provider_preferences` | `openrouterReferer`, `openrouterTitle`, `openrouterProviderPreferences` | `OpenRouterReferer`, `OpenRouterTitle`, `OpenRouterProviderPreferences` |
@@ -350,30 +363,31 @@ Go represent durations with native `Duration` types; TypeScript and Python use i
 | Success hook (optional) | `on_success` (default method) | `onSuccess?` | `on_success` (looked up when present) | `onSuccess` (default method) | `OnSuccess` (optional `SuccessRecorder` interface) |
 | Failed attempt context | `RetryContext` | `RetryContext` | `RetryContext` | `RetryContext` | `RetryContext` |
 | Elapsed time and delay hint | `elapsed`, `retry_after` | `elapsed_ms`, `retry_after_ms` | `elapsed_ms`, `retry_after_ms` | `elapsed()`, `retryAfter()` | `Elapsed`, `RetryAfter` |
+| Decision union | `RetryDecision` | `RetryDecision` | `RetryDecision` | `RetryDecision` | `RetryDecision` |
 | Stop decision | `RetryDecision::Stop` | `{ kind: "stop" }` | `RetryDecisionStop()` | `RetryDecision.stop()` | `RetryDecisionStop{}` |
 | Retry decision | `RetryDecision::Retry { delay, source }` | `{ kind: "retry", delay_ms, source }` | `RetryDecisionRetry(delay_ms, source)` | `RetryDecision.retry(delay, source)` | `RetryDecisionRetry{Delay, Source}` |
-| Default policy | `RateLimitRetry::default()`, `RateLimitRetry::new(params)` | `new RateLimitRetry(params?)` | `RateLimitRetry(...)` | `new RateLimitRetry()`, `new RateLimitRetry(params)` | `NewRateLimitRetry(params)` |
-| Resilient policy | `ResilientRetry::new(params, max_elapsed, budget)` | `new ResilientRetry({ ..., maxElapsedMs })` | `ResilientRetry(..., max_elapsed=...)` | `new ResilientRetry(params, maxElapsed, budget)` | `NewResilientRetry(params, maxElapsed, budget)` |
+| Default policy | `RateLimitRetry::default()`, `RateLimitRetry::new(params)` | `new RateLimitRetry(params?)` | `RateLimitRetry(...)` | `new RateLimitRetry()`, `new RateLimitRetry(params)` | `RateLimitRetry` (`NewRateLimitRetry(params)`) |
+| Resilient policy | `ResilientRetry::new(params, max_elapsed, budget)` | `new ResilientRetry({ ..., maxElapsedMs })` (`ResilientRetryParams`) | `ResilientRetry(..., max_elapsed=...)` | `new ResilientRetry(params, maxElapsed, budget)` | `ResilientRetry` (`NewResilientRetry(params, maxElapsed, budget)`) |
 | Retry budget parameters | `RetryBudgetParams` (`capacity`, `retry_cost`, `success_credit`; `RetryBudgetParams::default()`) | `budgetCapacity`, `budgetRetryCost`, `budgetSuccessCredit` | `budget_capacity`, `budget_retry_cost`, `budget_success_credit` | `RetryBudgetParams` (`capacity`, `retryCost`, `successCredit`; `RetryBudgetParams.DEFAULTS`) | `RetryBudgetParams` (`Capacity`, `RetryCost`, `SuccessCredit`; `DefaultRetryBudgetParams()`) |
 | No retries | `NoRetry` | `new NoRetry()` | `NoRetry()` | `NoRetry.INSTANCE` | `NoRetry{}` |
 | Shared policy parameters | `RetryParams` (`RetryParams::default()`) | `RetryParams` | keyword arguments | `RetryParams` (`RetryParams.DEFAULTS`, `RetryParams.builder()`) | `RetryParams` (`DefaultRetryParams()`) |
 | Parameter names | `max_retries`, `backoff_base`, `backoff_ceiling`, `max_retry_after`, `random` | `maxRetries`, `backoffBaseMs`, `backoffCeilingMs`, `maxRetryAfterMs`, `random` | `max_retries`, `backoff_base`, `backoff_ceiling`, `max_retry_after`, `random` | `maxRetries`, `backoffBase`, `backoffCeiling`, `maxRetryAfter`, `random` | `MaxRetries`, `BackoffBase`, `BackoffCeiling`, `MaxRetryAfter`, `Random` |
-| Default random source | `default_random` | `Math.random` | `random.random` | `ThreadLocalRandom` | `DefaultRandom` |
+| Default random source | `default_random` (`RandomSource`) | `Math.random` | `random.random` | `ThreadLocalRandom` | `DefaultRandom` |
 | Limiter interface | `Limiter` (async trait) | `Limiter` | `Limiter` (Protocol) | `Limiter` | `Limiter` |
 | Admit an attempt | `acquire(&info, &cancel)` | `acquire(info, signal?)` | `acquire(info, cancel)` | `acquire(info, cancel)` (blocking) | `Acquire(ctx, info)` |
 | Concurrency permit | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`release`) | `Permit` (`Release`) |
 | Call metadata | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` | `CallInfo` |
 | Attempt outcome | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` | `AttemptOutcome` |
-| Built-in AIMD limiter | `AimdLimiter::default()`, `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `NewAimdLimiter(params)` |
+| Built-in AIMD limiter | `AimdLimiter::default()`, `AimdLimiter::new(params)` | `new AimdLimiter(params?)` | `AimdLimiter(params=None)` | `new AimdLimiter()`, `new AimdLimiter(params)` | `AimdLimiter` (`NewAimdLimiter(params)`) |
 | Limiter parameters | `AimdParams` (`AimdParams::default()`) | `AimdParams` | `AimdParams` | `AimdParams` (`AimdParams.DEFAULTS`, `AimdParams.builder()`) | `AimdParams` (`DefaultAimdParams()`) |
 | Limiter parameter names | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPauseMs`, `maxQueueWaitMs`, ... | `initial_limit`, `max_pause`, `max_queue_wait`, ... | `initialLimit`, `maxPause`, `maxQueueWait`, ... | `InitialLimit`, `MaxPause`, `MaxQueueWait`, ... |
 | Configured parameters | `params()`; `max_elapsed()`, `budget_params()` on `ResilientRetry` | `params` | A property per policy parameter; `params` on `AimdCore` and `AimdLimiter` | `params()`; `maxElapsed()`, `budget()` on `ResilientRetry` | `Params()`; `MaxElapsed()`, `BudgetParams()` on `*ResilientRetry` |
-| Limiter key | `AimdKey::ProviderModel`, `AimdKey::Provider` | `"provider_model"`, `"provider"` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKeyProviderModel`, `AimdKeyProvider` |
-| State machine | `AimdCore::default()`, `AimdCore::new(params)` | `new AimdCore(params?)` | `AimdCore(params=None)` | `new AimdCore(params)` | `NewAimdCore(params)` |
+| Limiter key | `AimdKey::ProviderModel`, `AimdKey::Provider` | `AimdKey` (`"provider_model"`, `"provider"`) | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKey.PROVIDER_MODEL`, `AimdKey.PROVIDER` | `AimdKey`: `AimdKeyProviderModel`, `AimdKeyProvider` |
+| State machine | `AimdCore::default()`, `AimdCore::new(params)` | `new AimdCore(params?)` | `AimdCore(params=None)` | `new AimdCore(params)` | `AimdCore` (`NewAimdCore(params)`) |
 | State machine methods | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `try_acquire`, `release`, `advance`, `withdraw`, `snapshot` | `tryAcquire`, `release`, `advance`, `withdraw`, `snapshot` | `TryAcquire`, `Release`, `Advance`, `Withdraw`, `Snapshot` |
-| Admission result | `Admission::{Admitted, Queued, Refused}` | `{ kind: "admitted" \| "queued" \| "refused" }` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` | `Admission.Admitted`, `Admission.Queued`, `Admission.Refused` | `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` |
+| Admission result | `Admission::{Admitted, Queued, Refused}` | `Admission` (`{ kind: "admitted" \| "queued" \| "refused" }`) | `Admission`: `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` | `Admission.Admitted`, `Admission.Queued`, `Admission.Refused` | `Admission`: `AdmissionAdmitted`, `AdmissionQueued`, `AdmissionRefused` |
 | Step, refusal, and snapshot | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` | `Step`, `Refusal`, `AimdSnapshot` |
-| Rate limit reason | `RateLimitReason::{Rate, Quota, Limiter}` | `"rate" \| "quota" \| "limiter"` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReasonRate`, `RateLimitReasonQuota`, `RateLimitReasonLimiter` |
+| Rate limit reason | `RateLimitReason::{Rate, Quota, Limiter}` | `RateLimitReason` (`"rate" \| "quota" \| "limiter"`) | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReason.RATE`, `.QUOTA`, `.LIMITER` | `RateLimitReasonRate`, `RateLimitReasonQuota`, `RateLimitReasonLimiter` |
 | Reason on a rate-limit error | `RateLimited { reason, .. }` | `reason` | `RateLimitedErrorDetail.reason` | `RateLimited.reason()` | `RateLimitReason` field |
 | Provider message on a rate-limit error | `RateLimited { message, .. }` | `message` | `RateLimitedErrorDetail.message` | `RateLimited.providerMessage()` | `Message` field |
 | Parse delay hint | `parse_delay_hint` | `parseDelayHint` | `parse_delay_hint` | `RetryPolicy.parseDelayHint` | `ParseDelayHint` |
@@ -402,8 +416,9 @@ language. In Java, `fromMap` also deserializes a request from a plain map. Error
 
 | Concept | Rust | TypeScript | Python | Java / Kotlin | Go |
 | --- | --- | --- | --- | --- | --- |
-| Serialize a request or a response | `serde_json::to_value` | `requestToJson`, `responseToJson`, and `embedding`, `transcription`, `image`, `speech`, `decision` + `RequestToJson`, `ResponseToJson` | `to_dict()` | `toJson()` | `json.Marshal` |
-| Deserialize a request or a response | `serde_json::from_value` | `parseLlmRequest`, `parseLlmResponse`, and `parse` + `Embedding`, `Transcription`, `Image`, `Speech`, `Decision` + `Request`, `Response` | `from_dict` | `fromJson` | `json.Unmarshal` |
+| JSON value | `serde_json::Value` | `JsonValue` (`JsonObject`, `JsonArray`, `JsonPrimitive`) | `Any` | `JsonValue` (read and written with `JsonCodec`) | `any` |
+| Serialize a request or a response | `serde_json::to_value` | `requestToJson`, `responseToJson`; for the other calls as in `embeddingRequestToJson`, `embeddingResponseToJson` | `to_dict()` | `toJson()` | `json.Marshal` |
+| Deserialize a request or a response | `serde_json::from_value` | `parseLlmRequest`, `parseLlmResponse`; for the other calls as in `parseEmbeddingRequest`, `parseEmbeddingResponse` | `from_dict` | `fromJson` | `json.Unmarshal` |
 | Serialize a chunk | `serde_json::to_value` | `streamingChunkToJson`, `speechChunkToJson` | `streaming_chunk_to_dict`, `speech_chunk_to_dict` | `toJson()` | `json.Marshal` |
 | Deserialize a chunk | `serde_json::from_value` | `parseStreamingChunk`, `parseSpeechChunk` | `streaming_chunk_from_dict`, `speech_chunk_from_dict` | `StreamingChunk.fromJson`, `SpeechChunk.fromJson` | `UnmarshalStreamingChunk`, `UnmarshalSpeechChunk` |
 | Serialize a `ModelSpec` or `ModelInfo` | `serde_json::to_value` | `modelSpecToJson`, `modelInfoToJson` | `to_dict()` | `toJson()` | `json.Marshal` |

@@ -39,7 +39,7 @@ export {
   checkDecisionRequest,
   decisionAnswer,
   MAX_CHOICE_OPTIONS,
-  MAX_QUESTION_ID_LENGTH,
+  MAX_QUESTION_ID_LEN,
   MAX_SCORE_LEVELS,
   MAX_STATE_DEPTH,
   parseDecisionRequest,

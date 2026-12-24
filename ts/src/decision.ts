@@ -25,7 +25,7 @@ export const MAX_SCORE_LEVELS = 10;
 /** The deepest a JSON state may be nested: TypeSafe's bound. */
 export const MAX_STATE_DEPTH = 64;
 /** The longest question id, in ASCII characters. */
-export const MAX_QUESTION_ID_LENGTH = 64;
+export const MAX_QUESTION_ID_LEN = 64;
 
 /** Questions about one state, asked in one call with `Decider.decide`. */
 export interface DecisionRequest {
@@ -448,9 +448,9 @@ function checkStateJson(value: JsonValue, what: string): void {
 /** The rules of one question, on its own. */
 function checkQuestion(question: Question): void {
   const id = JSON.stringify(question.id);
-  if (!/^[A-Za-z0-9_-]+$/.test(question.id) || question.id.length > MAX_QUESTION_ID_LENGTH) {
+  if (!/^[A-Za-z0-9_-]+$/.test(question.id) || question.id.length > MAX_QUESTION_ID_LEN) {
     throw LlmClientError.configuration(
-      `question id ${id} must be 1 to ${MAX_QUESTION_ID_LENGTH} of A-Z, a-z, 0-9, _ and -`,
+      `question id ${id} must be 1 to ${MAX_QUESTION_ID_LEN} of A-Z, a-z, 0-9, _ and -`,
     );
   }
   if (isBlank(question.instructions)) {

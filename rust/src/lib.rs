@@ -37,8 +37,9 @@ pub use cassette::{
 pub use credential::{ProviderAuthMode, ProviderCredential};
 pub use decision::{
     Answer, ChoiceOption, ChoiceProbability, DecisionCapabilities, DecisionRequest,
-    DecisionResponse, DecisionState, DecisionUsage, Question, QuestionType, StatePart,
-    check_decision_request, parse_decision,
+    DecisionResponse, DecisionState, DecisionUsage, MAX_CHOICE_OPTIONS, MAX_QUESTION_ID_LEN,
+    MAX_SCORE_LEVELS, MAX_STATE_DEPTH, Question, QuestionType, StatePart, check_decision_request,
+    parse_decision,
 };
 pub use egress::{capture_safe_headers, parse_delay_hint};
 pub use error::{
