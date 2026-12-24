@@ -4,6 +4,13 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+## 0.4.1 - 2026-12-24
+
+Published: Python, Java, Go
+
+This release makes the connect timeout behave the same in all five clients. Rust and TypeScript already did it right and
+have no new version. The default stays at 30 seconds, and no code has to change.
+
 ### Fixed
 
 - **Python, Java, Go:** `connect_timeout` is one limit for opening the connection: the TCP connect, the tunnel of a

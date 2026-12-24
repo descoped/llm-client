@@ -69,7 +69,7 @@ Add the package for your language. Each language needs its own toolchain (see
 | Rust | [`descoped-llm-client`](https://crates.io/crates/descoped-llm-client) (crates.io) | `cargo add descoped-llm-client` |
 | TypeScript | [`@descoped/llm-client`](https://www.npmjs.com/package/@descoped/llm-client) (npm) | `pnpm add @descoped/llm-client` |
 | Python | [`descoped-llm-client`](https://pypi.org/project/descoped-llm-client/) (PyPI) | `uv add descoped-llm-client` (or `pip install descoped-llm-client`) |
-| Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (Maven Central) | `io.descoped.llm:llm-client:0.4.0` (Java 25+ / Kotlin JVM 25+) |
+| Java / Kotlin | [`io.descoped.llm:llm-client`](https://central.sonatype.com/artifact/io.descoped.llm/llm-client) (Maven Central) | `io.descoped.llm:llm-client:0.4.1` (Java 25+ / Kotlin JVM 25+) |
 | Go | [`github.com/descoped/llm-client/go`](https://pkg.go.dev/github.com/descoped/llm-client/go) (pkg.go.dev) | `go get github.com/descoped/llm-client/go` |
 
 A minimal call in Rust; each language README has the equivalent:
