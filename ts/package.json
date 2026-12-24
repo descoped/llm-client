@@ -1,6 +1,6 @@
 {
   "name": "@descoped/llm-client",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Direct, zero-framework TypeScript LLM client library for OpenAI, OpenAI-compatible/Azure, Gemini, Anthropic, and OpenRouter",
   "license": "Apache-2.0",
   "repository": {
