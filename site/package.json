@@ -10,11 +10,11 @@
     "check-links": "node scripts/check-links.mjs"
   },
   "dependencies": {
-    "@krantho/config": "^1.1.4",
-    "@krantho/schema": "^1.1.4",
-    "@krantho/seo": "^1.1.4",
-    "@krantho/static": "^1.1.4",
-    "@krantho/ui-react": "^1.1.4",
+    "@krantho/config": "^1.1.6",
+    "@krantho/schema": "^1.1.6",
+    "@krantho/seo": "^1.1.6",
+    "@krantho/static": "^1.1.6",
+    "@krantho/ui-react": "^1.1.6",
     "github-slugger": "^2.0.0",
     "mermaid": "^13.0.0",
     "next": "^16.4.6",
