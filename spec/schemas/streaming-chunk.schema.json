@@ -141,7 +141,8 @@
       "properties": {
         "kind": { "const": "message_delta" },
         "finish_reason": { "$ref": "#/$defs/FinishReason" },
-        "usage": { "$ref": "#/$defs/TokenUsage" }
+        "usage": { "$ref": "#/$defs/TokenUsage" },
+        "service_tier": { "type": "string" }
       }
     },
     {
@@ -238,14 +239,22 @@
     },
     "TokenUsage": {
       "type": "object",
-      "description": "Spec §2.4: a count the provider does not report is absent.",
+      "description": "Spec §2.4: a count the provider does not report is absent, and one is there at least.",
       "additionalProperties": false,
-      "minProperties": 1,
+      "anyOf": [
+        { "required": ["input_tokens"] },
+        { "required": ["output_tokens"] },
+        { "required": ["cached_tokens"] },
+        { "required": ["cache_write_tokens"] },
+        { "required": ["web_search_requests"] }
+      ],
       "properties": {
         "input_tokens": { "type": "integer", "minimum": 0 },
         "output_tokens": { "type": "integer", "minimum": 0 },
         "cached_tokens": { "type": "integer", "minimum": 0 },
-        "web_search_requests": { "type": "integer", "minimum": 0 }
+        "cache_write_tokens": { "type": "integer", "minimum": 0 },
+        "web_search_requests": { "type": "integer", "minimum": 0 },
+        "vendor": { "type": "object", "minProperties": 1 }
       }
     },
     "UpstreamRoute": {

@@ -88,6 +88,11 @@ class OpenTelemetryObserver:
             unit=_TOKEN_UNIT,
             description="Input tokens served from the provider's cache.",
         )
+        self._cache_write_tokens = meter.create_counter(
+            "gen_ai.client.inference.usage.cache_write.input_tokens",
+            unit=_TOKEN_UNIT,
+            description="Input tokens written to the provider's cache.",
+        )
         self._web_searches = meter.create_counter(
             _OWN + "web_searches",
             unit="{search}",
@@ -193,9 +198,11 @@ class OpenTelemetryObserver:
                 attributes["gen_ai.usage.input_tokens"] = event.usage.input_tokens
             if event.usage.output_tokens is not None:
                 attributes["gen_ai.usage.output_tokens"] = event.usage.output_tokens
-            # The conventions want this one only above 0.
+            # The conventions want these two only above 0.
             if event.usage.cached_tokens:
                 attributes["gen_ai.usage.cache_read.input_tokens"] = event.usage.cached_tokens
+            if event.usage.cache_write_tokens:
+                attributes["gen_ai.usage.cache_write.input_tokens"] = event.usage.cache_write_tokens
         if event.audio_seconds is not None:
             attributes[_OWN + "audio_seconds"] = event.audio_seconds
         if event.error_kind is not None:
@@ -239,6 +246,7 @@ class OpenTelemetryObserver:
             (self._input_tokens, event.usage.input_tokens),
             (self._output_tokens, event.usage.output_tokens),
             (self._cached_tokens, event.usage.cached_tokens),
+            (self._cache_write_tokens, event.usage.cache_write_tokens),
         ):
             if count:
                 counter.add(count, tokens)

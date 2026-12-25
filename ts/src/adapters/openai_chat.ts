@@ -94,7 +94,9 @@ import {
   noOpenCall,
   toolArguments,
   StreamBlocks,
-  mergeCounts,
+  readUsageObject,
+  StreamUsage,
+  type UsageForm,
   requireWellFormed,
   systemMessageText,
 } from "./shared.js";
@@ -345,7 +347,7 @@ export class OpenAiChatProvider implements Provider {
     const isOpenRouter = this.#dialect === "openrouter";
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request, readUsage),
+      CallSpec.dispatch(request, readCounts),
       // Written at each attempt, once it is admitted (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl("chat/completions"),
@@ -1091,17 +1093,28 @@ class StreamedReasoningDetails {
   }
 }
 
-/** The usage of a unary answer. */
-function readUsage(root: Record<string, unknown>): TokenUsage | undefined {
-  return parseChatUsage(root["usage"]);
+/** The counts of a unary answer. */
+function readCounts(root: Record<string, unknown>): TokenUsage | undefined {
+  return usageCounts(asRecord(root["usage"]));
 }
 
-function parseChatUsage(usage: unknown): TokenUsage | undefined {
-  const counts = asRecord(usage);
+const USAGE: UsageForm = {
+  counts: usageCounts,
+  named: new Map([
+    ["prompt_tokens", []],
+    ["completion_tokens", []],
+    ["prompt_tokens_details", ["cached_tokens", "cache_write_tokens"]],
+    ["server_tool_use_details", ["web_search_requests"]],
+  ]),
+};
+
+function usageCounts(counts: Record<string, unknown> | undefined): TokenUsage | undefined {
+  const details = asRecord(counts?.["prompt_tokens_details"]);
   return reportedUsage({
     input_tokens: nonNegIntField(counts, "prompt_tokens"),
     output_tokens: nonNegIntField(counts, "completion_tokens"),
-    cached_tokens: nonNegIntField(asRecord(counts?.["prompt_tokens_details"]), "cached_tokens"),
+    cached_tokens: nonNegIntField(details, "cached_tokens"),
+    cache_write_tokens: nonNegIntField(details, "cache_write_tokens"),
     web_search_requests: nonNegIntField(asRecord(counts?.["server_tool_use_details"]), "web_search_requests"),
   });
 }
@@ -1217,8 +1230,9 @@ function parseChatBody(
   return {
     content,
     finish_reason: finishReason,
-    ...defined("usage", readUsage(root)),
+    ...defined("usage", readUsageObject(USAGE, root["usage"])),
     model_id: modelId,
+    ...defined("service_tier", asNonEmptyString(root["service_tier"])),
     ...(upstreamRoute !== undefined ? { upstream_route: upstreamRoute } : {}),
   };
 }
@@ -1515,8 +1529,8 @@ class ChatStreamTranslator implements Translator<StreamingChunk> {
   readonly #reasoningDetails = new StreamedReasoningDetails();
   /** The refusal and the content of the message, a text block each. */
   readonly #blocks = new StreamBlocks();
-  /** The counts of `usage` so far. */
-  #usage: Record<string, unknown> = {};
+  /** What the events have said of the usage and the tier so far. */
+  readonly #usage = new StreamUsage(USAGE);
 
   constructor(kind: ProviderKind, model: string) {
     this.#kind = kind;
@@ -1525,7 +1539,7 @@ class ChatStreamTranslator implements Translator<StreamingChunk> {
   }
 
   usage(): TokenUsage | undefined {
-    return parseChatUsage(this.#usage);
+    return this.#usage.counts();
   }
 
   translate(ev: SseEvent): StreamingChunk[] {
@@ -1541,8 +1555,9 @@ class ChatStreamTranslator implements Translator<StreamingChunk> {
     // Before anything that can fail: an event that fails states its usage too (spec §6.5).
     const stated = asRecord(root["usage"]);
     if (stated !== undefined) {
-      this.#usage = mergeCounts(this.#usage, stated);
+      this.#usage.add(stated);
     }
+    this.#usage.nameTier(root["service_tier"]);
 
     refuseUpstreamError(this.#kind, root["error"], (resp) => openAiDialectError(resp, this.#model));
 
@@ -1562,9 +1577,9 @@ class ChatStreamTranslator implements Translator<StreamingChunk> {
       this.#choice(choice, chunks);
     }
 
-    const usage = stated !== undefined ? this.usage() : undefined;
+    const usage = stated !== undefined ? this.#usage.read() : undefined;
     if (usage !== undefined) {
-      chunks.push({ kind: "message_delta", usage });
+      chunks.push({ kind: "message_delta", usage, ...defined("service_tier", this.#usage.serviceTier) });
     }
 
     return chunks;
@@ -1585,6 +1600,7 @@ class ChatStreamTranslator implements Translator<StreamingChunk> {
         finish_reason: this.#sawRefusal
           ? { kind: "filtered", reason: { kind: "safety" } }
           : { kind: "end_turn" },
+        ...defined("service_tier", this.#usage.serviceTier),
       });
     }
     return chunks;
@@ -1703,6 +1719,7 @@ class ChatStreamTranslator implements Translator<StreamingChunk> {
       finish_reason: this.#sawRefusal
         ? { kind: "filtered", reason: { kind: "safety" } }
         : mapChatFinishReason(frStr),
+      ...defined("service_tier", this.#usage.serviceTier),
     });
   }
 

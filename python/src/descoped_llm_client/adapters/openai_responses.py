@@ -8,6 +8,7 @@ from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     StreamBlocks,
+    UsageForm,
     answer_in_string,
     as_nonneg_int,
     citation_span,
@@ -344,7 +345,7 @@ class OpenAiResponsesProvider(Provider):
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(req, _read_usage),
+            CallSpec.dispatch(req, _read_counts),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -802,17 +803,31 @@ def _build_responses_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     return with_options(body, request.provider_options)
 
 
-def _read_usage(response: dict[str, Any]) -> TokenUsage | None:
-    """The usage of a response object."""
-    usage = response.get("usage")
+def _read_counts(response: dict[str, Any]) -> TokenUsage | None:
+    """The counts of a response object."""
+    return _usage_counts(response.get("usage"))
+
+
+def _usage_counts(usage: Any) -> TokenUsage | None:
     return reported(
         TokenUsage(
             input_tokens=usage_count(usage, "input_tokens"),
             # OpenAI's output_tokens already include reasoning_tokens: never add them.
             output_tokens=usage_count(usage, "output_tokens"),
             cached_tokens=usage_count(usage, "input_tokens_details", "cached_tokens"),
+            cache_write_tokens=usage_count(usage, "input_tokens_details", "cache_write_tokens"),
         )
     )
+
+
+_USAGE = UsageForm(
+    _usage_counts,
+    {
+        "input_tokens": (),
+        "output_tokens": (),
+        "input_tokens_details": ("cached_tokens", "cache_write_tokens"),
+    },
+)
 
 
 #: The event of a response that failed, and the detail of its error when the response names none.
@@ -1017,9 +1032,9 @@ def _parse_responses_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     return LlmResponse(
         content=tuple(output.content),
         finish_reason=finish_reason,
-        usage=_read_usage(val),
+        usage=_USAGE.read(val.get("usage")),
         model_id=non_empty_str(val.get("model")) or fallback_model,
-        upstream_route=None,
+        service_tier=non_empty_str(val.get("service_tier")),
     )
 
 
@@ -1302,7 +1317,7 @@ class _ResponsesStreamTranslator:
         """The last event: the response completed, was cut short, or failed."""
         resp_obj = val.get("response")
         resp = resp_obj if isinstance(resp_obj, dict) else val
-        self._usage = _read_usage(resp)
+        self._usage = _read_counts(resp)
         status = resp.get("status")
         if status == "failed" or event_name == _RESPONSE_FAILED:
             raise _failed_response_error(resp, self._model)
@@ -1319,4 +1334,10 @@ class _ResponsesStreamTranslator:
             finish_reason = FinishReasonToolUse()
         else:
             finish_reason = FinishReasonEndTurn()
-        chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=self._usage))
+        chunks.append(
+            MessageDeltaChunk(
+                finish_reason=finish_reason,
+                usage=_USAGE.read(resp.get("usage")),
+                service_tier=non_empty_str(resp.get("service_tier")),
+            )
+        )

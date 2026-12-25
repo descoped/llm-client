@@ -66,9 +66,109 @@ pub(crate) fn merge_counts(counts: &mut Map<String, Value>, next: &Map<String, V
     }
 }
 
+/// Takes the fields of `next`, the later of two `usage` objects of one stream, into `fields`: a value replaces the
+/// earlier one of its name, `null` replaces nothing, and an object is read together with the earlier one (spec §7).
+fn merge_fields(fields: &mut Map<String, Value>, next: &Map<String, Value>) {
+    for (name, value) in next {
+        match (fields.get_mut(name), value) {
+            (Some(Value::Object(held)), Value::Object(nested)) => merge_fields(held, nested),
+            (Some(_), Value::Null) => {}
+            _ => {
+                fields.insert(name.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// How a provider's `usage` of a chat answer is read.
+pub(crate) struct UsageForm {
+    pub(crate) counts: fn(&Map<String, Value>) -> Option<TokenUsage>,
+    /// The fields that a count or the service tier is read from, which `vendor` leaves out (spec §2.4): a whole field,
+    /// or with names the ones of an object.
+    pub(crate) named: &'static [(&'static str, &'static [&'static str])],
+}
+
+impl UsageForm {
+    /// The counts of a `usage`; `None` when it has none.
+    pub(crate) fn counts(&self, usage: Option<&Value>) -> Option<TokenUsage> {
+        (self.counts)(usage?.as_object()?)
+    }
+
+    /// The counts of a `usage` with its `vendor`; `None` when it has no count.
+    pub(crate) fn read(&self, usage: Option<&Value>) -> Option<TokenUsage> {
+        let usage = usage?.as_object()?;
+        self.with_vendor(usage, usage)
+    }
+
+    fn with_vendor(
+        &self,
+        counts: &Map<String, Value>,
+        fields: &Map<String, Value>,
+    ) -> Option<TokenUsage> {
+        let mut usage = (self.counts)(counts)?;
+        for (name, value) in fields {
+            let kept = match self.named.iter().find(|(named, _)| named == name) {
+                None => Some(value.clone()),
+                Some((_, inner)) => value.as_object().and_then(|object| {
+                    let rest: Map<_, _> = object
+                        .iter()
+                        .filter(|(key, _)| !inner.is_empty() && !inner.contains(&key.as_str()))
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect();
+                    (!rest.is_empty()).then_some(Value::Object(rest))
+                }),
+            };
+            if let Some(value) = kept {
+                usage.vendor.insert(name.clone(), value);
+            }
+        }
+        Some(usage)
+    }
+}
+
+/// What the events of one chat stream have said of its usage and its service tier so far.
+#[derive(Default)]
+pub(crate) struct StreamUsage {
+    counts: Map<String, Value>,
+    fields: Map<String, Value>,
+    service_tier: Option<String>,
+}
+
+impl StreamUsage {
+    /// Reads a later `usage` object together with the earlier ones.
+    pub(crate) fn add(&mut self, usage: &Map<String, Value>) {
+        merge_counts(&mut self.counts, usage);
+        merge_fields(&mut self.fields, usage);
+    }
+
+    /// Notes the tier an event names; an event that names none leaves the earlier one.
+    pub(crate) fn name_tier(&mut self, service_tier: Option<String>) {
+        if service_tier.is_some() {
+            self.service_tier = service_tier;
+        }
+    }
+
+    pub(crate) fn service_tier(&self) -> Option<String> {
+        self.service_tier.clone()
+    }
+
+    pub(crate) fn counts(&self, form: &UsageForm) -> Option<TokenUsage> {
+        (form.counts)(&self.counts)
+    }
+
+    pub(crate) fn read(&self, form: &UsageForm) -> Option<TokenUsage> {
+        form.with_vendor(&self.counts, &self.fields)
+    }
+}
+
 /// A vendor usage count: a non-negative integer up to [`MAX_TOKEN_COUNT`], else unreported.
 pub(crate) fn token_count(v: &serde_json::Value) -> Option<u64> {
     v.as_u64().filter(|n| *n <= MAX_TOKEN_COUNT)
+}
+
+/// The count `name` of the object `object` of a `usage`.
+pub(crate) fn count_in(usage: &Map<String, Value>, object: &str, name: &str) -> Option<u64> {
+    usage.get(object)?.get(name).and_then(token_count)
 }
 
 /// A total of the vendor usage counts that are reported, at most [`MAX_TOKEN_COUNT`]; `None` when none of

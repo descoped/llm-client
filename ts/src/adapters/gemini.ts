@@ -76,7 +76,10 @@ import {
   setOptions,
   providerToolBlock,
   jsonAnswer,
-  mergeCounts,
+  geminiMetadataCounts,
+  readUsageObject,
+  StreamUsage,
+  type UsageForm,
   jsonEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
@@ -257,7 +260,7 @@ export class GeminiProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request, parseGeminiUsage),
+      CallSpec.dispatch(request, readCounts),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(request.model, false),
@@ -1015,12 +1018,28 @@ function geminiTokens(root: Record<string, unknown>): TokenUsage | undefined {
   return reportedUsage({ input_tokens, output_tokens });
 }
 
-function parseGeminiUsage(root: Record<string, unknown>): TokenUsage | undefined {
-  const [input_tokens, output_tokens] = geminiTokenCounts(root);
+/** The counts of a unary answer. */
+function readCounts(root: Record<string, unknown>): TokenUsage | undefined {
+  return usageCounts(asRecord(root["usageMetadata"]));
+}
+
+/** `toolUsePromptTokenCount` and `thoughtsTokenCount` stay in `vendor`: the totals do not show them. */
+const USAGE: UsageForm = {
+  counts: usageCounts,
+  named: new Map([
+    ["promptTokenCount", []],
+    ["candidatesTokenCount", []],
+    ["cachedContentTokenCount", []],
+    ["serviceTier", []],
+  ]),
+};
+
+function usageCounts(metadata: Record<string, unknown> | undefined): TokenUsage | undefined {
+  const [input_tokens, output_tokens] = geminiMetadataCounts(metadata);
   return reportedUsage({
     input_tokens,
     output_tokens,
-    cached_tokens: nonNegIntField(asRecord(root["usageMetadata"]), "cachedContentTokenCount"),
+    cached_tokens: nonNegIntField(metadata, "cachedContentTokenCount"),
   });
 }
 
@@ -1161,7 +1180,8 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
   }
 
   const modelId = asNonEmptyString(root["modelVersion"]) ?? fallbackModel;
-  const usage = parseGeminiUsage(root);
+  const usage = readUsageObject(USAGE, root["usageMetadata"]);
+  const serviceTier = asNonEmptyString(asRecord(root["usageMetadata"])?.["serviceTier"]);
 
   const cand = firstCandidate(root);
   if (cand === undefined) {
@@ -1174,6 +1194,7 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
       finish_reason: blocked,
       ...defined("usage", usage),
       model_id: modelId,
+      ...defined("service_tier", serviceTier),
     };
   }
 
@@ -1209,6 +1230,7 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
     finish_reason: finishReason,
     ...defined("usage", usage),
     model_id: modelId,
+    ...defined("service_tier", serviceTier),
   };
 }
 
@@ -1216,6 +1238,7 @@ function parseGeminiBody(root: Record<string, unknown>, fallbackModel: string): 
 function messageDelta(
   finishReason: FinishReason | undefined,
   usage: TokenUsage | undefined,
+  serviceTier: string | undefined,
 ): StreamingChunk[] {
   if (finishReason === undefined && usage === undefined) {
     return [];
@@ -1225,6 +1248,7 @@ function messageDelta(
       kind: "message_delta",
       ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
       ...(usage !== undefined ? { usage } : {}),
+      ...defined("service_tier", serviceTier),
     },
   ];
 }
@@ -1237,15 +1261,15 @@ class GeminiStreamTranslator implements Translator<StreamingChunk> {
   #signatures = 0;
   /** Whether the last block is a text that its signature ended. */
   #textSigned = false;
-  /** The counts of `usageMetadata` so far. */
-  #usage: Record<string, unknown> = {};
+  /** What the `usageMetadata` of the events have said so far. */
+  readonly #usage = new StreamUsage(USAGE);
 
   constructor(model: string) {
     this.#model = model;
   }
 
   usage(): TokenUsage | undefined {
-    return parseGeminiUsage({ usageMetadata: this.#usage });
+    return this.#usage.counts();
   }
 
   translate(ev: SseEvent): StreamingChunk[] {
@@ -1257,7 +1281,8 @@ class GeminiStreamTranslator implements Translator<StreamingChunk> {
     // Before anything that can fail: an event that fails states its usage too (spec §6.5).
     const metadata = asRecord(root["usageMetadata"]);
     if (metadata !== undefined) {
-      this.#usage = mergeCounts(this.#usage, metadata);
+      this.#usage.add(metadata);
+      this.#usage.nameTier(metadata["serviceTier"]);
     }
 
     refuseUpstreamError("gemini", root["error"], (resp) => classifyGeminiError(resp, this.#model));
@@ -1272,7 +1297,8 @@ class GeminiStreamTranslator implements Translator<StreamingChunk> {
     const finishReason =
       cand !== undefined ? this.#candidate(cand, chunks) : promptBlockReason(root);
 
-    chunks.push(...messageDelta(finishReason, metadata !== undefined ? this.usage() : undefined));
+    const usage = metadata !== undefined ? this.#usage.read() : undefined;
+    chunks.push(...messageDelta(finishReason, usage, this.#usage.serviceTier));
     return chunks;
   }
 

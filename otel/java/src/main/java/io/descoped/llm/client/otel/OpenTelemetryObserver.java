@@ -78,6 +78,8 @@ public final class OpenTelemetryObserver implements LlmObserver {
             AttributeKey.longKey("gen_ai.usage.output_tokens");
     private static final AttributeKey<Long> CACHED_TOKENS =
             AttributeKey.longKey("gen_ai.usage.cache_read.input_tokens");
+    private static final AttributeKey<Long> CACHE_WRITE_TOKENS =
+            AttributeKey.longKey("gen_ai.usage.cache_write.input_tokens");
     private static final AttributeKey<String> TOKEN_MODALITY =
             AttributeKey.stringKey("gen_ai.token.modality");
     private static final AttributeKey<String> ERROR_TYPE = AttributeKey.stringKey("error.type");
@@ -103,6 +105,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
     private final LongCounter inputTokens;
     private final LongCounter outputTokens;
     private final LongCounter cachedTokens;
+    private final LongCounter cacheWriteTokens;
     private final LongCounter webSearches;
     private final DoubleCounter audio;
     private final DoubleHistogram embeddingsDuration;
@@ -186,6 +189,12 @@ public final class OpenTelemetryObserver implements LlmObserver {
                         "gen_ai.client.inference.usage.cache_read.input_tokens",
                         TOKEN_UNIT,
                         "Input tokens served from the provider's cache.");
+        this.cacheWriteTokens =
+                counter(
+                        meter,
+                        "gen_ai.client.inference.usage.cache_write.input_tokens",
+                        TOKEN_UNIT,
+                        "Input tokens written to the provider's cache.");
         this.webSearches =
                 counter(
                         meter,
@@ -308,9 +317,12 @@ public final class OpenTelemetryObserver implements LlmObserver {
             if (usage.outputTokens() != null) {
                 attributes.put(OUTPUT_TOKENS, usage.outputTokens());
             }
-            // The conventions want this one only above 0.
+            // The conventions want these two only above 0.
             if (usage.cachedTokens() != null && usage.cachedTokens() > 0) {
                 attributes.put(CACHED_TOKENS, usage.cachedTokens());
+            }
+            if (usage.cacheWriteTokens() != null && usage.cacheWriteTokens() > 0) {
+                attributes.put(CACHE_WRITE_TOKENS, usage.cacheWriteTokens());
             }
         }
         if (event.audioSeconds() != null) {
@@ -369,6 +381,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
         add(inputTokens, usage.inputTokens(), tokens);
         add(outputTokens, usage.outputTokens(), tokens);
         add(cachedTokens, usage.cachedTokens(), tokens);
+        add(cacheWriteTokens, usage.cacheWriteTokens(), tokens);
         add(webSearches, usage.webSearchRequests(), attributes);
     }
 

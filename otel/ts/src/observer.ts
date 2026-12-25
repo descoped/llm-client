@@ -60,6 +60,7 @@ export class OpenTelemetryObserver implements LlmObserver {
   readonly #inputTokens: Counter;
   readonly #outputTokens: Counter;
   readonly #cachedTokens: Counter;
+  readonly #cacheWriteTokens: Counter;
   readonly #webSearches: Counter;
   readonly #audio: Counter;
   readonly #embeddingsDuration: Histogram;
@@ -96,6 +97,10 @@ export class OpenTelemetryObserver implements LlmObserver {
     this.#cachedTokens = tokens(
       "cache_read.input_tokens",
       "Input tokens served from the provider's cache.",
+    );
+    this.#cacheWriteTokens = tokens(
+      "cache_write.input_tokens",
+      "Input tokens written to the provider's cache.",
     );
     this.#webSearches = meter.createCounter(`${OWN}web_searches`, {
       unit: "{search}",
@@ -204,9 +209,12 @@ export class OpenTelemetryObserver implements LlmObserver {
     if (event.usage?.output_tokens !== undefined) {
       attributes["gen_ai.usage.output_tokens"] = event.usage.output_tokens;
     }
-    // The conventions want this one only above 0.
+    // The conventions want these two only above 0.
     if (event.usage?.cached_tokens) {
       attributes["gen_ai.usage.cache_read.input_tokens"] = event.usage.cached_tokens;
+    }
+    if (event.usage?.cache_write_tokens) {
+      attributes["gen_ai.usage.cache_write.input_tokens"] = event.usage.cache_write_tokens;
     }
     if (event.audio_seconds !== undefined) {
       attributes[`${OWN}audio_seconds`] = event.audio_seconds;
@@ -257,6 +265,7 @@ export class OpenTelemetryObserver implements LlmObserver {
       [this.#inputTokens, event.usage.input_tokens],
       [this.#outputTokens, event.usage.output_tokens],
       [this.#cachedTokens, event.usage.cached_tokens],
+      [this.#cacheWriteTokens, event.usage.cache_write_tokens],
     ] as const) {
       if (count) {
         counter.add(count, tokens);

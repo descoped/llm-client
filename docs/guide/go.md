@@ -257,7 +257,8 @@ it.
 Responses include `ProviderToolBlock` values (`Provider`, `Data`) and per-`TextBlock` `Citations` (with nil fields when
 omitted). `Citation.Start` and `End` are rune offsets, so slice `[]rune(block.Text)` rather than the byte string.
 `reply.ContainerID()` returns a `*string` for `CodeExecutionTool.Container` on subsequent requests. `reply.Usage` is a
-`*TokenUsage` whose counts, including `WebSearchRequests`, are `*uint64`; an unreported count is `nil`. On a paused turn
+`*TokenUsage` whose counts, including `CacheWriteTokens` and `WebSearchRequests`, are `*uint64`; an unreported count is
+`nil`. `Vendor` is a `map[string]any` whose numbers are `json.Number`. On a paused turn
 (`FinishReasonPaused`), append `reply.ToAssistantMessage()` and re-dispatch the request.
 
 ```go

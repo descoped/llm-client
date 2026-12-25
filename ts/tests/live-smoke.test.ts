@@ -359,7 +359,7 @@ function cachePrompt(): string {
 type Usages = ReadonlyArray<TokenUsage | undefined>;
 
 /** The total of one count over the calls that report it. */
-function total(usages: Usages, count: keyof TokenUsage): number {
+function total(usages: Usages, count: Exclude<keyof TokenUsage, "vendor">): number {
   return usages.reduce((sum, usage) => sum + (usage?.[count] ?? 0), 0);
 }
 
@@ -510,6 +510,13 @@ export async function runSmokeTarget(
     });
     const first = await chat.dispatch(cacheReq);
     const second = await chat.dispatch(cacheReq);
+    // A run just before this one may have written the cache that call 1 then reads.
+    const usedCache = total([first.usage], "cache_write_tokens") + total([first.usage], "cached_tokens");
+    if (promptCache.cacheGuaranteed && usedCache === 0) {
+      throw new Error(
+        `${targetName} prompt_cache: expected cache_write_tokens or cached_tokens > 0 on call 1, got ${JSON.stringify(first.usage)}`,
+      );
+    }
     const cached = total([second.usage], "cached_tokens");
     if ((cached === 0 && promptCache.cacheGuaranteed) || cached > total([second.usage], "input_tokens")) {
       throw new Error(

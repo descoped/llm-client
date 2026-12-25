@@ -79,7 +79,9 @@ import {
   textAndMedia,
   answerInString,
   toolArguments,
-  mergeCounts,
+  readUsageObject,
+  StreamUsage,
+  type UsageForm,
   typedEntry,
 } from "./shared.js";
 import { chatCapabilities, HttpChat } from "./chat.js";
@@ -178,7 +180,7 @@ export class AnthropicProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request, readUsage),
+      CallSpec.dispatch(request, readCounts),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(),
@@ -759,17 +761,29 @@ function wireReasoning(reasoning: ReasoningEffort): {
   }
 }
 
-/** The usage of a unary answer. */
-function readUsage(root: Record<string, unknown>): TokenUsage | undefined {
-  return parseAnthropicUsage(root["usage"]);
+/** The counts of a unary answer. */
+function readCounts(root: Record<string, unknown>): TokenUsage | undefined {
+  return usageCounts(asRecord(root["usage"]));
 }
 
-function parseAnthropicUsage(usage: unknown): TokenUsage | undefined {
-  const counts = asRecord(usage);
+const USAGE: UsageForm = {
+  counts: usageCounts,
+  named: new Map([
+    ["input_tokens", []],
+    ["output_tokens", []],
+    ["cache_creation_input_tokens", []],
+    ["cache_read_input_tokens", []],
+    ["service_tier", []],
+    ["server_tool_use", ["web_search_requests"]],
+  ]),
+};
+
+function usageCounts(counts: Record<string, unknown> | undefined): TokenUsage | undefined {
   return reportedUsage({
     input_tokens: sumOf(counts, "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"),
     output_tokens: nonNegIntField(counts, "output_tokens"),
     cached_tokens: nonNegIntField(counts, "cache_read_input_tokens"),
+    cache_write_tokens: nonNegIntField(counts, "cache_creation_input_tokens"),
     web_search_requests: nonNegIntField(asRecord(counts?.["server_tool_use"]), "web_search_requests"),
   });
 }
@@ -944,8 +958,9 @@ function parseAnthropicBody(root: Record<string, unknown>, fallbackModel: string
   return {
     content,
     finish_reason: finishReason,
-    ...defined("usage", readUsage(root)),
+    ...defined("usage", readUsageObject(USAGE, root["usage"])),
     model_id: modelId,
+    ...defined("service_tier", asNonEmptyString(asRecord(root["usage"])?.["service_tier"])),
   };
 }
 
@@ -993,8 +1008,8 @@ function addToWhole(open: OpenBlock, delta: Record<string, unknown>): void {
 
 class AnthropicStreamTranslator implements Translator<StreamingChunk> {
   readonly #model: string;
-  /** The counts of `usage` so far. */
-  #counts: Record<string, unknown> = {};
+  /** What `message_start` and `message_delta` have said so far. */
+  readonly #usage = new StreamUsage(USAGE);
   readonly #blocks = new StreamBlocks();
   /** The citations not sent yet, by the index of their text block: they arrive before the text they follow. */
   #citations: { readonly idx: number; readonly citation: Citation }[] = [];
@@ -1006,7 +1021,15 @@ class AnthropicStreamTranslator implements Translator<StreamingChunk> {
   }
 
   usage(): TokenUsage | undefined {
-    return parseAnthropicUsage(this.#counts);
+    return this.#usage.counts();
+  }
+
+  #addUsage(value: unknown): void {
+    const usage = asRecord(value);
+    if (usage !== undefined) {
+      this.#usage.add(usage);
+      this.#usage.nameTier(usage["service_tier"]);
+    }
   }
 
   translate(ev: SseEvent): StreamingChunk[] {
@@ -1057,7 +1080,7 @@ class AnthropicStreamTranslator implements Translator<StreamingChunk> {
     if (m !== undefined) {
       chunks.push({ kind: "model_id", model: m });
     }
-    this.#counts = mergeCounts(this.#counts, asRecord(msg["usage"]) ?? {});
+    this.#addUsage(msg["usage"]);
   }
 
   /** `content_block_start`: a block opens, with what it already has. */
@@ -1212,12 +1235,13 @@ class AnthropicStreamTranslator implements Translator<StreamingChunk> {
     const finishReason =
       stopReason !== undefined ? mapAnthropicStopReason(stopReason, stopDetails) : undefined;
     // Without a new count those of `message_start` stand (spec §7).
-    this.#counts = mergeCounts(this.#counts, asRecord(root["usage"]) ?? {});
-    const usage = this.usage();
+    this.#addUsage(root["usage"]);
+    const usage = this.#usage.read();
     chunks.push({
       kind: "message_delta",
       ...(finishReason !== undefined ? { finish_reason: finishReason } : {}),
       ...(usage !== undefined ? { usage } : {}),
+      ...defined("service_tier", this.#usage.serviceTier),
     });
   }
 }

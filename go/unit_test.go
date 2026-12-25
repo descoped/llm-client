@@ -2157,7 +2157,7 @@ func TestFilteredErrorTextNamesTheReason(t *testing.T) {
 
 func TestAnthropicEventTypeIsReadFromItsData(t *testing.T) {
 	event := "content_block_start"
-	tr := &anthropicStreamTranslator{usageCounts: map[string]any{}, open: map[uint64]*anthropicOpenBlock{}}
+	tr := &anthropicStreamTranslator{open: map[uint64]*anthropicOpenBlock{}}
 	// The name of the event stands in for a type that is not there, not for one that is empty.
 	chunks, err := tr.translate(SSEEvent{Event: &event, Data: `{"type":"","index":0,"content_block":{"type":"tool_use","id":"t","name":"f"}}`})
 	if err != nil || len(chunks) != 0 {

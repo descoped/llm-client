@@ -649,6 +649,12 @@ async def run_smoke_target(
         second = await _chat(provider).dispatch(cache_req)
         cached = _total([second.usage], "cached_tokens")
         guaranteed = prompt_cache.cache_guaranteed
+        # A run just before this one may have written the cache that call 1 then reads.
+        written = _total([first.usage], "cache_write_tokens")
+        assert written + _total([first.usage], "cached_tokens") > 0 or not guaranteed, (
+            f"{target_name}: prompt_cache expected cache_write_tokens or cached_tokens > 0 "
+            f"on call 1, got {first.usage!r}"
+        )
         cache_counts = f"got {second.usage!r}"
         assert cached > 0 or not guaranteed, (
             f"{target_name}: prompt_cache expected cached_tokens > 0 on call 2, {cache_counts}"

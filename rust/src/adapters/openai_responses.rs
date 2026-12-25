@@ -1,8 +1,8 @@
 use crate::adapters::errors::{error_after_head, upstream_error};
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, StreamBlocks, canonical_json, citation_span, embeddings, event_object,
-    images, json_entry, json_object, media_url, no_answer, no_open_call, non_empty,
+    DEFAULT_DOCUMENT_NAME, StreamBlocks, UsageForm, canonical_json, citation_span, embeddings,
+    event_object, images, json_entry, json_object, media_url, no_answer, no_open_call, non_empty,
     openai_decisions, openai_dialect_error, parse_openai_models_list, put, split_opening_system,
     system_one, tool_arguments, tool_result_output, transcription, typed_entry, url_citation,
     wire_location,
@@ -233,14 +233,14 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model, read_usage).with_mcp_tokens(&request),
+                &CallSpec::dispatch(model, read_counts).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| openai_dialect_error(resp, model),
                 |raw_body| {
                     let val = json_object(raw_body, "Responses")?;
                     parse_responses_body(&val, model)
                 },
-                |response| response.usage,
+                |response| response.usage.as_ref().map(TokenUsage::counts),
             )
             .await
     }
@@ -775,16 +775,33 @@ fn build_responses_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     with_options(Value::Object(body), &request.provider_options)
 }
 
-/// The usage of a response object.
-fn read_usage(response: &Value) -> Option<TokenUsage> {
-    let usage = response.get("usage")?;
-    let count = |path: &str| usage.pointer(path).and_then(super::token_count);
+const USAGE: UsageForm = UsageForm {
+    counts: usage_counts,
+    named: &[
+        ("input_tokens", &[]),
+        ("output_tokens", &[]),
+        (
+            "input_tokens_details",
+            &["cached_tokens", "cache_write_tokens"],
+        ),
+    ],
+};
+
+/// The counts of a response object.
+fn read_counts(response: &Value) -> Option<TokenUsage> {
+    USAGE.counts(response.get("usage"))
+}
+
+fn usage_counts(usage: &Map<String, Value>) -> Option<TokenUsage> {
+    let count = |name: &str| usage.get(name).and_then(super::token_count);
+    let detail = |name: &str| super::count_in(usage, "input_tokens_details", name);
     super::reported(TokenUsage {
-        input_tokens: count("/input_tokens"),
+        input_tokens: count("input_tokens"),
         // OpenAI's output_tokens already include reasoning_tokens: never add them.
-        output_tokens: count("/output_tokens"),
-        cached_tokens: count("/input_tokens_details/cached_tokens"),
-        web_search_requests: None,
+        output_tokens: count("output_tokens"),
+        cached_tokens: detail("cached_tokens"),
+        cache_write_tokens: detail("cache_write_tokens"),
+        ..TokenUsage::default()
     })
 }
 
@@ -1100,8 +1117,9 @@ fn parse_responses_body(
     Ok(LlmResponse {
         content,
         finish_reason,
-        usage: read_usage(val),
+        usage: USAGE.read(val.get("usage")),
         model_id,
+        service_tier: non_empty(val, "service_tier"),
         upstream_route: None,
     })
 }
@@ -1156,7 +1174,7 @@ fn push_breaks(chunks: &mut Vec<StreamingChunk>, breaks: usize) {
 #[derive(Default)]
 struct ResponsesStreamTranslator {
     model: String,
-    /// The usage of the event that ended the answer.
+    /// The counts of the event that ended the answer.
     usage: Option<TokenUsage>,
     open_items: BTreeMap<u64, String>,
     /// The `phase` of each open `message`, by output index.
@@ -1439,7 +1457,7 @@ impl ResponsesStreamTranslator {
         chunks: &mut Vec<StreamingChunk>,
     ) -> Result<(), LlmProviderError> {
         let resp = val.get("response").filter(|r| r.is_object()).unwrap_or(val);
-        self.usage = read_usage(resp);
+        self.usage = read_counts(resp);
         let status = resp.get("status").and_then(Value::as_str).unwrap_or("");
         if status == "failed" || event_name == "response.failed" {
             return Err(failed_response_error(resp, &self.model));
@@ -1456,7 +1474,8 @@ impl ResponsesStreamTranslator {
         let finish_reason = answer_finish(resp, incomplete, self.saw_refusal, self.saw_tool_call);
         chunks.push(StreamingChunk::MessageDelta {
             finish_reason: Some(finish_reason),
-            usage: self.usage,
+            usage: USAGE.read(resp.get("usage")),
+            service_tier: non_empty(resp, "service_tier"),
         });
         Ok(())
     }
@@ -1464,7 +1483,7 @@ impl ResponsesStreamTranslator {
 
 impl Translator<StreamingChunk> for ResponsesStreamTranslator {
     fn usage(&self) -> Option<TokenUsage> {
-        self.usage
+        self.usage.clone()
     }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {

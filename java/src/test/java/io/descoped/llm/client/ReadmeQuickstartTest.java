@@ -129,7 +129,7 @@ final class ReadmeQuickstartTest {
                                 new StreamingChunk.TextDelta("Modules "),
                                 new StreamingChunk.TextDelta("guard packages."),
                                 new StreamingChunk.MessageDelta(
-                                        FinishReason.END_TURN, new TokenUsage(10L, 5L, 0L))));
+                                        FinishReason.END_TURN, new TokenUsage(10L, 5L, 0L), null)));
 
         StringBuilder printed = new StringBuilder();
         CancellationToken cancel = CancellationToken.create();
@@ -177,6 +177,7 @@ final class ReadmeQuickstartTest {
                         FinishReason.TOOL_USE,
                         new TokenUsage(20L, 15L, 0L),
                         "claude-sonnet-4-6",
+                        null,
                         null);
         LlmResponse scriptedTurn2 =
                 new LlmResponse(
@@ -184,6 +185,7 @@ final class ReadmeQuickstartTest {
                         FinishReason.END_TURN,
                         new TokenUsage(45L, 10L, 0L),
                         "claude-sonnet-4-6",
+                        null,
                         null);
 
         Chat chat =
@@ -258,6 +260,7 @@ final class ReadmeQuickstartTest {
                                         FinishReason.END_TURN,
                                         new TokenUsage(12L, 9L, 0L),
                                         "gemini-3.5-flash-lite",
+                                        null,
                                         null)),
                         List.of());
 
@@ -278,6 +281,7 @@ final class ReadmeQuickstartTest {
                         FinishReason.END_TURN,
                         new TokenUsage(8L, 6L, 0L),
                         "gpt-6-luna",
+                        null,
                         null);
         Provider liveProvider =
                 new InMemoryStubProvider(ProviderKind.OPENAI, List.of(scripted));
@@ -365,6 +369,7 @@ final class ReadmeQuickstartTest {
                         FinishReason.END_TURN,
                         new TokenUsage(3L, 2L, 0L),
                         "gpt-6-luna",
+                        null,
                         null);
         LlmCassette cassette =
                 new LlmCassette(

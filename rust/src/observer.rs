@@ -286,11 +286,12 @@ impl Call {
         if std::mem::replace(&mut self.finished, true) {
             return;
         }
-        let usage = *self
+        let usage = self
             .state
             .usage
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         let event = CallEndEvent {
             call_id: self.state.call_id,
             operation: self.state.operation,

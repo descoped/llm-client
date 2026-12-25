@@ -741,14 +741,15 @@ export class PermitGuard {
     }
   }
 
-  /** Notes the usage the answer has stated so far; `undefined` when it has stated none. */
+  /** Notes the counts the answer has stated so far, without the `vendor`; `undefined` when it has stated none. */
   stated(usage: TokenUsage | undefined): void {
     if (usage === undefined) {
       return;
     }
-    this.#usage = usage;
+    const { vendor: _vendor, ...counts } = usage;
+    this.#usage = counts;
     if (this.#call !== undefined) {
-      this.#call.usage = usage;
+      this.#call.usage = counts;
     }
   }
 

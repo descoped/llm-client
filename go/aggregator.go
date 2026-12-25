@@ -34,6 +34,7 @@ type StreamAggregator struct {
 	toolUseBuf     *toolUseInFlight
 	finishReason   FinishReason
 	usage          *TokenUsage
+	serviceTier    *string
 	modelID        *string
 	upstreamRoute  *UpstreamRoute
 	sawToolUse     bool
@@ -232,6 +233,9 @@ func (a *StreamAggregator) applyMessageDelta(c MessageDeltaChunk) error {
 	if c.Usage != nil {
 		a.usage = cloneUsage(c.Usage)
 	}
+	if c.ServiceTier != nil {
+		a.serviceTier = cloneString(c.ServiceTier)
+	}
 	return nil
 }
 
@@ -279,6 +283,7 @@ func (a *StreamAggregator) Finalize() (*LlmResponse, error) {
 		Content:       a.content,
 		FinishReason:  finishReason,
 		Usage:         a.usage,
+		ServiceTier:   a.serviceTier,
 		ModelID:       modelID,
 		UpstreamRoute: a.upstreamRoute,
 	}, nil

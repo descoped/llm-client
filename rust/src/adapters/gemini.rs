@@ -1,8 +1,8 @@
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    StreamBlocks, canonical_json, embeddings, encode_path_segment, encode_query_value,
-    event_object, images, json_entry, json_object, merge_counts, no_answer, non_empty, put, speech,
-    split_opening_system, token_count, token_sum, transcription, upstream_error,
+    StreamBlocks, StreamUsage, UsageForm, canonical_json, embeddings, encode_path_segment,
+    encode_query_value, event_object, images, json_entry, json_object, no_answer, non_empty, put,
+    speech, split_opening_system, token_count, token_sum, transcription, upstream_error,
 };
 use crate::aggregator::push_to_last_text;
 use crate::credential::{ProviderAuthMode, ProviderCredential};
@@ -273,14 +273,14 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model, parse_gemini_usage).with_mcp_tokens(&request),
+                &CallSpec::dispatch(model, read_counts).with_mcp_tokens(&request),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| classify_gemini_error(resp, model),
                 |raw_body| {
                     let val = answer_object(raw_body, "Gemini", model)?;
                     parse_gemini_body(&val, model)
                 },
-                |response| response.usage,
+                |response| response.usage.as_ref().map(TokenUsage::counts),
             )
             .await
     }
@@ -318,7 +318,7 @@ impl Chat for Connection {
             model: request.model,
             grounding: Grounding::default(),
             blocks: StreamBlocks::default(),
-            usage: Map::new(),
+            usage: StreamUsage::default(),
             signatures: 0,
             text_signed: false,
         };
@@ -961,10 +961,15 @@ pub(super) fn finished_candidate<'a>(
 
 /// The input and output tokens of an answer, each `None` when the answer counts none.
 pub(super) fn gemini_token_counts(answer: &Value) -> (Option<u64>, Option<u64>) {
-    let sum = |names: [&str; 2]| {
-        let metadata = answer.get("usageMetadata")?;
-        token_sum(&names.map(|name| metadata.get(name).and_then(token_count)))
-    };
+    answer
+        .get("usageMetadata")
+        .and_then(Value::as_object)
+        .map_or((None, None), metadata_token_counts)
+}
+
+fn metadata_token_counts(metadata: &Map<String, Value>) -> (Option<u64>, Option<u64>) {
+    let sum =
+        |names: [&str; 2]| token_sum(&names.map(|name| metadata.get(name).and_then(token_count)));
     (
         sum(["promptTokenCount", "toolUsePromptTokenCount"]),
         sum(["candidatesTokenCount", "thoughtsTokenCount"]),
@@ -1011,15 +1016,31 @@ fn read_token_counts(answer: &Value) -> Option<TokenUsage> {
     })
 }
 
-fn parse_gemini_usage(answer: &Value) -> Option<TokenUsage> {
-    let (input_tokens, output_tokens) = gemini_token_counts(answer);
+/// `toolUsePromptTokenCount` and `thoughtsTokenCount` stay in `vendor`: the totals do not show them.
+const USAGE: UsageForm = UsageForm {
+    counts: usage_counts,
+    named: &[
+        ("promptTokenCount", &[]),
+        ("candidatesTokenCount", &[]),
+        ("cachedContentTokenCount", &[]),
+        ("serviceTier", &[]),
+    ],
+};
+
+/// The counts of a unary answer.
+fn read_counts(answer: &Value) -> Option<TokenUsage> {
+    USAGE.counts(answer.get("usageMetadata"))
+}
+
+fn usage_counts(metadata: &Map<String, Value>) -> Option<TokenUsage> {
+    let (input_tokens, output_tokens) = metadata_token_counts(metadata);
     super::reported(TokenUsage {
         input_tokens,
         output_tokens,
-        cached_tokens: answer
-            .pointer("/usageMetadata/cachedContentTokenCount")
+        cached_tokens: metadata
+            .get("cachedContentTokenCount")
             .and_then(token_count),
-        web_search_requests: None,
+        ..TokenUsage::default()
     })
 }
 
@@ -1212,7 +1233,9 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
         .filter(|s| !s.is_empty())
         .unwrap_or(fallback_model)
         .to_string();
-    let usage = parse_gemini_usage(val);
+    let metadata = val.get("usageMetadata");
+    let usage = USAGE.read(metadata);
+    let service_tier = metadata.and_then(|metadata| non_empty(metadata, "serviceTier"));
 
     let candidates = val.get("candidates").and_then(Value::as_array);
     if candidates.is_none() && !val.get("promptFeedback").is_some_and(Value::is_object) {
@@ -1226,6 +1249,7 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
             finish_reason,
             usage,
             model_id,
+            service_tier,
             upstream_route: None,
         });
     };
@@ -1345,6 +1369,7 @@ fn parse_gemini_body(val: &Value, fallback_model: &str) -> Result<LlmResponse, L
         finish_reason,
         usage,
         model_id,
+        service_tier,
         upstream_route: None,
     })
 }
@@ -1353,8 +1378,8 @@ struct GeminiStreamTranslator {
     model: String,
     grounding: Grounding,
     blocks: StreamBlocks<()>,
-    /// The counts of `usageMetadata` so far.
-    usage: Map<String, Value>,
+    /// What the `usageMetadata` of the events have said so far.
+    usage: StreamUsage,
     /// How many signatures the thoughts had: each ends a thinking block.
     signatures: u64,
     /// Whether the last block is a text that its signature ended.
@@ -1456,7 +1481,7 @@ impl GeminiStreamTranslator {
 
 impl Translator<StreamingChunk> for GeminiStreamTranslator {
     fn usage(&self) -> Option<TokenUsage> {
-        parse_gemini_usage(&json!({ "usageMetadata": self.usage }))
+        self.usage.counts(&USAGE)
     }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
@@ -1466,9 +1491,11 @@ impl Translator<StreamingChunk> for GeminiStreamTranslator {
         }
         let val = event_object(data, "Gemini")?;
         // Before anything that can fail: an event that fails states its usage too (spec §6.5).
-        let counts = val.get("usageMetadata").and_then(Value::as_object);
-        if let Some(counts) = counts {
-            merge_counts(&mut self.usage, counts);
+        let metadata = val.get("usageMetadata").and_then(Value::as_object);
+        if let Some(metadata) = metadata {
+            self.usage.add(metadata);
+            self.usage
+                .name_tier(non_empty(&val["usageMetadata"], "serviceTier"));
         }
 
         upstream_error(ProviderKind::Gemini, val.get("error"), |resp| {
@@ -1526,12 +1553,13 @@ impl Translator<StreamingChunk> for GeminiStreamTranslator {
             finish_reason = block_reason(&val);
         }
 
-        let usage = counts.and_then(|_| self.usage());
+        let usage = metadata.and_then(|_| self.usage.read(&USAGE));
 
         if finish_reason.is_some() || usage.is_some() {
             chunks.push(StreamingChunk::MessageDelta {
                 finish_reason,
                 usage,
+                service_tier: self.usage.service_tier(),
             });
         }
 

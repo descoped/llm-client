@@ -323,7 +323,10 @@ function serializeUpstreamRoute(route: UpstreamRoute): JsonObject {
 }
 
 function serializeTokenUsage(usage: TokenUsage): JsonObject {
-  return present(usage, "input_tokens", "output_tokens", "cached_tokens", "web_search_requests");
+  return {
+    ...present(usage, "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "web_search_requests"),
+    ...nonEmptyObject("vendor", usage.vendor),
+  };
 }
 
 function serializeSafetyCategory(category: SafetyCategory): JsonObject {
@@ -368,6 +371,7 @@ export function responseToJson(response: LlmResponse): JsonObject {
     finish_reason: serializeFinishReason(response.finish_reason),
     ...defined("usage", response.usage && serializeTokenUsage(response.usage)),
     model_id: response.model_id,
+    ...defined("service_tier", response.service_tier),
     ...defined("upstream_route", response.upstream_route && serializeUpstreamRoute(response.upstream_route)),
   };
 }
@@ -405,6 +409,7 @@ export function streamingChunkToJson(chunk: StreamingChunk): JsonObject {
         kind: chunk.kind,
         ...defined("finish_reason", chunk.finish_reason && serializeFinishReason(chunk.finish_reason)),
         ...defined("usage", chunk.usage && serializeTokenUsage(chunk.usage)),
+        ...defined("service_tier", chunk.service_tier),
       };
     case "model_id":
       return { kind: chunk.kind, model: chunk.model };

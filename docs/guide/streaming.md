@@ -60,7 +60,7 @@ Observed output against `tck/server` streaming `Hel`, `lo`, a finish reason, and
 Hello
 Hello
 FinishReasonEndTurn(kind='end_turn')
-TokenUsage(input_tokens=10, output_tokens=2, cached_tokens=None, web_search_requests=None)
+TokenUsage(input_tokens=10, output_tokens=2, cached_tokens=None, cache_write_tokens=None, web_search_requests=None, vendor={})
 ```
 
 `on_chunk` prints the first line as text deltas arrive; the remaining lines print the finalized `LlmResponse` (see
@@ -96,7 +96,7 @@ Each vendor adapter maps wire SSE frames into a closed set of `StreamingChunk` k
 | `tool_use_delta` | `ToolUseDeltaChunk` | `partial_args`; JSON argument fragment for the open tool call |
 | `tool_use_signature` | `ToolUseSignatureChunk` | `signature`; opaque signature fragment for the open tool call |
 | `tool_use_stop` | `ToolUseStopChunk` | Closes the open tool call and parses its arguments as a JSON object |
-| `message_delta` | `MessageDeltaChunk` | Optional `finish_reason` and `usage` updates |
+| `message_delta` | `MessageDeltaChunk` | Optional `finish_reason`, `usage` and `service_tier` updates |
 | `model_id` | `ModelIdChunk` | `model`; the requested model as the first chunk, updated when the vendor reports the served model |
 | `upstream_route` | `UpstreamRouteChunk` | `route` (`settled_cost_usd`, `provider_receipt`); set by routing aggregators |
 

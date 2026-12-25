@@ -942,6 +942,11 @@ public final class AdapterSupport {
         return answer.getObject("usageMetadata").map(counts -> sumOf(counts, one, other)).orElse(null);
     }
 
+    /** The count {@code name} of the object {@code object} of a {@code usage}. */
+    static @Nullable Long countIn(JsonValue.JsonObject usage, String object, String name) {
+        return usage.getObject(object).flatMap(nested -> tokenCount(nested, name)).orElse(null);
+    }
+
     /** The input and output tokens of a Gemini answer, or {@code null} when it reports none. */
     static @Nullable TokenUsage geminiTokenCounts(JsonValue.JsonObject answer) {
         return countedTokens(geminiInputTokens(answer), geminiOutputTokens(answer));

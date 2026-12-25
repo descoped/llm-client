@@ -54,7 +54,9 @@ import {
   type MediaBlock,
 } from "../types.js";
 import {
+  readUsageObject,
   reportedUsage,
+  type UsageForm,
   asNonEmptyString,
   asRecord,
   asString,
@@ -224,7 +226,7 @@ export class OpenAiResponsesProvider implements Provider {
 
     return this.#egress.unary(
       signal,
-      CallSpec.dispatch(request, readUsage),
+      CallSpec.dispatch(request, readCounts),
       // Written at each attempt, once it is admitted, an MCP server's token included (spec §6.2.1, step 2).
       () => ({
         url: this.#endpointUrl(),
@@ -702,14 +704,28 @@ function buildResponsesBody(request: LlmRequest, stream: boolean): Record<string
   return withOptions(body, request);
 }
 
-/** The usage of a response object. */
-function readUsage(response: Record<string, unknown>): TokenUsage | undefined {
-  const counts = asRecord(response["usage"]);
+/** The counts of a response object. */
+function readCounts(response: Record<string, unknown>): TokenUsage | undefined {
+  return usageCounts(asRecord(response["usage"]));
+}
+
+const USAGE: UsageForm = {
+  counts: usageCounts,
+  named: new Map([
+    ["input_tokens", []],
+    ["output_tokens", []],
+    ["input_tokens_details", ["cached_tokens", "cache_write_tokens"]],
+  ]),
+};
+
+function usageCounts(counts: Record<string, unknown> | undefined): TokenUsage | undefined {
+  const details = asRecord(counts?.["input_tokens_details"]);
   return reportedUsage({
     input_tokens: nonNegIntField(counts, "input_tokens"),
     // OpenAI's output_tokens already include reasoning_tokens: never add them.
     output_tokens: nonNegIntField(counts, "output_tokens"),
-    cached_tokens: nonNegIntField(asRecord(counts?.["input_tokens_details"]), "cached_tokens"),
+    cached_tokens: nonNegIntField(details, "cached_tokens"),
+    cache_write_tokens: nonNegIntField(details, "cache_write_tokens"),
   });
 }
 
@@ -978,8 +994,9 @@ function parseResponsesBody(root: Record<string, unknown>, fallbackModel: string
   return {
     content: output.content,
     finish_reason: finishReason,
-    ...defined("usage", readUsage(root)),
+    ...defined("usage", readUsageObject(USAGE, root["usage"])),
     model_id: modelId,
+    ...defined("service_tier", asNonEmptyString(root["service_tier"])),
   };
 }
 
@@ -1028,7 +1045,7 @@ type ThinkingForm = "content" | "summary";
 
 class ResponsesStreamTranslator implements Translator<StreamingChunk> {
   readonly #model: string;
-  /** The usage of the event that ended the answer. */
+  /** The counts of the event that ended the answer. */
   #usage: TokenUsage | undefined;
   readonly #openItems = new Map<number, { kind: string; args: string; phase: string | undefined }>();
   /** The output indexes of the open items whose text came in deltas. */
@@ -1338,7 +1355,7 @@ class ResponsesStreamTranslator implements Translator<StreamingChunk> {
    */
   #responseEnded(eventName: string, root: Record<string, unknown>, chunks: StreamingChunk[]): void {
     const resp = asRecord(root["response"]) ?? root;
-    this.#usage = readUsage(resp);
+    this.#usage = readCounts(resp);
     const status = asString(resp["status"]) ?? "";
     if (status === "failed" || eventName === "response.failed") {
       throw failedResponseError(resp, this.#model);
@@ -1360,7 +1377,8 @@ class ResponsesStreamTranslator implements Translator<StreamingChunk> {
     chunks.push({
       kind: "message_delta",
       finish_reason: finishReason,
-      ...defined("usage", this.#usage),
+      ...defined("usage", readUsageObject(USAGE, resp["usage"])),
+      ...defined("service_tier", asNonEmptyString(resp["service_tier"])),
     });
   }
 }

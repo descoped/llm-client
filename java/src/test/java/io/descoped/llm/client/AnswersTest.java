@@ -616,7 +616,7 @@ class AnswersTest {
                                 .replaceAll("([a-z])([A-Z])", "$1_$2")
                                 .toLowerCase(Locale.ROOT);
                 boolean counted =
-                        chunk.get() instanceof StreamingChunk.MessageDelta(_, var usage)
+                        chunk.get() instanceof StreamingChunk.MessageDelta(_, var usage, _)
                                 && usage != null;
                 kinds.add(counted ? kind + "+usage" : kind);
             }

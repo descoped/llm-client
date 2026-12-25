@@ -178,7 +178,7 @@ public final class OpenAiResponsesProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model, OpenAiResponsesProvider::readUsage)
+                    HttpEgress.CallSpec.dispatch(model, OpenAiResponsesProvider::readCounts)
                             .with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
@@ -860,18 +860,29 @@ public final class OpenAiResponsesProvider implements Provider {
         }
     }
 
-    /** The usage of a response object. */
-    private static @Nullable TokenUsage readUsage(JsonValue.JsonObject response) {
-        JsonValue.JsonObject usage =
-                response.getObject("usage").orElseGet(JsonValue::emptyObject);
+    private static final UsageForm USAGE_FORM =
+            new UsageForm(
+                    OpenAiResponsesProvider::usageCounts,
+                    Map.of(
+                            "input_tokens", List.of(),
+                            "output_tokens", List.of(),
+                            "input_tokens_details", List.of("cached_tokens", "cache_write_tokens")));
+
+    /** The counts of a response object. */
+    private static @Nullable TokenUsage readCounts(JsonValue.JsonObject response) {
+        return usageCounts(response.getObject("usage").orElseGet(JsonValue::emptyObject));
+    }
+
+    private static @Nullable TokenUsage usageCounts(JsonValue.JsonObject usage) {
         return AdapterSupport.reported(
                 new TokenUsage(
                         AdapterSupport.tokenCount(usage, "input_tokens").orElse(null),
                         // OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count.
                         AdapterSupport.tokenCount(usage, "output_tokens").orElse(null),
-                        usage.getObject("input_tokens_details")
-                                .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
-                                .orElse(null)));
+                        AdapterSupport.countIn(usage, "input_tokens_details", "cached_tokens"),
+                        AdapterSupport.countIn(usage, "input_tokens_details", "cache_write_tokens"),
+                        null,
+                        JsonValue.emptyObject()));
     }
 
     /** The id of a call's item: its {@code call_id}, else its {@code id}, else a minted one (spec §7). */
@@ -1086,8 +1097,9 @@ public final class OpenAiResponsesProvider implements Provider {
         return new LlmResponse(
                 content,
                 finishReason,
-                readUsage(obj),
+                USAGE_FORM.read(obj.getObject("usage")),
                 modelId,
+                AdapterSupport.nonEmpty(obj, "service_tier").orElse(null),
                 null);
     }
 
@@ -1173,7 +1185,7 @@ public final class OpenAiResponsesProvider implements Provider {
         private boolean sawRefusal;
         private boolean sawToolCall;
         private final StreamBlocks<Part> blocks = new StreamBlocks<>();
-        /** The usage of the event that ended the answer. */
+        /** The counts of the event that ended the answer. */
         private @Nullable TokenUsage usage;
 
         /** The part an event is about. */
@@ -1258,7 +1270,7 @@ public final class OpenAiResponsesProvider implements Provider {
                         thinkingDelta(val, ThinkingForm.SUMMARY, chunks);
                 case "response.completed", "response.incomplete", "response.failed" -> {
                     JsonValue.JsonObject resp = val.getObject("response").orElse(val);
-                    usage = readUsage(resp);
+                    usage = readCounts(resp);
                     String status = resp.getString("status").orElse("");
                     if ("failed".equals(status) || "response.failed".equals(eventName)) {
                         throw failedResponseError(resp, requestedModel).toException();
@@ -1283,7 +1295,11 @@ public final class OpenAiResponsesProvider implements Provider {
                     } else {
                         finishReason = FinishReason.END_TURN;
                     }
-                    chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
+                    chunks.add(
+                            new StreamingChunk.MessageDelta(
+                                    finishReason,
+                                    USAGE_FORM.read(resp.getObject("usage")),
+                                    AdapterSupport.nonEmpty(resp, "service_tier").orElse(null)));
                 }
                 case "error" -> throw errorObject(withoutType(val), requestedModel).toException();
                 default -> {}

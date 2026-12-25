@@ -14,6 +14,8 @@ from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     DEFAULT_DOCUMENT_NAME,
     StreamBlocks,
+    StreamUsage,
+    UsageForm,
     as_nonneg_int,
     citations_in,
     encode_path_segment,
@@ -21,7 +23,6 @@ from descoped_llm_client.adapters._common import (
     json_entry,
     json_in_string,
     media_url,
-    merge_counts,
     no_answer,
     no_open_call,
     non_empty_str,
@@ -534,7 +535,7 @@ class OpenAiChatProvider(Provider):
         model = req.model
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(req, _read_usage),
+            CallSpec.dispatch(req, _read_counts),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -1100,22 +1101,34 @@ class _ReasoningDetails:
         return _details_json(items)
 
 
-def _read_usage(answer: dict[str, Any]) -> TokenUsage | None:
-    """The usage of a unary answer."""
-    return _parse_chat_usage(answer.get("usage"))
+def _read_counts(answer: dict[str, Any]) -> TokenUsage | None:
+    """The counts of a unary answer."""
+    return _usage_counts(answer.get("usage"))
 
 
-def _parse_chat_usage(usage: Any) -> TokenUsage | None:
+def _usage_counts(usage: Any) -> TokenUsage | None:
     return reported(
         TokenUsage(
             input_tokens=usage_count(usage, "prompt_tokens"),
             output_tokens=usage_count(usage, "completion_tokens"),
             cached_tokens=usage_count(usage, "prompt_tokens_details", "cached_tokens"),
+            cache_write_tokens=usage_count(usage, "prompt_tokens_details", "cache_write_tokens"),
             web_search_requests=usage_count(
                 usage, "server_tool_use_details", "web_search_requests"
             ),
         )
     )
+
+
+_USAGE = UsageForm(
+    _usage_counts,
+    {
+        "prompt_tokens": (),
+        "completion_tokens": (),
+        "prompt_tokens_details": ("cached_tokens", "cache_write_tokens"),
+        "server_tool_use_details": ("web_search_requests",),
+    },
+)
 
 
 def _format_decimal_cost(cost: Any) -> str | None:
@@ -1416,8 +1429,9 @@ def _parse_chat_body(
     return LlmResponse(
         content=tuple(content),
         finish_reason=finish_reason,
-        usage=_read_usage(val),
+        usage=_USAGE.read(val.get("usage")),
         model_id=model_id,
+        service_tier=non_empty_str(val.get("service_tier")),
         upstream_route=_parse_openrouter_route(val) if kind is ProviderKind.OPENROUTER else None,
     )
 
@@ -1472,8 +1486,8 @@ class _ChatStreamTranslator:
         self._reasoning_details = _ReasoningDetails()
         # The refusal and the content of the message are a text block each.
         self._blocks = StreamBlocks()
-        # The counts of `usage` so far.
-        self._usage: dict[str, Any] = {}
+        # What the events have said of the usage and the tier so far.
+        self._usage = StreamUsage(_USAGE)
 
     def _take_reasoning_details(self) -> list[StreamingChunk]:
         """The collected ``reasoning_details``, sent once the answer's last block has ended."""
@@ -1483,7 +1497,7 @@ class _ChatStreamTranslator:
         return [ThinkingEncryptedChunk(provider=ProviderKind.OPENROUTER, encrypted=encrypted)]
 
     def usage(self) -> TokenUsage | None:
-        return _parse_chat_usage(self._usage)
+        return self._usage.counts()
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -1494,9 +1508,10 @@ class _ChatStreamTranslator:
         val = read_event(data, "Chat")
         # Before anything that can fail: an event that fails states its usage too (spec §6.5).
         usage: TokenUsage | None = None
-        if isinstance(counts := val.get("usage"), dict):
-            self._usage = merge_counts(self._usage, counts)
-            usage = self.usage()
+        if isinstance(stated := val.get("usage"), dict):
+            self._usage.add(stated)
+            usage = self._usage.read()
+        self._usage.name_tier(val.get("service_tier"))
 
         refuse_upstream_error(
             self._kind, val.get("error"), lambda resp: openai_dialect_error(resp, self._model)
@@ -1513,7 +1528,7 @@ class _ChatStreamTranslator:
                 chunks.extend(self._finish(raw_fr))
 
         if usage is not None:
-            chunks.append(MessageDeltaChunk(finish_reason=None, usage=usage))
+            chunks.append(MessageDeltaChunk(usage=usage, service_tier=self._usage.service_tier))
         return chunks
 
     def _done(self) -> list[StreamingChunk]:
@@ -1530,7 +1545,9 @@ class _ChatStreamTranslator:
                 if self._saw_refusal
                 else FinishReasonEndTurn()
             )
-            chunks.append(MessageDeltaChunk(finish_reason=fr, usage=None))
+            chunks.append(
+                MessageDeltaChunk(finish_reason=fr, service_tier=self._usage.service_tier)
+            )
         return chunks
 
     def _names(self, val: dict[str, Any]) -> list[StreamingChunk]:
@@ -1635,5 +1652,5 @@ class _ChatStreamTranslator:
             if self._saw_refusal
             else _map_chat_finish_reason(raw_fr)
         )
-        chunks.append(MessageDeltaChunk(finish_reason=fr, usage=None))
+        chunks.append(MessageDeltaChunk(finish_reason=fr, service_tier=self._usage.service_tier))
         return chunks

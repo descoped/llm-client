@@ -43,7 +43,11 @@ class Seen:
         self.events.append(asdict(event))
 
     def on_call_end(self, event: CallEndEvent) -> None:
-        self.events.append(asdict(event))
+        fields = asdict(event)
+        # An empty vendor is left out of the JSON form, which asdict does not know.
+        if event.usage is not None:
+            fields["usage"] = event.usage.to_dict()
+        self.events.append(fields)
 
 
 def decoded(kind: Any, request: Any) -> Any:

@@ -6,7 +6,7 @@ import math
 import re
 import struct
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeAlias, TypeVar, assert_never
 
@@ -1749,34 +1749,43 @@ class TokenUsage:
     output_tokens: int | None = None
     #: The part of ``input_tokens`` read from the provider's cache.
     cached_tokens: int | None = None
+    #: The part of ``input_tokens`` written to the provider's cache, which ``cached_tokens`` does
+    #: not include.
+    cache_write_tokens: int | None = None
     #: Searches the provider reports.
     web_search_requests: int | None = None
+    #: What else the provider's usage says, as received, by the provider's own names. Empty when
+    #: there is nothing, and always in the events of an observer or a limiter.
+    vendor: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, int]:
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form; an empty ``vendor`` is left out."""
         return _present(
             input_tokens=self.input_tokens,
             output_tokens=self.output_tokens,
             cached_tokens=self.cached_tokens,
+            cache_write_tokens=self.cache_write_tokens,
             web_search_requests=self.web_search_requests,
+            vendor=self.vendor or None,
         )
 
     @classmethod
     def from_dict(cls, value: Any) -> TokenUsage:
         data = _require_mapping(value, "TokenUsage")
-        _check_unknown_keys(
-            data,
-            frozenset({"input_tokens", "output_tokens", "cached_tokens", "web_search_requests"}),
-            "TokenUsage",
-        )
+        _check_unknown_keys(data, frozenset(field.name for field in fields(cls)), "TokenUsage")
         usage = cls(
             input_tokens=_optional_nonneg_int(data, "input_tokens", "TokenUsage"),
             output_tokens=_optional_nonneg_int(data, "output_tokens", "TokenUsage"),
             cached_tokens=_optional_nonneg_int(data, "cached_tokens", "TokenUsage"),
+            cache_write_tokens=_optional_nonneg_int(data, "cache_write_tokens", "TokenUsage"),
             web_search_requests=_optional_nonneg_int(data, "web_search_requests", "TokenUsage"),
         )
         if usage == cls():
             raise _config_error("TokenUsage must have a count")
-        return usage
+        vendor = data.get("vendor")
+        if vendor is None:
+            return usage
+        return replace(usage, vendor=dict(_require_mapping(vendor, "TokenUsage.vendor")))
 
 
 @dataclass(frozen=True, slots=True)
@@ -2516,6 +2525,8 @@ class LlmResponse:
     #: None when the provider reports no count.
     usage: TokenUsage | None
     model_id: str
+    #: The service tier the provider says served the call, in its own word; None when it names none.
+    service_tier: str | None = None
     upstream_route: UpstreamRoute | None = None
 
     @property
@@ -2649,6 +2660,8 @@ class LlmResponse:
         }
         if self.usage is not None:
             out["usage"] = self.usage.to_dict()
+        if self.service_tier is not None:
+            out["service_tier"] = self.service_tier
         if self.upstream_route is not None:
             out["upstream_route"] = self.upstream_route.to_dict()
         return out
@@ -2658,7 +2671,7 @@ class LlmResponse:
         data = _require_mapping(value, "LlmResponse")
         _check_unknown_keys(
             data,
-            frozenset({"content", "finish_reason", "usage", "model_id", "upstream_route"}),
+            frozenset(field.name for field in fields(cls)),
             "LlmResponse",
         )
         raw_content = data.get("content")
@@ -2676,6 +2689,7 @@ class LlmResponse:
             finish_reason=finish_reason,
             usage=usage,
             model_id=model_id,
+            service_tier=_optional_str(data, "service_tier", "LlmResponse"),
             upstream_route=upstream_route,
         )
 
@@ -2912,6 +2926,7 @@ class ToolUseStopChunk:
 class MessageDeltaChunk:
     finish_reason: FinishReason | None = None
     usage: TokenUsage | None = None
+    service_tier: str | None = None
     kind: Literal["message_delta"] = "message_delta"
 
 
@@ -2974,13 +2989,14 @@ def streaming_chunk_to_dict(chunk: StreamingChunk) -> dict[str, Any]:
             return _present(kind=kind, id=id_, name=name, toolset=toolset, namespace=namespace)
         case ToolUseDeltaChunk(partial_args=partial_args):
             return {"kind": kind, "partial_args": partial_args}
-        case MessageDeltaChunk(finish_reason=finish_reason, usage=usage):
+        case MessageDeltaChunk(finish_reason=finish_reason, usage=usage, service_tier=tier):
             return _present(
                 kind=kind,
                 finish_reason=None
                 if finish_reason is None
                 else finish_reason_to_dict(finish_reason),
                 usage=None if usage is None else usage.to_dict(),
+                service_tier=tier,
             )
         case ModelIdChunk(model=model):
             return {"kind": kind, "model": model}
@@ -3062,13 +3078,16 @@ def streaming_chunk_from_dict(value: Any) -> StreamingChunk:
             return ToolUseStopChunk()
         case "message_delta":
             _check_unknown_keys(
-                data, frozenset({"kind", "finish_reason", "usage"}), "StreamingChunk"
+                data,
+                frozenset({"kind", "finish_reason", "usage", "service_tier"}),
+                "StreamingChunk",
             )
             raw_fr = data.get("finish_reason")
             raw_u = data.get("usage")
             return MessageDeltaChunk(
                 finish_reason=None if raw_fr is None else finish_reason_from_dict(raw_fr),
                 usage=None if raw_u is None else TokenUsage.from_dict(raw_u),
+                service_tier=_optional_str(data, "service_tier", "StreamingChunk"),
             )
         case "model_id":
             _check_unknown_keys(data, frozenset({"kind", "model"}), "StreamingChunk")

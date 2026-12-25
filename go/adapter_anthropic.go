@@ -223,7 +223,7 @@ func (c anthropicChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 	if err != nil {
 		return nil, err
 	}
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readAnthropicUsage).withMCPTokens(req),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readAnthropicCounts).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyAnthropicError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -277,9 +277,8 @@ func (c anthropicChat) DispatchStream(ctx context.Context, req LlmRequest) (*Chu
 
 	initial := []StreamingChunk{ModelIDChunk{Model: req.Model}}
 	translator := &anthropicStreamTranslator{
-		model:       req.Model,
-		usageCounts: make(map[string]any),
-		open:        make(map[uint64]*anthropicOpenBlock),
+		model: req.Model,
+		open:  make(map[uint64]*anthropicOpenBlock),
 	}
 	return p.egress.spawnSSEStream(ctx, head, initial, translator), nil
 }
@@ -844,19 +843,29 @@ func anthropicThinking(level ReasoningEffort) (thinking map[string]any, effort s
 	return nil, ""
 }
 
-// readAnthropicUsage is the usage of a unary answer.
-func readAnthropicUsage(answer map[string]any) *TokenUsage {
+var anthropicUsage = usageForm{counts: anthropicUsageCounts, named: map[string][]string{
+	"input_tokens":                nil,
+	"output_tokens":               nil,
+	"cache_creation_input_tokens": nil,
+	"cache_read_input_tokens":     nil,
+	"service_tier":                nil,
+	"server_tool_use":             {"web_search_requests"},
+}}
+
+// readAnthropicCounts is the counts of a unary answer.
+func readAnthropicCounts(answer map[string]any) *TokenUsage {
 	usage, _ := jsonMap(answer, "usage")
-	return parseAnthropicUsage(usage)
+	return anthropicUsageCounts(usage)
 }
 
-func parseAnthropicUsage(usageVal map[string]any) *TokenUsage {
+func anthropicUsageCounts(usageVal map[string]any) *TokenUsage {
 	searches, _ := jsonMap(usageVal, "server_tool_use")
 	return reportedUsage(TokenUsage{
 		InputTokens: tokenCountSum(
 			usageVal, "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"),
 		OutputTokens:      tokenCount(usageVal, "output_tokens"),
 		CachedTokens:      tokenCount(usageVal, "cache_read_input_tokens"),
+		CacheWriteTokens:  tokenCount(usageVal, "cache_creation_input_tokens"),
 		WebSearchRequests: tokenCount(searches, "web_search_requests"),
 	})
 }
@@ -963,11 +972,13 @@ func parseAnthropicBody(val map[string]any, fallbackModel string) (*LlmResponse,
 	if !ok || modelID == "" {
 		modelID = fallbackModel
 	}
+	usage, _ := jsonMap(val, "usage")
 	return &LlmResponse{
 		Content:      content,
 		FinishReason: finishReason,
-		Usage:        readAnthropicUsage(val),
+		Usage:        anthropicUsage.readUsage(usage),
 		ModelID:      modelID,
+		ServiceTier:  nonEmptyString(usage, "service_tier"),
 	}, nil
 }
 
@@ -1123,8 +1134,8 @@ type anthropicHeldCitation struct {
 
 type anthropicStreamTranslator struct {
 	model string
-	// usageCounts holds the counts so far: those of message_delta replace those before them.
-	usageCounts map[string]any
+	// usageSoFar holds what message_start and message_delta have said.
+	usageSoFar streamUsage
 	// open holds the open calls and the open blocks that are kept whole, by the index of their block.
 	open   map[uint64]*anthropicOpenBlock
 	blocks streamBlocks
@@ -1132,7 +1143,12 @@ type anthropicStreamTranslator struct {
 	citations []anthropicHeldCitation
 }
 
-func (t *anthropicStreamTranslator) usage() *TokenUsage { return parseAnthropicUsage(t.usageCounts) }
+func (t *anthropicStreamTranslator) usage() *TokenUsage { return t.usageSoFar.stated(anthropicUsage) }
+
+func (t *anthropicStreamTranslator) addUsage(usage map[string]any) {
+	t.usageSoFar.add(usage)
+	t.usageSoFar.nameTier(nonEmptyString(usage, "service_tier"))
+}
 
 func (t *anthropicStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
 	data := strings.TrimSpace(ev.Data)
@@ -1188,7 +1204,7 @@ func (t *anthropicStreamTranslator) messageStart(val map[string]any) []Streaming
 		chunks = append(chunks, ModelIDChunk{Model: m})
 	}
 	usageMap, _ := jsonMap(msg, "usage")
-	t.usageCounts = mergeCounts(t.usageCounts, usageMap)
+	t.addUsage(usageMap)
 	return chunks
 }
 
@@ -1326,10 +1342,11 @@ func (t *anthropicStreamTranslator) messageDelta(val map[string]any) []Streaming
 	}
 	uMap, _ := jsonMap(val, "usage")
 	// Without a new count those of message_start stand (spec §7).
-	t.usageCounts = mergeCounts(t.usageCounts, uMap)
+	t.addUsage(uMap)
 	return append(chunks, MessageDeltaChunk{
 		FinishReason: finishReason,
-		Usage:        t.usage(),
+		Usage:        t.usageSoFar.read(anthropicUsage),
+		ServiceTier:  t.usageSoFar.serviceTier(),
 	})
 }
 

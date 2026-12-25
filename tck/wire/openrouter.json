@@ -78,7 +78,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Routed ok" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 11, "output_tokens": 4 },
+          "usage": { "input_tokens": 11, "output_tokens": 4, "vendor": { "cost": 0.000125 } },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
             "settled_cost_usd": "0.000125",
@@ -749,7 +749,7 @@
         "response": {
           "content": [{ "kind": "text", "text": "Cheap" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 3, "output_tokens": 1 },
+          "usage": { "input_tokens": 3, "output_tokens": 1, "vendor": { "cost": 0.0000002 } },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
             "settled_cost_usd": "0.0000002",
@@ -813,12 +813,12 @@
           {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}},
           {"kind": "model_id", "model": "openai/gpt-6.2-sol"},
           {"kind": "upstream_route", "route": {"settled_cost_usd": "0.00000011", "provider_receipt": "gen-or-cheap"}},
-          {"kind": "message_delta", "usage": {"input_tokens": 3, "output_tokens": 1}}
+          {"kind": "message_delta", "usage": { "input_tokens": 3, "output_tokens": 1, "vendor": { "cost": 1.10e-7 } }}
         ],
         "response": {
           "content": [{ "kind": "text", "text": "Cheap" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 3, "output_tokens": 1 },
+          "usage": { "input_tokens": 3, "output_tokens": 1, "vendor": { "cost": 1.10e-7 } },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
             "settled_cost_usd": "0.00000011",
@@ -5133,7 +5133,15 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 8573, "output_tokens": 82, "web_search_requests": 1 },
+          "usage": {
+            "input_tokens": 8573,
+            "output_tokens": 82,
+            "web_search_requests": 1,
+            "vendor": {
+              "total_tokens": 8655,
+              "cost": 0.01049708
+            }
+          },
           "model_id": "openai/gpt-6-luna",
           "upstream_route": { "settled_cost_usd": "0.01049708", "provider_receipt": "gen-ws" }
         }
@@ -5247,7 +5255,15 @@
           { "kind": "message_delta", "finish_reason": { "kind": "end_turn" } },
           {
             "kind": "message_delta",
-            "usage": { "input_tokens": 8573, "output_tokens": 82, "web_search_requests": 1 }
+            "usage": {
+              "input_tokens": 8573,
+              "output_tokens": 82,
+              "web_search_requests": 1,
+              "vendor": {
+                "total_tokens": 8655,
+                "cost": 0.01049708
+              }
+            }
           }
         ],
         "response": {
@@ -5266,7 +5282,15 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 8573, "output_tokens": 82, "web_search_requests": 1 },
+          "usage": {
+            "input_tokens": 8573,
+            "output_tokens": 82,
+            "web_search_requests": 1,
+            "vendor": {
+              "total_tokens": 8655,
+              "cost": 0.01049708
+            }
+          },
           "model_id": "openai/gpt-6-luna",
           "upstream_route": { "settled_cost_usd": "0.01049708", "provider_receipt": "gen-ws" }
         }
@@ -5404,7 +5428,10 @@
           },
           "usage": {
             "input_tokens": 11,
-            "output_tokens": 4
+            "output_tokens": 4,
+            "vendor": {
+              "cost": 0.000125
+            }
           },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
@@ -6439,7 +6466,13 @@
           "usage": {
             "input_tokens": 10,
             "output_tokens": 4,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "total_tokens": 14,
+              "completion_tokens_details": {
+                "reasoning_tokens": 0
+              }
+            }
           },
           "model_id": "openai/gpt-6.2-sol",
           "upstream_route": {
@@ -6462,6 +6495,342 @@
               "input_tokens": 10,
               "output_tokens": 4,
               "cached_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/cache-write-and-tier-unary",
+      "description": "The tokens written to the cache are a count of their own; the cost is the settled cost and stays in vendor as sent, a null in it too",
+      "mode": "unary",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "anthropic/claude-haiku-5.5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "gen-1",
+              "object": "chat.completion",
+              "created": 1765000000,
+              "model": "anthropic/claude-haiku-5.5",
+              "service_tier": "default",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 11241,
+                "completion_tokens": 16,
+                "total_tokens": 11257,
+                "cost": 0.00141285,
+                "is_byok": false,
+                "prompt_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 11230,
+                  "audio_tokens": 0
+                },
+                "cost_details": {
+                  "upstream_inference_cost": null
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 0
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 11241,
+            "output_tokens": 16,
+            "cached_tokens": 0,
+            "cache_write_tokens": 11230,
+            "vendor": {
+              "total_tokens": 11257,
+              "cost": 0.00141285,
+              "is_byok": false,
+              "prompt_tokens_details": {
+                "audio_tokens": 0
+              },
+              "cost_details": {
+                "upstream_inference_cost": null
+              },
+              "completion_tokens_details": {
+                "reasoning_tokens": 0
+              }
+            }
+          },
+          "model_id": "anthropic/claude-haiku-5.5",
+          "service_tier": "default",
+          "upstream_route": {
+            "settled_cost_usd": "0.00141285",
+            "provider_receipt": "gen-1"
+          }
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 11241,
+              "output_tokens": 16,
+              "cached_tokens": 0,
+              "cache_write_tokens": 11230
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openrouter/cache-write-and-tier-stream",
+      "description": "The last event names the tier and the usage, and the end of the stream has what dispatch has",
+      "mode": "stream",
+      "profile": {
+        "id": "openrouter-tck",
+        "kind": "openrouter",
+        "base_url_suffix": "/api/v1"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-or-tck"
+      },
+      "request": {
+        "model": "anthropic/claude-haiku-5.5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/api/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"gen-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"anthropic/claude-haiku-5.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":null}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"anthropic/claude-haiku-5.5\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"gen-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"anthropic/claude-haiku-5.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":11241,\"completion_tokens\":16,\"total_tokens\":11257,\"cost\":0.00141285,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":11230,\"audio_tokens\":0},\"cost_details\":{\"upstream_inference_cost\":null},\"completion_tokens_details\":{\"reasoning_tokens\":0}},\"service_tier\":\"default\"}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "anthropic/claude-haiku-5.5"
+          },
+          {
+            "kind": "model_id",
+            "model": "anthropic/claude-haiku-5.5"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "text_delta",
+            "text": "ok"
+          },
+          {
+            "kind": "model_id",
+            "model": "anthropic/claude-haiku-5.5"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            }
+          },
+          {
+            "kind": "model_id",
+            "model": "anthropic/claude-haiku-5.5"
+          },
+          {
+            "kind": "upstream_route",
+            "route": {
+              "settled_cost_usd": "0.00141285",
+              "provider_receipt": "gen-1"
+            }
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 11241,
+              "output_tokens": 16,
+              "cached_tokens": 0,
+              "cache_write_tokens": 11230,
+              "vendor": {
+                "total_tokens": 11257,
+                "cost": 0.00141285,
+                "is_byok": false,
+                "prompt_tokens_details": {
+                  "audio_tokens": 0
+                },
+                "cost_details": {
+                  "upstream_inference_cost": null
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 0
+                }
+              }
+            },
+            "service_tier": "default"
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 11241,
+            "output_tokens": 16,
+            "cached_tokens": 0,
+            "cache_write_tokens": 11230,
+            "vendor": {
+              "total_tokens": 11257,
+              "cost": 0.00141285,
+              "is_byok": false,
+              "prompt_tokens_details": {
+                "audio_tokens": 0
+              },
+              "cost_details": {
+                "upstream_inference_cost": null
+              },
+              "completion_tokens_details": {
+                "reasoning_tokens": 0
+              }
+            }
+          },
+          "model_id": "anthropic/claude-haiku-5.5",
+          "service_tier": "default",
+          "upstream_route": {
+            "settled_cost_usd": "0.00141285",
+            "provider_receipt": "gen-1"
+          }
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 11241,
+              "output_tokens": 16,
+              "cached_tokens": 0,
+              "cache_write_tokens": 11230
             }
           }
         }

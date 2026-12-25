@@ -351,7 +351,7 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readChatUsage),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readChatCounts),
 		p.chatRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -1147,19 +1147,27 @@ func sameField(a, b map[string]any, key string) bool {
 	return inA == inB && reflect.DeepEqual(va, vb)
 }
 
-// readChatUsage is the usage of a unary answer.
-func readChatUsage(answer map[string]any) *TokenUsage {
+var chatUsage = usageForm{counts: chatUsageCounts, named: map[string][]string{
+	"prompt_tokens":           nil,
+	"completion_tokens":       nil,
+	"prompt_tokens_details":   {"cached_tokens", "cache_write_tokens"},
+	"server_tool_use_details": {"web_search_requests"},
+}}
+
+// readChatCounts is the counts of a unary answer.
+func readChatCounts(answer map[string]any) *TokenUsage {
 	usage, _ := jsonMap(answer, "usage")
-	return parseChatUsage(usage)
+	return chatUsageCounts(usage)
 }
 
-func parseChatUsage(usageVal map[string]any) *TokenUsage {
+func chatUsageCounts(usageVal map[string]any) *TokenUsage {
 	details, _ := jsonMap(usageVal, "prompt_tokens_details")
 	searches, _ := jsonMap(usageVal, "server_tool_use_details")
 	return reportedUsage(TokenUsage{
 		InputTokens:       tokenCount(usageVal, "prompt_tokens"),
 		OutputTokens:      tokenCount(usageVal, "completion_tokens"),
 		CachedTokens:      tokenCount(details, "cached_tokens"),
+		CacheWriteTokens:  tokenCount(details, "cache_write_tokens"),
 		WebSearchRequests: tokenCount(searches, "web_search_requests"),
 	})
 }
@@ -1262,11 +1270,13 @@ func parseChatBody(val map[string]any, fallbackModel string, kind ProviderKind) 
 		}
 	}
 
+	usage, _ := jsonMap(val, "usage")
 	return &LlmResponse{
 		Content:       content,
 		FinishReason:  finishReason,
-		Usage:         readChatUsage(val),
+		Usage:         chatUsage.readUsage(usage),
 		ModelID:       modelID,
+		ServiceTier:   nonEmptyString(val, "service_tier"),
 		UpstreamRoute: route,
 	}, nil
 }
@@ -1444,8 +1454,8 @@ type chatStreamTranslator struct {
 	reasoningDetails reasoningDetails
 	// blocks keeps apart the refusal (0) and the content (1) of the message.
 	blocks streamBlocks
-	// usageCounts holds the counts of usage so far.
-	usageCounts map[string]any
+	// usageSoFar holds what the events have said of the usage and the tier.
+	usageSoFar streamUsage
 }
 
 // appendReasoningDetails appends the collected reasoning_details, once the answer's last block has
@@ -1461,7 +1471,7 @@ func (t *chatStreamTranslator) appendReasoningDetails(chunks []StreamingChunk) (
 	return chunks, nil
 }
 
-func (t *chatStreamTranslator) usage() *TokenUsage { return parseChatUsage(t.usageCounts) }
+func (t *chatStreamTranslator) usage() *TokenUsage { return t.usageSoFar.stated(chatUsage) }
 
 func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
 	data := strings.TrimSpace(ev.Data)
@@ -1478,10 +1488,11 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	}
 	// Before anything that can fail: an event that fails states its usage too (spec §6.5).
 	var usage *TokenUsage
-	if counts, ok := jsonMap(val, "usage"); ok {
-		t.usageCounts = mergeCounts(t.usageCounts, counts)
-		usage = t.usage()
+	if stated, ok := jsonMap(val, "usage"); ok {
+		t.usageSoFar.add(stated)
+		usage = t.usageSoFar.read(chatUsage)
 	}
+	t.usageSoFar.nameTier(nonEmptyString(val, "service_tier"))
 
 	if err := refuseOpenAIDialectError(t.kind, val, t.model); err != nil {
 		return nil, err
@@ -1508,7 +1519,7 @@ func (t *chatStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) 
 	}
 
 	if usage != nil {
-		chunks = append(chunks, MessageDeltaChunk{Usage: usage})
+		chunks = append(chunks, MessageDeltaChunk{Usage: usage, ServiceTier: t.usageSoFar.serviceTier()})
 	}
 
 	return chunks, nil
@@ -1531,7 +1542,7 @@ func (t *chatStreamTranslator) translateDone() ([]StreamingChunk, error) {
 		if t.sawRefusal {
 			fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
 		}
-		chunks = append(chunks, MessageDeltaChunk{FinishReason: fr})
+		chunks = append(chunks, MessageDeltaChunk{FinishReason: fr, ServiceTier: t.usageSoFar.serviceTier()})
 	}
 	return chunks, nil
 }
@@ -1672,7 +1683,7 @@ func (t *chatStreamTranslator) translateFinish(chunks []StreamingChunk, frStr st
 	if t.sawRefusal {
 		fr = FinishReasonFiltered{Reason: SafetyCategorySafety{}}
 	}
-	return append(chunks, MessageDeltaChunk{FinishReason: fr}), nil
+	return append(chunks, MessageDeltaChunk{FinishReason: fr, ServiceTier: t.usageSoFar.serviceTier()}), nil
 }
 
 // takeOpenTool closes the tool call still open and returns its joined arguments; false when none is

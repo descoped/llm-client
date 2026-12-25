@@ -547,6 +547,15 @@ final class LiveSmokeTest {
                             .build();
             LlmResponse first = chat.dispatch(cacheRequest, CancellationToken.none());
             LlmResponse second = chat.dispatch(cacheRequest, CancellationToken.none());
+            // A run just before this one may have written the cache that call 1 then reads.
+            long written = total(TokenUsage::cacheWriteTokens, first.usage());
+            assertTrue(
+                    written + total(TokenUsage::cachedTokens, first.usage()) > 0 || !guaranteed,
+                    () ->
+                            targetName
+                                    + " [prompt_cache]: expected cache_write_tokens or cached_tokens > 0"
+                                    + " on call 1, got "
+                                    + first.usage());
             long cached = total(TokenUsage::cachedTokens, second.usage());
             assertTrue(
                     (cached > 0 || !guaranteed) && cached <= total(TokenUsage::inputTokens, second.usage()),

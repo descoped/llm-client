@@ -85,6 +85,7 @@ The span kind is `CLIENT`. The span name is `<operation name> <model>`, or the o
 | `gen_ai.response.time_to_first_chunk` | `ttft_ms` in seconds | When a stream produced output |
 | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `input_tokens`, `output_tokens` | When present in the event, including 0 |
 | `gen_ai.usage.cache_read.input_tokens` | `cached_tokens` | When above 0 |
+| `gen_ai.usage.cache_write.input_tokens` | `cache_write_tokens` | When above 0 |
 | `io.descoped.llm_client.audio_seconds` | `audio_seconds` | On `transcribe`, when present in the event |
 | `error.type` | `error_kind` | When `outcome` is `error` |
 | `io.descoped.llm_client.profile` | `provider`, the profile `id` | Always |
@@ -110,6 +111,7 @@ From the call event, on `dispatch`, `dispatch_stream`, `transcribe`, `generate_i
 | `gen_ai.client.inference.usage.input_tokens` | Counter, `{token}` | `input_tokens`, when above 0 |
 | `gen_ai.client.inference.usage.output_tokens` | Counter, `{token}` | `output_tokens`, when above 0 |
 | `gen_ai.client.inference.usage.cache_read.input_tokens` | Counter, `{token}` | `cached_tokens`, when above 0 |
+| `gen_ai.client.inference.usage.cache_write.input_tokens` | Counter, `{token}` | `cache_write_tokens`, when above 0 |
 | `io.descoped.llm_client.web_searches` | Counter, `{search}` | `web_search_requests`, when above 0 |
 | `io.descoped.llm_client.transcription.audio` | Counter, `s` | `audio_seconds`, when above 0 |
 
@@ -129,12 +131,12 @@ From the attempt event, on every operation:
 | `io.descoped.llm_client.limiter.wait` | Histogram, `s` | `queued_ms` in seconds, when present in the event |
 
 Every measurement carries `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` (except on
-`list_models`) and `io.descoped.llm_client.profile`. The three token counters also carry `gen_ai.token.modality` with
+`list_models`) and `io.descoped.llm_client.profile`. The four token counters also carry `gen_ai.token.modality` with
 the value `unknown`, because a provider's count can include image or audio tokens and the events do not separate them.
 
 An unreported token count is absent from the event, so the span has no attribute for it. A reported 0 is set on the
-span, except for the cache-read count, which the conventions omit when it is 0. The conventions increment token counters
-only for counts above 0. They require an input token measurement for every `embed` call, so a call without a reported
+span, except for the two cache counts, which the conventions omit when they are 0. The conventions increment token
+counters only for counts above 0. They require an input token measurement for every `embed` call, so a call without a reported
 count records 0.
 
 Histogram bucket boundaries:

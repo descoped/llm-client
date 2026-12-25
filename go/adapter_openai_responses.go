@@ -223,7 +223,7 @@ func (c responsesChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmRespon
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readResponsesUsage).withMCPTokens(req),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readResponsesCounts).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -784,15 +784,26 @@ func responsesCodeInterpreter(tool CodeExecutionTool) map[string]any {
 	return map[string]any{"type": "code_interpreter", "container": container}
 }
 
-// readResponsesUsage is the usage of a response object.
-func readResponsesUsage(response map[string]any) *TokenUsage {
-	usageVal, _ := jsonMap(response, "usage")
+var responsesUsage = usageForm{counts: responsesUsageCounts, named: map[string][]string{
+	"input_tokens":         nil,
+	"output_tokens":        nil,
+	"input_tokens_details": {"cached_tokens", "cache_write_tokens"},
+}}
+
+// readResponsesCounts is the counts of a response object.
+func readResponsesCounts(response map[string]any) *TokenUsage {
+	usage, _ := jsonMap(response, "usage")
+	return responsesUsageCounts(usage)
+}
+
+func responsesUsageCounts(usageVal map[string]any) *TokenUsage {
 	details, _ := jsonMap(usageVal, "input_tokens_details")
 	return reportedUsage(TokenUsage{
 		InputTokens: tokenCount(usageVal, "input_tokens"),
 		// OpenAI output_tokens ALREADY includes reasoning_tokens — never double-count!
-		OutputTokens: tokenCount(usageVal, "output_tokens"),
-		CachedTokens: tokenCount(details, "cached_tokens"),
+		OutputTokens:     tokenCount(usageVal, "output_tokens"),
+		CachedTokens:     tokenCount(details, "cached_tokens"),
+		CacheWriteTokens: tokenCount(details, "cache_write_tokens"),
 	})
 }
 
@@ -839,11 +850,13 @@ func parseResponsesBody(val map[string]any, fallbackModel string) (*LlmResponse,
 		modelID = fallbackModel
 	}
 
+	usage, _ := jsonMap(val, "usage")
 	return &LlmResponse{
 		Content:      output.content,
 		FinishReason: finishReason,
-		Usage:        readResponsesUsage(val),
+		Usage:        responsesUsage.readUsage(usage),
 		ModelID:      modelID,
+		ServiceTier:  nonEmptyString(val, "service_tier"),
 	}, nil
 }
 
@@ -1465,7 +1478,7 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 	if !ok {
 		resp = val
 	}
-	t.stated = readResponsesUsage(resp)
+	t.stated = readResponsesCounts(resp)
 	status, _ := jsonString(resp, "status")
 	if status == "failed" || eventName == eventResponseFailed {
 		return nil, failedResponseError(resp, t.model)
@@ -1486,8 +1499,10 @@ func (t *responsesStreamTranslator) responseFinished(eventName string, val map[s
 	default:
 		finishReason = FinishReasonEndTurn{}
 	}
+	usage, _ := jsonMap(resp, "usage")
 	return append(chunks, MessageDeltaChunk{
 		FinishReason: finishReason,
-		Usage:        cloneUsage(t.stated),
+		Usage:        responsesUsage.readUsage(usage),
+		ServiceTier:  nonEmptyString(resp, "service_tier"),
 	}), nil
 }

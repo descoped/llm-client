@@ -1773,12 +1773,35 @@ type TokenUsage struct {
 	OutputTokens *uint64 `json:"output_tokens,omitempty"`
 	// CachedTokens is the part of InputTokens read from the provider's cache.
 	CachedTokens *uint64 `json:"cached_tokens,omitempty"`
+	// CacheWriteTokens is the part of InputTokens written to the provider's cache; CachedTokens does not include it.
+	CacheWriteTokens *uint64 `json:"cache_write_tokens,omitempty"`
 	// WebSearchRequests is the number of searches the provider reports.
 	WebSearchRequests *uint64 `json:"web_search_requests,omitempty"`
+	// Vendor holds what else the provider's usage says, as received, by the provider's own names; numbers keep
+	// their digits. Empty when there is nothing, and always in the events of an observer or a limiter.
+	Vendor map[string]any `json:"vendor,omitempty"`
+}
+
+// counts is a copy without the Vendor, as an event and a limiter get it (spec §6.5).
+func (u *TokenUsage) counts() *TokenUsage {
+	return &TokenUsage{
+		InputTokens:       clonePointer(u.InputTokens),
+		OutputTokens:      clonePointer(u.OutputTokens),
+		CachedTokens:      clonePointer(u.CachedTokens),
+		CacheWriteTokens:  clonePointer(u.CacheWriteTokens),
+		WebSearchRequests: clonePointer(u.WebSearchRequests),
+	}
+}
+
+// hasCount reports whether the provider reported any count.
+func (u *TokenUsage) hasCount() bool {
+	return u.InputTokens != nil || u.OutputTokens != nil || u.CachedTokens != nil || u.CacheWriteTokens != nil ||
+		u.WebSearchRequests != nil
 }
 
 func (u *TokenUsage) UnmarshalJSON(data []byte) error {
-	raw, err := decodeStrictObject(data, allowedKeys("input_tokens", "output_tokens", "cached_tokens", "web_search_requests"))
+	raw, err := decodeStrictObject(data, allowedKeys(
+		"input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "web_search_requests", "vendor"))
 	if err != nil {
 		return err
 	}
@@ -1792,10 +1815,16 @@ func (u *TokenUsage) UnmarshalJSON(data []byte) error {
 	if out.CachedTokens, err = decodeOptionalInteger(raw, "cached_tokens"); err != nil {
 		return err
 	}
+	if out.CacheWriteTokens, err = decodeOptionalInteger(raw, "cache_write_tokens"); err != nil {
+		return err
+	}
 	if out.WebSearchRequests, err = decodeOptionalInteger(raw, "web_search_requests"); err != nil {
 		return err
 	}
-	if out == (TokenUsage{}) {
+	if out.Vendor, err = decodeOptionalObject(raw, "vendor"); err != nil {
+		return err
+	}
+	if !out.hasCount() {
 		return errors.New("TokenUsage must have a count")
 	}
 	*u = out
@@ -1847,8 +1876,10 @@ type LlmResponse struct {
 	Content      []ContentBlock
 	FinishReason FinishReason
 	// Usage is nil when the provider reports no count.
-	Usage         *TokenUsage
-	ModelID       string
+	Usage   *TokenUsage
+	ModelID string
+	// ServiceTier is the service tier the provider says served the call, in its own word; nil when it names none.
+	ServiceTier   *string
 	UpstreamRoute *UpstreamRoute
 }
 
@@ -1978,12 +2009,14 @@ func (r LlmResponse) MarshalJSON() ([]byte, error) {
 		FinishReason  FinishReason   `json:"finish_reason"`
 		Usage         *TokenUsage    `json:"usage,omitempty"`
 		ModelID       string         `json:"model_id"`
+		ServiceTier   *string        `json:"service_tier,omitempty"`
 		UpstreamRoute *UpstreamRoute `json:"upstream_route,omitempty"`
 	}{
 		Content:       content,
 		FinishReason:  r.FinishReason,
 		Usage:         r.Usage,
 		ModelID:       r.ModelID,
+		ServiceTier:   r.ServiceTier,
 		UpstreamRoute: r.UpstreamRoute,
 	})
 }
@@ -1996,6 +2029,7 @@ func (r *LlmResponse) UnmarshalJSON(data []byte) (err error) {
 		"finish_reason",
 		"usage",
 		"model_id",
+		"service_tier",
 		"upstream_route",
 	))
 	if err != nil {
@@ -2040,6 +2074,10 @@ func (r *LlmResponse) UnmarshalJSON(data []byte) (err error) {
 	if err != nil {
 		return err
 	}
+	serviceTier, err := decodeOptionalString(raw, "service_tier")
+	if err != nil {
+		return err
+	}
 	var route *UpstreamRoute
 	if routeRaw, ok := raw["upstream_route"]; ok && string(bytes.TrimSpace(routeRaw)) != "null" {
 		var ur UpstreamRoute
@@ -2053,6 +2091,7 @@ func (r *LlmResponse) UnmarshalJSON(data []byte) (err error) {
 		FinishReason:  fr,
 		Usage:         usage,
 		ModelID:       modelID,
+		ServiceTier:   serviceTier,
 		UpstreamRoute: route,
 	}
 	return nil
@@ -2262,6 +2301,7 @@ type ToolUseStopChunk struct{}
 type MessageDeltaChunk struct {
 	FinishReason FinishReason
 	Usage        *TokenUsage
+	ServiceTier  *string
 }
 type ModelIDChunk struct {
 	Model string
@@ -2400,7 +2440,8 @@ func (c MessageDeltaChunk) MarshalJSON() ([]byte, error) {
 		Kind         string       `json:"kind"`
 		FinishReason FinishReason `json:"finish_reason,omitempty"`
 		Usage        *TokenUsage  `json:"usage,omitempty"`
-	}{Kind: "message_delta", FinishReason: c.FinishReason, Usage: c.Usage})
+		ServiceTier  *string      `json:"service_tier,omitempty"`
+	}{Kind: "message_delta", FinishReason: c.FinishReason, Usage: c.Usage, ServiceTier: c.ServiceTier})
 }
 
 func (c ModelIDChunk) MarshalJSON() ([]byte, error) {
@@ -2597,7 +2638,7 @@ func decodeProviderChunkString(raw map[string]json.RawMessage, kind, field strin
 // unmarshalMessageDeltaChunk decodes the fields of a message_delta chunk: a finish reason and usage,
 // each optional.
 func unmarshalMessageDeltaChunk(raw map[string]json.RawMessage) (StreamingChunk, error) {
-	if err := checkAllowedKeys(raw, allowedKeys("kind", "finish_reason", "usage")); err != nil {
+	if err := checkAllowedKeys(raw, allowedKeys("kind", "finish_reason", "usage", "service_tier")); err != nil {
 		return nil, err
 	}
 	var fr FinishReason
@@ -2615,5 +2656,9 @@ func unmarshalMessageDeltaChunk(raw map[string]json.RawMessage) (StreamingChunk,
 		}
 		usage = &u
 	}
-	return MessageDeltaChunk{FinishReason: fr, Usage: usage}, nil
+	serviceTier, err := decodeOptionalString(raw, "service_tier")
+	if err != nil {
+		return nil, err
+	}
+	return MessageDeltaChunk{FinishReason: fr, Usage: usage, ServiceTier: serviceTier}, nil
 }

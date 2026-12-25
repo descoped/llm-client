@@ -127,6 +127,7 @@ class StreamAggregator:
         self._tool_use_buf: _ToolUseInFlight | None = None
         self._finish_reason: FinishReason | None = None
         self._usage: TokenUsage | None = None
+        self._service_tier: str | None = None
         self._model_id: str | None = None
         self._upstream_route: UpstreamRoute | None = None
         self._saw_tool_use: bool = False
@@ -195,11 +196,13 @@ class StreamAggregator:
                 self._tool_use_buf = None
                 self._content.append(in_flight.block())
                 self._saw_tool_use = True
-            case MessageDeltaChunk(finish_reason=fr, usage=u):
+            case MessageDeltaChunk(finish_reason=fr, usage=u, service_tier=tier):
                 if fr is not None:
                     self._finish_reason = fr
                 if u is not None:
                     self._usage = u
+                if tier is not None:
+                    self._service_tier = tier
             case ModelIdChunk(model=model):
                 self._model_id = model
             case UpstreamRouteChunk(route=route):
@@ -248,6 +251,7 @@ class StreamAggregator:
             finish_reason=finish_reason,
             usage=self._usage,
             model_id=self._model_id if self._model_id is not None else "",
+            service_tier=self._service_tier,
             upstream_route=self._upstream_route,
         )
 

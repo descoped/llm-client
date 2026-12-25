@@ -9,6 +9,8 @@ from urllib.parse import quote
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     StreamBlocks,
+    StreamUsage,
+    UsageForm,
     answer_in_string,
     as_nonneg_int,
     as_token_count_or_none,
@@ -17,7 +19,6 @@ from descoped_llm_client.adapters._common import (
     has_mcp,
     json_body,
     mcp_token,
-    merge_counts,
     no_answer,
     no_open_call,
     non_empty_str,
@@ -264,7 +265,7 @@ class AnthropicProvider(Provider):
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(req, _read_usage),
+            CallSpec.dispatch(req, _read_counts),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -710,12 +711,12 @@ def _build_anthropic_body(request: LlmRequest, *, stream: bool) -> dict[str, Any
     return with_options(body, request.provider_options)
 
 
-def _read_usage(answer: dict[str, Any]) -> TokenUsage | None:
-    """The usage of a unary answer."""
-    return _parse_anthropic_usage(answer.get("usage"))
+def _read_counts(answer: dict[str, Any]) -> TokenUsage | None:
+    """The counts of a unary answer."""
+    return _usage_counts(answer.get("usage"))
 
 
-def _parse_anthropic_usage(usage: Any) -> TokenUsage | None:
+def _usage_counts(usage: Any) -> TokenUsage | None:
     return reported(
         TokenUsage(
             input_tokens=sum_of(
@@ -723,9 +724,23 @@ def _parse_anthropic_usage(usage: Any) -> TokenUsage | None:
             ),
             output_tokens=usage_count(usage, "output_tokens"),
             cached_tokens=usage_count(usage, "cache_read_input_tokens"),
+            cache_write_tokens=usage_count(usage, "cache_creation_input_tokens"),
             web_search_requests=usage_count(usage, "server_tool_use", "web_search_requests"),
         )
     )
+
+
+_USAGE = UsageForm(
+    _usage_counts,
+    {
+        "input_tokens": (),
+        "output_tokens": (),
+        "cache_creation_input_tokens": (),
+        "cache_read_input_tokens": (),
+        "service_tier": (),
+        "server_tool_use": ("web_search_requests",),
+    },
+)
 
 
 def _parse_citation(location: dict[str, Any]) -> Citation | None:
@@ -809,12 +824,13 @@ def _parse_anthropic_body(val: dict[str, Any], fallback_model: str) -> LlmRespon
     raw_model = val.get("model")
     model_id = raw_model if isinstance(raw_model, str) and raw_model else fallback_model
 
+    usage = val.get("usage")
     return LlmResponse(
         content=tuple(content),
         finish_reason=finish_reason,
-        usage=_read_usage(val),
+        usage=_USAGE.read(usage),
         model_id=model_id,
-        upstream_route=None,
+        service_tier=non_empty_str(usage.get("service_tier")) if isinstance(usage, dict) else None,
     )
 
 
@@ -912,7 +928,7 @@ class _AnthropicStreamTranslator:
     def __init__(self, *, model: str) -> None:
         self._model = model
         # The `usage` object so far: counts of `message_delta` replace those of `message_start`.
-        self._usage: dict[str, Any] = {}
+        self._usage = StreamUsage(_USAGE)
         # The open calls and the open blocks that are kept whole, by the index of their block.
         self._open: dict[int, _OpenBlock] = {}
         self._blocks = StreamBlocks()
@@ -943,7 +959,12 @@ class _AnthropicStreamTranslator:
         chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=data))
 
     def usage(self) -> TokenUsage | None:
-        return _parse_anthropic_usage(self._usage)
+        return self._usage.counts()
+
+    def _add_usage(self, usage: Any) -> None:
+        if isinstance(usage, dict):
+            self._usage.add(usage)
+            self._usage.name_tier(usage.get("service_tier"))
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -983,9 +1004,7 @@ class _AnthropicStreamTranslator:
         m = msg.get("model")
         if isinstance(m, str) and m:
             chunks.append(ModelIdChunk(model=m))
-        usage = msg.get("usage")
-        if isinstance(usage, dict):
-            self._usage = merge_counts(self._usage, usage)
+        self._add_usage(msg.get("usage"))
 
     def _block_start(self, val: dict[str, Any], chunks: list[StreamingChunk]) -> None:
         """A block opens, with what it already has."""
@@ -1085,14 +1104,17 @@ class _AnthropicStreamTranslator:
             if stop_reason is not None
             else None
         )
-        usage_val = val.get("usage")
-        if isinstance(usage_val, dict):
-            self._usage = merge_counts(self._usage, usage_val)
         # Without a new count those of `message_start` stand (spec §7).
-        usage = self.usage()
+        self._add_usage(val.get("usage"))
         if (container := _container_data(delta)) is not None:
             chunks.append(ProviderToolChunk(provider=ProviderKind.ANTHROPIC, data=container))
-        chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
+        chunks.append(
+            MessageDeltaChunk(
+                finish_reason=finish_reason,
+                usage=self._usage.read(),
+                service_tier=self._usage.service_tier,
+            )
+        )
 
 
 def _parse_models_page(raw_body: bytes) -> object:

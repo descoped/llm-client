@@ -106,6 +106,7 @@ public final class GeminiProvider implements Provider {
     // Fields of a part, in a request and in an answer.
     private static final String PARTS = "parts";
     private static final String USAGE_METADATA = "usageMetadata";
+    private static final String SERVICE_TIER = "serviceTier";
     private static final String THOUGHT_KEY = "thought";
     private static final String THOUGHT_SIGNATURE = "thoughtSignature";
     private static final String FUNCTION_CALL = "functionCall";
@@ -245,7 +246,7 @@ public final class GeminiProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model, GeminiProvider::parseUsage)
+                    HttpEgress.CallSpec.dispatch(model, GeminiProvider::readCounts)
                             .with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
@@ -941,14 +942,28 @@ public final class GeminiProvider implements Provider {
         };
     }
 
-    private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject answer) {
+    /** {@code toolUsePromptTokenCount} and {@code thoughtsTokenCount} stay in {@code vendor}: the totals do not show them. */
+    private static final UsageForm USAGE_FORM =
+            new UsageForm(
+                    GeminiProvider::usageCounts,
+                    Map.of(
+                            "promptTokenCount", List.of(),
+                            "candidatesTokenCount", List.of(),
+                            "cachedContentTokenCount", List.of(),
+                            SERVICE_TIER, List.of()));
+
+    /** The counts of a unary answer. */
+    private static @Nullable TokenUsage readCounts(JsonValue.JsonObject answer) {
+        return usageCounts(answer.getObject(USAGE_METADATA).orElseGet(JsonValue::emptyObject));
+    }
+
+    private static @Nullable TokenUsage usageCounts(JsonValue.JsonObject metadata) {
         return AdapterSupport.reported(
                 new TokenUsage(
-                        AdapterSupport.geminiInputTokens(answer),
-                        AdapterSupport.geminiOutputTokens(answer),
-                        answer.getObject(USAGE_METADATA)
-                                .flatMap(u -> AdapterSupport.tokenCount(u, "cachedContentTokenCount"))
-                                .orElse(null)));
+                        AdapterSupport.sumOf(
+                                metadata, "promptTokenCount", "toolUsePromptTokenCount"),
+                        AdapterSupport.sumOf(metadata, "candidatesTokenCount", "thoughtsTokenCount"),
+                        AdapterSupport.tokenCount(metadata, "cachedContentTokenCount").orElse(null)));
     }
 
     private static JsonValue.JsonObject wireComputerUse(ComputerUse computerUse) {
@@ -1095,7 +1110,10 @@ public final class GeminiProvider implements Provider {
         }
         String modelId =
                 obj.getString("modelVersion").filter(s -> !s.isEmpty()).orElse(fallbackModel);
-        TokenUsage usage = parseUsage(obj);
+        Optional<JsonValue.JsonObject> metadata = obj.getObject(USAGE_METADATA);
+        TokenUsage usage = USAGE_FORM.read(metadata);
+        String serviceTier =
+                metadata.flatMap(m -> AdapterSupport.nonEmpty(m, SERVICE_TIER)).orElse(null);
 
         Optional<JsonValue.JsonObject> candOpt =
                 obj.getArray("candidates")
@@ -1110,7 +1128,7 @@ public final class GeminiProvider implements Provider {
                                     () ->
                                             AdapterSupport.noAnswer(
                                                     "Gemini", "candidate or blockReason"));
-            return new LlmResponse(List.of(), fr, usage, modelId, null);
+            return new LlmResponse(List.of(), fr, usage, modelId, serviceTier, null);
         }
 
         JsonValue.JsonObject cand = candOpt.get();
@@ -1138,7 +1156,7 @@ public final class GeminiProvider implements Provider {
         if (sawToolCall && finishReason instanceof FinishReason.EndTurn) {
             finishReason = FinishReason.TOOL_USE;
         }
-        return new LlmResponse(content, finishReason, usage, modelId, null);
+        return new LlmResponse(content, finishReason, usage, modelId, serviceTier, null);
     }
 
     /**
@@ -1252,8 +1270,8 @@ public final class GeminiProvider implements Provider {
         private long signatures;
         /** Whether the last block is a text that its signature ended. */
         private boolean isTextSigned;
-        /** The counts of {@code usageMetadata} so far. */
-        private final Map<String, JsonValue> usageCounts = new HashMap<>();
+        /** What the {@code usageMetadata} of the events have said so far. */
+        private final StreamUsage usage = new StreamUsage(USAGE_FORM);
 
         GeminiStreamTranslator(String model) {
             this.model = model;
@@ -1261,10 +1279,7 @@ public final class GeminiProvider implements Provider {
 
         @Override
         public @Nullable TokenUsage usage() {
-            return parseUsage(
-                    JsonValue.objectBuilder()
-                            .put(USAGE_METADATA, new JsonValue.JsonObject(usageCounts))
-                            .build());
+            return usage.counts();
         }
 
         @Override
@@ -1275,8 +1290,9 @@ public final class GeminiProvider implements Provider {
             }
             JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Gemini");
             // Before anything that can fail: an event that fails states its usage too (spec §6.5).
-            Optional<JsonValue.JsonObject> counts = val.getObject(USAGE_METADATA);
-            counts.ifPresent(next -> AdapterSupport.mergeCounts(usageCounts, next));
+            Optional<JsonValue.JsonObject> metadata = val.getObject(USAGE_METADATA);
+            metadata.ifPresent(usage::add);
+            usage.nameTier(metadata.flatMap(m -> AdapterSupport.nonEmpty(m, SERVICE_TIER)));
 
             VendorErrors.refuse(ProviderKind.GEMINI, val, resp -> classifyError(resp, model));
 
@@ -1297,9 +1313,10 @@ public final class GeminiProvider implements Provider {
                                     .map(GeminiProvider::mapFinishReason)
                                     .orElse(null);
 
-            TokenUsage usage = counts.isPresent() ? usage() : null;
-            if (finishReason != null || usage != null) {
-                chunks.add(new StreamingChunk.MessageDelta(finishReason, usage));
+            TokenUsage soFar = metadata.isPresent() ? usage.read() : null;
+            if (finishReason != null || soFar != null) {
+                chunks.add(
+                        new StreamingChunk.MessageDelta(finishReason, soFar, usage.serviceTier()));
             }
 
             return chunks;

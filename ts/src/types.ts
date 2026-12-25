@@ -450,8 +450,15 @@ export interface TokenUsage {
   readonly output_tokens?: number;
   /** The part of `input_tokens` read from the provider's cache. */
   readonly cached_tokens?: number;
+  /** The part of `input_tokens` written to the provider's cache, which `cached_tokens` does not include. */
+  readonly cache_write_tokens?: number;
   /** Searches the provider reports. */
   readonly web_search_requests?: number;
+  /**
+   * What else the provider's usage says, as received, by the provider's own names. Absent when there is
+   * nothing, and always in the events of an observer or a limiter.
+   */
+  readonly vendor?: JsonObject;
 }
 
 export interface UpstreamRoute {
@@ -465,6 +472,8 @@ export interface LlmResponse {
   /** Absent when the provider reports no count. */
   readonly usage?: TokenUsage;
   readonly model_id: string;
+  /** The service tier the provider says served the call, in its own word; absent when it names none. */
+  readonly service_tier?: string;
   readonly upstream_route?: UpstreamRoute;
 }
 
@@ -869,6 +878,7 @@ export type StreamingChunk =
       readonly kind: "message_delta";
       readonly finish_reason?: FinishReason;
       readonly usage?: TokenUsage;
+      readonly service_tier?: string;
     }
   | { readonly kind: "model_id"; readonly model: string }
   | { readonly kind: "upstream_route"; readonly route: UpstreamRoute };
@@ -2030,7 +2040,9 @@ const TOKEN_USAGE_KEYS = new Set([
   "input_tokens",
   "output_tokens",
   "cached_tokens",
+  "cache_write_tokens",
   "web_search_requests",
+  "vendor",
 ]);
 
 export function parseTokenUsage(value: unknown): TokenUsage {
@@ -2040,12 +2052,14 @@ export function parseTokenUsage(value: unknown): TokenUsage {
     ...defined("input_tokens", optionalNonNegInt(obj, "input_tokens", "TokenUsage")),
     ...defined("output_tokens", optionalNonNegInt(obj, "output_tokens", "TokenUsage")),
     ...defined("cached_tokens", optionalNonNegInt(obj, "cached_tokens", "TokenUsage")),
+    ...defined("cache_write_tokens", optionalNonNegInt(obj, "cache_write_tokens", "TokenUsage")),
     ...defined("web_search_requests", optionalNonNegInt(obj, "web_search_requests", "TokenUsage")),
   };
   if (Object.keys(usage).length === 0) {
     throw LlmClientError.configuration("TokenUsage must have a count");
   }
-  return usage;
+  const vendor = optionalField(obj, "vendor", () => requireJsonObject(obj, "vendor", "TokenUsage"));
+  return vendor !== undefined && Object.keys(vendor).length > 0 ? { ...usage, vendor } : usage;
 }
 
 const UPSTREAM_ROUTE_KEYS = new Set(["settled_cost_usd", "provider_receipt"]);
@@ -2066,6 +2080,7 @@ const RESPONSE_KEYS = new Set([
   "finish_reason",
   "usage",
   "model_id",
+  "service_tier",
   "upstream_route",
 ]);
 
@@ -2087,6 +2102,7 @@ export function parseLlmResponse(value: unknown): LlmResponse {
     finish_reason: parseFinishReason(obj["finish_reason"]),
     ...(usage !== undefined ? { usage } : {}),
     model_id: requireString(obj, "model_id", "LlmResponse"),
+    ...defined("service_tier", optionalString(obj, "service_tier", "LlmResponse")),
     ...(upstream_route !== undefined ? { upstream_route } : {}),
   };
 }
@@ -2156,7 +2172,7 @@ const CHUNK_TU_START_KEYS = new Set(["kind", "id", "name", "toolset", "namespace
 const CHUNK_TU_DELTA_KEYS = new Set(["kind", "partial_args"]);
 const CHUNK_STOP_KEYS = new Set(["kind"]);
 const CHUNK_CITATION_KEYS = new Set(["kind", "citation"]);
-const CHUNK_MSG_DELTA_KEYS = new Set(["kind", "finish_reason", "usage"]);
+const CHUNK_MSG_DELTA_KEYS = new Set(["kind", "finish_reason", "usage", "service_tier"]);
 const CHUNK_MODEL_KEYS = new Set(["kind", "model"]);
 const CHUNK_ROUTE_KEYS = new Set(["kind", "route"]);
 
@@ -2259,6 +2275,7 @@ export function parseStreamingChunk(value: unknown): StreamingChunk {
         kind: "message_delta",
         ...(finish_reason !== undefined ? { finish_reason } : {}),
         ...(usage !== undefined ? { usage } : {}),
+        ...defined("service_tier", optionalString(obj, "service_tier", "StreamingChunk.message_delta")),
       };
     }
     case "model_id":

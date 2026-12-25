@@ -739,7 +739,17 @@
         "vectors/json-forms/llm-provider-error-status-without-status",
         "vectors/json-forms/llm-provider-error-parse",
         "vectors/json-forms/llm-provider-error-http",
-        "vectors/json-forms/llm-provider-error-internal"
+        "vectors/json-forms/llm-provider-error-internal",
+        "vectors/json-forms/llm-response-usage-vendor-and-service-tier",
+        "vectors/json-forms/llm-response-usage-vendor-nulls",
+        "vectors/json-forms/llm-response-usage-cache-write-tokens-only",
+        "vectors/json-forms/err-llm-response-usage-vendor-without-a-count",
+        "vectors/json-forms/err-llm-response-usage-vendor-as-list",
+        "vectors/json-forms/err-llm-response-usage-cache-write-tokens-above-bound",
+        "vectors/json-forms/err-llm-response-service-tier-as-number",
+        "vectors/json-forms/streaming-chunk-message-delta-service-tier",
+        "vectors/json-forms/streaming-chunk-message-delta-service-tier-only",
+        "vectors/json-forms/err-streaming-chunk-usage-vendor-without-a-count"
       ]
     },
     {
@@ -1194,7 +1204,8 @@
         "vectors/aggregator/tool-args-nested-100-levels",
         "vectors/aggregator/malformed-output-discards-open-tool",
         "vectors/aggregator/malformed-output-with-tool-use",
-        "vectors/aggregator/usage-with-counts-left-out"
+        "vectors/aggregator/usage-with-counts-left-out",
+        "vectors/aggregator/latest-service-tier-and-whole-usage-win"
       ]
     },
     {
@@ -1474,7 +1485,10 @@
         "wire/anthropic/err-200-error-body-billing-error",
         "wire/anthropic/err-408",
         "wire/anthropic/streaming-error-event-code-408",
-        "wire/anthropic/streaming-error-event-integer-code"
+        "wire/anthropic/streaming-error-event-integer-code",
+        "wire/anthropic/cache-write-tier-region-unary",
+        "wire/anthropic/cache-write-tier-region-stream",
+        "wire/anthropic/stream-usage-later-null-and-part"
       ]
     },
     {
@@ -1797,7 +1811,9 @@
         "wire/gemini/err-408",
         "wire/gemini/streaming-error-event-408",
         "wire/gemini/streaming-error-event-without-code",
-        "wire/gemini/err-200-error-body-without-code"
+        "wire/gemini/err-200-error-body-without-code",
+        "wire/gemini/service-tier-and-vendor-unary",
+        "wire/gemini/service-tier-and-vendor-stream"
       ]
     },
     {
@@ -1897,6 +1913,7 @@
         "wire/openai-chat/streaming-null-error-field-not-an-error",
         "wire/openai-chat/err-unary-tool-args-number-overflows-double",
         "wire/openai-chat/usage-counts-not-non-negative-integers-unreported",
+        "wire/openai-chat/usage-detail-count-negative-not-in-vendor",
         "wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported",
         "wire/openai-chat/usage-counts-beyond-2-53-unreported",
         "wire/openai-chat/err-400-body-number-overflows-double-classified-from-raw-text",
@@ -2025,7 +2042,13 @@
         "wire/openai-chat/err-402-without-text",
         "wire/openai-chat/err-stream-error-code-402-without-message",
         "wire/openai-chat/unary-without-usage",
-        "wire/openai-chat/streaming-without-usage"
+        "wire/openai-chat/streaming-without-usage",
+        "wire/openai-chat/cache-write-and-tier-unary",
+        "wire/openai-chat/cache-write-and-tier-stream",
+        "wire/openai-chat/service-tier-null-absent",
+        "wire/openai-chat/service-tier-empty-absent",
+        "wire/openai-chat/service-tier-without-usage-stream",
+        "wire/openai-chat/usage-details-null"
       ]
     },
     {
@@ -2248,7 +2271,9 @@
         "wire/openai-responses/err-stream-error-event-code-408",
         "wire/openai-responses/err-200-error-body-integer-code",
         "wire/openai-responses/err-200-error-body-code-404",
-        "wire/openai-responses/err-failed-response-stream-integer-code"
+        "wire/openai-responses/err-failed-response-stream-integer-code",
+        "wire/openai-responses/cache-write-and-tier-unary",
+        "wire/openai-responses/cache-write-and-tier-stream"
       ]
     },
     {
@@ -2321,7 +2346,9 @@
         "wire/openrouter/err-content-part-without-type",
         "wire/openrouter/later-system-message",
         "wire/openrouter/two-opening-system-messages",
-        "wire/openrouter/usage-zero-cached-tokens"
+        "wire/openrouter/usage-zero-cached-tokens",
+        "wire/openrouter/cache-write-and-tier-unary",
+        "wire/openrouter/cache-write-and-tier-stream"
       ]
     },
     {

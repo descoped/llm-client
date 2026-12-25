@@ -86,13 +86,16 @@ public sealed interface StreamingChunk
                     out.put("kind", "tool_use_signature")
                             .put(ToolUseSignature.SIGNATURE_KEY, signature);
             case ToolUseStop() -> out.put("kind", "tool_use_stop");
-            case MessageDelta(var finishReason, var usage) -> {
+            case MessageDelta(var finishReason, var usage, var serviceTier) -> {
                 out.put("kind", "message_delta");
                 if (finishReason != null) {
                     out.put("finish_reason", finishReason.toJson());
                 }
                 if (usage != null) {
                     out.put("usage", usage.toJson());
+                }
+                if (serviceTier != null) {
+                    out.put(MessageDelta.SERVICE_TIER_KEY, serviceTier);
                 }
             }
             case ModelId(var model) -> out.put("kind", "model_id").put(ModelId.MODEL_KEY, model);
@@ -219,7 +222,7 @@ public sealed interface StreamingChunk
                 yield TOOL_USE_STOP;
             }
             case "message_delta" -> {
-                rejectUnknown(obj, Set.of("kind", "finish_reason", "usage"), kind);
+                rejectUnknown(obj, Set.of("kind", "finish_reason", "usage", MessageDelta.SERVICE_TIER_KEY), kind);
                 FinishReason fr = null;
                 JsonValue frVal = obj.get("finish_reason");
                 if (frVal != null && !frVal.isNull()) {
@@ -230,7 +233,7 @@ public sealed interface StreamingChunk
                 if (uVal != null && !uVal.isNull()) {
                     usage = TokenUsage.fromJson(uVal);
                 }
-                yield new MessageDelta(fr, usage);
+                yield new MessageDelta(fr, usage, optString(obj, MessageDelta.SERVICE_TIER_KEY, kind));
             }
             case "model_id" -> {
                 rejectUnknown(obj, Set.of("kind", ModelId.MODEL_KEY), kind);
@@ -499,14 +502,20 @@ public sealed interface StreamingChunk
     record ToolUseStop() implements StreamingChunk {}
 
     /**
-     * Incremental finish reason and/or token usage update (independent latest-non-null wins).
+     * Incremental finish reason, token usage and service tier update (independent latest-non-null wins).
      *
      * @param finishReason optional finish reason
      * @param usage optional token usage
+     * @param serviceTier optional service tier, in the provider's own word
      */
     @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
-    record MessageDelta(@Nullable FinishReason finishReason, @Nullable TokenUsage usage)
-            implements StreamingChunk {}
+    record MessageDelta(
+            @Nullable FinishReason finishReason,
+            @Nullable TokenUsage usage,
+            @Nullable String serviceTier)
+            implements StreamingChunk {
+        private static final String SERVICE_TIER_KEY = "service_tier";
+    }
 
     /**
      * Wire-reported model ID update (latest wins).

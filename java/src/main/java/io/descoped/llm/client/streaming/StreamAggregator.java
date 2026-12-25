@@ -35,6 +35,7 @@ public final class StreamAggregator {
     private ToolUseInFlight toolUseBuf;
     private FinishReason finishReason;
     private TokenUsage usage;
+    private @Nullable String serviceTier;
     private String modelId;
     private UpstreamRoute upstreamRoute;
     private boolean sawToolUse;
@@ -177,12 +178,15 @@ public final class StreamAggregator {
                                 inFlight.namespace));
                 sawToolUse = true;
             }
-            case StreamingChunk.MessageDelta(var fr, var u) -> {
+            case StreamingChunk.MessageDelta(var fr, var u, var tier) -> {
                 if (fr != null) {
                     finishReason = fr;
                 }
                 if (u != null) {
                     usage = u;
+                }
+                if (tier != null) {
+                    serviceTier = tier;
                 }
             }
             case StreamingChunk.ModelId(var model) -> modelId = model;
@@ -227,6 +231,7 @@ public final class StreamAggregator {
                 fr,
                 usage,
                 modelId == null ? "" : modelId,
+                serviceTier,
                 upstreamRoute);
     }
 

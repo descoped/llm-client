@@ -370,7 +370,7 @@ impl GeminiSpeechDecoder {
             let usage = self.usage();
             out.extend(audio.into_iter().map(|(media_type, data)| Stated {
                 item: SpeechChunk::Audio { data, media_type },
-                usage,
+                usage: usage.clone(),
             }));
         }
         Ok(())
