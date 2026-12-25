@@ -7,7 +7,8 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Added
 
 - **All languages:** `TokenUsage` has `cache_write_tokens`, the input tokens written to the provider's prompt cache. As
-  with `cached_tokens`, `input_tokens` includes them. Anthropic, OpenAI and OpenRouter report the count; Gemini does not.
+  with `cached_tokens`, `input_tokens` includes them. Anthropic, OpenAI and OpenRouter report the count; Gemini does
+  not.
 - **All languages:** `LlmResponse` and the `message_delta` chunk have `service_tier`, the service tier that the provider
   reports for the call, in the provider's own word.
 - **All languages:** `TokenUsage` has `vendor`, a JSON object with the fields of the provider's usage that no count is
@@ -27,8 +28,17 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Changed
 
 - **Rust:** `TokenUsage` is `Clone` but no longer `Copy`, because `vendor` holds a JSON object.
-- **Python:** a `TokenUsage` cannot be hashed any more, for the same reason.
+- **Rust:** `TokenUsage` has the new public fields `cache_write_tokens` and `vendor`, and `LlmResponse` and
+  `StreamingChunk::MessageDelta` have `service_tier`. Code that builds one, or names all its fields in a pattern, names
+  these fields too.
+- **Python:** a `TokenUsage` cannot be hashed any more, because `vendor` holds a dictionary, and
+  `TokenUsage.to_dict()` returns `dict[str, Any]` instead of `dict[str, int]`.
+- **Python:** `cache_write_tokens` comes before `web_search_requests` in `TokenUsage`, and `service_tier` before
+  `upstream_route` in `LlmResponse`. Pass these arguments by name: a value passed by position now sets the new field,
+  without an error.
 - **Java:** the constructors of `TokenUsage`, `LlmResponse` and `StreamingChunk.MessageDelta` take the new fields.
+- **Go:** the structs `TokenUsage`, `LlmResponse` and `MessageDeltaChunk` have the new fields. A literal without field
+  names lists them too. `TokenUsage` can no longer be compared with `==` or be a map key, because `Vendor` is a map.
 - **TypeScript, Java:** `MAX_QUESTION_ID_LENGTH` is now `MAX_QUESTION_ID_LEN`, the name the other languages use.
 
 ### Fixed
