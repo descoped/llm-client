@@ -73,6 +73,7 @@ export class StreamAggregator {
   #toolUseBuf: ToolUseInFlight | undefined;
   #finishReason: FinishReason | undefined;
   #usage: TokenUsage | undefined;
+  #serviceTier: string | undefined;
   #modelId: string | undefined;
   #upstreamRoute: UpstreamRoute | undefined;
   #sawToolUse = false;
@@ -192,6 +193,9 @@ export class StreamAggregator {
     if (chunk.usage !== undefined) {
       this.#usage = chunk.usage;
     }
+    if (chunk.service_tier !== undefined) {
+      this.#serviceTier = chunk.service_tier;
+    }
   }
 
   /** Ends the tool use in flight: its streamed arguments are the block's input. */
@@ -248,6 +252,7 @@ export class StreamAggregator {
       finish_reason: finishReason,
       ...(this.#usage !== undefined ? { usage: this.#usage } : {}),
       model_id: this.#modelId ?? "",
+      ...(this.#serviceTier !== undefined ? { service_tier: this.#serviceTier } : {}),
       ...(this.#upstreamRoute !== undefined ? { upstream_route: this.#upstreamRoute } : {}),
     };
   }

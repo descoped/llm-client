@@ -18,6 +18,8 @@ import org.jspecify.annotations.Nullable;
  * @param finishReason completion termination reason
  * @param usage normalized token usage, or {@code null} when the provider reports no count
  * @param modelId wire-reported model ID (or requested model if absent)
+ * @param serviceTier the service tier the provider says served the call, in its own word, or {@code
+ *     null} when it names none
  * @param upstreamRoute optional routing aggregator metadata (e.g. OpenRouter)
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
@@ -26,10 +28,18 @@ public record LlmResponse(
         FinishReason finishReason,
         @Nullable TokenUsage usage,
         String modelId,
+        @Nullable String serviceTier,
         @Nullable UpstreamRoute upstreamRoute) {
 
+    private static final String SERVICE_TIER = "service_tier";
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("content", "finish_reason", "usage", "model_id", "upstream_route");
+            Set.of(
+                    "content",
+                    "finish_reason",
+                    "usage",
+                    "model_id",
+                    SERVICE_TIER,
+                    "upstream_route");
 
     /** Compact constructor checking required fields and copying content defensively. */
     public LlmResponse {
@@ -218,6 +228,9 @@ public record LlmResponse(
             b.put("usage", usage.toJson());
         }
         b.put("model_id", modelId);
+        if (serviceTier != null) {
+            b.put(SERVICE_TIER, serviceTier);
+        }
         if (upstreamRoute != null) {
             b.put("upstream_route", upstreamRoute.toJson());
         }
@@ -277,6 +290,8 @@ public record LlmResponse(
         if (routeVal != null && !routeVal.isNull()) {
             route = UpstreamRoute.fromJson(routeVal);
         }
-        return new LlmResponse(blocks, finishReason, usage, modelId, route);
+        String serviceTier =
+                JsonFields.of(value, "LlmResponse", KNOWN_FIELDS).optionalString(SERVICE_TIER);
+        return new LlmResponse(blocks, finishReason, usage, modelId, serviceTier, route);
     }
 }

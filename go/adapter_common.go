@@ -946,7 +946,7 @@ func parseModelsPage(kind ProviderKind, vendor string, classify classifier) func
 
 // responseUsage is the usage of a dispatch's response as an event and a limiter get it.
 func responseUsage(resp *LlmResponse) *TokenUsage {
-	return cloneUsage(resp.Usage)
+	return resp.Usage
 }
 
 // decodeJSONMap decodes a vendor's JSON object. The text must be well-formed Unicode, which encoding/json does not
@@ -1107,6 +1107,86 @@ func mergeCounts(counts, next map[string]any) map[string]any {
 	return counts
 }
 
+// mergeFields takes the fields of next, the later of two usage objects of one stream, into fields and returns them: a
+// value replaces the earlier one of its name, null replaces nothing, and an object is read together with the earlier
+// one (spec §7).
+func mergeFields(fields, next map[string]any) map[string]any {
+	if fields == nil {
+		fields = map[string]any{}
+	}
+	for name, value := range next {
+		held, known := fields[name]
+		if nested, ok := value.(map[string]any); ok {
+			object, _ := held.(map[string]any)
+			fields[name] = mergeFields(object, nested)
+		} else if value != nil || !known {
+			fields[name] = value
+		}
+	}
+	return fields
+}
+
+// usageForm is how a provider's usage of a chat answer is read.
+type usageForm struct {
+	counts func(usage map[string]any) *TokenUsage
+	// named is the fields that a count or the service tier is read from, which Vendor leaves out (spec §2.4): a whole
+	// field, or with names the ones of an object.
+	named map[string][]string
+}
+
+// read is the counts of a usage with its Vendor, nil when it has no count. On a stream, counts and fields are what
+// the events have said so far.
+func (f usageForm) read(counts, fields map[string]any) *TokenUsage {
+	usage := f.counts(counts)
+	if usage == nil {
+		return nil
+	}
+	vendor := cloneJSONObject(fields)
+	for name, inner := range f.named {
+		object, ok := vendor[name].(map[string]any)
+		for _, key := range inner {
+			delete(object, key)
+		}
+		if !ok || len(inner) == 0 || len(object) == 0 {
+			delete(vendor, name)
+		}
+	}
+	if len(vendor) > 0 {
+		usage.Vendor = vendor
+	}
+	return usage
+}
+
+// readUsage is the usage of a unary answer's usage object.
+func (f usageForm) readUsage(usage map[string]any) *TokenUsage { return f.read(usage, usage) }
+
+// streamUsage is what the events of one chat stream have said of its usage and its service tier so far.
+type streamUsage struct {
+	counts map[string]any
+	fields map[string]any
+	tier   *string
+}
+
+// add reads a later usage object together with the earlier ones.
+func (s *streamUsage) add(usage map[string]any) {
+	s.counts = mergeCounts(s.counts, usage)
+	s.fields = mergeFields(s.fields, usage)
+}
+
+// nameTier notes the tier an event names; an event that names none leaves the earlier one.
+func (s *streamUsage) nameTier(tier *string) {
+	if tier != nil {
+		s.tier = tier
+	}
+}
+
+func (s *streamUsage) serviceTier() *string { return cloneString(s.tier) }
+
+// stated is the counts so far, as an event and a limiter get them.
+func (s *streamUsage) stated(form usageForm) *TokenUsage { return form.counts(s.counts) }
+
+func (s *streamUsage) read(form usageForm) *TokenUsage { return form.read(s.counts, s.fields) }
+
 // jsonTokenCount reads a vendor usage count: a non-negative integer up to maxTokenCount, else
 // unreported.
 func jsonTokenCount(m map[string]any, key string) (uint64, bool) {
@@ -1193,7 +1273,7 @@ func tokenCountSum(usage map[string]any, keys ...string) *uint64 {
 
 // reportedUsage is the usage, nil when it has no count (spec §7).
 func reportedUsage(usage TokenUsage) *TokenUsage {
-	if usage == (TokenUsage{}) {
+	if !usage.hasCount() {
 		return nil
 	}
 	return &usage
@@ -1258,6 +1338,10 @@ func readAnswer(raw []byte, what string) (map[string]any, error) {
 // geminiTokenCounts is the input and output tokens of a Gemini answer (spec §8), nil when it reports none.
 func geminiTokenCounts(answer map[string]any) (inputTokens, outputTokens *uint64) {
 	usage, _ := jsonMap(answer, "usageMetadata")
+	return geminiMetadataCounts(usage)
+}
+
+func geminiMetadataCounts(usage map[string]any) (inputTokens, outputTokens *uint64) {
 	return tokenCountSum(usage, "promptTokenCount", "toolUsePromptTokenCount"),
 		tokenCountSum(usage, "candidatesTokenCount", "thoughtsTokenCount")
 }

@@ -372,7 +372,7 @@ async fn smoke_unary_text(
     if input_tokens(&usages) == 0 || output_tokens(&usages) == 0 {
         return Err(format!(
             "{target_name}/unary_text expected positive token usage, got {:?}",
-            unary_resp.usage
+            usages[0]
         ));
     }
     if !is_text_finish_reason(&unary_resp.finish_reason) {
@@ -648,14 +648,21 @@ async fn smoke_prompt_cache(
         .dispatch(cache_req, cancel)
         .await
         .map_err(|e| format!("{target_name}/prompt_cache call 2 failed: {e}"))?;
-    let cached = cached_tokens(&[second.usage]);
-    if (cached == 0 && vendor.cache_guaranteed) || cached > input_tokens(&[second.usage]) {
+    let usages = [first.usage, second.usage];
+    let [first, second] = &usages;
+    let written = first.as_ref().and_then(|u| u.cache_write_tokens);
+    // A run just before this one may have written the cache that call 1 then reads.
+    if vendor.cache_guaranteed && written.unwrap_or(0) + cached_tokens(&usages[..1]) == 0 {
         return Err(format!(
-            "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got {:?}",
-            second.usage
+            "{target_name}/prompt_cache expected cache_write_tokens or cached_tokens > 0 on call 1, got {first:?}"
         ));
     }
-    let usages = [first.usage, second.usage];
+    let cached = cached_tokens(&usages[1..]);
+    if (cached == 0 && vendor.cache_guaranteed) || cached > input_tokens(&usages[1..]) {
+        return Err(format!(
+            "{target_name}/prompt_cache expected 0 < cached_tokens <= input_tokens on call 2, got {second:?}"
+        ));
+    }
     println!(
         "[smoke] target={target_name} model={model} check=prompt_cache ok input_tokens={} output_tokens={} cached_tokens={}{}",
         input_tokens(&usages),
@@ -1806,7 +1813,7 @@ impl Edges<'_> {
                         format!("round {} failed: {e}", usages.len() + 1),
                     )
                 })?;
-            usages.push(resp.usage);
+            usages.push(resp.usage.clone());
             let calls = tool_uses(&resp);
             if calls.is_empty() {
                 break resp;

@@ -1569,6 +1569,72 @@
           "model_id": ""
         }
       }
+    },
+    {
+      "id": "vectors/aggregator/latest-service-tier-and-whole-usage-win",
+      "description": "The last service_tier is the one of the response, a message_delta without one leaves it, and a usage replaces the earlier one whole, its vendor too",
+      "chunks": [
+        {
+          "kind": "model_id",
+          "model": "m"
+        },
+        {
+          "kind": "text_delta",
+          "text": "ok"
+        },
+        {
+          "kind": "message_delta",
+          "usage": {
+            "input_tokens": 1,
+            "cache_write_tokens": 1,
+            "vendor": {
+              "speed": "fast",
+              "inference_geo": "us"
+            }
+          },
+          "service_tier": "auto"
+        },
+        {
+          "kind": "message_delta",
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 4,
+            "vendor": {
+              "speed": "standard"
+            }
+          },
+          "service_tier": "default"
+        },
+        {
+          "kind": "message_delta",
+          "finish_reason": {
+            "kind": "end_turn"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 4,
+            "vendor": {
+              "speed": "standard"
+            }
+          },
+          "model_id": "m",
+          "service_tier": "default"
+        }
+      }
     }
   ]
 }

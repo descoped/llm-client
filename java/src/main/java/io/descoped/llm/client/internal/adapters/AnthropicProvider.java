@@ -81,6 +81,7 @@ public final class AnthropicProvider implements Provider {
     private static final String MODEL = "model";
     private static final String CONTENT = "content";
     private static final String USAGE = "usage";
+    private static final String SERVICE_TIER = "service_tier";
     private static final String INDEX = "index";
     // A tool call block's type, and the stop reason of an answer that ends with one.
     private static final String TOOL_USE = "tool_use";
@@ -221,7 +222,7 @@ public final class AnthropicProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model, AnthropicProvider::readUsage)
+                    HttpEgress.CallSpec.dispatch(model, AnthropicProvider::readCounts)
                             .with(tokens::copies),
                     // Built at each attempt, once it is admitted: an MCP server's token is read
                     // then (spec §6.2.1).
@@ -830,12 +831,23 @@ public final class AnthropicProvider implements Provider {
         }
     }
 
-    /** The usage of a unary answer. */
-    private static @Nullable TokenUsage readUsage(JsonValue.JsonObject answer) {
-        return parseUsage(answer.getObject(USAGE).orElseGet(JsonValue::emptyObject));
+    private static final UsageForm USAGE_FORM =
+            new UsageForm(
+                    AnthropicProvider::usageCounts,
+                    Map.of(
+                            "input_tokens", List.of(),
+                            "output_tokens", List.of(),
+                            "cache_creation_input_tokens", List.of(),
+                            "cache_read_input_tokens", List.of(),
+                            SERVICE_TIER, List.of(),
+                            "server_tool_use", List.of("web_search_requests")));
+
+    /** The counts of a unary answer. */
+    private static @Nullable TokenUsage readCounts(JsonValue.JsonObject answer) {
+        return usageCounts(answer.getObject(USAGE).orElseGet(JsonValue::emptyObject));
     }
 
-    private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject usage) {
+    private static @Nullable TokenUsage usageCounts(JsonValue.JsonObject usage) {
         return AdapterSupport.reported(
                 new TokenUsage(
                         AdapterSupport.sumOf(
@@ -845,9 +857,9 @@ public final class AnthropicProvider implements Provider {
                                 "cache_read_input_tokens"),
                         AdapterSupport.tokenCount(usage, "output_tokens").orElse(null),
                         AdapterSupport.tokenCount(usage, "cache_read_input_tokens").orElse(null),
-                        usage.getObject("server_tool_use")
-                                .flatMap(c -> AdapterSupport.tokenCount(c, "web_search_requests"))
-                                .orElse(null)));
+                        AdapterSupport.tokenCount(usage, "cache_creation_input_tokens").orElse(null),
+                        AdapterSupport.countIn(usage, "server_tool_use", "web_search_requests"),
+                        JsonValue.emptyObject()));
     }
 
     /** A search result that backs a text; other kinds of location have no URL. */
@@ -936,8 +948,11 @@ public final class AnthropicProvider implements Provider {
         return new LlmResponse(
                 content,
                 finishReason,
-                readUsage(obj),
+                USAGE_FORM.read(obj.getObject(USAGE)),
                 modelId,
+                obj.getObject(USAGE)
+                        .flatMap(usage -> AdapterSupport.nonEmpty(usage, SERVICE_TIER))
+                        .orElse(null),
                 null);
     }
 
@@ -1007,8 +1022,8 @@ public final class AnthropicProvider implements Provider {
 
     private static final class AnthropicStreamTranslator implements HttpEgress.Translator {
         private final String requestedModel;
-        /** The usage so far: counts of {@code message_delta} replace those before them. */
-        private final Map<String, JsonValue> usageCounts = new HashMap<>();
+        /** What {@code message_start} and {@code message_delta} have said so far. */
+        private final StreamUsage usage = new StreamUsage(USAGE_FORM);
 
         /** The open calls and the open blocks that are kept whole, by the index of their block. */
         private final Map<Long, OpenBlock> open = new HashMap<>();
@@ -1101,7 +1116,12 @@ public final class AnthropicProvider implements Provider {
 
         @Override
         public @Nullable TokenUsage usage() {
-            return parseUsage(new JsonValue.JsonObject(usageCounts));
+            return usage.counts();
+        }
+
+        private void addUsage(JsonValue.JsonObject stated) {
+            usage.add(stated);
+            usage.nameTier(AdapterSupport.nonEmpty(stated, SERVICE_TIER));
         }
 
         @Override
@@ -1155,7 +1175,7 @@ public final class AnthropicProvider implements Provider {
             msg.getString(MODEL)
                     .filter(m -> !m.isEmpty())
                     .ifPresent(m -> chunks.add(new StreamingChunk.ModelId(m)));
-            msg.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usageCounts, counts));
+            msg.getObject(USAGE).ifPresent(this::addUsage);
         }
 
         /** {@code content_block_start}: a block opens, with what it already has. */
@@ -1280,8 +1300,8 @@ public final class AnthropicProvider implements Provider {
                     deltaOpt.flatMap(d -> d.getObject("stop_details"));
             FinishReason fr = stopReason.map(sr -> mapStopReason(sr, stopDetails)).orElse(null);
             // Without a new count those of message_start stand (spec §7).
-            val.getObject(USAGE).ifPresent(counts -> AdapterSupport.mergeCounts(usageCounts, counts));
-            chunks.add(new StreamingChunk.MessageDelta(fr, usage()));
+            val.getObject(USAGE).ifPresent(this::addUsage);
+            chunks.add(new StreamingChunk.MessageDelta(fr, usage.read(), usage.serviceTier()));
         }
     }
 

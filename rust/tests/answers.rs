@@ -2755,7 +2755,7 @@ async fn a_failed_answer_reports_the_usage_in_it() {
         let provider = answering_provider(kind, *call == "chunks", body, options);
         run(provider.as_ref(), call).await;
         let ended = ended.0.lock().unwrap();
-        let (outcome, usage) = (ended[0].outcome, ended[0].usage.unwrap_or_default());
+        let (outcome, usage) = (ended[0].outcome, ended[0].usage.clone().unwrap_or_default());
         let got = format!(
             "{}/{}",
             or_dash(usage.input_tokens),

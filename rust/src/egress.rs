@@ -443,10 +443,10 @@ impl PermitGuard {
     /// Notes the usage the answer has stated so far; `None` when it has stated none.
     fn stated(&mut self, usage: Option<TokenUsage>) {
         if let Some(usage) = usage {
-            self.usage = Some(usage);
             if let Some(call) = &self.call {
-                call.stated(usage);
+                call.stated(usage.clone());
             }
+            self.usage = Some(usage);
         }
     }
 
@@ -457,7 +457,7 @@ impl PermitGuard {
                 error,
                 retry_after,
                 safe_headers: std::mem::take(&mut self.safe_headers),
-                usage: self.usage,
+                usage: self.usage.take(),
             };
             let _ = catch_unwind(AssertUnwindSafe(|| permit.release(outcome)));
         }
@@ -1399,7 +1399,10 @@ impl<T> SseDecoder<T> {
         for event in events {
             let chunks = self.translator.translate(event)?;
             let usage = self.translator.usage();
-            out.extend(chunks.into_iter().map(|item| Stated { item, usage }));
+            out.extend(chunks.into_iter().map(|item| Stated {
+                item,
+                usage: usage.clone(),
+            }));
         }
         Ok(())
     }

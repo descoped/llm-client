@@ -1253,7 +1253,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 16608, "output_tokens": 46 },
+          "usage": { "input_tokens": 16608, "output_tokens": 46, "vendor": { "total_tokens": 16654 } },
           "model_id": "gpt-5-search-api-2025-10-14"
         }
       }
@@ -1333,7 +1333,13 @@
           "usage": {
             "input_tokens": 2006,
             "output_tokens": 300,
-            "cached_tokens": 1920
+            "cached_tokens": 1920,
+            "vendor": {
+              "total_tokens": 2306,
+              "completion_tokens_details": {
+                "reasoning_tokens": 250
+              }
+            }
           },
           "model_id": "local-model"
         },
@@ -1367,9 +1373,15 @@
           {
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 1920,
               "input_tokens": 2006,
-              "output_tokens": 300
+              "output_tokens": 300,
+              "cached_tokens": 1920,
+              "vendor": {
+                "total_tokens": 2306,
+                "completion_tokens_details": {
+                  "reasoning_tokens": 250
+                }
+              }
             }
           }
         ]
@@ -1461,7 +1473,13 @@
           "usage": {
             "input_tokens": 2006,
             "output_tokens": 300,
-            "cached_tokens": 1920
+            "cached_tokens": 1920,
+            "vendor": {
+              "total_tokens": 2306,
+              "completion_tokens_details": {
+                "reasoning_tokens": 250
+              }
+            }
           },
           "model_id": "local-model"
         }
@@ -1677,7 +1695,7 @@
             }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 9, "output_tokens": 20 },
+          "usage": { "input_tokens": 9, "output_tokens": 20, "vendor": { "total_tokens": 29 } },
           "model_id": "local-model"
         }
       }
@@ -3803,7 +3821,7 @@
             { "kind": "text", "text": "Here is what I can say." }
           ],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 9, "output_tokens": 14 },
+          "usage": { "input_tokens": 9, "output_tokens": 14, "vendor": { "total_tokens": 23 } },
           "model_id": "local-model"
         }
       }
@@ -3860,7 +3878,7 @@
             { "kind": "text", "text": "Here is what I can say." }
           ],
           "finish_reason": { "kind": "filtered", "reason": { "kind": "safety" } },
-          "usage": { "input_tokens": 9, "output_tokens": 14 },
+          "usage": { "input_tokens": 9, "output_tokens": 14, "vendor": { "total_tokens": 23 } },
           "model_id": "local-model"
         },
         "chunks": [
@@ -3881,7 +3899,7 @@
           { "kind": "model_id", "model": "local-model" },
           {
             "kind": "message_delta",
-            "usage": { "input_tokens": 9, "output_tokens": 14 }
+            "usage": { "input_tokens": 9, "output_tokens": 14, "vendor": { "total_tokens": 23 } }
           }
         ]
       }
@@ -4822,7 +4840,10 @@
           },
           "usage": {
             "input_tokens": 20,
-            "output_tokens": 4
+            "output_tokens": 4,
+            "vendor": {
+              "total_tokens": 24
+            }
           },
           "model_id": "gpt-oss-120b"
         }
@@ -13666,6 +13687,639 @@
             }
           }
         ]
+      }
+    },
+    {
+      "id": "wire/openai-chat/cache-write-and-tier-unary",
+      "description": "The tokens written to the cache are a count of their own, the tier is the response's, and vendor holds the rest of the usage",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "object": "chat.completion",
+              "created": 1765000000,
+              "model": "gpt-6-luna",
+              "service_tier": "default",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 6619,
+                "completion_tokens": 4,
+                "total_tokens": 6623,
+                "prompt_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 6616,
+                  "audio_tokens": 0
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 0
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6619,
+            "output_tokens": 4,
+            "cached_tokens": 0,
+            "cache_write_tokens": 6616,
+            "vendor": {
+              "total_tokens": 6623,
+              "prompt_tokens_details": {
+                "audio_tokens": 0
+              },
+              "completion_tokens_details": {
+                "reasoning_tokens": 0
+              }
+            }
+          },
+          "model_id": "gpt-6-luna",
+          "service_tier": "default"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 6619,
+              "output_tokens": 4,
+              "cached_tokens": 0,
+              "cache_write_tokens": 6616
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/cache-write-and-tier-stream",
+      "description": "Every event names the tier: each message_delta has it, and the end of the stream has what dispatch has",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"gpt-6-luna\",\"service_tier\":\"default\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":null}],\"usage\":null}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"gpt-6-luna\",\"service_tier\":\"default\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"gpt-6-luna\",\"service_tier\":\"default\",\"choices\":[],\"usage\":{\"prompt_tokens\":6619,\"completion_tokens\":4,\"total_tokens\":6623,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":6616,\"audio_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "ok"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "service_tier": "default"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 6619,
+              "output_tokens": 4,
+              "cached_tokens": 0,
+              "cache_write_tokens": 6616,
+              "vendor": {
+                "total_tokens": 6623,
+                "prompt_tokens_details": {
+                  "audio_tokens": 0
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 0
+                }
+              }
+            },
+            "service_tier": "default"
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6619,
+            "output_tokens": 4,
+            "cached_tokens": 0,
+            "cache_write_tokens": 6616,
+            "vendor": {
+              "total_tokens": 6623,
+              "prompt_tokens_details": {
+                "audio_tokens": 0
+              },
+              "completion_tokens_details": {
+                "reasoning_tokens": 0
+              }
+            }
+          },
+          "model_id": "gpt-6-luna",
+          "service_tier": "default"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 6619,
+              "output_tokens": 4,
+              "cached_tokens": 0,
+              "cache_write_tokens": 6616
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/service-tier-null-absent",
+      "description": "A service_tier that is null is absent, as when the provider names none",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "object": "chat.completion",
+              "created": 1765000000,
+              "model": "gpt-6-luna",
+              "service_tier": null,
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/service-tier-empty-absent",
+      "description": "An empty service_tier names no tier, so it is absent and never an empty text",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "object": "chat.completion",
+              "created": 1765000000,
+              "model": "gpt-6-luna",
+              "service_tier": "",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "model_id": "gpt-6-luna"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/service-tier-without-usage-stream",
+      "description": "The tier is read also when the stream reports no count; a later null takes nothing away",
+      "mode": "stream",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"gpt-6-luna\",\"service_tier\":\"priority\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":null}],\"usage\":null}\n\n"
+              },
+              {
+                "data": "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1765000000,\"model\":\"gpt-6-luna\",\"service_tier\":null,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n"
+              },
+              {
+                "data": "data: [DONE]\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "ok"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "service_tier": "priority"
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "model_id": "gpt-6-luna",
+          "service_tier": "priority"
+        }
+      }
+    },
+    {
+      "id": "wire/openai-chat/usage-details-null",
+      "description": "A null in the place of prompt_tokens_details holds no count and is not passed on",
+      "mode": "unary",
+      "profile": {
+        "id": "compat-tck",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "object": "chat.completion",
+              "created": 1765000000,
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 9,
+                "completion_tokens": 2,
+                "total_tokens": 11,
+                "prompt_tokens_details": null
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 9,
+            "output_tokens": 2,
+            "vendor": {
+              "total_tokens": 11
+            }
+          },
+          "model_id": "qwen3-coder"
+        }
       }
     }
   ]

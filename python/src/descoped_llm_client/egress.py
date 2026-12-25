@@ -610,9 +610,11 @@ class PermitGuard:
             self._headers = capture_safe_headers(headers)
 
     def stated(self, usage: TokenUsage | None) -> None:
-        """Notes the usage the answer has stated so far; None when it has stated none."""
+        """Notes the counts the answer has stated so far, without the ``vendor``; None when it has
+        stated none."""
         if usage is None:
             return
+        usage = replace(usage, vendor={})
         self._usage = usage
         if self._call is not None:
             self._call.usage = usage

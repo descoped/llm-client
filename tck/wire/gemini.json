@@ -76,7 +76,14 @@
             { "kind": "text", "text": "Oslo" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 14, "output_tokens": 12, "cached_tokens": 4 },
+          "usage": {
+            "input_tokens": 14,
+            "output_tokens": 12,
+            "cached_tokens": 4,
+            "vendor": {
+              "thoughtsTokenCount": 9
+            }
+          },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -282,7 +289,10 @@
           "usage": {
             "input_tokens": 14,
             "output_tokens": 12,
-            "cached_tokens": 4
+            "cached_tokens": 4,
+            "vendor": {
+              "thoughtsTokenCount": 9
+            }
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -1227,7 +1237,13 @@
           {"kind": "tool_use_delta", "partial_args": "{}"},
           {"kind": "tool_use_signature", "signature": "fc-sig-1"},
           {"kind": "tool_use_stop"},
-          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {"input_tokens": 9, "output_tokens": 7}}
+          {"kind": "message_delta", "finish_reason": {"kind": "end_turn"}, "usage": {
+            "input_tokens": 9,
+            "output_tokens": 7,
+            "vendor": {
+              "thoughtsTokenCount": 2
+            }
+          }}
         ],
         "response": {
           "content": [
@@ -1235,7 +1251,7 @@
             { "kind": "tool_use", "id": "fc-1", "name": "ping", "input": {}, "signature": "fc-sig-1" }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 9, "output_tokens": 7 },
+          "usage": { "input_tokens": 9, "output_tokens": 7, "vendor": { "thoughtsTokenCount": 2 } },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -1444,7 +1460,10 @@
             }
           },
           "usage": {
-            "input_tokens": 12
+            "input_tokens": 12,
+            "vendor": {
+              "totalTokenCount": 12
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -2001,7 +2020,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -2159,7 +2181,7 @@
         "response": {
           "content": [{"kind": "text", "text": "Bergen."}],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 12, "output_tokens": 9 },
+          "usage": { "input_tokens": 12, "output_tokens": 9, "vendor": { "totalTokenCount": 21 } },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -2216,7 +2238,7 @@
             { "kind": "text", "text": "Hello" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 9 },
+          "usage": { "input_tokens": 5, "output_tokens": 9, "vendor": { "thoughtsTokenCount": 7 } },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -2262,7 +2284,7 @@
             { "kind": "text", "text": "Hello" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 5, "output_tokens": 9 },
+          "usage": { "input_tokens": 5, "output_tokens": 9, "vendor": { "thoughtsTokenCount": 7 } },
           "model_id": "gemini-3.8-flash"
         },
         "chunks": [
@@ -2278,7 +2300,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 5, "output_tokens": 9 }
+            "usage": { "input_tokens": 5, "output_tokens": 9, "vendor": { "thoughtsTokenCount": 7 } }
           }
         ]
       }
@@ -2385,7 +2407,10 @@
           },
           "usage": {
             "input_tokens": 5,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "thoughtsTokenCount": 7
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -2468,7 +2493,10 @@
           },
           "usage": {
             "input_tokens": 5,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "thoughtsTokenCount": 7
+            }
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -2519,7 +2547,10 @@
             },
             "usage": {
               "input_tokens": 5,
-              "output_tokens": 9
+              "output_tokens": 9,
+              "vendor": {
+                "thoughtsTokenCount": 7
+              }
             }
           }
         ]
@@ -2595,7 +2626,16 @@
         "response": {
           "content": [{"kind": "text", "text": "Hello"}],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 23, "output_tokens": 9, "cached_tokens": 16 },
+          "usage": {
+            "input_tokens": 23,
+            "output_tokens": 9,
+            "cached_tokens": 16,
+            "vendor": {
+              "toolUsePromptTokenCount": 3,
+              "thoughtsTokenCount": 7,
+              "totalTokenCount": 32
+            }
+          },
           "model_id": "gemini-3.8-flash"
         },
         "chunks": [
@@ -2604,14 +2644,32 @@
           { "kind": "text_delta", "text": "Hel" },
           {
             "kind": "message_delta",
-            "usage": { "input_tokens": 23, "output_tokens": 7, "cached_tokens": 16 }
+            "usage": {
+              "input_tokens": 23,
+              "output_tokens": 7,
+              "cached_tokens": 16,
+              "vendor": {
+                "toolUsePromptTokenCount": 3,
+                "thoughtsTokenCount": 7,
+                "totalTokenCount": 30
+              }
+            }
           },
           { "kind": "model_id", "model": "gemini-3.8-flash" },
           { "kind": "text_delta", "text": "lo" },
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 23, "output_tokens": 9, "cached_tokens": 16 }
+            "usage": {
+              "input_tokens": 23,
+              "output_tokens": 9,
+              "cached_tokens": 16,
+              "vendor": {
+                "toolUsePromptTokenCount": 3,
+                "thoughtsTokenCount": 7,
+                "totalTokenCount": 32
+              }
+            }
           }
         ]
       }
@@ -2685,7 +2743,7 @@
             }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 12, "output_tokens": 9 },
+          "usage": { "input_tokens": 12, "output_tokens": 9, "vendor": { "totalTokenCount": 21 } },
           "model_id": "gemini-3.8-flash"
         }
       }
@@ -2751,7 +2809,7 @@
             }
           ],
           "finish_reason": { "kind": "tool_use" },
-          "usage": { "input_tokens": 12, "output_tokens": 9 },
+          "usage": { "input_tokens": 12, "output_tokens": 9, "vendor": { "totalTokenCount": 21 } },
           "model_id": "gemini-3.8-flash"
         },
         "chunks": [
@@ -2766,7 +2824,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 12, "output_tokens": 9 }
+            "usage": { "input_tokens": 12, "output_tokens": 9, "vendor": { "totalTokenCount": 21 } }
           }
         ]
       }
@@ -3095,7 +3153,10 @@
             "kind": "end_turn"
           },
           "usage": {
-            "output_tokens": 5
+            "output_tokens": 5,
+            "vendor": {
+              "thoughtsTokenCount": 1.5
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -3182,7 +3243,10 @@
             "kind": "end_turn"
           },
           "usage": {
-            "output_tokens": 5
+            "output_tokens": 5,
+            "vendor": {
+              "thoughtsTokenCount": 1e1
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -3269,7 +3333,10 @@
             "kind": "end_turn"
           },
           "usage": {
-            "output_tokens": 9007199254740991
+            "output_tokens": 9007199254740991,
+            "vendor": {
+              "thoughtsTokenCount": 2
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -5767,7 +5834,10 @@
           "usage": {
             "input_tokens": 14,
             "output_tokens": 12,
-            "cached_tokens": 4
+            "cached_tokens": 4,
+            "vendor": {
+              "thoughtsTokenCount": 9
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -5875,7 +5945,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -5983,7 +6056,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -6091,7 +6167,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -6216,7 +6295,10 @@
           "usage": {
             "input_tokens": 14,
             "output_tokens": 12,
-            "cached_tokens": 4
+            "cached_tokens": 4,
+            "vendor": {
+              "thoughtsTokenCount": 9
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -7773,7 +7855,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -7805,7 +7890,10 @@
             "kind": "message_delta",
             "usage": {
               "input_tokens": 12,
-              "output_tokens": 9
+              "output_tokens": 9,
+              "vendor": {
+                "totalTokenCount": 21
+              }
             }
           }
         ]
@@ -7966,7 +8054,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -7997,7 +8088,10 @@
             "kind": "message_delta",
             "usage": {
               "input_tokens": 12,
-              "output_tokens": 9
+              "output_tokens": 9,
+              "vendor": {
+                "totalTokenCount": 21
+              }
             }
           }
         ]
@@ -8088,7 +8182,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -8770,7 +8867,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 25 },
+          "usage": { "input_tokens": 20, "output_tokens": 25, "vendor": { "totalTokenCount": 45 } },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -8890,7 +8987,10 @@
           },
           "usage": {
             "input_tokens": 20,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 29
+            }
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -8986,7 +9086,7 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 20, "output_tokens": 25 }
+            "usage": { "input_tokens": 20, "output_tokens": 25, "vendor": { "totalTokenCount": 45 } }
           }
         ],
         "response": {
@@ -9028,7 +9128,7 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 25 },
+          "usage": { "input_tokens": 20, "output_tokens": 25, "vendor": { "totalTokenCount": 45 } },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -9194,7 +9294,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         },
@@ -9310,7 +9413,10 @@
             "kind": "message_delta",
             "usage": {
               "input_tokens": 12,
-              "output_tokens": 9
+              "output_tokens": 9,
+              "vendor": {
+                "totalTokenCount": 21
+              }
             }
           }
         ]
@@ -9531,7 +9637,10 @@
           },
           "usage": {
             "input_tokens": 12,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "totalTokenCount": 21
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -9643,7 +9752,14 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 452, "output_tokens": 56 },
+          "usage": {
+            "input_tokens": 452,
+            "output_tokens": 56,
+            "vendor": {
+              "toolUsePromptTokenCount": 426,
+              "totalTokenCount": 508
+            }
+          },
           "model_id": "gemini-3.5-flash-lite"
         }
       }
@@ -10282,7 +10398,11 @@
           },
           "usage": {
             "input_tokens": 1770,
-            "output_tokens": 441
+            "output_tokens": 441,
+            "vendor": {
+              "toolUsePromptTokenCount": 1560,
+              "thoughtsTokenCount": 184
+            }
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -10444,7 +10564,11 @@
             },
             "usage": {
               "input_tokens": 1770,
-              "output_tokens": 441
+              "output_tokens": 441,
+              "vendor": {
+                "toolUsePromptTokenCount": 1560,
+                "thoughtsTokenCount": 184
+              }
             }
           }
         ],
@@ -10494,7 +10618,11 @@
           },
           "usage": {
             "input_tokens": 1770,
-            "output_tokens": 441
+            "output_tokens": 441,
+            "vendor": {
+              "toolUsePromptTokenCount": 1560,
+              "thoughtsTokenCount": 184
+            }
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -10697,7 +10825,11 @@
           },
           "usage": {
             "input_tokens": 1770,
-            "output_tokens": 441
+            "output_tokens": 441,
+            "vendor": {
+              "toolUsePromptTokenCount": 1560,
+              "thoughtsTokenCount": 184
+            }
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -10905,7 +11037,11 @@
           },
           "usage": {
             "input_tokens": 1770,
-            "output_tokens": 441
+            "output_tokens": 441,
+            "vendor": {
+              "toolUsePromptTokenCount": 1560,
+              "thoughtsTokenCount": 184
+            }
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -11068,7 +11204,10 @@
           },
           "usage": {
             "input_tokens": 1310,
-            "output_tokens": 57
+            "output_tokens": 57,
+            "vendor": {
+              "thoughtsTokenCount": 20
+            }
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -11198,7 +11337,10 @@
             },
             "usage": {
               "input_tokens": 1310,
-              "output_tokens": 57
+              "output_tokens": 57,
+              "vendor": {
+                "thoughtsTokenCount": 20
+              }
             }
           }
         ],
@@ -11225,7 +11367,10 @@
           },
           "usage": {
             "input_tokens": 1310,
-            "output_tokens": 57
+            "output_tokens": 57,
+            "vendor": {
+              "thoughtsTokenCount": 20
+            }
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -11427,7 +11572,10 @@
           },
           "usage": {
             "input_tokens": 1310,
-            "output_tokens": 57
+            "output_tokens": 57,
+            "vendor": {
+              "thoughtsTokenCount": 20
+            }
           },
           "model_id": "gemini-3.5-flash-lite"
         }
@@ -11741,7 +11889,12 @@
           },
           "usage": {
             "input_tokens": 5300,
-            "output_tokens": 126
+            "output_tokens": 126,
+            "vendor": {
+              "toolUsePromptTokenCount": 5191,
+              "thoughtsTokenCount": 31,
+              "totalTokenCount": 5426
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -11931,7 +12084,10 @@
           },
           "usage": {
             "input_tokens": 40,
-            "output_tokens": 4
+            "output_tokens": 4,
+            "vendor": {
+              "totalTokenCount": 44
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -12952,7 +13108,10 @@
           },
           "usage": {
             "input_tokens": 5,
-            "output_tokens": 9
+            "output_tokens": 9,
+            "vendor": {
+              "thoughtsTokenCount": 7
+            }
           },
           "model_id": "gemini-3.8-flash"
         }
@@ -13602,6 +13761,317 @@
       "expected": {
         "outcome": "error",
         "error": { "kind": "status", "message": "Something went wrong." }
+      }
+    },
+    {
+      "id": "wire/gemini/service-tier-and-vendor-unary",
+      "description": "The tier of usageMetadata is the response's; vendor holds the rest, with the two parts of a total that the totals do not show; Gemini reports no tokens written to a cache",
+      "mode": "unary",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "serviceTier": "flex"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "candidates": [
+                {
+                  "content": {
+                    "role": "model",
+                    "parts": [
+                      {
+                        "text": "ok"
+                      }
+                    ]
+                  },
+                  "finishReason": "STOP",
+                  "index": 0
+                }
+              ],
+              "usageMetadata": {
+                "promptTokenCount": 14,
+                "toolUsePromptTokenCount": 6,
+                "candidatesTokenCount": 2,
+                "thoughtsTokenCount": 9,
+                "totalTokenCount": 31,
+                "cachedContentTokenCount": 4,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 14
+                  }
+                ],
+                "serviceTier": "flex"
+              },
+              "modelVersion": "gemini-3.5-flash-lite",
+              "responseId": "r-1"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 11,
+            "cached_tokens": 4,
+            "vendor": {
+              "toolUsePromptTokenCount": 6,
+              "thoughtsTokenCount": 9,
+              "totalTokenCount": 31,
+              "promptTokensDetails": [
+                {
+                  "modality": "TEXT",
+                  "tokenCount": 14
+                }
+              ]
+            }
+          },
+          "model_id": "gemini-3.5-flash-lite",
+          "service_tier": "flex"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 11,
+              "cached_tokens": 4
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/gemini/service-tier-and-vendor-stream",
+      "description": "A later usageMetadata replaces what it names, and what it leaves out stands, the tier too",
+      "mode": "stream",
+      "profile": {
+        "id": "gemini-tck",
+        "kind": "gemini"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "AIza-tck-secret"
+      },
+      "request": {
+        "model": "gemini-3.5-flash-lite",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "serviceTier": "flex"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent",
+            "query": {
+              "alt": "sse"
+            }
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"o\"}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":14,\"toolUsePromptTokenCount\":6,\"candidatesTokenCount\":1,\"thoughtsTokenCount\":9,\"totalTokenCount\":30,\"cachedContentTokenCount\":4,\"promptTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":14}],\"serviceTier\":\"flex\"},\"modelVersion\":\"gemini-3.5-flash-lite\",\"responseId\":\"r-1\"}\n\n"
+              },
+              {
+                "data": "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"k\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":14,\"toolUsePromptTokenCount\":6,\"candidatesTokenCount\":2,\"thoughtsTokenCount\":9,\"totalTokenCount\":31,\"cachedContentTokenCount\":4,\"promptTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":14}]},\"modelVersion\":\"gemini-3.5-flash-lite\",\"responseId\":\"r-1\"}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "text_delta",
+            "text": "o"
+          },
+          {
+            "kind": "message_delta",
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 10,
+              "cached_tokens": 4,
+              "vendor": {
+                "toolUsePromptTokenCount": 6,
+                "thoughtsTokenCount": 9,
+                "totalTokenCount": 30,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 14
+                  }
+                ]
+              }
+            },
+            "service_tier": "flex"
+          },
+          {
+            "kind": "model_id",
+            "model": "gemini-3.5-flash-lite"
+          },
+          {
+            "kind": "text_delta",
+            "text": "k"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 11,
+              "cached_tokens": 4,
+              "vendor": {
+                "toolUsePromptTokenCount": 6,
+                "thoughtsTokenCount": 9,
+                "totalTokenCount": 31,
+                "promptTokensDetails": [
+                  {
+                    "modality": "TEXT",
+                    "tokenCount": 14
+                  }
+                ]
+              }
+            },
+            "service_tier": "flex"
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 11,
+            "cached_tokens": 4,
+            "vendor": {
+              "toolUsePromptTokenCount": 6,
+              "thoughtsTokenCount": 9,
+              "totalTokenCount": 31,
+              "promptTokensDetails": [
+                {
+                  "modality": "TEXT",
+                  "tokenCount": 14
+                }
+              ]
+            }
+          },
+          "model_id": "gemini-3.5-flash-lite",
+          "service_tier": "flex"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 11,
+              "cached_tokens": 4
+            }
+          }
+        }
       }
     }
   ]

@@ -249,7 +249,7 @@ func (c geminiChat) Dispatch(ctx context.Context, req LlmRequest) (*LlmResponse,
 		return nil, err
 	}
 
-	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readGeminiUsage).withMCPTokens(req),
+	return unaryCall(p.egress, ctx, dispatchCall(req.Model, readGeminiCounts).withMCPTokens(req),
 		p.attemptRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyGeminiError(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
@@ -889,10 +889,22 @@ func mapGeminiFinishReason(raw string) FinishReason {
 	}
 }
 
-// readGeminiUsage is the usage of an answer or an event.
-func readGeminiUsage(answer map[string]any) *TokenUsage {
+// geminiUsage keeps toolUsePromptTokenCount and thoughtsTokenCount in Vendor: the totals do not show them.
+var geminiUsage = usageForm{counts: geminiUsageCounts, named: map[string][]string{
+	"promptTokenCount":        nil,
+	"candidatesTokenCount":    nil,
+	"cachedContentTokenCount": nil,
+	"serviceTier":             nil,
+}}
+
+// readGeminiCounts is the counts of a unary answer.
+func readGeminiCounts(answer map[string]any) *TokenUsage {
 	usage, _ := jsonMap(answer, "usageMetadata")
-	inputTokens, outputTokens := geminiTokenCounts(answer)
+	return geminiUsageCounts(usage)
+}
+
+func geminiUsageCounts(usage map[string]any) *TokenUsage {
+	inputTokens, outputTokens := geminiMetadataCounts(usage)
 	return reportedUsage(TokenUsage{
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
@@ -982,7 +994,9 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 	if !ok || modelID == "" {
 		modelID = fallbackModel
 	}
-	usage := readGeminiUsage(val)
+	metadata, _ := jsonMap(val, "usageMetadata")
+	usage := geminiUsage.readUsage(metadata)
+	serviceTier := nonEmptyString(metadata, "serviceTier")
 
 	cand, _ := geminiFirstCandidate(val)
 	if cand == nil {
@@ -995,6 +1009,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 			FinishReason: fr,
 			Usage:        usage,
 			ModelID:      modelID,
+			ServiceTier:  serviceTier,
 		}, nil
 	}
 
@@ -1040,6 +1055,7 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 		FinishReason: finishReason,
 		Usage:        usage,
 		ModelID:      modelID,
+		ServiceTier:  serviceTier,
 	}, nil
 }
 
@@ -1202,12 +1218,12 @@ type geminiStreamTranslator struct {
 	signatures uint64
 	// textSigned is whether the last block is a text that its signature ended.
 	textSigned bool
-	// usageCounts holds the counts of usageMetadata so far.
-	usageCounts map[string]any
+	// usageSoFar holds what the usageMetadata of the events have said.
+	usageSoFar streamUsage
 }
 
 func (t *geminiStreamTranslator) usage() *TokenUsage {
-	return readGeminiUsage(map[string]any{"usageMetadata": t.usageCounts})
+	return t.usageSoFar.stated(geminiUsage)
 }
 
 func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error) {
@@ -1221,9 +1237,10 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 	}
 	// Before anything that can fail: an event that fails states its usage too (spec §6.5).
 	var usage *TokenUsage
-	if counts, ok := jsonMap(val, "usageMetadata"); ok {
-		t.usageCounts = mergeCounts(t.usageCounts, counts)
-		usage = t.usage()
+	if metadata, ok := jsonMap(val, "usageMetadata"); ok {
+		t.usageSoFar.add(metadata)
+		t.usageSoFar.nameTier(nonEmptyString(metadata, "serviceTier"))
+		usage = t.usageSoFar.read(geminiUsage)
 	}
 
 	if err := refuseGeminiError(val, t.model); err != nil {
@@ -1250,6 +1267,7 @@ func (t *geminiStreamTranslator) translate(ev SSEEvent) ([]StreamingChunk, error
 		chunks = append(chunks, MessageDeltaChunk{
 			FinishReason: finishReason,
 			Usage:        usage,
+			ServiceTier:  t.usageSoFar.serviceTier(),
 		})
 	}
 	return chunks, nil

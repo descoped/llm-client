@@ -82,7 +82,16 @@
             { "kind": "text", "text": "Hello!" }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 15, "output_tokens": 42, "cached_tokens": 5 },
+          "usage": {
+            "input_tokens": 15,
+            "output_tokens": 42,
+            "cached_tokens": 5,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
+          },
           "model_id": "gpt-6.2-sol-2026-11"
         },
         "observer": {
@@ -259,7 +268,12 @@
           "usage": {
             "input_tokens": 15,
             "output_tokens": 42,
-            "cached_tokens": 5
+            "cached_tokens": 5,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
           },
           "model_id": "gpt-6.2-sol-2026-11"
         },
@@ -386,7 +400,13 @@
           "usage": {
             "input_tokens": 12,
             "output_tokens": 9,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 21
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -518,7 +538,12 @@
             "kind": "end_turn"
           },
           "usage": {
-            "output_tokens": 9007199254740991
+            "output_tokens": 9007199254740991,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
           },
           "model_id": "gpt-6.2-sol-2026-11"
         },
@@ -609,7 +634,16 @@
         "response": {
           "content": [{ "kind": "text", "text": "Hello!" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 15, "output_tokens": 20, "cached_tokens": 8 },
+          "usage": {
+            "input_tokens": 15,
+            "output_tokens": 20,
+            "cached_tokens": 8,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              }
+            }
+          },
           "model_id": "gpt-6.2-sol-2026-11"
         }
       }
@@ -818,7 +852,13 @@
           "usage": {
             "input_tokens": 12,
             "output_tokens": 9,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 21
+            }
           },
           "model_id": "gpt-6-luna"
         },
@@ -852,9 +892,15 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
-              "output_tokens": 9
+              "output_tokens": 9,
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 21
+              }
             }
           }
         ]
@@ -941,7 +987,13 @@
           "usage": {
             "input_tokens": 12,
             "output_tokens": 9,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 21
+            }
           },
           "model_id": "gpt-6-luna"
         },
@@ -977,9 +1029,15 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
-              "output_tokens": 9
+              "output_tokens": 9,
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 21
+              }
             }
           }
         ]
@@ -1533,7 +1591,13 @@
           "usage": {
             "input_tokens": 12,
             "output_tokens": 9,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 21
+            }
           },
           "model_id": "gpt-6-luna"
         },
@@ -1567,9 +1631,15 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
-              "output_tokens": 9
+              "output_tokens": 9,
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 21
+              }
             }
           }
         ]
@@ -5237,7 +5307,13 @@
           "usage": {
             "input_tokens": 12,
             "output_tokens": 9,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 21
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -5309,7 +5385,15 @@
             { "kind": "text", "text": "Two pairs." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 40 },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 40,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
+          },
           "model_id": "gpt-6-luna"
         }
       }
@@ -5378,7 +5462,15 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 20, "output_tokens": 40 }
+            "usage": {
+              "input_tokens": 20,
+              "output_tokens": 40,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 30
+                }
+              }
+            }
           }
         ],
         "response": {
@@ -5392,7 +5484,15 @@
             { "kind": "text", "text": "Two pairs." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 20, "output_tokens": 40 },
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 40,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
+          },
           "model_id": "gpt-6-luna"
         }
       }
@@ -5457,7 +5557,16 @@
             { "kind": "text", "text": "2 + 2 = 4." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "usage": {
+            "input_tokens": 19,
+            "output_tokens": 40,
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
+          },
           "model_id": "qwen3-1.7b"
         }
       }
@@ -5525,7 +5634,16 @@
             { "kind": "text", "text": "2 + 2 = 4." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "usage": {
+            "input_tokens": 19,
+            "output_tokens": 40,
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
+          },
           "model_id": "qwen3-1.7b"
         }
       }
@@ -5593,7 +5711,16 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 }
+            "usage": {
+              "input_tokens": 19,
+              "output_tokens": 40,
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 30
+                }
+              }
+            }
           }
         ],
         "response": {
@@ -5602,7 +5729,16 @@
             { "kind": "text", "text": "2 + 2 = 4." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "usage": {
+            "input_tokens": 19,
+            "output_tokens": 40,
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
+          },
           "model_id": "qwen3-1.7b"
         }
       }
@@ -5677,7 +5813,16 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 }
+            "usage": {
+              "input_tokens": 19,
+              "output_tokens": 40,
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 30
+                }
+              }
+            }
           }
         ],
         "response": {
@@ -5686,7 +5831,16 @@
             { "kind": "text", "text": "2 + 2 = 4." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "usage": {
+            "input_tokens": 19,
+            "output_tokens": 40,
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
+          },
           "model_id": "qwen3-1.7b"
         }
       }
@@ -5738,7 +5892,16 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 }
+            "usage": {
+              "input_tokens": 19,
+              "output_tokens": 40,
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 30
+                }
+              }
+            }
           }
         ],
         "response": {
@@ -5747,7 +5910,16 @@
             { "kind": "text", "text": "2 + 2 = 4." }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 19, "output_tokens": 40, "cached_tokens": 0 },
+          "usage": {
+            "input_tokens": 19,
+            "output_tokens": 40,
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
+          },
           "model_id": "qwen3-1.7b"
         }
       }
@@ -12523,7 +12695,12 @@
           "usage": {
             "input_tokens": 15,
             "output_tokens": 42,
-            "cached_tokens": 5
+            "cached_tokens": 5,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 30
+              }
+            }
           },
           "model_id": "gpt-6.2-sol-2026-11"
         },
@@ -15199,7 +15376,17 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 },
+          "usage": {
+            "input_tokens": 8144,
+            "output_tokens": 96,
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 58
+              },
+              "total_tokens": 8240
+            }
+          },
           "model_id": "gpt-6-luna"
         }
       }
@@ -15327,7 +15514,17 @@
           {
             "kind": "message_delta",
             "finish_reason": { "kind": "end_turn" },
-            "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 }
+            "usage": {
+              "input_tokens": 8144,
+              "output_tokens": 96,
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 58
+                },
+                "total_tokens": 8240
+              }
+            }
           }
         ],
         "response": {
@@ -15351,7 +15548,17 @@
             }
           ],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 },
+          "usage": {
+            "input_tokens": 8144,
+            "output_tokens": 96,
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 58
+              },
+              "total_tokens": 8240
+            }
+          },
           "model_id": "gpt-6-luna"
         }
       }
@@ -15479,7 +15686,17 @@
         "response": {
           "content": [{ "kind": "text", "text": "Any time.", "phase": "final_answer" }],
           "finish_reason": { "kind": "end_turn" },
-          "usage": { "input_tokens": 8144, "output_tokens": 96, "cached_tokens": 0 },
+          "usage": {
+            "input_tokens": 8144,
+            "output_tokens": 96,
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 58
+              },
+              "total_tokens": 8240
+            }
+          },
           "model_id": "gpt-6-luna"
         }
       }
@@ -15726,7 +15943,13 @@
           "usage": {
             "input_tokens": 8144,
             "output_tokens": 96,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 58
+              },
+              "total_tokens": 8240
+            }
           },
           "model_id": "gpt-6.2-sol"
         }
@@ -15907,7 +16130,13 @@
           "usage": {
             "input_tokens": 1525,
             "output_tokens": 296,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 64
+              },
+              "total_tokens": 1821
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -16094,7 +16323,13 @@
             "usage": {
               "input_tokens": 1525,
               "output_tokens": 296,
-              "cached_tokens": 0
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 64
+                },
+                "total_tokens": 1821
+              }
             }
           }
         ],
@@ -16137,7 +16372,13 @@
           "usage": {
             "input_tokens": 1525,
             "output_tokens": 296,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 64
+              },
+              "total_tokens": 1821
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -16343,7 +16584,13 @@
           "usage": {
             "input_tokens": 1525,
             "output_tokens": 296,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 64
+              },
+              "total_tokens": 1821
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -16531,7 +16778,13 @@
             "usage": {
               "input_tokens": 1525,
               "output_tokens": 296,
-              "cached_tokens": 0
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 64
+                },
+                "total_tokens": 1821
+              }
             }
           }
         ],
@@ -16578,7 +16831,13 @@
           "usage": {
             "input_tokens": 1525,
             "output_tokens": 296,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 64
+              },
+              "total_tokens": 1821
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -16801,7 +17060,13 @@
           "usage": {
             "input_tokens": 1525,
             "output_tokens": 296,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 64
+              },
+              "total_tokens": 1821
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -16994,7 +17259,13 @@
           "usage": {
             "input_tokens": 510,
             "output_tokens": 45,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 8
+              },
+              "total_tokens": 555
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -17122,7 +17393,13 @@
             "usage": {
               "input_tokens": 510,
               "output_tokens": 45,
-              "cached_tokens": 0
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 8
+                },
+                "total_tokens": 555
+              }
             }
           }
         ],
@@ -17155,7 +17432,13 @@
           "usage": {
             "input_tokens": 510,
             "output_tokens": 45,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 8
+              },
+              "total_tokens": 555
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -17381,7 +17664,13 @@
           "usage": {
             "input_tokens": 510,
             "output_tokens": 45,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 8
+              },
+              "total_tokens": 555
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -17516,7 +17805,13 @@
           "usage": {
             "input_tokens": 510,
             "output_tokens": 45,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 8
+              },
+              "total_tokens": 555
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -17626,7 +17921,13 @@
           "usage": {
             "input_tokens": 12,
             "output_tokens": 9,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 21
+            }
           },
           "model_id": "gpt-6-luna"
         },
@@ -17659,9 +17960,15 @@
             },
             "kind": "message_delta",
             "usage": {
-              "cached_tokens": 0,
               "input_tokens": 12,
-              "output_tokens": 9
+              "output_tokens": 9,
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 21
+              }
             }
           }
         ]
@@ -17800,7 +18107,13 @@
           "usage": {
             "input_tokens": 510,
             "output_tokens": 45,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 8
+              },
+              "total_tokens": 555
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -18268,7 +18581,13 @@
           "usage": {
             "input_tokens": 16938,
             "output_tokens": 105,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 17043
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -18512,7 +18831,13 @@
           "usage": {
             "input_tokens": 16938,
             "output_tokens": 105,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 17043
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -18751,7 +19076,13 @@
             "usage": {
               "input_tokens": 16938,
               "output_tokens": 105,
-              "cached_tokens": 0
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 17043
+              }
             }
           }
         ],
@@ -18813,7 +19144,13 @@
           "usage": {
             "input_tokens": 16938,
             "output_tokens": 105,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 17043
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -19309,7 +19646,13 @@
           "usage": {
             "input_tokens": 900,
             "output_tokens": 60,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 960
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -19628,7 +19971,13 @@
             "usage": {
               "input_tokens": 900,
               "output_tokens": 60,
-              "cached_tokens": 0
+              "cached_tokens": 0,
+              "vendor": {
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 960
+              }
             }
           }
         ],
@@ -19697,7 +20046,13 @@
           "usage": {
             "input_tokens": 900,
             "output_tokens": 60,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 960
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -20048,7 +20403,13 @@
           "usage": {
             "input_tokens": 900,
             "output_tokens": 8,
-            "cached_tokens": 0
+            "cached_tokens": 0,
+            "vendor": {
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 908
+            }
           },
           "model_id": "gpt-6-luna"
         }
@@ -22340,6 +22701,318 @@
           { "kind": "model_id", "model": "gpt-6.2-sol" }
         ],
         "error": { "kind": "transient", "status": 503, "detail": "The engine is overloaded" }
+      }
+    },
+    {
+      "id": "wire/openai-responses/cache-write-and-tier-unary",
+      "description": "The tokens written to the cache are a count of their own, their lifetimes stay in vendor, and the tier that served the call is the response's",
+      "mode": "unary",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {},
+        "provider_options": {
+          "service_tier": "flex"
+        }
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "resp_1",
+              "object": "response",
+              "status": "completed",
+              "model": "gpt-6-luna",
+              "service_tier": "flex",
+              "output": [
+                {
+                  "type": "message",
+                  "id": "msg_1",
+                  "status": "completed",
+                  "role": "assistant",
+                  "content": [
+                    {
+                      "type": "output_text",
+                      "text": "ok",
+                      "annotations": []
+                    }
+                  ]
+                }
+              ],
+              "usage": {
+                "input_tokens": 6619,
+                "input_tokens_details": {
+                  "cached_tokens": 0,
+                  "cache_write_tokens": 6616,
+                  "cache_write_tokens_details": {
+                    "ttl_30m_tokens": 6616,
+                    "ttl_12h_tokens": 0
+                  }
+                },
+                "output_tokens": 5,
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 6624
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6619,
+            "output_tokens": 5,
+            "cached_tokens": 0,
+            "cache_write_tokens": 6616,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens_details": {
+                  "ttl_30m_tokens": 6616,
+                  "ttl_12h_tokens": 0
+                }
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 6624
+            }
+          },
+          "model_id": "gpt-6-luna",
+          "service_tier": "flex"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 6619,
+              "output_tokens": 5,
+              "cached_tokens": 0,
+              "cache_write_tokens": 6616
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "wire/openai-responses/cache-write-and-tier-stream",
+      "description": "The first events name the tier auto, before the call is served; the tier is that of the event that ends the answer",
+      "mode": "stream",
+      "profile": {
+        "id": "openai-tck",
+        "kind": "openai"
+      },
+      "credential": {
+        "kind": "api_key",
+        "key": "sk-tck"
+      },
+      "request": {
+        "model": "gpt-6-luna",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Hi"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/responses"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "stream_chunks": [
+              {
+                "data": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6-luna\",\"service_tier\":\"auto\",\"output\":[],\"usage\":null}}\n\n"
+              },
+              {
+                "data": "event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6-luna\",\"service_tier\":\"auto\",\"output\":[],\"usage\":null}}\n\n"
+              },
+              {
+                "data": "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\",\"annotations\":[]}}\n\n"
+              },
+              {
+                "data": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"ok\"}\n\n"
+              },
+              {
+                "data": "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"text\":\"ok\"}\n\n"
+              },
+              {
+                "data": "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\",\"annotations\":[]}]}}\n\n"
+              },
+              {
+                "data": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6-luna\",\"service_tier\":\"default\",\"output\":[{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":6619,\"input_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":6616,\"cache_write_tokens_details\":{\"ttl_30m_tokens\":6616,\"ttl_12h_tokens\":0}},\"output_tokens\":5,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":6624}}}\n\n"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "chunks": [
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "text_delta",
+            "text": "ok"
+          },
+          {
+            "kind": "model_id",
+            "model": "gpt-6-luna"
+          },
+          {
+            "kind": "message_delta",
+            "finish_reason": {
+              "kind": "end_turn"
+            },
+            "usage": {
+              "input_tokens": 6619,
+              "output_tokens": 5,
+              "cached_tokens": 0,
+              "cache_write_tokens": 6616,
+              "vendor": {
+                "input_tokens_details": {
+                  "cache_write_tokens_details": {
+                    "ttl_30m_tokens": 6616,
+                    "ttl_12h_tokens": 0
+                  }
+                },
+                "output_tokens_details": {
+                  "reasoning_tokens": 0
+                },
+                "total_tokens": 6624
+              }
+            },
+            "service_tier": "default"
+          }
+        ],
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 6619,
+            "output_tokens": 5,
+            "cached_tokens": 0,
+            "cache_write_tokens": 6616,
+            "vendor": {
+              "input_tokens_details": {
+                "cache_write_tokens_details": {
+                  "ttl_30m_tokens": 6616,
+                  "ttl_12h_tokens": 0
+                }
+              },
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 6624
+            }
+          },
+          "model_id": "gpt-6-luna",
+          "service_tier": "default"
+        },
+        "observer": {
+          "attempts": [
+            {
+              "operation": "dispatch_stream",
+              "attempt": 1,
+              "http_status": 200
+            }
+          ],
+          "call_end": {
+            "operation": "dispatch_stream",
+            "outcome": "ok",
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 6619,
+              "output_tokens": 5,
+              "cached_tokens": 0,
+              "cache_write_tokens": 6616
+            }
+          }
+        }
       }
     }
   ]

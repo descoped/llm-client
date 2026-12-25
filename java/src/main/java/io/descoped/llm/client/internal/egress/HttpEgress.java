@@ -1358,14 +1358,25 @@ public final class HttpEgress implements AutoCloseable {
             }
         }
 
-        /** Notes the usage the answer has stated so far; {@code null} when it has stated none. */
+        /**
+         * Notes the counts the answer has stated so far, without the {@code vendor}; {@code null} when
+         * it has stated none.
+         */
         void stated(@Nullable TokenUsage stated) {
             if (stated == null) {
                 return;
             }
-            usage = stated;
+            TokenUsage counts =
+                    new TokenUsage(
+                            stated.inputTokens(),
+                            stated.outputTokens(),
+                            stated.cachedTokens(),
+                            stated.cacheWriteTokens(),
+                            stated.webSearchRequests(),
+                            JsonValue.emptyObject());
+            usage = counts;
             if (call != null) {
-                call.stated(stated);
+                call.stated(counts);
             }
         }
 

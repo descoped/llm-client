@@ -1061,15 +1061,24 @@
       {"rule": "blocks in the exact order they arrived on the wire.", "cases": ["wire/anthropic/unary-thinking-and-redacted-thinking", "wire/anthropic/web-search-unary", "wire/openai-responses/reasoning-and-search-replayed-in-place", "wire/gemini/web-search-beside-own-tool"]}
     ] },
     { "section": "2.4", "digest": "ffdae166d901", "text": "- `finish_reason: FinishReason` — closed union of `{ kind: \"end_turn\" }`, `{ kin" },
-    { "section": "2.4", "digest": "e9ff2fb52b66", "text": "- `usage?: TokenUsage` — `{ input_tokens?, output_tokens?, cached_tokens?, web_s", "rules": [
+    { "section": "2.4", "digest": "a362274dfb8b", "text": "- `usage?: TokenUsage` — `{ input_tokens?, output_tokens?, cached_tokens?, cache", "rules": [
       {"rule": "is the number of searches", "cases": ["wire/anthropic/web-search-unary", "wire/openrouter/web-search-and-fetch-unary", "wire/anthropic/unary-api-key-and-three-bucket-usage"]},
       {"rule": "A count the provider does not report is absent, never zero in its place", "cases": ["wire/openai-chat/loopback-authless-unary", "wire/openai-chat/unary-cached-tokens", "vectors/aggregator/usage-with-counts-left-out", "vectors/cassette/replay-usage-left-out"]},
       {"rule": "a reported `0` is `0`", "cases": ["wire/openrouter/usage-zero-cached-tokens", "wire/decisions/without-confidence", "vectors/cassette/replay-fifo-per-digest"]},
-      {"rule": "a `usage` object without a count is refused", "cases": ["vectors/cassette/err-usage-without-a-count"]},
-      {"rule": "`usage` is absent when it reports none", "cases": ["wire/openai-chat/unary-without-usage", "wire/openai-chat/streaming-without-usage", "wire/openai-responses/streaming-completed-usage-null"]}
+      {"rule": "a `usage` object without a count,", "cases": ["vectors/cassette/err-usage-without-a-count"]},
+      {"rule": "`usage` is absent when it reports none", "cases": ["wire/openai-chat/unary-without-usage", "wire/openai-chat/streaming-without-usage", "wire/openai-responses/streaming-completed-usage-null"]},
+      {"rule": "a `JsonObject` with what else the provider's usage says", "cases": ["vectors/json-forms/llm-response-usage-vendor-and-service-tier", "vectors/json-forms/err-llm-response-usage-vendor-as-list"]},
+      {"rule": "empty when there is nothing, and then left out of the JSON form", "cases": ["vectors/json-forms/llm-response-usage-vendor-nulls", "wire/openrouter/unary-preferences-and-settled-cost"]},
+      {"rule": "five counts (non-negative integers", "cases": ["vectors/json-forms/llm-response-usage-cache-write-tokens-only", "vectors/json-forms/err-llm-response-usage-cache-write-tokens-above-bound"]},
+      {"rule": "with or without a `vendor`, is refused", "cases": ["vectors/json-forms/err-llm-response-usage-vendor-without-a-count", "vectors/json-forms/err-streaming-chunk-usage-vendor-without-a-count"]}
     ] },
     { "section": "2.4", "digest": "795237424256", "text": "- `model_id: string` — wire-reported model identifier, falling back to the reque", "rules": [
       {"rule": "falling back to the requested `model` if absent on the wire", "cases": ["wire/gemini/unary-without-model-version"]}
+    ] },
+    { "section": "2.4", "digest": "ea59951dc8a1", "text": "- `service_tier?: string` — the service tier that the provider says served the c", "rules": [
+      {"rule": "in the provider's own word", "cases": ["wire/openai-responses/cache-write-and-tier-unary", "wire/gemini/service-tier-and-vendor-unary", "wire/anthropic/cache-write-tier-region-unary", "wire/openai-chat/cache-write-and-tier-unary", "wire/openrouter/cache-write-and-tier-unary", "vectors/json-forms/err-llm-response-service-tier-as-number"]},
+      {"rule": "It can differ from the tier the caller asked for", "cases": ["wire/openai-responses/cache-write-and-tier-stream"]},
+      {"rule": "Absent when the provider names none, never empty in its place", "cases": ["wire/openai-chat/service-tier-null-absent", "wire/openai-chat/service-tier-empty-absent"]}
     ] },
     { "section": "2.4", "digest": "4e65b5c3f8fb", "text": "- `upstream_route?: UpstreamRoute` — optional routing receipt (`{ settled_cost_u", "rules": [
       {"rule": "optional routing receipt (`{ settled_cost_usd?: string, provider_receipt?: string }`), populated", "cases": ["wire/openrouter/unary-preferences-and-settled-cost", "wire/openrouter/settled-cost-plain-decimal-stream", "wire/openrouter/settled-cost-plain-decimal-unary"]}
@@ -1085,22 +1094,58 @@
       {"rule": "Adapters MUST NEVER decode, mutate, strip, or fabricate these values.", "cases": ["wire/anthropic/conversation-of-another-provider", "wire/gemini/multiturn-thought-signature-and-tool-name-recovery"]}
     ] },
     { "section": "2.4", "digest": "c8bed40c06f1", "text": "**Normative per-provider `TokenUsage` accounting:**" },
-    { "section": "2.4", "digest": "56f69c41e4db", "text": "| Provider family | `input_tokens` | `output_tokens` | `cached_tokens` |" },
-    { "section": "2.4", "digest": "e42cdee67c92", "text": "| OpenAI (Responses and Chat Completions) and OpenRouter | `wire.input_tokens` (", "rules": [
+    { "section": "2.4", "digest": "b7a261e8f9b8", "text": "| Provider family | `input_tokens` | `output_tokens` | `cached_tokens` | `cache_" },
+    { "section": "2.4", "digest": "3dafc4ff04eb", "text": "| OpenAI (Responses and Chat Completions) and OpenRouter | `wire.input_tokens` (", "rules": [
       {"rule": "**NEVER** add `reasoning_tokens`, which OpenAI already includes in `output_tokens` |", "cases": ["wire/openai-responses/unary-chat-no-reasoning-double-count", "wire/openai-chat/unary-cached-tokens", "wire/openai-chat/streaming-cached-tokens"]},
-      {"rule": "`wire.cached_tokens` |", "cases": ["wire/openai-chat/unary-cached-tokens", "wire/openai-chat/streaming-cached-tokens", "wire/openai-responses/unary-chat-no-reasoning-double-count"]}
+      {"rule": "`wire.cached_tokens` |", "cases": ["wire/openai-chat/unary-cached-tokens", "wire/openai-chat/streaming-cached-tokens", "wire/openai-responses/unary-chat-no-reasoning-double-count"]},
+      {"rule": "`wire.cache_write_tokens` |", "cases": ["wire/openai-responses/cache-write-and-tier-unary", "wire/openai-responses/cache-write-and-tier-stream", "wire/openai-chat/cache-write-and-tier-unary", "wire/openai-chat/cache-write-and-tier-stream", "wire/openrouter/cache-write-and-tier-unary", "wire/openrouter/cache-write-and-tier-stream"]}
     ] },
-    { "section": "2.4", "digest": "feb1096a16c6", "text": "| Gemini | `promptTokenCount + toolUsePromptTokenCount` | `candidatesTokenCount ", "rules": [
-      {"rule": "`promptTokenCount + toolUsePromptTokenCount` | `candidatesTokenCount + thoughtsTokenCount`", "cases": ["wire/gemini/unary-thinking-and-usage-rollout"]}
+    { "section": "2.4", "digest": "a3c4f46c4528", "text": "| Gemini | `promptTokenCount + toolUsePromptTokenCount` | `candidatesTokenCount ", "rules": [
+      {"rule": "`promptTokenCount + toolUsePromptTokenCount` | `candidatesTokenCount + thoughtsTokenCount`", "cases": ["wire/gemini/unary-thinking-and-usage-rollout"]},
+      {"rule": "Not reported, so absent |", "cases": ["wire/gemini/service-tier-and-vendor-unary", "wire/gemini/service-tier-and-vendor-stream"]}
     ] },
-    { "section": "2.4", "digest": "aacddac9fc02", "text": "| Anthropic | `usage.input_tokens + usage.cache_creation_input_tokens + usage.ca", "rules": [
-      {"rule": "`usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens`", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage"]}
+    { "section": "2.4", "digest": "e93b8783cbb7", "text": "| Anthropic | `usage.input_tokens + usage.cache_creation_input_tokens + usage.ca", "rules": [
+      {"rule": "`usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens`", "cases": ["wire/anthropic/unary-api-key-and-three-bucket-usage"]},
+      {"rule": "| `usage.cache_creation_input_tokens` |", "cases": ["wire/anthropic/cache-write-tier-region-unary", "wire/anthropic/cache-write-tier-region-stream"]}
     ] },
     { "section": "2.4", "digest": "ad4a1b9d2952", "text": "A sum adds the counts that are reported, and is absent when none of them is. A m", "rules": [
       {"rule": "A sum adds the counts that are reported, and is absent when none of them is.", "cases": ["wire/gemini/usage-counts-not-non-negative-integers-unreported", "wire/gemini/usage-counts-written-with-fraction-or-exponent-unreported"]}
     ] },
     { "section": "2.4", "digest": "b92edb20f3eb", "text": "`web_search_requests` is `usage.server_tool_use.web_search_requests` on Anthropi", "rules": [
       {"rule": "The other providers report no such count, so it is absent there.", "cases": ["wire/anthropic/web-search-unary", "wire/openrouter/web-search-and-fetch-unary", "wire/openai-responses/web-search-unary", "wire/gemini/web-search-unary"]}
+    ] },
+    { "section": "2.4", "digest": "d007712b978f", "text": "`cached_tokens` and `cache_write_tokens` are the parts of `input_tokens` that th", "rules": [
+      {"rule": "They do not overlap", "cases": ["wire/anthropic/cache-write-tier-region-unary", "wire/anthropic/cache-write-tier-region-stream", "wire/openai-responses/cache-write-and-tier-unary", "wire/openai-responses/cache-write-and-tier-stream"]},
+      {"rule": "are those of `input_tokens_details` on Responses and of `prompt_tokens_details` on Chat Completions and OpenRouter", "cases": ["wire/openai-responses/cache-write-and-tier-unary", "wire/openai-responses/cache-write-and-tier-stream", "wire/openai-chat/cache-write-and-tier-unary", "wire/openai-chat/cache-write-and-tier-stream", "wire/openrouter/cache-write-and-tier-unary", "wire/openrouter/cache-write-and-tier-stream"]}
+    ] },
+    { "section": "2.4", "digest": "bc76b39cf10f", "text": "**The `vendor` of a `TokenUsage`** holds the fields of the provider's `usage` (G", "rules": [
+      {"rule": "as received, without the ones that a count above, or `service_tier`, is read from", "cases": ["wire/anthropic/cache-write-tier-region-unary", "wire/anthropic/cache-write-tier-region-stream", "wire/openrouter/cache-write-and-tier-unary", "wire/openrouter/cache-write-and-tier-stream"]}
+    ] },
+    { "section": "2.4", "digest": "82d9c61a293b", "text": "| Provider family | Left out of `vendor` |" },
+    { "section": "2.4", "digest": "95b78badeb96", "text": "| OpenAI Responses | `input_tokens`, `output_tokens`, and `cached_tokens` and `c", "rules": [
+      {"rule": "`cached_tokens` and `cache_write_tokens` of `input_tokens_details`", "cases": ["wire/openai-responses/cache-write-and-tier-unary", "wire/openai-responses/cache-write-and-tier-stream"]}
+    ] },
+    { "section": "2.4", "digest": "d676bc051f7e", "text": "| Chat Completions and OpenRouter | `prompt_tokens`, `completion_tokens`, `cache", "rules": [
+      {"rule": "`cached_tokens` and `cache_write_tokens` of `prompt_tokens_details`", "cases": ["wire/openai-chat/cache-write-and-tier-unary", "wire/openai-chat/cache-write-and-tier-stream", "wire/openrouter/cache-write-and-tier-unary", "wire/openrouter/cache-write-and-tier-stream"]},
+      {"rule": "`web_search_requests` of `server_tool_use_details`", "cases": ["wire/openrouter/web-search-and-fetch-unary"]}
+    ] },
+    { "section": "2.4", "digest": "a561d32b5046", "text": "| Gemini | `promptTokenCount`, `candidatesTokenCount`, `cachedContentTokenCount`", "rules": [
+      {"rule": "`toolUsePromptTokenCount` and `thoughtsTokenCount` stay", "cases": ["wire/gemini/service-tier-and-vendor-unary", "wire/gemini/service-tier-and-vendor-stream"]}
+    ] },
+    { "section": "2.4", "digest": "bb2b033f8b9d", "text": "| Anthropic | `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `c", "rules": [
+      {"rule": "`cache_read_input_tokens`, `service_tier`, and `web_search_requests` of `server_tool_use`", "cases": ["wire/anthropic/cache-write-tier-region-unary", "wire/anthropic/cache-write-tier-region-stream", "wire/anthropic/web-search-unary"]}
+    ] },
+    { "section": "2.4", "digest": "b87f81ebb820", "text": "- An object that a field is taken out of is left out too when nothing else is in", "rules": [
+      {"rule": "is left out too when nothing else is in it", "cases": ["wire/openai-chat/unary-cached-tokens"]},
+      {"rule": "a value in its place that is no object", "cases": ["wire/openai-chat/usage-details-null"]}
+    ] },
+    { "section": "2.4", "digest": "dd52e9bdb62e", "text": "- llm-client reads nothing in `vendor`. What only one provider reports is there,", "rules": [
+      {"rule": "What only one provider reports is there", "cases": ["wire/anthropic/cache-write-tier-region-unary", "wire/anthropic/cache-write-tier-region-stream"]}
+    ] },
+    { "section": "2.4", "digest": "2ab7dfc17593", "text": "`service_tier` is the `service_tier` of Anthropic's `usage`, the `serviceTier` o", "rules": [
+      {"rule": "is the `service_tier` of Anthropic's `usage`, the `serviceTier` of Gemini's `usageMetadata`, and the top-level `service_tier`", "cases": ["wire/anthropic/cache-write-tier-region-unary", "wire/anthropic/cache-write-tier-region-stream", "wire/openai-responses/cache-write-and-tier-unary", "wire/openai-responses/cache-write-and-tier-stream", "wire/openai-chat/cache-write-and-tier-unary", "wire/openai-chat/cache-write-and-tier-stream", "wire/gemini/service-tier-and-vendor-unary", "wire/gemini/service-tier-and-vendor-stream", "wire/openrouter/cache-write-and-tier-unary", "wire/openrouter/cache-write-and-tier-stream"]},
+      {"rule": "It is read whether or not there is a count", "cases": ["wire/openai-chat/service-tier-without-usage-stream"]},
+      {"rule": "A value that is not a non-empty string counts as absent", "cases": ["wire/openai-chat/service-tier-null-absent", "wire/openai-chat/service-tier-empty-absent"]}
     ] },
     { "section": "2.5", "digest": "e064707491a0", "text": "A `Provider` is the connection to one provider instance: its profile, its creden" },
     { "section": "2.5", "digest": "8a09a16a64c8", "text": "the model list it makes no call of its own; each kind of call goes through a cal" },
@@ -1496,7 +1541,9 @@
     { "section": "4.1", "digest": "18ea271a6c96", "text": "| `tool_use_delta` | `partial_args: string` | Appends a JSON fragment to the cur" },
     { "section": "4.1", "digest": "2bfad8fccedc", "text": "| `tool_use_signature` | `signature: string` | Appends an opaque signature to th" },
     { "section": "4.1", "digest": "b21677a0b2d3", "text": "| `tool_use_stop` | *(none)* | Closes the currently open tool call and parses it" },
-    { "section": "4.1", "digest": "36345b7fc52d", "text": "| `message_delta` | `finish_reason?: FinishReason`, `usage?: TokenUsage` | Updat" },
+    { "section": "4.1", "digest": "c6230a884b2f", "text": "| `message_delta` | `finish_reason?: FinishReason`, `usage?: TokenUsage`, `servi", "rules": [
+      {"rule": "`service_tier?: string`", "cases": ["vectors/json-forms/streaming-chunk-message-delta-service-tier", "vectors/json-forms/streaming-chunk-message-delta-service-tier-only"]}
+    ] },
     { "section": "4.1", "digest": "da21c1083527", "text": "| `model_id` | `model: string` | Sets or updates the served model ID (always emi" },
     { "section": "4.1", "digest": "b7a516a4aa5a", "text": "| `upstream_route` | `route: UpstreamRoute` | Sets or updates the upstream routi" },
     { "section": "4.1", "digest": "347523949db9", "text": "The sequence a stream delivers is part of the contract. It starts with a `model_", "rules": [
@@ -1509,7 +1556,7 @@
       {"rule": "into the exact `LlmResponse` that unary `dispatch` would return for", "cases": ["vectors/aggregator/text-and-split-message-delta", "wire/anthropic/web-search-beside-own-tool", "wire/anthropic/web-search-cut-off-stream", "wire/anthropic/web-search-cut-off-unary", "wire/anthropic/web-search-replayed", "wire/anthropic/web-search-stream", "wire/anthropic/web-search-unary", "wire/openai-responses/web-search-replayed", "wire/openai-responses/web-search-stream", "wire/openai-responses/web-search-unary", "wire/openai-chat/length-cut-after-tool-name-stream", "wire/openai-chat/length-cut-after-tool-name-unary", "wire/openai-chat/length-cut-between-tool-calls-stream", "wire/openai-chat/length-cut-between-tool-calls-unary", "wire/gemini/web-search-text-in-two-blocks-stream", "wire/gemini/web-search-text-in-two-blocks-unary"]},
       {"rule": "a refusal beside content on Chat Completions", "cases": ["wire/openai-chat/streaming-refusal-beside-content", "wire/openai-chat/streaming-refusal-parity", "wire/openai-chat/unary-refusal", "wire/openai-chat/unary-refusal-beside-content"]}
     ] },
-    { "section": "4.2", "digest": "75944da6f81d", "text": "**Internal state:** `content` (list of completed `ContentBlock`s), `text_buf`, `" },
+    { "section": "4.2", "digest": "5328ca0a45f9", "text": "**Internal state:** `content` (list of completed `ContentBlock`s), `text_buf`, `" },
     { "section": "4.2", "digest": "ca9a9a094d45", "text": "**Flush helpers:**" },
     { "section": "4.2", "digest": "4e14e8d6f1d1", "text": "- **`flush_text()`:** If `text_buf` is non-empty, OR `text_signature_buf` is pre", "rules": [
       {"rule": "An empty `text_buf` without a signature is discarded.", "cases": ["vectors/aggregator/empty-deltas-make-no-block"]},
@@ -1580,8 +1627,10 @@
     { "section": "4.2", "digest": "eccacb62d83a", "text": "- Append `{ kind: \"tool_use\", id, name, input, toolset?, signature?, namespace? ", "rules": [
       {"rule": "and set `saw_tool_use = true`.", "cases": ["vectors/aggregator/tool-use-toolset", "vectors/aggregator/tool-use-namespace", "vectors/aggregator/tool-use-with-signature-and-end-turn-parity"]}
     ] },
-    { "section": "4.2", "digest": "40131975f46d", "text": "- **`message_delta`:** Update `finish_reason` if `finish_reason` is non-null, an", "rules": [
-      {"rule": "so split vendor frames preserve the latest non-null value of each", "cases": ["vectors/aggregator/text-and-split-message-delta", "vectors/aggregator/latest-metadata-wins"]}
+    { "section": "4.2", "digest": "b1b6bfbf692c", "text": "- **`message_delta`:** Update `finish_reason` if `finish_reason` is non-null, up", "rules": [
+      {"rule": "so split vendor frames preserve the latest non-null value of each", "cases": ["vectors/aggregator/text-and-split-message-delta", "vectors/aggregator/latest-metadata-wins"]},
+      {"rule": "update `service_tier` if `service_tier` is non-null", "cases": ["vectors/aggregator/latest-service-tier-and-whole-usage-win"]},
+      {"rule": "A `usage` replaces the earlier one whole, its `vendor` too", "cases": ["vectors/aggregator/latest-service-tier-and-whole-usage-win"]}
     ] },
     { "section": "4.2", "digest": "aba928f82e6a", "text": "- **`model_id`:** Set `model_id = model` (latest value wins).", "rules": [
       {"rule": "Set `model_id = model` (latest value wins).", "cases": ["vectors/aggregator/latest-metadata-wins"]}
@@ -1605,9 +1654,10 @@
       {"rule": "normalize `finish_reason` to `{ kind: \"tool_use\" }`.", "cases": ["vectors/aggregator/tool-use-with-signature-and-end-turn-parity"]},
       {"rule": "so a tool call never hides a `malformed_output`.", "cases": ["vectors/aggregator/malformed-output-with-tool-use", "wire/anthropic/schema-enforcement-failed-earlier-call-unary", "wire/anthropic/schema-enforcement-failed-earlier-call-stream", "wire/gemini/unexpected-tool-call-unary", "wire/gemini/malformed-response-stream"]}
     ] },
-    { "section": "4.2", "digest": "2b5e37f4da0b", "text": "5. Leave `usage` absent when no chunk had one, and default `model_id` to `\"\"` if", "rules": [
+    { "section": "4.2", "digest": "90f7ae34aa5a", "text": "5. Leave `usage` absent when no chunk had one, and `service_tier` likewise, and ", "rules": [
       {"rule": "Leave `usage` absent when no chunk had one", "cases": ["vectors/aggregator/tool-use-empty-args-object", "wire/openai-chat/streaming-without-usage"]},
-      {"rule": "default `model_id` to `\"\"` if absent (adapters always prepend an", "cases": ["vectors/aggregator/tool-use-empty-args-object"]}
+      {"rule": "default `model_id` to `\"\"` if absent (adapters always prepend an", "cases": ["vectors/aggregator/tool-use-empty-args-object"]},
+      {"rule": "`service_tier` likewise", "cases": ["vectors/aggregator/latest-metadata-wins", "wire/openai-chat/streaming-without-usage"]}
     ] },
     { "section": "4.2", "digest": "01a711676754", "text": "**Closed `AggregatorError` union (7 variants, all mapping to `LlmProviderError.p", "rules": [
       {"rule": "all mapping to `LlmProviderError.parse`):**", "cases": ["wire/openai-responses/err-streaming-completed-with-incomplete-tool-item", "wire/gemini/err-stream-function-args-number-overflows-double"]}
@@ -2343,12 +2393,13 @@
     { "section": "6.5", "digest": "d12e71f5048a", "text": "| `attempts` | `integer` | Number of HTTP attempts made (`0` when refused pre-fl", "rules": [
       {"rule": "Number of HTTP attempts made (`0` when refused pre-flight). |", "cases": ["wire/anthropic/err-429-zero-retries-caller-paces", "wire/preflight/err-already-cancelled", "wire/preflight/err-capability-unsupported-tool-use"]}
     ] },
-    { "section": "6.5", "digest": "e17c12d8e862", "text": "| `usage` | `TokenUsage` (optional) | The latest usage the provider stated in th", "rules": [
-      {"rule": "it is exactly the `usage` of the `LlmResponse` the call produced, and absent when that has none", "cases": ["wire/openai-responses/streaming-tool-call-parity", "wire/anthropic/retry-429-resends-the-request", "wire/embeddings/openai-base64-out-of-order", "wire/embeddings/gemini-without-usage", "wire/decisions/every-type", "wire/speech/gemini-wav", "wire/speech/stream-gemini-usage-counts-left-out-later", "wire/openai-chat/unary-without-usage", "wire/openai-chat/streaming-without-usage"]},
+    { "section": "6.5", "digest": "b859730d1f6a", "text": "| `usage` | `TokenUsage` (optional) | The latest usage the provider stated in th", "rules": [
+      {"rule": "it is exactly the `usage` of the `LlmResponse` the call produced, without its `vendor`, and absent when that has none", "cases": ["wire/openai-responses/streaming-tool-call-parity", "wire/anthropic/retry-429-resends-the-request", "wire/embeddings/openai-base64-out-of-order", "wire/embeddings/gemini-without-usage", "wire/decisions/every-type", "wire/speech/gemini-wav", "wire/speech/stream-gemini-usage-counts-left-out-later", "wire/openai-chat/unary-without-usage", "wire/openai-chat/streaming-without-usage"]},
       {"rule": "For `transcribe`, `generate_image` and `generate_speech` it has the `input_tokens` and", "cases": ["wire/transcription/openai-plain", "wire/transcription/gemini-plain", "wire/images/openai-plain", "wire/images/gemini-plain"]},
       {"rule": "A count the response does not have is absent here too.", "cases": ["wire/decisions/without-confidence", "wire/embeddings/openai-base64-out-of-order"]},
       {"rule": "Absent for `list_models`. |", "cases": ["wire/list-models/gemini-developer-paginated", "wire/list-models/err-closed-between-pages"]},
-      {"rule": "absent when it stated none, and never estimated", "cases": ["wire/speech/stream-compat-abandoned", "wire/openai-chat/unary-without-usage", "wire/openai-responses/stream-abandoned-after-first-output"]}
+      {"rule": "absent when it stated none, and never estimated", "cases": ["wire/speech/stream-compat-abandoned", "wire/openai-chat/unary-without-usage", "wire/openai-responses/stream-abandoned-after-first-output"]},
+      {"rule": "The `vendor` of a `TokenUsage` is always empty here", "cases": ["wire/anthropic/cache-write-tier-region-unary", "wire/anthropic/cache-write-tier-region-stream", "wire/openai-responses/cache-write-and-tier-unary", "wire/openai-responses/cache-write-and-tier-stream", "wire/openai-chat/cache-write-and-tier-unary", "wire/openai-chat/cache-write-and-tier-stream", "wire/gemini/service-tier-and-vendor-unary", "wire/gemini/service-tier-and-vendor-stream", "wire/openrouter/cache-write-and-tier-unary", "wire/openrouter/cache-write-and-tier-stream"]}
     ] },
     { "section": "6.5", "digest": "8bc8a7ff3dbd", "text": "| `audio_seconds` | `number` (optional) | The `audio_seconds` of the `Transcript", "rules": [
       {"rule": "The `audio_seconds` of the `TranscriptionResponse`, when it has one. |", "cases": ["wire/transcription/openai-plain"]}
@@ -2753,11 +2804,18 @@
       {"rule": "`chat-call:<uuid>` on Chat Completions and OpenRouter, and `gemini:<name>:<uuid>` on Gemini.", "cases": ["wire/openai-chat/unary-tool-calls-without-ids", "wire/openai-chat/streaming-tool-call-without-id", "wire/gemini/unary-function-calls-without-ids", "wire/gemini/streaming-function-calls-without-ids"]},
       {"rule": "A Responses item without a `call_id` takes its own `id`", "tests": ["calls"]}
     ] },
-    { "section": "7", "digest": "a6236cb548fd", "text": "- **Token counts:** A vendor usage count that is not a non-negative integer up t", "rules": [
+    { "section": "7", "digest": "59c565b8c51a", "text": "- **Token counts:** A vendor usage count that is not a non-negative integer up t", "rules": [
       {"rule": "is not a non-negative integer up to `2^53 - 1` (negative, fractional", "cases": ["wire/openai-chat/usage-counts-beyond-2-53-unreported", "wire/openai-chat/usage-counts-not-non-negative-integers-unreported", "wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported", "wire/gemini/usage-counts-not-non-negative-integers-unreported", "wire/gemini/usage-counts-written-with-fraction-or-exponent-unreported", "wire/gemini/usage-beyond-2-53-unreported-and-sum-capped", "wire/openai-responses/usage-beyond-2-53-unreported", "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored"]},
       {"rule": "A `usage` that is `null`, no object, or without a count counts as absent", "cases": ["wire/openai-responses/streaming-completed-usage-null", "wire/openai-chat/usage-counts-not-non-negative-integers-unreported"]},
       {"rule": "a name that a later object leaves out keeps the value it had", "cases": ["wire/gemini/streaming-usage-counts-left-out-later", "wire/speech/stream-gemini-usage-counts-left-out-later"]},
-      {"rule": "above `2^53 - 1` is `2^53 - 1`.", "cases": ["wire/gemini/usage-beyond-2-53-unreported-and-sum-capped", "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored"]}
+      {"rule": "above `2^53 - 1` is `2^53 - 1`.", "cases": ["wire/gemini/usage-beyond-2-53-unreported-and-sum-capped", "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored"]},
+      {"rule": "The fields of `vendor` (§2.4) are read together in the same way", "cases": ["wire/anthropic/cache-write-tier-region-stream", "wire/gemini/service-tier-and-vendor-stream"]},
+      {"rule": "`null` replaces nothing, and an object is read together with the earlier object of its name", "cases": ["wire/anthropic/stream-usage-later-null-and-part"]},
+      {"rule": "It is not in the `vendor` of the usage either", "cases": ["wire/openai-chat/usage-counts-not-non-negative-integers-unreported"]}
+    ] },
+    { "section": "7", "digest": "2d6726479e51", "text": "- **Service tier in a stream:** Each `message_delta` chunk has the tier that the", "rules": [
+      {"rule": "Each `message_delta` chunk has the tier that the answer has named by then", "cases": ["wire/openai-chat/cache-write-and-tier-stream", "wire/openai-chat/service-tier-without-usage-stream", "wire/gemini/service-tier-and-vendor-stream"]},
+      {"rule": "only the one of the event that ends the answer is read", "cases": ["wire/openai-responses/cache-write-and-tier-stream"]}
     ] },
     { "section": "7", "digest": "f21c23c0e348", "text": "- **Citations:** A count or position that is not a non-negative integer up to `2", "rules": [
       {"rule": "are kept only together and when `start` is less than `end`", "cases": ["wire/openrouter/web-search-and-fetch-unary", "wire/openrouter/web-search-stream", "wire/gemini/web-fetch-unary"]},

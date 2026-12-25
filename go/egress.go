@@ -701,12 +701,12 @@ func (g *permitGuard) stated(usage *TokenUsage) {
 	if g == nil || usage == nil {
 		return
 	}
-	// Each holder gets its own copy: the caller has the one in a chunk or in the response.
+	// Each holder gets its own copy, of the counts: the caller has the one in a chunk or in the response.
 	g.mu.Lock()
-	g.usage = cloneUsage(usage)
+	g.usage = usage.counts()
 	g.mu.Unlock()
 	if g.call != nil {
-		g.call.usage.Store(cloneUsage(usage))
+		g.call.usage.Store(usage.counts())
 	}
 }
 

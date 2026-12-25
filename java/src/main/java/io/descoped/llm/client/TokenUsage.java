@@ -1,6 +1,7 @@
 package io.descoped.llm.client;
 
 import io.descoped.llm.client.json.JsonValue;
+import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -8,28 +9,48 @@ import org.jspecify.annotations.Nullable;
  * What the provider counted for one call ({@code spec/v0.3.md} §2.4). A count it does not report is
  * {@code null}, never zero in its place.
  *
- * @param inputTokens total input tokens including cached tokens, or {@code null} when not reported
+ * @param inputTokens total input tokens, those read from and written to a cache included, or {@code
+ *     null} when not reported
  * @param outputTokens total output tokens including billed reasoning tokens (never double-counted), or
  *     {@code null} when not reported
  * @param cachedTokens input tokens read from the provider's cache, or {@code null} when not reported
+ * @param cacheWriteTokens input tokens written to the provider's cache, which {@code cachedTokens} does
+ *     not include, or {@code null} when not reported
  * @param webSearchRequests searches the provider made, or {@code null} when not reported
+ * @param vendor what else the provider's usage says, as received, by the provider's own names; empty
+ *     when there is nothing, and always in the events of an observer or a limiter
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record TokenUsage(
         @Nullable Long inputTokens,
         @Nullable Long outputTokens,
         @Nullable Long cachedTokens,
-        @Nullable Long webSearchRequests) {
+        @Nullable Long cacheWriteTokens,
+        @Nullable Long webSearchRequests,
+        JsonValue.JsonObject vendor) {
     private static final String INPUT_TOKENS = "input_tokens";
     private static final String OUTPUT_TOKENS = "output_tokens";
     private static final String CACHED_TOKENS = "cached_tokens";
+    private static final String CACHE_WRITE_TOKENS = "cache_write_tokens";
     private static final String WEB_SEARCH_REQUESTS = "web_search_requests";
+    private static final String VENDOR = "vendor";
 
     private static final Set<String> KNOWN_FIELDS =
-            Set.of(INPUT_TOKENS, OUTPUT_TOKENS, CACHED_TOKENS, WEB_SEARCH_REQUESTS);
+            Set.of(
+                    INPUT_TOKENS,
+                    OUTPUT_TOKENS,
+                    CACHED_TOKENS,
+                    CACHE_WRITE_TOKENS,
+                    WEB_SEARCH_REQUESTS,
+                    VENDOR);
+
+    /** Compact constructor requiring {@code vendor}. */
+    public TokenUsage {
+        Objects.requireNonNull(vendor, VENDOR);
+    }
 
     /**
-     * Creates usage without a search count.
+     * Creates usage without the other counts and with an empty {@code vendor}.
      *
      * @param inputTokens total input tokens including cached tokens, or {@code null}
      * @param outputTokens total output tokens including billed reasoning tokens, or {@code null}
@@ -37,27 +58,24 @@ public record TokenUsage(
      */
     public TokenUsage(
             @Nullable Long inputTokens, @Nullable Long outputTokens, @Nullable Long cachedTokens) {
-        this(inputTokens, outputTokens, cachedTokens, null);
+        this(inputTokens, outputTokens, cachedTokens, null, null, JsonValue.emptyObject());
     }
 
     /**
-     * Serializes this usage record to JSON, without the counts that are not reported.
+     * Serializes this usage record to JSON, without the counts that are not reported and without an
+     * empty {@code vendor}.
      *
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        JsonValue.JsonObject.Builder out = JsonValue.objectBuilder();
-        put(out, INPUT_TOKENS, inputTokens);
-        put(out, OUTPUT_TOKENS, outputTokens);
-        put(out, CACHED_TOKENS, cachedTokens);
-        put(out, WEB_SEARCH_REQUESTS, webSearchRequests);
-        return out.build();
-    }
-
-    private static void put(JsonValue.JsonObject.Builder out, String key, @Nullable Long count) {
-        if (count != null) {
-            out.put(key, count.longValue());
-        }
+        return new JsonWriter()
+                .put(INPUT_TOKENS, inputTokens)
+                .put(OUTPUT_TOKENS, outputTokens)
+                .put(CACHED_TOKENS, cachedTokens)
+                .put(CACHE_WRITE_TOKENS, cacheWriteTokens)
+                .put(WEB_SEARCH_REQUESTS, webSearchRequests)
+                .nonEmpty(VENDOR, vendor)
+                .build();
     }
 
     /**
@@ -73,10 +91,20 @@ public record TokenUsage(
                 fields.optionalCount(INPUT_TOKENS),
                 fields.optionalCount(OUTPUT_TOKENS),
                 fields.optionalCount(CACHED_TOKENS),
-                fields.optionalCount(WEB_SEARCH_REQUESTS));
-        if (usage.equals(new TokenUsage(null, null, null))) {
+                fields.optionalCount(CACHE_WRITE_TOKENS),
+                fields.optionalCount(WEB_SEARCH_REQUESTS),
+                fields.objectOrEmpty(VENDOR));
+        if (!usage.hasCount()) {
             throw JsonFields.refused("TokenUsage must have a count");
         }
         return usage;
+    }
+
+    private boolean hasCount() {
+        return inputTokens != null
+                || outputTokens != null
+                || cachedTokens != null
+                || cacheWriteTokens != null
+                || webSearchRequests != null;
     }
 }

@@ -30,6 +30,7 @@ pub struct StreamAggregator {
     tool_use_buf: Option<ToolUseInFlight>,
     finish_reason: Option<FinishReason>,
     usage: Option<TokenUsage>,
+    service_tier: Option<String>,
     model_id: Option<String>,
     upstream_route: Option<UpstreamRoute>,
     saw_tool_use: bool,
@@ -169,12 +170,16 @@ impl StreamAggregator {
             StreamingChunk::MessageDelta {
                 finish_reason,
                 usage,
+                service_tier,
             } => {
                 if let Some(fr) = finish_reason {
                     self.finish_reason = Some(fr);
                 }
                 if let Some(u) = usage {
                     self.usage = Some(u);
+                }
+                if let Some(tier) = service_tier {
+                    self.service_tier = Some(tier);
                 }
             }
             StreamingChunk::ModelId { model } => {
@@ -218,6 +223,7 @@ impl StreamAggregator {
             finish_reason,
             usage: self.usage,
             model_id: self.model_id.unwrap_or_default(),
+            service_tier: self.service_tier,
             upstream_route: self.upstream_route,
         })
     }

@@ -1,9 +1,9 @@
 use crate::adapters::errors::{error_after_head, upstream_error};
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    StreamBlocks, canonical_json, encode_query_value, event_object, json_object, merge_counts,
-    no_answer, no_open_call, non_empty, put, split_opening_system, text_and_media, token_count,
-    tool_arguments, typed_entry, wire_location,
+    StreamBlocks, StreamUsage, UsageForm, canonical_json, encode_query_value, event_object,
+    json_object, no_answer, no_open_call, non_empty, put, split_opening_system, text_and_media,
+    token_count, tool_arguments, typed_entry, wire_location,
 };
 use crate::credential::{ProviderAuthMode, ProviderCredential};
 use crate::egress::{
@@ -236,7 +236,7 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model, read_usage).with_mcp_tokens(&request),
+                &CallSpec::dispatch(model, read_counts).with_mcp_tokens(&request),
                 |client| {
                     Ok(self
                         .apply_headers(client.post(&url), false, mcp)?
@@ -247,7 +247,7 @@ impl Chat for Connection {
                     let val = json_object(raw_body, "Anthropic")?;
                     parse_anthropic_body(&val, model)
                 },
-                |response| response.usage,
+                |response| response.usage.as_ref().map(TokenUsage::counts),
             )
             .await
     }
@@ -820,24 +820,34 @@ fn build_anthropic_body(request: &LlmRequest, stream: bool) -> Result<Value, Llm
     with_options(Value::Object(body), &request.provider_options)
 }
 
-/// The usage of a unary answer.
-fn read_usage(answer: &Value) -> Option<TokenUsage> {
-    parse_anthropic_usage(answer.get("usage"))
+const USAGE: UsageForm = UsageForm {
+    counts: usage_counts,
+    named: &[
+        ("input_tokens", &[]),
+        ("output_tokens", &[]),
+        ("cache_creation_input_tokens", &[]),
+        ("cache_read_input_tokens", &[]),
+        ("service_tier", &[]),
+        ("server_tool_use", &["web_search_requests"]),
+    ],
+};
+
+/// The counts of a unary answer.
+fn read_counts(answer: &Value) -> Option<TokenUsage> {
+    USAGE.counts(answer.get("usage"))
 }
 
-fn parse_anthropic_usage(usage: Option<&Value>) -> Option<TokenUsage> {
-    let usage = usage?;
-    let count = |path: &str| usage.pointer(path).and_then(super::token_count);
-    let cached_tokens = count("/cache_read_input_tokens");
+fn usage_counts(usage: &Map<String, Value>) -> Option<TokenUsage> {
+    let count = |name: &str| usage.get(name).and_then(super::token_count);
+    let cached_tokens = count("cache_read_input_tokens");
+    let cache_write_tokens = count("cache_creation_input_tokens");
     super::reported(TokenUsage {
-        input_tokens: super::token_sum(&[
-            count("/input_tokens"),
-            count("/cache_creation_input_tokens"),
-            cached_tokens,
-        ]),
-        output_tokens: count("/output_tokens"),
+        input_tokens: super::token_sum(&[count("input_tokens"), cache_write_tokens, cached_tokens]),
+        output_tokens: count("output_tokens"),
         cached_tokens,
-        web_search_requests: count("/server_tool_use/web_search_requests"),
+        cache_write_tokens,
+        web_search_requests: super::count_in(usage, "server_tool_use", "web_search_requests"),
+        ..TokenUsage::default()
     })
 }
 
@@ -1027,8 +1037,11 @@ fn parse_anthropic_body(
     Ok(LlmResponse {
         content,
         finish_reason,
-        usage: read_usage(val),
+        usage: USAGE.read(val.get("usage")),
         model_id,
+        service_tier: val
+            .get("usage")
+            .and_then(|usage| non_empty(usage, "service_tier")),
         upstream_route: None,
     })
 }
@@ -1106,8 +1119,8 @@ impl OpenBlock {
 #[derive(Default)]
 struct AnthropicStreamTranslator {
     model: String,
-    /// The `usage` object so far: counts of `message_delta` replace those of `message_start`.
-    usage: Map<String, Value>,
+    /// What `message_start` and `message_delta` have said so far.
+    usage: StreamUsage,
     /// The open calls and the open blocks that are kept whole, by the index of their block.
     open: BTreeMap<u64, OpenBlock>,
     blocks: StreamBlocks<u64>,
@@ -1116,6 +1129,16 @@ struct AnthropicStreamTranslator {
 }
 
 impl AnthropicStreamTranslator {
+    /// The `usage` of an object that may have one.
+    fn add_usage(&mut self, object: &Value) {
+        if let Some(usage) = object.get("usage") {
+            self.usage.name_tier(non_empty(usage, "service_tier"));
+            if let Some(usage) = usage.as_object() {
+                self.usage.add(usage);
+            }
+        }
+    }
+
     /// `content_block_start`: a block opens, with what it already has.
     fn block_start(
         &mut self,
@@ -1261,7 +1284,7 @@ impl AnthropicStreamTranslator {
 
 impl Translator<StreamingChunk> for AnthropicStreamTranslator {
     fn usage(&self) -> Option<TokenUsage> {
-        parse_anthropic_usage(Some(&Value::Object(self.usage.clone())))
+        self.usage.counts(&USAGE)
     }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
@@ -1290,9 +1313,7 @@ impl Translator<StreamingChunk> for AnthropicStreamTranslator {
                             model: m.to_string(),
                         });
                     }
-                    if let Some(usage) = msg.get("usage").and_then(Value::as_object) {
-                        merge_counts(&mut self.usage, usage);
-                    }
+                    self.add_usage(msg);
                 }
             }
             "content_block_start" => self.block_start(&val, &mut chunks)?,
@@ -1317,13 +1338,12 @@ impl Translator<StreamingChunk> for AnthropicStreamTranslator {
                 let stop_details = delta.and_then(|d| d.get("stop_details"));
                 let finish_reason =
                     stop_reason.map(|sr| map_anthropic_stop_reason(&sr, stop_details));
-                if let Some(usage) = val.get("usage").and_then(Value::as_object) {
-                    merge_counts(&mut self.usage, usage);
-                }
                 // Without a new count those of `message_start` stand (spec §7).
+                self.add_usage(&val);
                 chunks.push(StreamingChunk::MessageDelta {
                     finish_reason,
-                    usage: self.usage(),
+                    usage: self.usage.read(&USAGE),
+                    service_tier: self.usage.service_tier(),
                 });
             }
             "error" => {

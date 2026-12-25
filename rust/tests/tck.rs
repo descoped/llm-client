@@ -589,6 +589,7 @@ fn run_aggregator_vectors(root: &Path, passed: &mut Vec<String>, failed: &mut Ve
             finish_reason: FinishReason::EndTurn,
             usage: Default::default(),
             model_id: String::new(),
+            service_tier: None,
             upstream_route: None,
         });
         let mut failed_push = false;
@@ -3171,6 +3172,7 @@ fn direct_vendor_factories_validate_and_fail_closed() {
         finish_reason: FinishReason::ToolUse,
         usage: Default::default(),
         model_id: "gpt-6-luna".into(),
+        service_tier: None,
         upstream_route: None,
     };
     let calls = resp.tool_uses();

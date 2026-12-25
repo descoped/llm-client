@@ -416,6 +416,99 @@ export function mergeCounts(
 }
 
 /**
+ * The fields of two `usage` objects of one stream: a value of `next`, the later one, replaces the earlier one of
+ * its name, `null` replaces nothing, and an object is read together with the earlier one (spec §7).
+ */
+function mergeFields(
+  held: Readonly<Record<string, unknown>>,
+  next: Record<string, unknown>,
+): Record<string, unknown> {
+  const fields = new Map(Object.entries(held));
+  for (const [name, value] of Object.entries(next)) {
+    const nested = asRecord(value);
+    if (nested !== undefined) {
+      fields.set(name, mergeFields(asRecord(fields.get(name)) ?? {}, nested));
+    } else if (value !== null || !fields.has(name)) {
+      fields.set(name, value);
+    }
+  }
+  return Object.fromEntries(fields);
+}
+
+/** How a provider's `usage` of a chat answer is read. */
+export interface UsageForm {
+  readonly counts: (usage: Record<string, unknown>) => TokenUsage | undefined;
+  /**
+   * The fields that a count or the service tier is read from, which `vendor` leaves out (spec §2.4): a whole
+   * field, or with names the ones of an object.
+   */
+  readonly named: ReadonlyMap<string, readonly string[]>;
+}
+
+/** The counts of `counts` with the `vendor` of `fields`; `undefined` when there is no count. */
+function usageWithVendor(
+  form: UsageForm,
+  counts: Record<string, unknown>,
+  fields: Record<string, unknown>,
+): TokenUsage | undefined {
+  const usage = form.counts(counts);
+  if (usage === undefined) {
+    return undefined;
+  }
+  const vendor = Object.entries(fields).flatMap(([name, value]): Array<[string, unknown]> => {
+    const inner = form.named.get(name);
+    if (inner === undefined) {
+      return [[name, value]];
+    }
+    const rest =
+      inner.length > 0 ? Object.entries(asRecord(value) ?? {}).filter(([key]) => !inner.includes(key)) : [];
+    return rest.length > 0 ? [[name, Object.fromEntries(rest)]] : [];
+  });
+  return vendor.length > 0 ? { ...usage, vendor: Object.fromEntries(vendor) as JsonObject } : usage;
+}
+
+/** The usage of a unary answer's `usage` object; `undefined` when it has no count. */
+export function readUsageObject(form: UsageForm, value: unknown): TokenUsage | undefined {
+  const usage = asRecord(value);
+  return usage === undefined ? undefined : usageWithVendor(form, usage, usage);
+}
+
+/** What the events of one chat stream have said of its usage and its service tier so far. */
+export class StreamUsage {
+  readonly #form: UsageForm;
+  #counts: Record<string, unknown> = {};
+  #fields: Record<string, unknown> = {};
+  #serviceTier: string | undefined;
+
+  constructor(form: UsageForm) {
+    this.#form = form;
+  }
+
+  /** Reads a later `usage` object together with the earlier ones. */
+  add(usage: Record<string, unknown>): void {
+    this.#counts = mergeCounts(this.#counts, usage);
+    this.#fields = mergeFields(this.#fields, usage);
+  }
+
+  /** Notes the tier an event names; an event that names none leaves the earlier one. */
+  nameTier(value: unknown): void {
+    this.#serviceTier = asNonEmptyString(value) ?? this.#serviceTier;
+  }
+
+  get serviceTier(): string | undefined {
+    return this.#serviceTier;
+  }
+
+  counts(): TokenUsage | undefined {
+    return this.#form.counts(this.#counts);
+  }
+
+  read(): TokenUsage | undefined {
+    return usageWithVendor(this.#form, this.#counts, this.#fields);
+  }
+}
+
+/**
  * Keeps apart the text blocks of a stream that follow each other directly, and its thinking blocks: it
  * knows which block the last text or thinking came from, until another kind ends it (spec §7).
  */
@@ -781,6 +874,7 @@ export function reportedUsage(counts: {
     ...defined("input_tokens", counts.input_tokens),
     ...defined("output_tokens", counts.output_tokens),
     ...defined("cached_tokens", counts.cached_tokens),
+    ...defined("cache_write_tokens", counts.cache_write_tokens),
     ...defined("web_search_requests", counts.web_search_requests),
   };
   return Object.keys(usage).length > 0 ? usage : undefined;
@@ -790,7 +884,13 @@ export function reportedUsage(counts: {
 export function geminiTokenCounts(
   root: Record<string, unknown>,
 ): readonly [input: number | undefined, output: number | undefined] {
-  const counts = asRecord(root["usageMetadata"]);
+  return geminiMetadataCounts(asRecord(root["usageMetadata"]));
+}
+
+/** The input and output tokens of a `usageMetadata`. */
+export function geminiMetadataCounts(
+  counts: Record<string, unknown> | undefined,
+): readonly [input: number | undefined, output: number | undefined] {
   return [
     sumOf(counts, "promptTokenCount", "toolUsePromptTokenCount"),
     sumOf(counts, "candidatesTokenCount", "thoughtsTokenCount"),

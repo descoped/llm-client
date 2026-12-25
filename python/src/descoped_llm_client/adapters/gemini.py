@@ -10,16 +10,18 @@ from urllib.parse import quote
 from descoped_llm_client.adapters._chat import ChatConnection, HttpChat
 from descoped_llm_client.adapters._common import (
     StreamBlocks,
+    StreamUsage,
+    UsageForm,
     answer_in_string,
     as_token_count_or_none,
     classify_generic_status,
     encode_path_segment,
+    gemini_metadata_counts,
     gemini_token_counts,
     has_mcp,
     json_body,
     json_entry,
     mcp_token,
-    merge_counts,
     no_answer,
     non_empty_str,
     read_answer,
@@ -401,7 +403,7 @@ class GeminiProvider(Provider):
 
         return await self._egress.unary(
             cancel,
-            CallSpec.dispatch(req, _parse_gemini_usage),
+            CallSpec.dispatch(req, _read_counts),
             # Written at each attempt, once it is admitted (spec §6.2.1, step 2).
             lambda client: client.build_request(
                 "POST",
@@ -858,15 +860,32 @@ def _read_token_counts(answer: dict[str, Any]) -> TokenUsage | None:
     return reported(TokenUsage(*gemini_token_counts(answer)))
 
 
-def _parse_gemini_usage(val: Mapping[str, Any]) -> TokenUsage | None:
-    input_tokens, output_tokens = gemini_token_counts(val)
+def _read_counts(answer: Mapping[str, Any]) -> TokenUsage | None:
+    """The counts of a unary answer."""
+    return _usage_counts(answer.get("usageMetadata"))
+
+
+def _usage_counts(metadata: Any) -> TokenUsage | None:
+    input_tokens, output_tokens = gemini_metadata_counts(metadata)
     return reported(
         TokenUsage(
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            cached_tokens=usage_count(val, "usageMetadata", "cachedContentTokenCount"),
+            cached_tokens=usage_count(metadata, "cachedContentTokenCount"),
         )
     )
+
+
+# `toolUsePromptTokenCount` and `thoughtsTokenCount` stay in `vendor`: the totals do not show them.
+_USAGE = UsageForm(
+    _usage_counts,
+    {
+        "promptTokenCount": (),
+        "candidatesTokenCount": (),
+        "cachedContentTokenCount": (),
+        "serviceTier": (),
+    },
+)
 
 
 def _wire_mcp_servers(mcp: Mcp) -> dict[str, Any]:
@@ -1058,7 +1077,9 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
     ):
         raise no_answer("Gemini", "candidates")
     model_id = non_empty_str(val.get("modelVersion")) or fallback_model
-    usage = _parse_gemini_usage(val)
+    metadata = val.get("usageMetadata")
+    usage = _USAGE.read(metadata)
+    tier = non_empty_str(metadata.get("serviceTier")) if isinstance(metadata, dict) else None
 
     cand = _first_candidate(val)
     if cand is None:
@@ -1070,7 +1091,7 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
             finish_reason=blocked,
             usage=usage,
             model_id=model_id,
-            upstream_route=None,
+            service_tier=tier,
         )
 
     content: list[ContentBlock] = []
@@ -1099,7 +1120,7 @@ def _parse_gemini_body(val: dict[str, Any], fallback_model: str) -> LlmResponse:
         finish_reason=finish_reason,
         usage=usage,
         model_id=model_id,
-        upstream_route=None,
+        service_tier=tier,
     )
 
 
@@ -1174,11 +1195,11 @@ class _GeminiStreamTranslator:
         self._signatures = 0
         # Whether the last block is a text that its signature ended.
         self._text_signed = False
-        # The counts of `usageMetadata` so far.
-        self._usage: dict[str, Any] = {}
+        # What the `usageMetadata` of the events have said so far.
+        self._usage = StreamUsage(_USAGE)
 
     def usage(self) -> TokenUsage | None:
-        return _parse_gemini_usage({"usageMetadata": self._usage})
+        return self._usage.counts()
 
     def translate(self, ev: SseEvent) -> list[StreamingChunk]:
         data = ev.data.strip()
@@ -1187,9 +1208,10 @@ class _GeminiStreamTranslator:
         val = read_event(data, "Gemini")
         # Before anything that can fail: an event that fails states its usage too (spec §6.5).
         usage: TokenUsage | None = None
-        if isinstance(counts := val.get("usageMetadata"), dict):
-            self._usage = merge_counts(self._usage, counts)
-            usage = self.usage()
+        if isinstance(metadata := val.get("usageMetadata"), dict):
+            self._usage.add(metadata)
+            self._usage.name_tier(metadata.get("serviceTier"))
+            usage = self._usage.read()
 
         _refuse_gemini_error(val.get("error"), self._model)
 
@@ -1222,7 +1244,13 @@ class _GeminiStreamTranslator:
             finish_reason = _refused_prompt_finish(val)
 
         if finish_reason is not None or usage is not None:
-            chunks.append(MessageDeltaChunk(finish_reason=finish_reason, usage=usage))
+            chunks.append(
+                MessageDeltaChunk(
+                    finish_reason=finish_reason,
+                    usage=usage,
+                    service_tier=self._usage.service_tier,
+                )
+            )
         return chunks
 
     def _part_chunks(self, p: dict[str, Any]) -> list[StreamingChunk]:

@@ -2489,6 +2489,253 @@
       "type": "llm_provider_error",
       "json": { "kind": "internal", "detail": "d" },
       "expected": { "ok": true }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-usage-vendor-and-service-tier",
+      "description": "The tokens written to the cache, the rest of the provider's usage and the service tier",
+      "type": "llm_response",
+      "json": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "ok"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "model_id": "m",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 4,
+          "cached_tokens": 3,
+          "cache_write_tokens": 5,
+          "vendor": {
+            "inference_geo": "us",
+            "cost": 0.00141285,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 5
+            },
+            "details": [
+              1,
+              null,
+              true
+            ]
+          }
+        },
+        "service_tier": "priority"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-usage-vendor-nulls",
+      "description": "null counts as absent, and an empty vendor is left out",
+      "type": "llm_response",
+      "json": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "ok"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "model_id": "m",
+        "usage": {
+          "input_tokens": 1,
+          "cache_write_tokens": null,
+          "vendor": {}
+        },
+        "service_tier": null
+      },
+      "written": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "ok"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "model_id": "m",
+        "usage": {
+          "input_tokens": 1
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/json-forms/llm-response-usage-cache-write-tokens-only",
+      "description": "The tokens written to the cache are a count",
+      "type": "llm_response",
+      "json": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "ok"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "model_id": "m",
+        "usage": {
+          "cache_write_tokens": 0
+        }
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-vendor-without-a-count",
+      "description": "A usage that has a vendor and no count is refused",
+      "type": "llm_response",
+      "json": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "ok"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "model_id": "m",
+        "usage": {
+          "vendor": {
+            "speed": "fast"
+          }
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-vendor-as-list",
+      "description": "The vendor of a usage is an object",
+      "type": "llm_response",
+      "json": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "ok"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "model_id": "m",
+        "usage": {
+          "input_tokens": 1,
+          "vendor": [
+            1
+          ]
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-usage-cache-write-tokens-above-bound",
+      "description": "A count of 2^53 in cache_write_tokens is refused",
+      "type": "llm_response",
+      "json": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "ok"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "model_id": "m",
+        "usage": {
+          "cache_write_tokens": 9007199254740992
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/json-forms/err-llm-response-service-tier-as-number",
+      "description": "The service tier is a string",
+      "type": "llm_response",
+      "json": {
+        "content": [
+          {
+            "kind": "text",
+            "text": "ok"
+          }
+        ],
+        "finish_reason": {
+          "kind": "end_turn"
+        },
+        "model_id": "m",
+        "service_tier": 1
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-message-delta-service-tier",
+      "description": "The chunk message_delta with a service tier and a vendor",
+      "type": "streaming_chunk",
+      "json": {
+        "kind": "message_delta",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 4,
+          "cached_tokens": 3,
+          "cache_write_tokens": 5,
+          "vendor": {
+            "speed": "fast"
+          }
+        },
+        "service_tier": "standard"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/json-forms/streaming-chunk-message-delta-service-tier-only",
+      "description": "A message_delta may hold the service tier alone",
+      "type": "streaming_chunk",
+      "json": {
+        "kind": "message_delta",
+        "service_tier": "flex"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "id": "vectors/json-forms/err-streaming-chunk-usage-vendor-without-a-count",
+      "description": "A usage that has a vendor and no count is refused",
+      "type": "streaming_chunk",
+      "json": {
+        "kind": "message_delta",
+        "usage": {
+          "vendor": {
+            "speed": "fast"
+          }
+        }
+      },
+      "expected": {
+        "ok": false
+      }
     }
   ]
 }

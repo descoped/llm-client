@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any, assert_never
 from urllib.parse import quote
 
@@ -279,6 +280,63 @@ def sum_of(usage: Any, *names: str) -> int | None:
     return min(sum(present), MAX_TOKEN_COUNT) if present else None
 
 
+@dataclass(frozen=True, slots=True)
+class UsageForm:
+    """How a provider's ``usage`` of a chat answer is read."""
+
+    counts: Callable[[Any], TokenUsage | None]
+    #: The fields that a count or the service tier is read from, which ``vendor`` leaves out (spec
+    #: §2.4): a whole field, or with names the ones of an object.
+    named: Mapping[str, tuple[str, ...]]
+
+    def read(self, usage: Any) -> TokenUsage | None:
+        """The usage of a unary answer's ``usage`` object; None when it has no count."""
+        return self.with_vendor(usage, usage) if isinstance(usage, dict) else None
+
+    def with_vendor(
+        self, counts: Mapping[str, Any], fields: Mapping[str, Any]
+    ) -> TokenUsage | None:
+        """The counts of ``counts`` with the ``vendor`` of ``fields``."""
+        usage = self.counts(counts)
+        if usage is None:
+            return None
+        vendor: dict[str, Any] = {}
+        for name, value in fields.items():
+            inner = self.named.get(name)
+            if inner is None:
+                vendor[name] = value
+            elif inner and isinstance(value, dict):
+                rest = {key: held for key, held in value.items() if key not in inner}
+                if rest:
+                    vendor[name] = rest
+        return replace(usage, vendor=vendor)
+
+
+class StreamUsage:
+    """What the events of one chat stream have said of its usage and its service tier so far."""
+
+    def __init__(self, form: UsageForm) -> None:
+        self._form = form
+        self._counts: dict[str, Any] = {}
+        self._fields: dict[str, Any] = {}
+        self.service_tier: str | None = None
+
+    def add(self, usage: Mapping[str, Any]) -> None:
+        """Reads a later ``usage`` object together with the earlier ones."""
+        self._counts = merge_counts(self._counts, usage)
+        self._fields = _merge_fields(self._fields, usage)
+
+    def name_tier(self, value: object) -> None:
+        """Notes the tier an event names; an event that names none leaves the earlier one."""
+        self.service_tier = non_empty_str(value) or self.service_tier
+
+    def counts(self) -> TokenUsage | None:
+        return self._form.counts(self._counts)
+
+    def read(self) -> TokenUsage | None:
+        return self._form.with_vendor(self._counts, self._fields)
+
+
 def reported(usage: TokenUsage) -> TokenUsage | None:
     """The ``usage``, or None when it has no count (spec §7)."""
     return None if usage == TokenUsage() else usage
@@ -301,6 +359,22 @@ def merge_counts(held: Mapping[str, Any], later: Mapping[str, Any]) -> dict[str,
         elif as_token_count_or_none(value) is not None:
             counts[name] = value
     return counts
+
+
+def _merge_fields(held: Mapping[str, Any], later: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of two ``usage`` objects of one stream.
+
+    A value of the later one replaces the earlier one of its name, None replaces nothing, and an
+    object is read together with the earlier one (spec §7).
+    """
+    merged = dict(held)
+    for name, value in later.items():
+        if isinstance(value, dict):
+            nested = merged.get(name)
+            merged[name] = _merge_fields(nested if isinstance(nested, dict) else {}, value)
+        elif value is not None or name not in merged:
+            merged[name] = value
+    return merged
 
 
 _OPENAI_QUOTA_CODES: frozenset[str] = frozenset(
@@ -627,7 +701,11 @@ def decode_base64(data: str) -> bytes | None:
 
 def gemini_token_counts(val: Mapping[str, Any]) -> tuple[int | None, int | None]:
     """The input and output tokens of a Gemini answer (spec §8)."""
-    counts = val.get("usageMetadata")
+    return gemini_metadata_counts(val.get("usageMetadata"))
+
+
+def gemini_metadata_counts(counts: Any) -> tuple[int | None, int | None]:
+    """The input and output tokens of a ``usageMetadata``."""
     return (
         sum_of(counts, "promptTokenCount", "toolUsePromptTokenCount"),
         sum_of(counts, "candidatesTokenCount", "thoughtsTokenCount"),

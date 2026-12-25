@@ -350,7 +350,7 @@ impl From<&DecisionUsage> for TokenUsage {
             input_tokens: Some(usage.input_tokens),
             output_tokens: usage.output_tokens,
             cached_tokens: usage.cached_input_tokens,
-            web_search_requests: None,
+            ..Self::default()
         }
     }
 }

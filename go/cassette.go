@@ -606,6 +606,7 @@ func (p *ReplayProvider) Close() error {
 func cloneResponse(r LlmResponse) LlmResponse {
 	out := r
 	out.Usage = cloneUsage(r.Usage)
+	out.ServiceTier = cloneString(r.ServiceTier)
 	if r.Content != nil {
 		out.Content = make([]ContentBlock, len(r.Content))
 		for i, block := range r.Content {
@@ -684,12 +685,9 @@ func cloneUsage(u *TokenUsage) *TokenUsage {
 	if u == nil {
 		return nil
 	}
-	return &TokenUsage{
-		InputTokens:       clonePointer(u.InputTokens),
-		OutputTokens:      clonePointer(u.OutputTokens),
-		CachedTokens:      clonePointer(u.CachedTokens),
-		WebSearchRequests: clonePointer(u.WebSearchRequests),
-	}
+	out := u.counts()
+	out.Vendor = cloneJSONObject(u.Vendor)
+	return out
 }
 
 func clonePointer[T any](p *T) *T {

@@ -51,14 +51,31 @@ pub(crate) fn optional_integer<'de, D: Deserializer<'de>>(d: D) -> Result<Option
     n.map(|n| at_most(n, MAX_INTEGER)).transpose()
 }
 
-/// An optional `usage`, which has at least one count (`spec/v0.3.md` §1.5).
+/// A `usage`, which has at least one count (`spec/v0.3.md` §1.5).
+trait Usage: Default + PartialEq {
+    fn has_count(&self) -> bool {
+        *self != Self::default()
+    }
+}
+
+impl Usage for TranscriptionUsage {}
+impl Usage for ImageUsage {}
+impl Usage for SpeechUsage {}
+
+impl Usage for TokenUsage {
+    fn has_count(&self) -> bool {
+        self.counts() != Self::default()
+    }
+}
+
+/// An optional `usage`; one without a count is refused.
 fn optional_usage<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
-    T: Deserialize<'de> + Default + PartialEq,
+    T: Deserialize<'de> + Usage,
 {
-    match Option::deserialize(d)? {
-        Some(usage) if usage == T::default() => Err(D::Error::custom("usage must have a count")),
+    match Option::<T>::deserialize(d)? {
+        Some(usage) if !usage.has_count() => Err(D::Error::custom("usage must have a count")),
         usage => Ok(usage),
     }
 }
@@ -1047,7 +1064,7 @@ object_form!("FinishReason", {
 
 object_form!("TokenUsage", {
     /// What the provider counted for one call; a count it does not report is `None`, never 0 (`spec/v0.3.md` §2.4).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
     #[serde(deny_unknown_fields)]
     pub struct TokenUsage {
         #[serde(
@@ -1069,6 +1086,13 @@ object_form!("TokenUsage", {
             deserialize_with = "optional_integer"
         )]
         pub cached_tokens: Option<u64>,
+        /// The part of `input_tokens` written to the provider's cache, which `cached_tokens` does not include.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "optional_integer"
+        )]
+        pub cache_write_tokens: Option<u64>,
         /// Searches the provider reports.
         #[serde(
             default,
@@ -1076,8 +1100,26 @@ object_form!("TokenUsage", {
             deserialize_with = "optional_integer"
         )]
         pub web_search_requests: Option<u64>,
+        /// What else the provider's usage says, as received, by the provider's own names. Empty when there is nothing,
+        /// and always in the events of an observer or a limiter.
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Map::is_empty"
+        )]
+        pub vendor: Map<String, Value>,
     }
 });
+
+impl TokenUsage {
+    /// The counts without the `vendor`, as an observer and a limiter get them (spec §6.5).
+    pub(crate) fn counts(&self) -> Self {
+        Self {
+            vendor: Map::new(),
+            ..*self
+        }
+    }
+}
 
 object_form!("UpstreamRoute", {
     #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1883,6 +1925,9 @@ object_form!("LlmResponse", {
         )]
         pub usage: Option<TokenUsage>,
         pub model_id: String,
+        /// The service tier the provider says served the call, in its own word; `None` when it names none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub service_tier: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub upstream_route: Option<UpstreamRoute>,
     }
@@ -2204,6 +2249,8 @@ object_form!("StreamingChunk", {
                 skip_serializing_if = "Option::is_none"
             )]
             usage: Option<TokenUsage>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            service_tier: Option<String>,
         },
         ModelId {
             model: String,

@@ -2,10 +2,10 @@ use crate::adapters::errors::with_provider_message;
 use crate::adapters::multipart::Body;
 use crate::adapters::provider_options::with_options;
 use crate::adapters::{
-    DEFAULT_DOCUMENT_NAME, StreamBlocks, canonical_json, embeddings, encode_path_segment,
-    encode_query_value, event_object, images, json_entry, json_object, media_url, merge_counts,
-    no_answer, no_open_call, non_empty, openai_dialect_error, parse_openai_models_list, put,
-    speech, system_one, tool_arguments, tool_result_output, transcription, typed_entry,
+    DEFAULT_DOCUMENT_NAME, StreamBlocks, StreamUsage, UsageForm, canonical_json, embeddings,
+    encode_path_segment, encode_query_value, event_object, images, json_entry, json_object,
+    media_url, no_answer, no_open_call, non_empty, openai_dialect_error, parse_openai_models_list,
+    put, speech, system_one, tool_arguments, tool_result_output, transcription, typed_entry,
     upstream_error, url_citation, wire_location,
 };
 use crate::cassette::jcs_canonicalize;
@@ -384,7 +384,7 @@ impl Chat for Connection {
         self.egress
             .unary(
                 cancel,
-                &CallSpec::dispatch(model, read_usage),
+                &CallSpec::dispatch(model, read_counts),
                 |client| Ok(self.apply_headers(client.post(&url), false)?.json(&body)),
                 |resp| openai_dialect_error(resp, model),
                 |raw_body| {
@@ -398,7 +398,7 @@ impl Chat for Connection {
                     }
                     parse_chat_body(&val, model, kind)
                 },
-                |response| response.usage,
+                |response| response.usage.as_ref().map(TokenUsage::counts),
             )
             .await
     }
@@ -1195,19 +1195,38 @@ impl ReasoningDetails {
     }
 }
 
-/// The usage of a unary answer.
-fn read_usage(answer: &Value) -> Option<TokenUsage> {
-    parse_chat_usage(answer.get("usage"))
+const USAGE: UsageForm = UsageForm {
+    counts: usage_counts,
+    named: &[
+        ("prompt_tokens", &[]),
+        ("completion_tokens", &[]),
+        (
+            "prompt_tokens_details",
+            &["cached_tokens", "cache_write_tokens"],
+        ),
+        ("server_tool_use_details", &["web_search_requests"]),
+    ],
+};
+
+/// The counts of a unary answer.
+fn read_counts(answer: &Value) -> Option<TokenUsage> {
+    USAGE.counts(answer.get("usage"))
 }
 
-fn parse_chat_usage(usage: Option<&Value>) -> Option<TokenUsage> {
-    let usage = usage?;
-    let count = |path: &str| usage.pointer(path).and_then(super::token_count);
+fn usage_counts(usage: &Map<String, Value>) -> Option<TokenUsage> {
+    let count = |name: &str| usage.get(name).and_then(super::token_count);
+    let detail = |name: &str| super::count_in(usage, "prompt_tokens_details", name);
     super::reported(TokenUsage {
-        input_tokens: count("/prompt_tokens"),
-        output_tokens: count("/completion_tokens"),
-        cached_tokens: count("/prompt_tokens_details/cached_tokens"),
-        web_search_requests: count("/server_tool_use_details/web_search_requests"),
+        input_tokens: count("prompt_tokens"),
+        output_tokens: count("completion_tokens"),
+        cached_tokens: detail("cached_tokens"),
+        cache_write_tokens: detail("cache_write_tokens"),
+        web_search_requests: super::count_in(
+            usage,
+            "server_tool_use_details",
+            "web_search_requests",
+        ),
+        ..TokenUsage::default()
     })
 }
 
@@ -1576,8 +1595,9 @@ fn parse_chat_body(
     Ok(LlmResponse {
         content,
         finish_reason,
-        usage: read_usage(val),
+        usage: USAGE.read(val.get("usage")),
         model_id,
+        service_tier: non_empty(val, "service_tier"),
         upstream_route: if is_openrouter {
             parse_openrouter_route(val)
         } else {
@@ -1598,8 +1618,8 @@ struct ChatStreamTranslator {
     finish_emitted: bool,
     reasoning_details: ReasoningDetails,
     blocks: StreamBlocks<ChatText>,
-    /// The counts of `usage` so far.
-    usage: Map<String, Value>,
+    /// What the events have said of the usage and the tier so far.
+    usage: StreamUsage,
 }
 
 /// The two texts of a message, a block each.
@@ -1621,7 +1641,7 @@ impl ChatStreamTranslator {
             finish_emitted: false,
             reasoning_details: ReasoningDetails::default(),
             blocks: StreamBlocks::default(),
-            usage: Map::new(),
+            usage: StreamUsage::default(),
         }
     }
 
@@ -1657,6 +1677,7 @@ impl ChatStreamTranslator {
             chunks.push(StreamingChunk::MessageDelta {
                 finish_reason: Some(finish_reason),
                 usage: None,
+                service_tier: self.usage.service_tier(),
             });
         }
         Ok(())
@@ -1762,6 +1783,7 @@ impl ChatStreamTranslator {
         chunks.push(StreamingChunk::MessageDelta {
             finish_reason: Some(finish_reason),
             usage: None,
+            service_tier: self.usage.service_tier(),
         });
         Ok(())
     }
@@ -1769,7 +1791,7 @@ impl ChatStreamTranslator {
 
 impl Translator<StreamingChunk> for ChatStreamTranslator {
     fn usage(&self) -> Option<TokenUsage> {
-        parse_chat_usage(Some(&Value::Object(self.usage.clone())))
+        self.usage.counts(&USAGE)
     }
 
     fn translate(&mut self, ev: SseEvent) -> Result<Vec<StreamingChunk>, LlmProviderError> {
@@ -1785,10 +1807,11 @@ impl Translator<StreamingChunk> for ChatStreamTranslator {
 
         let val = event_object(data, "Chat")?;
         // Before anything that can fail: an event that fails states its usage too (spec §6.5).
-        let counts = val.get("usage").and_then(Value::as_object);
-        if let Some(counts) = counts {
-            merge_counts(&mut self.usage, counts);
+        let usage = val.get("usage").and_then(Value::as_object);
+        if let Some(usage) = usage {
+            self.usage.add(usage);
         }
+        self.usage.name_tier(non_empty(&val, "service_tier"));
 
         upstream_error(self.kind, val.get("error"), |resp| {
             openai_dialect_error(resp, &self.model)
@@ -1849,10 +1872,11 @@ impl Translator<StreamingChunk> for ChatStreamTranslator {
             self.finish(fr_str, &mut chunks)?;
         }
 
-        if let Some(usage) = counts.and_then(|_| self.usage()) {
+        if let Some(usage) = usage.and_then(|_| self.usage.read(&USAGE)) {
             chunks.push(StreamingChunk::MessageDelta {
                 finish_reason: None,
                 usage: Some(usage),
+                service_tier: self.usage.service_tier(),
             });
         }
 

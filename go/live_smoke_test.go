@@ -566,6 +566,12 @@ func (r smokeTargetRun) promptCache(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatalf("%s/prompt_cache: call 2 failed: %v", r.targetName, err)
 	}
+	// A run just before this one may have written the cache that call 1 then reads.
+	_, _, firstRead := smokeTokens(first.Usage)
+	wrote := first.Usage != nil && first.Usage.CacheWriteTokens != nil && *first.Usage.CacheWriteTokens > 0
+	if r.edges.cacheGuaranteed && firstRead == 0 && !wrote {
+		t.Fatalf("%s/prompt_cache: expected cache_write_tokens or cached_tokens > 0 on call 1", r.targetName)
+	}
 	input, _, cached := smokeTokens(second.Usage)
 	if (cached == 0 && r.edges.cacheGuaranteed) || cached > input {
 		t.Fatalf("%s/prompt_cache: expected 0 < cached_tokens <= input_tokens on call 2, got cached=%d input=%d",

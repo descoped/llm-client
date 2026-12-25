@@ -309,7 +309,7 @@ public final class OpenAiChatProvider implements Provider {
             String model = request.model();
             return egress.unary(
                     cancel,
-                    HttpEgress.CallSpec.dispatch(model, OpenAiChatProvider::readUsage),
+                    HttpEgress.CallSpec.dispatch(model, OpenAiChatProvider::readCounts),
                     // Built at each attempt, once it is admitted (spec §6.2.1).
                     () ->
                             buildHttpRequest(
@@ -1035,22 +1035,30 @@ public final class OpenAiChatProvider implements Provider {
                 .or(() -> obj.getString("reasoning").filter(s -> !s.isEmpty()));
     }
 
-    /** The usage of a unary answer. */
-    private static @Nullable TokenUsage readUsage(JsonValue.JsonObject answer) {
-        return parseUsage(answer.getObject("usage").orElseGet(JsonValue::emptyObject));
+    private static final UsageForm USAGE_FORM =
+            new UsageForm(
+                    OpenAiChatProvider::usageCounts,
+                    Map.of(
+                            "prompt_tokens", List.of(),
+                            "completion_tokens", List.of(),
+                            "prompt_tokens_details", List.of("cached_tokens", "cache_write_tokens"),
+                            "server_tool_use_details", List.of("web_search_requests")));
+
+    /** The counts of a unary answer. */
+    private static @Nullable TokenUsage readCounts(JsonValue.JsonObject answer) {
+        return usageCounts(answer.getObject("usage").orElseGet(JsonValue::emptyObject));
     }
 
-    private static @Nullable TokenUsage parseUsage(JsonValue.JsonObject usage) {
+    private static @Nullable TokenUsage usageCounts(JsonValue.JsonObject usage) {
         return AdapterSupport.reported(
                 new TokenUsage(
                         AdapterSupport.tokenCount(usage, "prompt_tokens").orElse(null),
                         AdapterSupport.tokenCount(usage, "completion_tokens").orElse(null),
-                        usage.getObject("prompt_tokens_details")
-                                .flatMap(d -> AdapterSupport.tokenCount(d, "cached_tokens"))
-                                .orElse(null),
-                        usage.getObject("server_tool_use_details")
-                                .flatMap(d -> AdapterSupport.tokenCount(d, "web_search_requests"))
-                                .orElse(null)));
+                        AdapterSupport.countIn(usage, "prompt_tokens_details", "cached_tokens"),
+                        AdapterSupport.countIn(usage, "prompt_tokens_details", "cache_write_tokens"),
+                        AdapterSupport.countIn(
+                                usage, "server_tool_use_details", "web_search_requests"),
+                        JsonValue.emptyObject()));
     }
 
     /** Reads a {@code transcribe} answer of OpenAI's dialect ({@code spec/v0.3.md} §7.3). */
@@ -1278,8 +1286,9 @@ public final class OpenAiChatProvider implements Provider {
         return new LlmResponse(
                 content,
                 finishReason,
-                readUsage(obj),
+                USAGE_FORM.read(obj.getObject("usage")),
                 modelId,
+                AdapterSupport.nonEmpty(obj, "service_tier").orElse(null),
                 isOpenRouter ? parseOpenRouterRoute(obj) : null);
     }
 
@@ -1405,8 +1414,8 @@ public final class OpenAiChatProvider implements Provider {
         private boolean sawRefusal;
         private boolean finishEmitted;
         private final StreamBlocks<ChatText> blocks = new StreamBlocks<>();
-        /** The counts of {@code usage} so far. */
-        private final Map<String, JsonValue> usageCounts = new HashMap<>();
+        /** What the events have said of the usage and the tier so far. */
+        private final StreamUsage usage = new StreamUsage(USAGE_FORM);
 
         /** The two texts of a message, a block each. */
         private enum ChatText {
@@ -1445,7 +1454,7 @@ public final class OpenAiChatProvider implements Provider {
 
         @Override
         public @Nullable TokenUsage usage() {
-            return parseUsage(new JsonValue.JsonObject(usageCounts));
+            return usage.counts();
         }
 
         @Override
@@ -1468,15 +1477,16 @@ public final class OpenAiChatProvider implements Provider {
                             sawRefusal
                                     ? FinishReason.filtered(SafetyCategory.SAFETY)
                                     : FinishReason.END_TURN;
-                    chunks.add(new StreamingChunk.MessageDelta(fr, null));
+                    chunks.add(new StreamingChunk.MessageDelta(fr, null, usage.serviceTier()));
                 }
                 return chunks;
             }
 
             JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Chat");
             // Before anything that can fail: an event that fails states its usage too (spec §6.5).
-            Optional<JsonValue.JsonObject> counts = val.getObject("usage");
-            counts.ifPresent(next -> AdapterSupport.mergeCounts(usageCounts, next));
+            Optional<JsonValue.JsonObject> stated = val.getObject("usage");
+            stated.ifPresent(usage::add);
+            usage.nameTier(AdapterSupport.nonEmpty(val, "service_tier"));
 
             VendorErrors.refuse(
                     kind, val, resp -> VendorErrors.openAiDialect(resp, requestedModel));
@@ -1580,13 +1590,13 @@ public final class OpenAiChatProvider implements Provider {
                     }
                     addReasoningDetails(chunks);
                     finishEmitted = true;
-                    chunks.add(new StreamingChunk.MessageDelta(fr, null));
+                    chunks.add(new StreamingChunk.MessageDelta(fr, null, usage.serviceTier()));
                 }
             }
 
-            TokenUsage usage = counts.isPresent() ? usage() : null;
-            if (usage != null) {
-                chunks.add(new StreamingChunk.MessageDelta(null, usage));
+            TokenUsage soFar = stated.isPresent() ? usage.read() : null;
+            if (soFar != null) {
+                chunks.add(new StreamingChunk.MessageDelta(null, soFar, usage.serviceTier()));
             }
 
             return chunks;
