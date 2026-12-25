@@ -27,8 +27,13 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Changed
 
 - **Rust:** `TokenUsage` is `Clone` but no longer `Copy`, because `vendor` holds a JSON object.
-- **Python:** a `TokenUsage` cannot be hashed any more, for the same reason.
+- **Rust:** `LlmResponse` and the `MessageDelta` chunk have the new public field `service_tier`. Code that builds one, or
+  names all its fields in a pattern, names this field too.
+- **Python:** a `TokenUsage` cannot be hashed any more, because `vendor` holds a dictionary, and
+  `TokenUsage.to_dict()` returns `dict[str, Any]` instead of `dict[str, int]`.
 - **Java:** the constructors of `TokenUsage`, `LlmResponse` and `StreamingChunk.MessageDelta` take the new fields.
+- **Go:** the structs `TokenUsage`, `LlmResponse` and `MessageDeltaChunk` have the new fields. A literal without field
+  names lists them too.
 - **TypeScript, Java:** `MAX_QUESTION_ID_LENGTH` is now `MAX_QUESTION_ID_LEN`, the name the other languages use.
 
 ### Fixed
