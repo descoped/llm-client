@@ -40,7 +40,8 @@ class McpTokenPlaceTest {
                     LlmRequest.builder("m", List.of(Message.user(lookalike)), 16)
                             .providerTools(List.of(new ProviderTool.Mcp(List.of(server))))
                             .build();
-            CompletableFuture<String> body = CompletableFuture.supplyAsync(() -> answer(socket));
+            CompletableFuture<String> body =
+                    CompletableFuture.supplyAsync(() -> answer(socket), Thread::startVirtualThread);
             assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request));
             String sent = body.get();
             assertTrue(sent.contains("\"text\":\"" + lookalike + "\""), sent);
