@@ -124,7 +124,7 @@ func NewObserver(options Options) (*Observer, error) {
 			"Output tokens used, reasoning tokens included."},
 		{&o.cachedTokens, "gen_ai.client.inference.usage.cache_read.input_tokens", unitToken,
 			"Input tokens served from the provider's cache."},
-		{&o.cacheWriteTokens, "gen_ai.client.inference.usage.cache_creation.input_tokens", unitToken,
+		{&o.cacheWriteTokens, "gen_ai.client.inference.usage.cache_write.input_tokens", unitToken,
 			"Input tokens written to the provider's cache."},
 		{&o.webSearches, own + "web_searches", "{search}",
 			"Web searches the provider ran."},
@@ -224,7 +224,7 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 		}
 		if usage.CacheWriteTokens != nil && *usage.CacheWriteTokens > 0 {
 			attributes = append(attributes,
-				attribute.Int64("gen_ai.usage.cache_creation.input_tokens", int64(*usage.CacheWriteTokens)))
+				attribute.Int64("gen_ai.usage.cache_write.input_tokens", int64(*usage.CacheWriteTokens)))
 		}
 	}
 	if event.AudioSeconds != nil {

@@ -85,7 +85,7 @@ The span kind is `CLIENT`. The span name is `<operation name> <model>`, or the o
 | `gen_ai.response.time_to_first_chunk` | `ttft_ms` in seconds | When a stream produced output |
 | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `input_tokens`, `output_tokens` | When present in the event, including 0 |
 | `gen_ai.usage.cache_read.input_tokens` | `cached_tokens` | When above 0 |
-| `gen_ai.usage.cache_creation.input_tokens` | `cache_write_tokens` | When above 0 |
+| `gen_ai.usage.cache_write.input_tokens` | `cache_write_tokens` | When above 0 |
 | `io.descoped.llm_client.audio_seconds` | `audio_seconds` | On `transcribe`, when present in the event |
 | `error.type` | `error_kind` | When `outcome` is `error` |
 | `io.descoped.llm_client.profile` | `provider`, the profile `id` | Always |
@@ -111,7 +111,7 @@ From the call event, on `dispatch`, `dispatch_stream`, `transcribe`, `generate_i
 | `gen_ai.client.inference.usage.input_tokens` | Counter, `{token}` | `input_tokens`, when above 0 |
 | `gen_ai.client.inference.usage.output_tokens` | Counter, `{token}` | `output_tokens`, when above 0 |
 | `gen_ai.client.inference.usage.cache_read.input_tokens` | Counter, `{token}` | `cached_tokens`, when above 0 |
-| `gen_ai.client.inference.usage.cache_creation.input_tokens` | Counter, `{token}` | `cache_write_tokens`, when above 0 |
+| `gen_ai.client.inference.usage.cache_write.input_tokens` | Counter, `{token}` | `cache_write_tokens`, when above 0 |
 | `io.descoped.llm_client.web_searches` | Counter, `{search}` | `web_search_requests`, when above 0 |
 | `io.descoped.llm_client.transcription.audio` | Counter, `s` | `audio_seconds`, when above 0 |
 

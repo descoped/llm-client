@@ -99,7 +99,7 @@ export class OpenTelemetryObserver implements LlmObserver {
       "Input tokens served from the provider's cache.",
     );
     this.#cacheWriteTokens = tokens(
-      "cache_creation.input_tokens",
+      "cache_write.input_tokens",
       "Input tokens written to the provider's cache.",
     );
     this.#webSearches = meter.createCounter(`${OWN}web_searches`, {
@@ -214,7 +214,7 @@ export class OpenTelemetryObserver implements LlmObserver {
       attributes["gen_ai.usage.cache_read.input_tokens"] = event.usage.cached_tokens;
     }
     if (event.usage?.cache_write_tokens) {
-      attributes["gen_ai.usage.cache_creation.input_tokens"] = event.usage.cache_write_tokens;
+      attributes["gen_ai.usage.cache_write.input_tokens"] = event.usage.cache_write_tokens;
     }
     if (event.audio_seconds !== undefined) {
       attributes[`${OWN}audio_seconds`] = event.audio_seconds;

@@ -14,8 +14,8 @@ All notable changes to `descoped/llm-client` are documented here.
   read from. Examples are Anthropic's region (`inference_geo`), speed and cache writes by lifetime, and Gemini's
   `thoughtsTokenCount`. The end of a stream has the same fields as `dispatch`. The usage in observer events and in
   the outcome a limiter gets has the counts only.
-- **OpenTelemetry packages:** the attribute `gen_ai.usage.cache_creation.input_tokens` and the counter
-  `gen_ai.client.inference.usage.cache_creation.input_tokens`, from `cache_write_tokens`. The packages need a client
+- **OpenTelemetry packages:** the attribute `gen_ai.usage.cache_write.input_tokens` and the counter
+  `gen_ai.client.inference.usage.cache_write.input_tokens`, from `cache_write_tokens`. The packages need a client
   that has the field, so their lowest client version moves with this release.
 - **Quality gate:** a comparison of the five clients on generated requests and responses, run by hand like the load
   check. It reports every case in which one language sends or returns something else than the others.

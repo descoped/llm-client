@@ -79,7 +79,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
     private static final AttributeKey<Long> CACHED_TOKENS =
             AttributeKey.longKey("gen_ai.usage.cache_read.input_tokens");
     private static final AttributeKey<Long> CACHE_WRITE_TOKENS =
-            AttributeKey.longKey("gen_ai.usage.cache_creation.input_tokens");
+            AttributeKey.longKey("gen_ai.usage.cache_write.input_tokens");
     private static final AttributeKey<String> TOKEN_MODALITY =
             AttributeKey.stringKey("gen_ai.token.modality");
     private static final AttributeKey<String> ERROR_TYPE = AttributeKey.stringKey("error.type");
@@ -192,7 +192,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
         this.cacheWriteTokens =
                 counter(
                         meter,
-                        "gen_ai.client.inference.usage.cache_creation.input_tokens",
+                        "gen_ai.client.inference.usage.cache_write.input_tokens",
                         TOKEN_UNIT,
                         "Input tokens written to the provider's cache.");
         this.webSearches =

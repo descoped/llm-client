@@ -136,7 +136,7 @@ impl OpenTelemetryObserver {
             ),
             cache_write_tokens: counter(
                 &meter,
-                "gen_ai.client.inference.usage.cache_creation.input_tokens",
+                "gen_ai.client.inference.usage.cache_write.input_tokens",
                 "{token}",
                 "Input tokens written to the provider's cache.",
             ),
@@ -248,7 +248,7 @@ impl OpenTelemetryObserver {
                     usage.cached_tokens.filter(|&n| n > 0),
                 ),
                 (
-                    "gen_ai.usage.cache_creation.input_tokens",
+                    "gen_ai.usage.cache_write.input_tokens",
                     usage.cache_write_tokens.filter(|&n| n > 0),
                 ),
             ] {
