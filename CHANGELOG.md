@@ -27,6 +27,7 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Changed
 
 - **Rust:** `TokenUsage` is `Clone` but no longer `Copy`, because `vendor` holds a JSON object.
+- **Python:** a `TokenUsage` cannot be hashed any more, for the same reason.
 - **Java:** the constructors of `TokenUsage`, `LlmResponse` and `StreamingChunk.MessageDelta` take the new fields.
 - **TypeScript, Java:** `MAX_QUESTION_ID_LENGTH` is now `MAX_QUESTION_ID_LEN`, the name the other languages use.
 

@@ -2804,14 +2804,15 @@
       {"rule": "`chat-call:<uuid>` on Chat Completions and OpenRouter, and `gemini:<name>:<uuid>` on Gemini.", "cases": ["wire/openai-chat/unary-tool-calls-without-ids", "wire/openai-chat/streaming-tool-call-without-id", "wire/gemini/unary-function-calls-without-ids", "wire/gemini/streaming-function-calls-without-ids"]},
       {"rule": "A Responses item without a `call_id` takes its own `id`", "tests": ["calls"]}
     ] },
-    { "section": "7", "digest": "59c565b8c51a", "text": "- **Token counts:** A vendor usage count that is not a non-negative integer up t", "rules": [
+    { "section": "7", "digest": "aebf47fa5d41", "text": "- **Token counts:** A vendor usage count that is not a non-negative integer up t", "rules": [
       {"rule": "is not a non-negative integer up to `2^53 - 1` (negative, fractional", "cases": ["wire/openai-chat/usage-counts-beyond-2-53-unreported", "wire/openai-chat/usage-counts-not-non-negative-integers-unreported", "wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported", "wire/gemini/usage-counts-not-non-negative-integers-unreported", "wire/gemini/usage-counts-written-with-fraction-or-exponent-unreported", "wire/gemini/usage-beyond-2-53-unreported-and-sum-capped", "wire/openai-responses/usage-beyond-2-53-unreported", "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored"]},
       {"rule": "A `usage` that is `null`, no object, or without a count counts as absent", "cases": ["wire/openai-responses/streaming-completed-usage-null", "wire/openai-chat/usage-counts-not-non-negative-integers-unreported"]},
       {"rule": "a name that a later object leaves out keeps the value it had", "cases": ["wire/gemini/streaming-usage-counts-left-out-later", "wire/speech/stream-gemini-usage-counts-left-out-later"]},
       {"rule": "above `2^53 - 1` is `2^53 - 1`.", "cases": ["wire/gemini/usage-beyond-2-53-unreported-and-sum-capped", "wire/anthropic/streaming-usage-sum-capped-and-delta-beyond-2-53-ignored"]},
       {"rule": "The fields of `vendor` (§2.4) are read together in the same way", "cases": ["wire/anthropic/cache-write-tier-region-stream", "wire/gemini/service-tier-and-vendor-stream"]},
       {"rule": "`null` replaces nothing, and an object is read together with the earlier object of its name", "cases": ["wire/anthropic/stream-usage-later-null-and-part"]},
-      {"rule": "It is not in the `vendor` of the usage either", "cases": ["wire/openai-chat/usage-counts-not-non-negative-integers-unreported"]}
+      {"rule": "It is not in the `vendor` of the usage either", "cases": ["wire/openai-chat/usage-detail-count-negative-not-in-vendor"]},
+      {"rule": "unless it is a field that `vendor` keeps (§2.4, such as Gemini's `thoughtsTokenCount`): `vendor` then has it as received", "cases": ["wire/gemini/usage-counts-not-non-negative-integers-unreported"]}
     ] },
     { "section": "7", "digest": "2d6726479e51", "text": "- **Service tier in a stream:** Each `message_delta` chunk has the tier that the", "rules": [
       {"rule": "Each `message_delta` chunk has the tier that the answer has named by then", "cases": ["wire/openai-chat/cache-write-and-tier-stream", "wire/openai-chat/service-tier-without-usage-stream", "wire/gemini/service-tier-and-vendor-stream"]},

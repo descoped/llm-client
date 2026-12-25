@@ -2961,6 +2961,97 @@
       }
     },
     {
+      "id": "wire/openai-chat/usage-detail-count-negative-not-in-vendor",
+      "description": "A detail count that is not a non-negative integer is unreported, and it is not in the vendor of the usage either; the fields beside it are",
+      "mode": "unary",
+      "profile": {
+        "id": "ollama-local",
+        "kind": "openai_compatible"
+      },
+      "credential": null,
+      "request": {
+        "model": "qwen3-coder",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "kind": "text",
+                "text": "Weather"
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [],
+        "response_format": {
+          "kind": "auto"
+        },
+        "sampling": {}
+      },
+      "exchanges": [
+        {
+          "expect_request": {
+            "method": "POST",
+            "path": "/v1/chat/completions"
+          },
+          "response": {
+            "status": 200,
+            "headers": {
+              "content-type": "application/json"
+            },
+            "body_json": {
+              "id": "chatcmpl-1",
+              "model": "qwen3-coder",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": {
+                    "role": "assistant",
+                    "content": "ok"
+                  },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 2,
+                "prompt_tokens_details": {
+                  "cached_tokens": -1,
+                  "cache_write_tokens": 1.5,
+                  "audio_tokens": 0
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "outcome": "ok",
+        "response": {
+          "content": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "finish_reason": {
+            "kind": "end_turn"
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 2,
+            "vendor": {
+              "prompt_tokens_details": {
+                "audio_tokens": 0
+              }
+            }
+          },
+          "model_id": "qwen3-coder"
+        }
+      }
+    },
+    {
       "id": "wire/openai-chat/usage-counts-written-with-fraction-or-exponent-unreported",
       "description": "A usage count written with a fraction or an exponent (12.0, 1e2) is not an integer and counts as unreported, whatever its value: without another count there is no usage",
       "mode": "unary",
