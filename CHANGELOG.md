@@ -6,6 +6,17 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Added
 
+- **All languages:** `TokenUsage` has `cache_write_tokens`, the input tokens written to the provider's prompt cache. As
+  with `cached_tokens`, `input_tokens` includes them. Anthropic, OpenAI and OpenRouter report the count; Gemini does not.
+- **All languages:** `LlmResponse` and the `message_delta` chunk have `service_tier`, the service tier that the provider
+  reports for the call, in the provider's own word.
+- **All languages:** `TokenUsage` has `vendor`, a JSON object with the fields of the provider's usage that no count is
+  read from. Examples are Anthropic's region (`inference_geo`), speed and cache writes by lifetime, and Gemini's
+  `thoughtsTokenCount`. The end of a stream has the same fields as `dispatch`. The usage in observer events and in
+  the outcome a limiter gets has the counts only.
+- **OpenTelemetry packages:** the attribute `gen_ai.usage.cache_creation.input_tokens` and the counter
+  `gen_ai.client.inference.usage.cache_creation.input_tokens`, from `cache_write_tokens`. The packages need a client
+  that has the field, so their lowest client version moves with this release.
 - **Quality gate:** a comparison of the five clients on generated requests and responses, run by hand like the load
   check. It reports every case in which one language sends or returns something else than the others.
 - **Tests:** a check that the five languages have the same public names and the same fields in their record types. It
@@ -15,6 +26,8 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ### Changed
 
+- **Rust:** `TokenUsage` is `Clone` but no longer `Copy`, because `vendor` holds a JSON object.
+- **Java:** the constructors of `TokenUsage`, `LlmResponse` and `StreamingChunk.MessageDelta` take the new fields.
 - **TypeScript, Java:** `MAX_QUESTION_ID_LENGTH` is now `MAX_QUESTION_ID_LEN`, the name the other languages use.
 
 ### Fixed

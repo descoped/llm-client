@@ -66,6 +66,7 @@ pub struct OpenTelemetryObserver {
     input_tokens: Counter<u64>,
     output_tokens: Counter<u64>,
     cached_tokens: Counter<u64>,
+    cache_write_tokens: Counter<u64>,
     web_searches: Counter<u64>,
     audio: Counter<f64>,
     embeddings_duration: Histogram<f64>,
@@ -132,6 +133,12 @@ impl OpenTelemetryObserver {
                 "gen_ai.client.inference.usage.cache_read.input_tokens",
                 "{token}",
                 "Input tokens served from the provider's cache.",
+            ),
+            cache_write_tokens: counter(
+                &meter,
+                "gen_ai.client.inference.usage.cache_creation.input_tokens",
+                "{token}",
+                "Input tokens written to the provider's cache.",
             ),
             web_searches: counter(
                 &meter,
@@ -231,14 +238,18 @@ impl OpenTelemetryObserver {
                 seconds(ttft_ms),
             ));
         }
-        if let Some(usage) = event.usage {
+        if let Some(usage) = &event.usage {
             for (name, count) in [
                 ("gen_ai.usage.input_tokens", usage.input_tokens),
                 ("gen_ai.usage.output_tokens", usage.output_tokens),
-                // The conventions want this one only above 0.
+                // The conventions want these two only above 0.
                 (
                     "gen_ai.usage.cache_read.input_tokens",
                     usage.cached_tokens.filter(|&n| n > 0),
+                ),
+                (
+                    "gen_ai.usage.cache_creation.input_tokens",
+                    usage.cache_write_tokens.filter(|&n| n > 0),
                 ),
             ] {
                 if let Some(count) = count {
@@ -290,6 +301,7 @@ impl OpenTelemetryObserver {
             .record(seconds(event.duration_ms), &attributes);
         let tokens = event
             .usage
+            .as_ref()
             .and_then(|usage| usage.input_tokens)
             .unwrap_or(0);
         self.embeddings_tokens.record(tokens, &attributes);
@@ -309,7 +321,7 @@ impl OpenTelemetryObserver {
         if let Some(seconds) = event.audio_seconds.filter(|&s| s > 0.0) {
             self.audio.add(seconds, attributes);
         }
-        let Some(usage) = event.usage else {
+        let Some(usage) = &event.usage else {
             return;
         };
         // A provider's count may hold image or audio tokens, and the events do not split them.
@@ -321,6 +333,7 @@ impl OpenTelemetryObserver {
             (&self.input_tokens, usage.input_tokens),
             (&self.output_tokens, usage.output_tokens),
             (&self.cached_tokens, usage.cached_tokens),
+            (&self.cache_write_tokens, usage.cache_write_tokens),
         ] {
             if let Some(count) = count.filter(|&n| n > 0) {
                 counter.add(count, &tokens);

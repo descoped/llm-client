@@ -87,7 +87,7 @@ hits without inspecting the response.
 | `outcome` | `CallOutcome` | `ok`, `error`, or `abandoned` (the caller closed a stream early) |
 | `duration_ms` | integer | Milliseconds across the full call, including retry waits and streaming body time |
 | `attempts` | integer | HTTP attempts made; `0` when the call fails before any network call |
-| `usage` | `TokenUsage` or absent | Latest token counts the provider reported in the call's `2xx` response, for every outcome (see [Token usage of failed and abandoned calls](#token-usage-of-failed-and-abandoned-calls)). An unreported count is absent; `usage` is absent when no count was reported, and on `list_models`. On `embed` it contains only `input_tokens` |
+| `usage` | `TokenUsage` or absent | Latest token counts the provider reported in the call's `2xx` response, for every outcome (see [Token usage of failed and abandoned calls](#token-usage-of-failed-and-abandoned-calls)). An unreported count is absent; `usage` is absent when no count was reported, and on `list_models`. Its `vendor` is always empty. On `embed` it contains only `input_tokens` |
 | `audio_seconds` | `float` or absent | Transcribed audio duration in seconds on `ok` `transcribe` calls, when reported by the provider |
 | `ttft_ms` | integer or absent | Streaming only; time to first chunk (TTFC) in milliseconds, measured from call start to the first `text_delta`, `thinking_delta`, `tool_use_start`, `redacted_thinking`, or `provider_tool`, or to the first `audio` chunk of `generate_speech_stream` |
 | `error_kind` | string or absent | Closed `LlmProviderError` kind when `outcome` is `error` |

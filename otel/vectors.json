@@ -127,8 +127,148 @@
       }
     },
     {
+      "id": "dispatch-with-cache-write",
+      "description": "Tokens written to the cache are part of input_tokens too, beside those read from it.",
+      "events": [
+        {
+          "attempt_end": {
+            "call_id": 1,
+            "operation": "dispatch",
+            "provider": "anthropic",
+            "provider_kind": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "attempt": 1,
+            "duration_ms": 900,
+            "safe_headers": {
+              "x-request-id": "req_1"
+            },
+            "http_status": 200
+          }
+        },
+        {
+          "call_end": {
+            "call_id": 1,
+            "operation": "dispatch",
+            "provider": "anthropic",
+            "provider_kind": "anthropic",
+            "model": "claude-sonnet-4-6",
+            "outcome": "ok",
+            "duration_ms": 1000,
+            "attempts": 1,
+            "usage": {
+              "input_tokens": 1200,
+              "output_tokens": 80,
+              "cached_tokens": 1024,
+              "cache_write_tokens": 128
+            }
+          }
+        }
+      ],
+      "expected": {
+        "spans": [
+          {
+            "name": "chat claude-sonnet-4-6",
+            "kind": "client",
+            "status": "unset",
+            "duration_seconds": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "claude-sonnet-4-6",
+              "io.descoped.llm_client.profile": "anthropic",
+              "gen_ai.usage.input_tokens": 1200,
+              "gen_ai.usage.output_tokens": 80,
+              "gen_ai.usage.cache_read.input_tokens": 1024,
+              "gen_ai.usage.cache_creation.input_tokens": 128,
+              "io.descoped.llm_client.outcome": "ok",
+              "io.descoped.llm_client.attempts": 1
+            }
+          }
+        ],
+        "measurements": [
+          {
+            "name": "io.descoped.llm_client.attempt.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 0.9,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "claude-sonnet-4-6",
+              "io.descoped.llm_client.profile": "anthropic",
+              "http.response.status_code": 200
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.duration",
+            "instrument": "histogram",
+            "unit": "s",
+            "value": 1.0,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "claude-sonnet-4-6",
+              "io.descoped.llm_client.profile": "anthropic"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 1200,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "claude-sonnet-4-6",
+              "io.descoped.llm_client.profile": "anthropic",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.output_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 80,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "claude-sonnet-4-6",
+              "io.descoped.llm_client.profile": "anthropic",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.cache_read.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 1024,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "claude-sonnet-4-6",
+              "io.descoped.llm_client.profile": "anthropic",
+              "gen_ai.token.modality": "unknown"
+            }
+          },
+          {
+            "name": "gen_ai.client.inference.usage.cache_creation.input_tokens",
+            "instrument": "counter",
+            "unit": "{token}",
+            "value": 128,
+            "attributes": {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.provider.name": "anthropic",
+              "gen_ai.request.model": "claude-sonnet-4-6",
+              "io.descoped.llm_client.profile": "anthropic",
+              "gen_ai.token.modality": "unknown"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "usage-reported-as-zero",
-      "description": "A provider that reported 0: the span has the counts of the call, the conventions want a cache count only above 0, and no counter is touched.",
+      "description": "A provider that reported 0: the span has the counts of the call, the conventions want the cache counts only above 0, and no counter is touched.",
       "events": [
         {
           "call_end": {
@@ -143,7 +283,8 @@
             "usage": {
               "input_tokens": 0,
               "output_tokens": 0,
-              "cached_tokens": 0
+              "cached_tokens": 0,
+              "cache_write_tokens": 0
             }
           }
         }

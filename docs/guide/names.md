@@ -174,6 +174,7 @@ TypeScript exposes response projections as free functions over plain `LlmRespons
 | Malformed output | `FinishReason::MalformedOutput` | `{ kind: "malformed_output" }` | `FinishReasonMalformedOutput` | `FinishReason.MalformedOutput` | `FinishReasonMalformedOutput` |
 | Safety category | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` | `SafetyCategory` |
 | Token usage | `Option<TokenUsage>` | `TokenUsage` | `TokenUsage` | `TokenUsage` | `*TokenUsage` |
+| Service tier | `resp.service_tier` (`Option<String>`) | `resp.service_tier` | `resp.service_tier` | `resp.serviceTier()` | `resp.ServiceTier` (`*string`) |
 | Upstream route metadata | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` | `UpstreamRoute` |
 
 ## Streaming

@@ -19,6 +19,7 @@ and optional routing metadata.
 | `finish_reason` | `FinishReason` | Stop reason, normalized to a closed set |
 | `usage` | `TokenUsage?` | Normalized [token counts](#token-usage-accounting), absent when the provider reports none |
 | `model_id` | `string` | Wire-reported model identifier, falling back to the requested `model` when absent |
+| `service_tier` | `string?` | [Service tier](#service-tier) that served the call, in the provider's own word |
 | `upstream_route` | `UpstreamRoute?` | Routing receipt and settled cost when reported by a routing aggregator (`openrouter`) |
 
 ## Projections
@@ -101,14 +102,18 @@ JSON. llm-client does not retry the request; a caller can resend it, and the new
 
 ## Token usage accounting
 
-`TokenUsage` has `input_tokens`, `output_tokens`, `cached_tokens` and `web_search_requests` as non-negative integers. An
+`TokenUsage` has `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens` and `web_search_requests` as
+non-negative integers, and the rest of the provider's usage in [`vendor`](#provider-specific-usage-fields). An
 unreported count is absent, so `0` is always a reported zero. `usage` itself is absent when the provider reports no
 count. Sums in the table add only the reported counts. An absent `cached_tokens` does not imply that nothing was cached:
 some servers report it only when configured to.
 
 Values that are negative, non-integer, formatted with fractional or exponent notation (`12.0`, `1e2`), or greater than
-`2^53 - 1` are treated as unreported; summed counts saturate at `2^53 - 1`. `cached_tokens` is a subset of
-`input_tokens`, never additive.
+`2^53 - 1` are treated as unreported; summed counts saturate at `2^53 - 1`.
+
+On every provider, `input_tokens` includes the tokens read from the prompt cache (`cached_tokens`) and the tokens
+written to it (`cache_write_tokens`). The two do not overlap. The input tokens billed at the base rate are therefore
+`input_tokens - cached_tokens - cache_write_tokens`.
 
 | Wire API | `input_tokens` | `output_tokens` | `cached_tokens` |
 | --- | --- | --- | --- |
@@ -116,6 +121,34 @@ Values that are negative, non-integer, formatted with fractional or exponent not
 | OpenAI Chat (`openai_compatible`, Azure, `openrouter`) | `usage.prompt_tokens` | `usage.completion_tokens` (already includes reasoning tokens; never added again) | `usage.prompt_tokens_details.cached_tokens` |
 | Gemini (`gemini`, Vertex AI) | `promptTokenCount + toolUsePromptTokenCount` | `candidatesTokenCount + thoughtsTokenCount` | `usageMetadata.cachedContentTokenCount` |
 | Anthropic (`anthropic`) | `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` | `usage.output_tokens` | `usage.cache_read_input_tokens` |
+
+`cache_write_tokens` comes from these fields:
+
+| Wire API | `cache_write_tokens` |
+| --- | --- |
+| OpenAI Responses (`openai`) | `usage.input_tokens_details.cache_write_tokens` |
+| OpenAI Chat (`openai_compatible`, Azure, `openrouter`) | `usage.prompt_tokens_details.cache_write_tokens` |
+| Gemini (`gemini`, Vertex AI) | Always absent: Gemini does not report cache writes |
+| Anthropic (`anthropic`) | `usage.cache_creation_input_tokens` |
+
+### Provider-specific usage fields
+
+`usage.vendor` is a JSON object with the fields of the provider's usage object that no count and no `service_tier` is
+read from. Names and values are the provider's own, a `null` included. It is empty when nothing is left. Which fields
+are present depends on the provider and the model:
+
+| Wire API | Examples of `vendor` fields |
+| --- | --- |
+| OpenAI Responses (`openai`) | `total_tokens`, `output_tokens_details.reasoning_tokens`, `input_tokens_details.cache_write_tokens_details` (cache writes by lifetime) |
+| OpenAI Chat (`openai_compatible`, Azure, `openrouter`) | `total_tokens`, `completion_tokens_details`; on `openrouter` also `cost` and `cost_details` |
+| Gemini (`gemini`, Vertex AI) | `thoughtsTokenCount`, `toolUsePromptTokenCount`, `promptTokensDetails` |
+| Anthropic (`anthropic`) | `inference_geo` (region), `speed`, `cache_creation` (cache writes with a lifetime of 5 minutes and of 1 hour) |
+
+## Service tier
+
+`service_tier` is the tier that the provider reports for the call, such as `default`, `flex`, `priority` or `standard`.
+Providers bill tiers at different rates. The value is not normalized, and it is absent when the provider reports none.
+It can differ from the tier that the request asks for through [provider options](requests.md#provider-options).
 
 ## Routing metadata
 
@@ -218,7 +251,7 @@ model=claude-sonnet-4-6 finish=tool_use
 text='Checking the Oslo forecast.'
 thinking='Need current conditions for Oslo.'
 tool_uses=[('call_1', 'get_weather', {'city': 'Oslo'})]
-usage=TokenUsage(input_tokens=120, output_tokens=45, cached_tokens=80, web_search_requests=None)
+usage=TokenUsage(input_tokens=120, output_tokens=45, cached_tokens=80, cache_write_tokens=None, web_search_requests=None, vendor={})
 route=UpstreamRoute(settled_cost_usd='0.00042', provider_receipt='gen-2026-01')
 replay_blocks=['thinking', 'redacted_thinking', 'text', 'tool_use']
 ```

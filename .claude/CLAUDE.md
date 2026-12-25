@@ -73,7 +73,8 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.3.
   OpenAI Responses, 1 otherwise). Opaque `signature`, `encrypted`, and `redacted_thinking` values round-trip verbatim.
   Per-provider `TokenUsage`: OpenAI `output_tokens` already includes `reasoning_tokens` (never double-count); Gemini
   adds `candidatesTokenCount + thoughtsTokenCount` for output and `promptTokenCount + toolUsePromptTokenCount` for input;
-  Anthropic sums `input_tokens + cache_creation + cache_read`.
+  Anthropic sums `input_tokens + cache_creation + cache_read`. `cached_tokens` and `cache_write_tokens` are both parts of
+  `input_tokens`. `vendor` holds the rest of the provider's usage as received, and never reaches an observer or a limiter.
 - **Facade & `list_models`:** the facade stays thin and stateless: the 8 direct vendor factories (each closes its
   temporary credential), `LlmResponse` projections (`text`, `thinking`, `tool_uses`, `to_assistant_message` verbatim,
   strict `parse_json` with no fence stripping), `Message` tool-result constructors (`tool_results` refuses an empty

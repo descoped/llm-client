@@ -197,7 +197,8 @@ Each configured target except `system_one` runs these core checks in order:
    and `answer: 42`.
 5. `prompt_cache`: runs on `anthropic` (where `prompt_caching` changes the wire request), `openai`, and `gemini` (which
    cache long prompts automatically). It sends the same ~1,800–3,400-token prompt twice with `prompt_caching`, and
-   verifies `cached_tokens <= input_tokens` on the second response and `cached_tokens > 0` on `anthropic`. Caching on
+   verifies `cached_tokens <= input_tokens` on the second response. On `anthropic` it also verifies that the first
+   response reports cache writes or cached tokens, and that the second has `cached_tokens > 0`. Caching on
    `openai` and `gemini` is best-effort, and Gemini's minimum cache length varies per model, so zero cached tokens on
    those two providers report `not_cached` instead of failing.
 6. `list_models`: verifies non-empty model IDs and, on `anthropic`, `gemini`, and `openrouter`, at least one published

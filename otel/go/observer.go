@@ -61,6 +61,7 @@ type Observer struct {
 	inputTokens        metric.Int64Counter
 	outputTokens       metric.Int64Counter
 	cachedTokens       metric.Int64Counter
+	cacheWriteTokens   metric.Int64Counter
 	webSearches        metric.Int64Counter
 	audio              metric.Float64Counter
 	embeddingsDuration metric.Float64Histogram
@@ -123,6 +124,8 @@ func NewObserver(options Options) (*Observer, error) {
 			"Output tokens used, reasoning tokens included."},
 		{&o.cachedTokens, "gen_ai.client.inference.usage.cache_read.input_tokens", unitToken,
 			"Input tokens served from the provider's cache."},
+		{&o.cacheWriteTokens, "gen_ai.client.inference.usage.cache_creation.input_tokens", unitToken,
+			"Input tokens written to the provider's cache."},
 		{&o.webSearches, own + "web_searches", "{search}",
 			"Web searches the provider ran."},
 	} {
@@ -214,10 +217,14 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 		if usage.OutputTokens != nil {
 			attributes = append(attributes, attribute.Int64("gen_ai.usage.output_tokens", int64(*usage.OutputTokens)))
 		}
-		// The conventions want this one only above 0.
+		// The conventions want these two only above 0.
 		if usage.CachedTokens != nil && *usage.CachedTokens > 0 {
 			attributes = append(attributes,
 				attribute.Int64("gen_ai.usage.cache_read.input_tokens", int64(*usage.CachedTokens)))
+		}
+		if usage.CacheWriteTokens != nil && *usage.CacheWriteTokens > 0 {
+			attributes = append(attributes,
+				attribute.Int64("gen_ai.usage.cache_creation.input_tokens", int64(*usage.CacheWriteTokens)))
 		}
 	}
 	if event.AudioSeconds != nil {
@@ -280,6 +287,7 @@ func (o *Observer) measure(ctx context.Context, event llmclient.CallEndEvent, at
 		{o.inputTokens, event.Usage.InputTokens},
 		{o.outputTokens, event.Usage.OutputTokens},
 		{o.cachedTokens, event.Usage.CachedTokens},
+		{o.cacheWriteTokens, event.Usage.CacheWriteTokens},
 	} {
 		if u.count != nil && *u.count > 0 {
 			u.counter.Add(ctx, int64(*u.count), tokens)
