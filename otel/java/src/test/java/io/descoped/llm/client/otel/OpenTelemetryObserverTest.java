@@ -76,6 +76,10 @@ class OpenTelemetryObserverTest {
 
             """;
 
+    /**
+     * The server blocks on a thread of its own: the JDK's HTTP client completes a response on the common pool, which has
+     * one worker on two processors.
+     */
     private static String streamAfterA429(LlmObserver observer) throws Exception {
         try (ServerSocket server = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
             CompletableFuture<Void> served =
@@ -84,7 +88,8 @@ class OpenTelemetryObserverTest {
                                 for (String answer : List.of(RATE_LIMITED, STREAMED)) {
                                     answer(server, answer);
                                 }
-                            });
+                            },
+                            Thread::startVirtualThread);
             ClientOptions options = ClientOptions.builder().observer(observer).build();
             String url = "http://127.0.0.1:" + server.getLocalPort();
             try (Provider provider = LlmProviders.openaiCompatible(url, options)) {
@@ -200,7 +205,9 @@ class OpenTelemetryObserverTest {
                                         SdkMeterProvider.builder().registerMetricReader(reader).build())
                                 .build();
                 ServerSocket server = new ServerSocket(0, 2, InetAddress.getLoopbackAddress())) {
-            CompletableFuture<Void> served = CompletableFuture.runAsync(() -> answer(server, decided));
+            CompletableFuture<Void> served =
+                    CompletableFuture.runAsync(
+                            () -> answer(server, decided), Thread::startVirtualThread);
             ClientOptions options =
                     ClientOptions.builder().observer(new OpenTelemetryObserver(sdk)).build();
             try (Provider provider =
