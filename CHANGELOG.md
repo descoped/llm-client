@@ -7,7 +7,8 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Added
 
 - **All languages:** `TokenUsage` has `cache_write_tokens`, the input tokens written to the provider's prompt cache. As
-  with `cached_tokens`, `input_tokens` includes them. Anthropic, OpenAI and OpenRouter report the count; Gemini does not.
+  with `cached_tokens`, `input_tokens` includes them. Anthropic, OpenAI and OpenRouter report the count; Gemini does
+  not.
 - **All languages:** `LlmResponse` and the `message_delta` chunk have `service_tier`, the service tier that the provider
   reports for the call, in the provider's own word.
 - **All languages:** `TokenUsage` has `vendor`, a JSON object with the fields of the provider's usage that no count is
@@ -27,8 +28,8 @@ All notable changes to `descoped/llm-client` are documented here.
 ### Changed
 
 - **Rust:** `TokenUsage` is `Clone` but no longer `Copy`, because `vendor` holds a JSON object.
-- **Rust:** `LlmResponse` and the `MessageDelta` chunk have the new public field `service_tier`. Code that builds one, or
-  names all its fields in a pattern, names this field too.
+- **Rust:** `LlmResponse` and the `MessageDelta` chunk have the new public field `service_tier`. Code that builds one,
+  or names all its fields in a pattern, names this field too.
 - **Python:** a `TokenUsage` cannot be hashed any more, because `vendor` holds a dictionary, and
   `TokenUsage.to_dict()` returns `dict[str, Any]` instead of `dict[str, int]`.
 - **Java:** the constructors of `TokenUsage`, `LlmResponse` and `StreamingChunk.MessageDelta` take the new fields.
