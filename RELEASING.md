@@ -23,7 +23,8 @@ The cycle, with the details in the sections below:
    older than the last release, and lists the files its users get that changed since then. It ends with the
    `Published:` line that follows. Read the listed changes before you use the line: a manifest that changed only in its
    development dependencies is no reason to publish.
-2. **Ask the owner**, naming the version, the packages and their registries. Nothing below starts before the answer.
+2. **Choose the version**, by the rule in [The version number](#the-version-number), and **ask the owner**, naming the
+   version, the packages and their registries. Nothing below starts before the answer.
 3. **Bump and describe**, in one pull request: every package to the new version, and the `CHANGELOG.md` section with its
    `Published:` line. See [Before a release](#before-a-release).
 4. **Check:** `just release-check <version>` on `main`, and a dry run of the workflow of each package the release
@@ -31,6 +32,18 @@ The cycle, with the details in the sections below:
 5. **Tag, then publish** the packages on the `Published:` line and no other. See [The steps](#the-steps).
 6. **Verify:** install each published package from its registry, and check that the others are still at their earlier
    version. npm and `repo1.maven.org` can take some minutes to show a new version.
+
+## The version number
+
+Before 1.0, Cargo and npm (with a caret, its default) update a project to a new patch version without a change to its
+manifest, and the OpenTelemetry packages take every client of their minor version. So:
+
+- **Patch** (0.4.1 to 0.4.2): code written for the last version compiles and runs unchanged in all five languages, and
+  the OpenTelemetry packages already published for this minor version work with the new clients.
+- **Minor** (0.4.2 to 0.5.0): everything else, for example a public name that is renamed or removed, a new field in a
+  Rust struct that users build themselves, or a client that a published OpenTelemetry package does not compile with.
+
+The largest change in any of the ten packages decides, because they share one version.
 
 ## Java SNAPSHOTs
 
@@ -102,6 +115,12 @@ its minor version to publish a client also publishes the OpenTelemetry package o
 fails without it. Each package is built and tested against the client in this repository. The Rust and Go packages are
 verified against the client on its registry, so a release that publishes the Rust or Go client publishes it before the
 OpenTelemetry package.
+
+A client that is left out of the first release of a minor version has to join that release before a later patch version
+can publish its OpenTelemetry package, which takes the client from `client_floor` on: `check-release.sh` refuses an
+OpenTelemetry package whose lowest client was not published. The alternative is to move `client_floor`, and the client
+version in the five manifests, to a version that publishes that client, in the same minor version and no later than the
+release.
 
 ### First release of a new package
 
