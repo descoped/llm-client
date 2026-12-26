@@ -81,11 +81,6 @@ from `main`, so a package can join a release after its tag, for example when its
 to the line on `main`, run its workflow for the version, and run the GitHub release step again for the notes. This holds
 for tags from `v0.1.1` on: the tag `v0.1.0` predates the script, so its publish workflows cannot be run again.
 
-A client that is left out of the first release of a minor version has to join that release before a later patch version
-can publish its OpenTelemetry package, which takes the client from `client_floor` on: `check-release.sh` refuses an
-OpenTelemetry package whose lowest client was not published. The alternative is to move `client_floor`, and the client
-version in the five manifests, to a version that publishes that client.
-
 1. **Maven Central** (`io.descoped.llm:llm-client` for Java, `io.descoped.llm:llm-client-otel` for Java
    OpenTelemetry), when the release publishes either: the `Release` workflow (`.github/workflows/release.yml`, step
    `central`) builds each on Temurin JDK 25 into a bundle of its own, signs jar, POM, sources, and Javadoc with the
@@ -120,6 +115,12 @@ its minor version to publish a client also publishes the OpenTelemetry package o
 fails without it. Each package is built and tested against the client in this repository. The Rust and Go packages are
 verified against the client on its registry, so a release that publishes the Rust or Go client publishes it before the
 OpenTelemetry package.
+
+A client that is left out of the first release of a minor version has to join that release before a later patch version
+can publish its OpenTelemetry package, which takes the client from `client_floor` on: `check-release.sh` refuses an
+OpenTelemetry package whose lowest client was not published. The alternative is to move `client_floor`, and the client
+version in the five manifests, to a version that publishes that client, in the same minor version and no later than the
+release.
 
 ### First release of a new package
 
