@@ -4,6 +4,10 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-28
+
+Published: Rust, TypeScript, Python, Java, Go, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry, Java OpenTelemetry, Go OpenTelemetry
+
 ### Added
 
 - **All languages:** `TokenUsage` has `cache_write_tokens`, the input tokens written to the provider's prompt cache. As
