@@ -32,7 +32,7 @@ Studio), Google Gemini / Vertex AI, Anthropic Messages, and OpenRouter.
 
 ```toml
 [dependencies]
-descoped-llm-client = "0.4"
+descoped-llm-client = "0.5"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```

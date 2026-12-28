@@ -30,9 +30,9 @@ Java OpenTelemetry
 Go OpenTelemetry"
 # The lowest client the OpenTelemetry packages take. An OpenTelemetry package works with the clients of its own minor
 # version (from 1.0 on, major version), so this moves to the released version with every such release. It also moves
-# when a patch release's observers need something its clients did not have before. Since 0.4.2 they read
+# when a patch release's observers need something its clients did not have before. Since 0.5.0 they read
 # cache_write_tokens.
-client_floor=0.4.2
+client_floor=0.5.0
 failed=false
 
 fail() {
