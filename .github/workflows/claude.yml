@@ -83,6 +83,9 @@ jobs:
             --disallowedTools "Agent"
             --allowedTools "Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The GitHub App that opens the release pull requests; it belongs to
+          # descoped. The action refuses every other bot.
+          allowed_bots: "descopedbot"
           prompt: |
             Review this PR. Read .claude/CLAUDE.md first; its Invariants section holds the never-violate rules. Review against them as written there, and when you flag a violation name the rule.
 
