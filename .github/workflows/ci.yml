@@ -659,17 +659,17 @@ jobs:
         run: |
           version=$(./java/mvnw -q -f java/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
           otel=$(./java/mvnw -q -f otel/java/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
-          if [ "$version" != "$otel" ]; then
+          # A release version in either: a release is being made (RELEASING.md).
+          if [[ "$version" != *-SNAPSHOT || "$otel" != *-SNAPSHOT ]]; then
+            echo "::notice::Nothing to publish: java/pom.xml is at $version, otel/java/pom.xml at $otel"
+            echo "snapshot=false" >> "$GITHUB_OUTPUT"
+          elif [ "$version" != "$otel" ]; then
             echo "::error::java/pom.xml is at $version and otel/java/pom.xml at $otel: they carry the same version"
             exit 1
+          else
+            echo "Publishing $version"
+            { echo "snapshot=true"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
           fi
-          case "$version" in
-            *-SNAPSHOT)
-              echo "Publishing $version"
-              { echo "snapshot=true"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
-              ;;
-            *) echo "::notice::Not a SNAPSHOT, nothing to publish: $version"; echo "snapshot=false" >> "$GITHUB_OUTPUT" ;;
-          esac
 
       # The POM in the repository names the lowest client the package takes, which a SNAPSHOT need not work with: its
       # observer can already use what only the client beside it has. So the published POM names that client.

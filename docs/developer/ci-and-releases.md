@@ -53,10 +53,11 @@ the core checks, not the edge checks, and `smoke/system_one` runs only `decision
 
 On pushes or manual runs on `main` where the Java client or its OpenTelemetry package is enabled, the `snapshot` job
 runs after the enabled `tck`, language and Java OpenTelemetry jobs succeed. It publishes `llm-client` and
-`llm-client-otel` together, only when their version ends in `-SNAPSHOT`, and fails when the two versions differ. The
-published `llm-client-otel` SNAPSHOT depends on the `llm-client` SNAPSHOT of the same build. The job assumes an AWS role
-through OIDC, obtains a CodeArtifact token valid for 15 minutes, and deploys to `maven.descoped.io` with
-`credentialScope=strict` and `deployAtEnd=true`. Pull requests never run this job.
+`llm-client-otel` together, also after a change in only one of them. It publishes nothing when either has a release
+version, and fails when two `-SNAPSHOT` versions differ. The published `llm-client-otel` SNAPSHOT depends on the
+`llm-client` SNAPSHOT of the same build. The job assumes an AWS role through OIDC, obtains a CodeArtifact token valid
+for 15 minutes, and deploys to `maven.descoped.io` with `credentialScope=strict` and `deployAtEnd=true`. Pull requests
+never run this job.
 
 ## Quality gate
 

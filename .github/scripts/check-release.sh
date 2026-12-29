@@ -87,10 +87,15 @@ check ts/package.json "$(json ts/package.json .version)"
 check python/pyproject.toml "$(sed -n 's/^version = "\([^"]*\)"/\1/p' python/pyproject.toml | head -n 1)"
 check python/uv.lock "$(locked python/uv.lock descoped-llm-client)"
 # The tagged commit has the release version in both; before it, main holds <version>-SNAPSHOT.
+tagged="$(git rev-parse -q --verify "refs/tags/v$version^{commit}" || true)"
 for file in java/pom.xml otel/java/pom.xml; do
   pom="$(pom_version "$file")"
-  [[ "$pom" = "$version" || "$pom" = "$version-SNAPSHOT" ]] ||
-    fail "$file is at '$pom', expected $version or $version-SNAPSHOT"
+  if [[ "$tagged" = "$(git rev-parse HEAD)" ]]; then
+    [[ "$pom" = "$version" ]] || fail "$file is at '$pom' in the tag v$version, expected $version"
+  else
+    [[ "$pom" = "$version" || "$pom" = "$version-SNAPSHOT" ]] ||
+      fail "$file is at '$pom', expected $version or $version-SNAPSHOT"
+  fi
 done
 
 # The OpenTelemetry packages carry the version like the clients. The Go module is versioned by its tag.

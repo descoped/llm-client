@@ -241,9 +241,14 @@ Every release runs this step, also one that publishes no Java artifact: it makes
 
 The tagged commit needs `$version` in both `java/pom.xml` and `otel/java/pom.xml`, and the commit after it `$next` in
 both. `release:prepare` writes `java/pom.xml` only: it cannot release the two together, because `otel/java/pom.xml`
-names the lowest client the package takes and not the version that is released. So when you run it by hand, first set
-the `<version>` of `otel/java/pom.xml` to `$version` in the pull request of the release, and after this step set it to
-`$next` in a pull request of its own. CI publishes no SNAPSHOT while the two differ: its `snapshot` job fails.
+names the lowest client the package takes and not the version that is released. So when you run it by hand:
+
+- **Before it:** in the pull request of the release, set the `<version>` of `otel/java/pom.xml` to `$version`, and its
+  `project.build.outputTimestamp` to the time of the release.
+- **After the last step:** set its `<version>` to `$next` in a pull request of its own. The merge publishes the next
+  SNAPSHOT of both artifacts and takes the place of [step 5](#5-publish-the-next-java-snapshot).
+
+Between the two, CI publishes no SNAPSHOT.
 
 `release:prepare` tests `java/`, sets `java/pom.xml` to `$version`, commits with `[maven-release-plugin] [skip ci]`,
 tags `v$version`, bumps `java/pom.xml` to `$next`, and pushes both commits and the tag to `main` (a protected `main`
@@ -327,8 +332,8 @@ gh workflow run publish-otel-go.yml --ref main -f version="${version:?}"
 
 ### 5. Publish the next Java SNAPSHOT
 
-Because the two commits of the release carry `[skip ci]`, trigger CI once on `main` so `$next` of both artifacts is
-published to `maven.descoped.io`:
+Because the two commits of the release carry `[skip ci]`, trigger CI once on `main` when both POMs are at `$next`, so
+that both artifacts are published to `maven.descoped.io`:
 
 ```sh
 gh workflow run ci.yml --ref main
