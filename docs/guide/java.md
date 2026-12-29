@@ -35,8 +35,8 @@ dependencies {
 }
 ```
 
-Development `-SNAPSHOT` builds from `main` are also published to `https://maven.descoped.io/` (use the current
-`-SNAPSHOT` version from `java/pom.xml`):
+Development `-SNAPSHOT` builds of `llm-client` and `llm-client-otel` from `main` are also published to
+`https://maven.descoped.io/`, both at the current `-SNAPSHOT` version from `java/pom.xml`:
 
 ```xml
 <repositories>

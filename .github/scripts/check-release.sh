@@ -9,7 +9,7 @@
 # release publishes only the packages it changes, and the others skip that version on their registry. Prints the
 # published packages, one per line, so a publish workflow can refuse a package the release does not publish.
 #
-#   .github/scripts/check-release.sh 0.1.1                       # before release:prepare: java/pom.xml may still be 0.1.1-SNAPSHOT
+#   .github/scripts/check-release.sh 0.1.1                       # before the tag: the POMs may still be 0.1.1-SNAPSHOT
 #   .github/scripts/check-release.sh 0.1.1 Go                    # also fails unless the release publishes Go
 #   .github/scripts/check-release.sh 0.1.1 "Go OpenTelemetry"    # the same for the Go OpenTelemetry package
 set -euo pipefail -o noglob
@@ -86,19 +86,24 @@ check rust/Cargo.lock "$(locked rust/Cargo.lock descoped-llm-client)"
 check ts/package.json "$(json ts/package.json .version)"
 check python/pyproject.toml "$(sed -n 's/^version = "\([^"]*\)"/\1/p' python/pyproject.toml | head -n 1)"
 check python/uv.lock "$(locked python/uv.lock descoped-llm-client)"
-# release:prepare sets the release version on the tagged commit; before it, main holds <version>-SNAPSHOT.
-pom="$(pom_version java/pom.xml)"
-[[ "$pom" = "$version" || "$pom" = "$version-SNAPSHOT" ]] ||
-  fail "java/pom.xml is at '$pom', expected $version or $version-SNAPSHOT"
+# The tagged commit has the release version in both; before it, main holds <version>-SNAPSHOT.
+tagged="$(git rev-parse -q --verify "refs/tags/v$version^{commit}" || true)"
+for file in java/pom.xml otel/java/pom.xml; do
+  pom="$(pom_version "$file")"
+  if [[ "$tagged" = "$(git rev-parse HEAD)" ]]; then
+    [[ "$pom" = "$version" ]] || fail "$file is at '$pom' in the tag v$version, expected $version"
+  else
+    [[ "$pom" = "$version" || "$pom" = "$version-SNAPSHOT" ]] ||
+      fail "$file is at '$pom', expected $version or $version-SNAPSHOT"
+  fi
+done
 
-# The OpenTelemetry packages carry the version like the clients. otel/java/pom.xml is not released by release:prepare,
-# so it carries the release version itself, as the Cargo.toml does. The Go module is versioned by its tag.
+# The OpenTelemetry packages carry the version like the clients. The Go module is versioned by its tag.
 check otel/rust/Cargo.toml "$(sed -n 's/^version = "\([^"]*\)"/\1/p' otel/rust/Cargo.toml | head -n 1)"
 check otel/rust/Cargo.lock "$(locked otel/rust/Cargo.lock descoped-llm-client-otel)"
 check otel/ts/package.json "$(json otel/ts/package.json .version)"
 check otel/python/pyproject.toml "$(sed -n 's/^version = "\([^"]*\)"/\1/p' otel/python/pyproject.toml | head -n 1)"
 check otel/python/uv.lock "$(locked otel/python/uv.lock descoped-llm-client-otel)"
-check otel/java/pom.xml "$(pom_version otel/java/pom.xml)"
 # The Go module has no manifest version, but it reports one as its instrumentation scope.
 check otel/go/observer.go "$(sed -n 's/^[[:space:]]*Version = "\([^"]*\)"/\1/p' otel/go/observer.go)"
 

@@ -20,8 +20,8 @@ suite ([`tck/`](tck/README.md)), so behaviour is identical in every language.
 > [Maven Central](https://central.sonatype.com/artifact/io.descoped.llm/llm-client), and the Go module proxy
 > ([pkg.go.dev](https://pkg.go.dev/github.com/descoped/llm-client/go), tags `go/v<version>`). They share one version
 > number, and a release publishes only the packages it changes, so a package can skip a version; each `CHANGELOG.md`
-> section says which packages it published. Java development `SNAPSHOT` builds are published from `main` to
-> `https://maven.descoped.io/`.
+> section says which packages it published. Java development `SNAPSHOT` builds, of the client and of its OpenTelemetry
+> package, are published from `main` to `https://maven.descoped.io/`.
 
 ## Capabilities
 

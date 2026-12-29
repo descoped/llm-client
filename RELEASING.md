@@ -50,13 +50,17 @@ The largest change in any of the ten packages decides, because they share one ve
 Java SNAPSHOTs go only to Descoped's AWS CodeArtifact repository, read publicly at `https://maven.descoped.io/`, for
 development across repositories. CI's `snapshot` job publishes them after a green build on `main`:
 
-- a push to `main` touching `java/**` (or shared TCK/schema/workflow paths) publishes the current `X.Y.Z-SNAPSHOT`, and
-  so does a run by hand on `main` (`gh workflow run ci.yml --ref main`, needed after a release because the release
-  commits carry `[skip ci]`);
+- a push to `main` touching `java/**` or `otel/java/**` (or shared TCK/schema/workflow paths) publishes the current
+  `X.Y.Z-SNAPSHOT`, and so does a run by hand on `main` (`gh workflow run ci.yml --ref main`, needed after a release
+  because the release commits carry `[skip ci]`);
 - another branch, a pull request, or a tag publishes nothing.
 
-`java/pom.xml` has no `<distributionManagement>`, so plain `deploy` without a target fails and a release version can
-never go to `maven.descoped.io`. The `snapshot` job names the target on its command line
+`llm-client` and `llm-client-otel` always carry the same version and are published together. The POM of an
+`llm-client-otel` SNAPSHOT depends on the `llm-client` SNAPSHOT of the same build, not on the lowest client that a
+release takes: the observer can already use what only that client has.
+
+Neither `java/pom.xml` nor `otel/java/pom.xml` has a `<distributionManagement>`, so plain `deploy` without a target
+fails and a release version can never go to `maven.descoped.io`. The `snapshot` job names the target on its command line
 (`-DaltSnapshotDeploymentRepository`, SNAPSHOTs only) and attaches sources. The publishing endpoint is in no file of
 this repository: CI assumes the role from the organization secret `CODEARTIFACT_SNAPSHOTS_ROLE_ARN`, looks up the
 endpoint at runtime, and masks both account and endpoint in the log.
@@ -171,16 +175,14 @@ publishing.
   `rust/Cargo.lock`, `ts/package.json`, `python/pyproject.toml` and `python/uv.lock`, and in `otel/`: `rust/Cargo.toml`
   and `rust/Cargo.lock`, `ts/package.json` and the `VERSION` in `ts/src/observer.ts`, `python/pyproject.toml` and
   `python/uv.lock`, `java/pom.xml`, and the `Version` in `go/observer.go`. Update them in one PR with `CHANGELOG.md`
-  before tagging, so the published artifacts match the exact files committed on `v<version>`. (`java/pom.xml` stays at
-  `<version>-SNAPSHOT` until `release:prepare`; for a minor or major version, move it from the next patch SNAPSHOT that
-  the last release left to `<version>-SNAPSHOT` in this PR. `release:prepare` releases `java/` only, so
-  `otel/java/pom.xml` carries `<version>` itself, as a `Cargo.toml` does.) For a minor or major version the same PR also
-  moves the client that the five OpenTelemetry packages take to `<version>`: `client_floor` in `check-release.sh` and
-  the five manifests, with the upper limit in `otel/python/pyproject.toml`. For a patch version they stay, unless an
-  observer needs something the earlier clients of that minor version do not have. `just release-check` fails until
-  both hold. The same PR moves the install lines
-  of the published packages to the new version (the table in `README.md`, `rust/README.md`, `java/README.md`,
-  `go/README.md`).
+  before tagging, so the published artifacts match the exact files committed on `v<version>`. (`java/pom.xml` and
+  `otel/java/pom.xml` stay at `<version>-SNAPSHOT` until the tag; for a minor or major version, move both from the next
+  patch SNAPSHOT that the last release left to `<version>-SNAPSHOT` in this PR.) For a minor or major version the same
+  PR also moves the client that the five OpenTelemetry packages take to `<version>`: `client_floor` in
+  `check-release.sh` and the five manifests, with the upper limit in `otel/python/pyproject.toml`. For a patch version
+  they stay, unless an observer needs something the earlier clients of that minor version do not have.
+  `just release-check` fails until both hold. The same PR moves the install lines of the published packages to the new
+  version (the table in `README.md`, `rust/README.md`, `java/README.md`, `go/README.md`).
 - `just release-check <version>` passes on `main` and prints the packages the release publishes.
 - Organization secrets reach this repository:
   - `GPG_SIGNING_KEY`, `GPG_PASSPHRASE` (signing subkey of primary key `91AC8EF67A3C2615B47B68C7D25CC8C8B6DAF1D4`,
@@ -236,6 +238,17 @@ java -version 2>&1 | head -1
 
 Every release runs this step, also one that publishes no Java artifact: it makes the tag. Run `just release-check
 "${version:?}"` first; it must print the packages the release publishes.
+
+The tagged commit needs `$version` in both `java/pom.xml` and `otel/java/pom.xml`, and the commit after it `$next` in
+both. `release:prepare` writes `java/pom.xml` only: it cannot release the two together, because `otel/java/pom.xml`
+names the lowest client the package takes and not the version that is released. So when you run it by hand:
+
+- **Before it:** in the pull request of the release, set the `<version>` of `otel/java/pom.xml` to `$version`, and its
+  `project.build.outputTimestamp` to the time of the release.
+- **After the last step:** set its `<version>` to `$next` in a pull request of its own. The merge publishes the next
+  SNAPSHOT of both artifacts and takes the place of [step 5](#5-publish-the-next-java-snapshot).
+
+Between the two, CI publishes no SNAPSHOT.
 
 `release:prepare` tests `java/`, sets `java/pom.xml` to `$version`, commits with `[maven-release-plugin] [skip ci]`,
 tags `v$version`, bumps `java/pom.xml` to `$next`, and pushes both commits and the tag to `main` (a protected `main`
@@ -319,8 +332,8 @@ gh workflow run publish-otel-go.yml --ref main -f version="${version:?}"
 
 ### 5. Publish the next Java SNAPSHOT
 
-Because `release:prepare`'s commits carry `[skip ci]`, trigger CI once on `main` so `$next` is published to
-`maven.descoped.io`:
+Because the two commits of the release carry `[skip ci]`, trigger CI once on `main` when both POMs are at `$next`, so
+that both artifacts are published to `maven.descoped.io`:
 
 ```sh
 gh workflow run ci.yml --ref main

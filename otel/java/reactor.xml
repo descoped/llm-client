@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Builds llm-client and this package together, so that the package is tested against the code in this repository and
-     nothing is installed in the local Maven repository. Used by build.sh; never published. -->
+     nothing is installed in the local Maven repository. Used by build.sh, and by CI to publish the SNAPSHOTs of both.
+     It is never published itself. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <groupId>io.descoped.llm</groupId>
@@ -11,4 +12,26 @@
         <module>../../java/pom.xml</module>
         <module>pom.xml</module>
     </modules>
+    <properties>
+        <!-- For this project only: a module inherits nothing from it. -->
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-source-plugin</artifactId>
+                    <version>3.4.0</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-deploy-plugin</artifactId>
+                <version>3.2.0</version>
+            </plugin>
+        </plugins>
+    </build>
 </project>
