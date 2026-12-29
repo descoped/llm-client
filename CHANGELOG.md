@@ -4,6 +4,11 @@ All notable changes to `descoped/llm-client` are documented here.
 
 ## Unreleased
 
+### Changed
+
+- **Java OpenTelemetry:** development `SNAPSHOT` builds of `llm-client-otel` are published to
+  `https://maven.descoped.io/`, together with those of `llm-client` and at the same version.
+
 ## 0.5.0 - 2026-12-28
 
 Published: Rust, TypeScript, Python, Java, Go, Rust OpenTelemetry, TypeScript OpenTelemetry, Python OpenTelemetry, Java OpenTelemetry, Go OpenTelemetry

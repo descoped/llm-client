@@ -18,6 +18,10 @@ the observer is a no-op. Prompts, model output, headers, URLs and credentials ar
 The example also needs `io.opentelemetry:opentelemetry-sdk-extension-autoconfigure` and
 `io.opentelemetry:opentelemetry-exporter-otlp`. The Java module is `io.descoped.llm.client.otel`.
 
+Development `SNAPSHOT` builds are published to `https://maven.descoped.io/`, at the same version as those of
+[`llm-client`](https://github.com/descoped/llm-client/blob/main/java/README.md). A `SNAPSHOT` of this package depends on
+the `SNAPSHOT` of `llm-client` that it was built with.
+
 ## Usage
 
 Configure the OpenTelemetry SDK once, create one observer, and pass it to every LLM provider.

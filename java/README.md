@@ -25,7 +25,8 @@ dependencies {
 }
 ```
 
-Development `SNAPSHOT` builds from `main` are also published to `https://maven.descoped.io/`:
+Development `SNAPSHOT` builds from `main`, of this artifact and of `llm-client-otel`, are also published to
+`https://maven.descoped.io/`:
 
 ```xml
 <repositories>

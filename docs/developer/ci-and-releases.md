@@ -51,8 +51,10 @@ Every language suite includes a loopback smoke self-test that starts `tck/server
 the core checks, not the edge checks, and `smoke/system_one` runs only `decisions`. The self-test runs locally under
 `just check` and is skipped when `CI` is set.
 
-On pushes or manual runs on `main` where `java` is enabled, the `snapshot` job runs after the enabled `tck` and
-language jobs succeed. It publishes only when the version in `java/pom.xml` ends in `-SNAPSHOT`. It assumes an AWS role
+On pushes or manual runs on `main` where the Java client or its OpenTelemetry package is enabled, the `snapshot` job
+runs after the enabled `tck`, language and Java OpenTelemetry jobs succeed. It publishes `llm-client` and
+`llm-client-otel` together, only when their version ends in `-SNAPSHOT`, and fails when the two versions differ. The
+published `llm-client-otel` SNAPSHOT depends on the `llm-client` SNAPSHOT of the same build. The job assumes an AWS role
 through OIDC, obtains a CodeArtifact token valid for 15 minutes, and deploys to `maven.descoped.io` with
 `credentialScope=strict` and `deployAtEnd=true`. Pull requests never run this job.
 

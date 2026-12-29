@@ -103,8 +103,9 @@ disagrees with a TCK case, fix the language, not the fixture, unless `spec/v0.3.
   Package publishing (crates.io, npm, PyPI, Maven Central, Go tags) happens only on the owner's explicit word.
   Java SNAPSHOTs go only to `maven.descoped.io` (Descoped's AWS CodeArtifact), from CI's `snapshot` job, on `main` only:
   a push, or a `workflow_dispatch` there. The job names the target on its command line
-  (`-DaltSnapshotDeploymentRepository`), and `java/pom.xml` has no `<distributionManagement>` at all: that is what
-  makes a release version fail to deploy there. Never add one. No AWS account ID or CodeArtifact endpoint in any
+  (`-DaltSnapshotDeploymentRepository`), and `java/pom.xml` and `otel/java/pom.xml`, which carry the same version and
+  are published together, have no `<distributionManagement>` at all: that is what makes a release version fail to deploy
+  there. Never add one. No AWS account ID or CodeArtifact endpoint in any
   public file (POM, workflow, deployed POM, CI log). Product and packaging decisions are made from the spec and these invariants and recorded in `CHANGELOG.md`; only the publishing itself waits for the owner.
 
 ## Working in this repository

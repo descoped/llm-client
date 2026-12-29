@@ -622,13 +622,13 @@ jobs:
   # request. Should a release version still be built on main, the job skips the deploy and takes no credentials.
   snapshot:
     name: Publish Java SNAPSHOTs
-    needs: [changes, names, tck, rust, ts, python, go, java]
+    needs: [changes, names, tck, rust, ts, python, go, java, otel-java]
     if: >-
       !cancelled()
       && github.ref == 'refs/heads/main'
       && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && needs.changes.result == 'success'
-      && needs.changes.outputs.java == 'true'
+      && (needs.changes.outputs.java == 'true' || needs.changes.outputs.otel_java == 'true')
       && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
@@ -653,15 +653,34 @@ jobs:
           distribution: temurin
           cache: maven
 
+      # llm-client and llm-client-otel have one version and are published together.
       - name: Only a SNAPSHOT
         id: version
-        working-directory: java
         run: |
-          version=$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)
+          version=$(./java/mvnw -q -f java/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
+          otel=$(./java/mvnw -q -f otel/java/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
+          if [ "$version" != "$otel" ]; then
+            echo "::error::java/pom.xml is at $version and otel/java/pom.xml at $otel: they carry the same version"
+            exit 1
+          fi
           case "$version" in
-            *-SNAPSHOT) echo "Publishing $version"; echo "snapshot=true" >> "$GITHUB_OUTPUT" ;;
+            *-SNAPSHOT)
+              echo "Publishing $version"
+              { echo "snapshot=true"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+              ;;
             *) echo "::notice::Not a SNAPSHOT, nothing to publish: $version"; echo "snapshot=false" >> "$GITHUB_OUTPUT" ;;
           esac
+
+      # The POM in the repository names the lowest client the package takes, which a SNAPSHOT need not work with: its
+      # observer can already use what only the client beside it has. So the published POM names that client.
+      - name: The OpenTelemetry package takes the client of the same build
+        if: steps.version.outputs.snapshot == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./java/mvnw --batch-mode --no-transfer-progress -f otel/java/pom.xml versions:set-property \
+            -Dproperty=llm-client.version -DnewVersion="$VERSION" -DgenerateBackupPoms=false
+          grep -qF "<llm-client.version>$VERSION</llm-client.version>" otel/java/pom.xml
 
       # Last before the deploy, so no other step runs while the role's credentials exist. They are not exported to
       # the job's environment: only the deploy step gets them, for at most 15 minutes.
@@ -681,7 +700,6 @@ jobs:
       # are masked in the log. The role's ARN is an organization secret.
       - name: Deploy
         if: steps.version.outputs.snapshot == 'true'
-        working-directory: java
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
@@ -719,6 +737,7 @@ jobs:
           # credentialScope strict sends the token only to the CodeArtifact origin; deployAtEnd uploads nothing
           # unless every module built; -DskipITs keeps integration tests from running while credentials exist;
           # --update-snapshots builds on the newest SNAPSHOT of a dependency, never one a restored cache holds.
-          ./mvnw --batch-mode --no-transfer-progress --update-snapshots -Dmaven.repository.credentialScope=strict \
+          ./java/mvnw --batch-mode --no-transfer-progress --update-snapshots -f otel/java/reactor.xml \
+            -Dmaven.repository.credentialScope=strict \
             -DaltSnapshotDeploymentRepository="descoped-snapshots::$url" -DdeployAtEnd=true \
             -DskipTests -DskipITs source:jar-no-fork deploy
