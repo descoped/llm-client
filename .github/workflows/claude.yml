@@ -99,14 +99,32 @@ jobs:
             - Language discipline: Rust 2024 (no unwrap on untrusted input, clippy -D warnings); strict TypeScript (no any, ESM-only, zero runtime deps); Python 3.11+ asyncio.timeout/TaskGroup/assert_never with uv and httpx only (import descoped_llm_client); Java 25 sealed/record, JPMS module-info without transitive Jackson leakage, Javadoc on public API, -Xlint:all -Werror; Go 1.26 stdlib-only with zero external runtime deps.
             - Public-repo neutrality, pinned GitHub Actions (full commit SHA + version comment), hardcoded values, leaked secrets, tests for new behaviour, and docs/README parity.
 
-            The tests are not run here; the CI workflow runs them. Distinguish CRITICAL (must fix before merge) from SUGGESTION (non-blocking). Post one concise PR review with file:line citations. If the PR is clean, say so plainly; do not manufacture issues. Complete the entire review within this run and post the consolidated review before ending; never end the turn while any review pass is deferred, backgrounded or promised for later.
+            The tests are not run here; the CI workflow runs them. Distinguish CRITICAL (must fix before merge) from SUGGESTION (non-blocking). Do not manufacture issues. Complete the entire review within this run and post it before ending; never end the turn while any review pass is deferred, backgrounded or promised for later.
+
+            Post one comment. A program reads it, so its final text has exactly this form:
+
+            ### PR review
+
+            ### CRITICAL
+
+            none
+
+            ### SUGGESTION
+
+            1. `CHANGELOG.md:8`: one finding on one line, with its file:line citation.
+
+            - Under each of the two headings write either the word none, or a numbered list from 1 with one line for each finding. A line says what is wrong, what it causes and how to fix it.
+            - Write nothing else: no other heading, no introduction, no list of what you checked, no verdict, no footer, no branch name and no link outside a finding.
+            - Decide first whether a finding is CRITICAL or a SUGGESTION, by its effect. Then word a SUGGESTION without critical, blocker, blocks, major, severe, high, must, vulnerability, broken, unsafe, hold, revert and "before merge": the program refuses these words there.
+            - You can keep a list of tasks while you work. Remove it from the final text.
           track_progress: true
 
       # The action reports success even when no review was posted: when it
       # skips itself (a pull request that changes this file; the file must
       # match the default branch) or ends early. So the job fails unless
       # Claude created or edited a comment during this run, and that comment
-      # has no unticked boxes (a run that ends early leaves them unticked).
+      # has both sections and no unticked boxes (a run that ends early lacks
+      # the sections or leaves boxes unticked).
       - name: Fail when the review did not post
         if: ${{ always() }}
         env:
@@ -126,6 +144,12 @@ jobs:
             echo "::error::the review comment still has unchecked boxes; the review did not post"
             exit 1
           fi
+          for section in CRITICAL SUGGESTION; do
+            if ! grep -qE "^### ${section}[[:space:]]*$" <<<"$body"; then
+              echo "::error::the review comment has no section '### $section'; the review is not complete"
+              exit 1
+            fi
+          done
 
   respond:
     # The comment or issue text becomes Claude's instruction, with a token that
