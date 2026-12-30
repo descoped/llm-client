@@ -1015,33 +1015,20 @@ func (e *httpEgress) attempts(
 		if admitErr != nil {
 			return nil, nil, nil, admitErr
 		}
-		stepTimeout, remErr := e.remaining(b)
-		if remErr != nil {
-			permit.release(remErr, nil)
-			return nil, nil, nil, remErr
-		}
-		if err := e.ended(ctx); err != nil {
-			permit.release(err, nil)
-			return nil, nil, nil, err
+		stepTimeout, lateErr := e.stillAllowed(ctx, b)
+		if lateErr != nil {
+			permit.release(lateErr, nil)
+			return nil, nil, nil, lateErr
 		}
 		// Built only once admitted: what was closed while the call waited fails here and sends nothing.
 		reqCtx, cancelReq := context.WithCancel(ctx)
-		req, err := build(reqCtx)
-		if err == nil {
-			if refused := e.addTraceContext(ctx, req); refused != nil {
-				err = refused
-			}
-		}
+		req, err := e.attemptRequest(ctx, reqCtx, build)
 		if err != nil {
 			cancelReq()
 			buildErr := secrets.clean(asProviderError(err))
 			permit.release(buildErr, nil)
 			return nil, nil, nil, buildErr
 		}
-		// Every request asks for a body as it is (spec §6.1); a header of our own also stops net/http from
-		// asking for gzip and inflating it.
-		req.Header.Set("Accept-Encoding", "identity")
-
 		sent := e.sendAttempt(req, stepTimeout, cancelReq)
 		f, failed := e.classifyAttempt(ctx, b, classify, permit, sent, cancelReq)
 		if !failed {
@@ -1068,6 +1055,32 @@ func (e *httpEgress) attempts(
 			return nil, nil, nil, err
 		}
 	}
+}
+
+// stillAllowed is the time an admitted attempt may take, or why it may no longer be sent: the wait for the limiter used
+// up the call's deadline, or the call ended meanwhile.
+func (e *httpEgress) stillAllowed(ctx context.Context, b bounds) (time.Duration, *LlmProviderError) {
+	stepTimeout, err := e.remaining(b)
+	if err != nil {
+		return 0, err
+	}
+	return stepTimeout, e.ended(ctx)
+}
+
+// attemptRequest is the request of one attempt under reqCtx, with the headers that every request has; ctx is the
+// caller's.
+func (e *httpEgress) attemptRequest(ctx, reqCtx context.Context, build reqBuilder) (*http.Request, error) {
+	req, err := build(reqCtx)
+	if err != nil {
+		return nil, err
+	}
+	if refused := e.addTraceContext(ctx, req); refused != nil {
+		return nil, refused
+	}
+	// Every request asks for a body as it is (spec §6.1); a header of our own also stops net/http from
+	// asking for gzip and inflating it.
+	req.Header.Set("Accept-Encoding", "identity")
+	return req, nil
 }
 
 // sentAttempt is what sending one attempt gave, before it is classified.
