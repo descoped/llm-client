@@ -543,6 +543,20 @@ fn computer_screenshot(media: &[ContentBlock]) -> Result<Value, LlmProviderError
     Ok(json!({ "type": "computer_screenshot", "image_url": media_url(source) }))
 }
 
+/// The reasoning item of a thinking block: its text as the summary, and its encrypted value.
+fn reasoning_item(text: &str, encrypted: Option<&String>) -> Value {
+    let mut item = Map::new();
+    item.insert("type".into(), json!("reasoning"));
+    let summary = if text.is_empty() {
+        json!([])
+    } else {
+        json!([{ "type": "summary_text", "text": text }])
+    };
+    item.insert("summary".into(), summary);
+    put(&mut item, "encrypted_content", encrypted);
+    Value::Object(item)
+}
+
 /// The input items of one message: its text and media parts gathered into `message` items, between
 /// the items of its other blocks.
 fn message_items(
@@ -653,18 +667,7 @@ fn message_items(
                     continue;
                 }
                 flush_parts(&mut pending_parts, pending_phase, input_items);
-                let mut item = Map::new();
-                item.insert("type".into(), json!("reasoning"));
-                if text.is_empty() {
-                    item.insert("summary".into(), json!([]));
-                } else {
-                    item.insert(
-                        "summary".into(),
-                        json!([{ "type": "summary_text", "text": text }]),
-                    );
-                }
-                put(&mut item, "encrypted_content", encrypted.as_ref());
-                input_items.push(Value::Object(item));
+                input_items.push(reasoning_item(text, encrypted.as_ref()));
             }
             ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. } => {}
             ContentBlock::ProviderTool { provider, data } => {
