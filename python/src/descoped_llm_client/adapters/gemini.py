@@ -193,7 +193,7 @@ class GeminiProvider(Provider):
                 cloned = _clone_credential(credential)
             case GcpAdcCredential():
                 cloned_gcp = _clone_credential(credential)
-                if not cloned_gcp._secret:
+                if not cloned_gcp._buf:
                     cloned_gcp.close()
                     raise LlmProviderError.configuration(
                         "gcp_adc credential requires an access_token"

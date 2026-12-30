@@ -37,12 +37,12 @@ class _SecretHolder:
     """What holds a secret: it is wiped on close and when the holder goes, and it never leaves as
     text, JSON or a pickle."""
 
-    __slots__ = ("_closed", "_secret")
+    __slots__ = ("_buf", "_closed")
     #: The name a refusal to serialize gives the holder.
     _named: ClassVar[str]
 
     def __init__(self, secret: bytes | bytearray) -> None:
-        self._secret: bytearray = bytearray(secret)
+        self._buf: bytearray = bytearray(secret)
         self._closed: bool = False
 
     @property
@@ -54,7 +54,7 @@ class _SecretHolder:
 
     def close(self) -> None:
         if not self._closed:
-            _wipe_bytearray(self._secret)
+            _wipe_bytearray(self._buf)
             self._closed = True
 
     def __enter__(self) -> Self:
@@ -64,8 +64,8 @@ class _SecretHolder:
         self.close()
 
     def __del__(self) -> None:
-        if hasattr(self, "_secret"):
-            _wipe_bytearray(self._secret)
+        if hasattr(self, "_buf"):
+            _wipe_bytearray(self._buf)
 
     def __str__(self) -> str:
         return self.redacted_string()
@@ -111,7 +111,7 @@ class ApiKeyCredential(_SecretHolder):
     def _expose_key(self) -> str:
         if self._closed:
             raise LlmProviderError.configuration("api_key credential has been closed")
-        return self._secret.decode("utf-8")
+        return self._buf.decode("utf-8")
 
 
 class OauthBearerCredential(_SecretHolder):
@@ -139,7 +139,7 @@ class OauthBearerCredential(_SecretHolder):
     def _expose_token(self) -> str:
         if self._closed:
             raise LlmProviderError.configuration("oauth_bearer credential has been closed")
-        return self._secret.decode("utf-8")
+        return self._buf.decode("utf-8")
 
 
 class GcpAdcCredential(_SecretHolder):
@@ -201,7 +201,7 @@ class GcpAdcCredential(_SecretHolder):
     def _expose_access_token(self) -> str | None:
         if self._closed:
             raise LlmProviderError.configuration("gcp_adc credential has been closed")
-        return self._secret.decode("utf-8") or None
+        return self._buf.decode("utf-8") or None
 
 
 ProviderCredential: TypeAlias = ApiKeyCredential | OauthBearerCredential | GcpAdcCredential
@@ -229,14 +229,14 @@ def _clone_credential(cred: ProviderCredential) -> ProviderCredential:
         raise LlmProviderError.configuration("credential has been closed")
     match cred:
         case ApiKeyCredential():
-            return ApiKeyCredential._from_buf(cred._secret)
+            return ApiKeyCredential._from_buf(cred._buf)
         case OauthBearerCredential():
-            return OauthBearerCredential._from_buf(cred._secret)
+            return OauthBearerCredential._from_buf(cred._buf)
         case GcpAdcCredential():
             return GcpAdcCredential._from_buf(
                 cred._project,
                 cred._location,
-                cred._secret,
+                cred._buf,
             )
         case _:
             assert_never(cred)
@@ -247,7 +247,7 @@ def _copy_secret(cred: ProviderCredential) -> bytearray | None:
     `gcp_adc` without an access token."""
     if cred.is_closed:
         return None
-    return bytearray(cred._secret) or None
+    return bytearray(cred._buf) or None
 
 
 def credential_auth_mode(credential: ProviderCredential | None) -> ProviderAuthMode:

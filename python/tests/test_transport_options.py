@@ -158,7 +158,7 @@ async def test_the_client_identity_may_be_closed_once_the_provider_is_built() ->
         async with openai_compatible(server.base_url, api_key="k", options=options) as provider:
             identity.close()
             assert identity.is_closed
-            assert identity._secret == b""
+            assert identity._buf == b""
             response = await _chat(provider).dispatch(_request())
     assert response.text == "hello"
     assert server.client_names == ["llm-client TCK client-ec"]

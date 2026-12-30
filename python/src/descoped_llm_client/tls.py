@@ -93,7 +93,7 @@ class ClientIdentity(_SecretHolder):
         )
         super().__init__(_text(_KEY_OPTION, private_key_pem))
         self._chain: bytes = chain
-        labels = [label for label in _BLOCK.findall(self._secret) if label != _EC_PARAMETERS]
+        labels = [label for label in _BLOCK.findall(self._buf) if label != _EC_PARAMETERS]
         if len(labels) != 1 or labels[0] not in _PRIVATE_KEYS:
             raise _refused(_KEY_OPTION, _KEY_RULE)
         self._present_in(check)
@@ -106,7 +106,7 @@ class ClientIdentity(_SecretHolder):
         first certificate."""
         if self._closed:
             raise _refused("ClientOptions.client_identity", "has been closed")
-        key = bytearray(self._secret)
+        key = bytearray(self._buf)
         try:
             _load_cert_chain(context, self._chain, key)
             return
