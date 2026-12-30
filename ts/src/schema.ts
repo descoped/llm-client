@@ -67,31 +67,40 @@ function childPointer(base: string, segment: string): string {
   return `${base}/${escapeJsonPointer(segment)}`;
 }
 
-/**
- * The `$ref`s of a schema node, its own first and then those below it in code-point order of its keys. A property
- * may have the name of a definition container, so names are not keywords.
- */
+/** The `$ref`s of a schema node, its own first and then those below it in code-point order of its keys. */
 function collectRefs(node: unknown, out: string[]): void {
   if (isPlainObject(node)) {
     const refVal = node["$ref"];
     if (typeof refVal === "string") {
       out.push(refVal);
     }
-    for (const key of Object.keys(node).sort(compareCodePoints)) {
-      const value = node[key];
-      if (key === "properties" && isPlainObject(value)) {
-        for (const name of Object.keys(value).sort(compareCodePoints)) {
-          collectRefs(value[name], out);
-        }
-      } else if (key !== "$defs" && key !== "definitions") {
-        collectRefs(value, out);
-      }
+    for (const value of valuesBelow(node)) {
+      collectRefs(value, out);
     }
   } else if (Array.isArray(node)) {
     for (const item of node) {
       collectRefs(item, out);
     }
   }
+}
+
+/**
+ * The values of a schema node's keywords without its definitions, with each of its properties by itself, in code-point
+ * order of the keys. A property may have the name of a definition container, so names are not keywords.
+ */
+function valuesBelow(node: SchemaNode): unknown[] {
+  const values: unknown[] = [];
+  for (const key of Object.keys(node).sort(compareCodePoints)) {
+    const value = node[key];
+    if (key === "properties" && isPlainObject(value)) {
+      for (const name of Object.keys(value).sort(compareCodePoints)) {
+        values.push(value[name]);
+      }
+    } else if (key !== "$defs" && key !== "definitions") {
+      values.push(value);
+    }
+  }
+  return values;
 }
 
 /** Refuses a recursive `$ref`: an iterative depth-first search over the root's definitions. */
@@ -183,14 +192,7 @@ function nodeViolation(
       : `keyword '${beside}' is not allowed beside $ref`;
   }
   if (Object.hasOwn(node, "anyOf")) {
-    const beside = keys.find((key) => key !== "anyOf" && !ANNOTATIONS.has(key));
-    if (beside !== undefined) {
-      return `keyword '${beside}' is not allowed beside anyOf`;
-    }
-    const branches = node["anyOf"];
-    return Array.isArray(branches) && branches.length > 0
-      ? undefined
-      : "anyOf must be a non-empty list of schemas";
+    return anyOfViolation(node["anyOf"], keys);
   }
   const types = nodeTypes(node);
   if (types === undefined) {
@@ -204,6 +206,17 @@ function nodeViolation(
     return "a schema node must have a type, an enum, an anyOf or a $ref";
   }
   return valuesViolation(node, types) ?? typedViolation(node, types);
+}
+
+/** The branches of an `anyOf`, and `keys`, the keywords of its node. */
+function anyOfViolation(branches: unknown, keys: readonly string[]): string | undefined {
+  const beside = keys.find((key) => key !== "anyOf" && !ANNOTATIONS.has(key));
+  if (beside !== undefined) {
+    return `keyword '${beside}' is not allowed beside anyOf`;
+  }
+  return Array.isArray(branches) && branches.length > 0
+    ? undefined
+    : "anyOf must be a non-empty list of schemas";
 }
 
 /** The values of the keywords that only the root has. */
@@ -284,6 +297,22 @@ function typedViolation(node: SchemaNode, types: readonly string[]): string | un
   if (types.includes("array") && !Object.hasOwn(node, "items")) {
     return "array schema must have items";
   }
+  const size = sizeViolation(node);
+  if (size !== undefined) {
+    return size;
+  }
+  const format = node["format"];
+  if (Object.hasOwn(node, "format") && !(typeof format === "string" && ALLOWED_FORMATS.has(format))) {
+    return `unsupported string format ${JSON.stringify(format)}`;
+  }
+  if (Object.hasOwn(node, "pattern") && !isDialectPattern(node["pattern"])) {
+    return "pattern must be a string without a word boundary, a backreference, a Unicode property and any (? but (?:";
+  }
+  return undefined;
+}
+
+/** The values of the keywords that bound the size of an array or a string. */
+function sizeViolation(node: SchemaNode): string | undefined {
   if (Object.hasOwn(node, "minItems") && node["minItems"] !== 0 && node["minItems"] !== 1) {
     return "minItems must be 0 or 1 in cross-provider dialect";
   }
@@ -292,13 +321,6 @@ function typedViolation(node: SchemaNode, types: readonly string[]): string | un
     if (Object.hasOwn(node, key) && !(Number.isSafeInteger(length) && Number(length) >= 0)) {
       return `${key} must be a whole number of 0 or more`;
     }
-  }
-  const format = node["format"];
-  if (Object.hasOwn(node, "format") && !(typeof format === "string" && ALLOWED_FORMATS.has(format))) {
-    return `unsupported string format ${JSON.stringify(format)}`;
-  }
-  if (Object.hasOwn(node, "pattern") && !isDialectPattern(node["pattern"])) {
-    return "pattern must be a string without a word boundary, a backreference, a Unicode property and any (? but (?:";
   }
   return undefined;
 }
