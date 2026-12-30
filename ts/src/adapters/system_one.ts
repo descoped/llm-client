@@ -323,7 +323,8 @@ function writeObject(
     ...first.filter((key) => Object.hasOwn(map, key)),
     ...Object.keys(map).filter((key) => !leading.has(key)),
   ];
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${member(key, map[key])}`).join(",")}}`;
+  const members = keys.map((key) => `${JSON.stringify(key)}:${member(key, map[key])}`);
+  return `{${members.join(",")}}`;
 }
 
 /** The answer to `request` in the body of a `2xx` answer (`spec/v0.3.md` §7.6, "Reading the answer"). */

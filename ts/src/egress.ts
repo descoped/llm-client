@@ -960,6 +960,11 @@ function acquirePermit(
 /** Tears down a stream that is garbage-collected before it ended. Nothing the teardown holds may hold the stream. */
 const ABANDONED_STREAMS = new FinalizationRegistry<() => Promise<void>>((teardown) => void teardown());
 
+/** Does nothing: a closure that calls it holds `_object` until it has run. */
+function keepReachable(_object: object): void {
+  // The reference in the call is all that is needed.
+}
+
 /**
  * The stream over `generate`, torn down when it is collected. A pending read keeps the stream reachable: `next` holds
  * it until the read ends. In a scope of its own, because closures of one scope share what they capture: `teardown`,
@@ -973,7 +978,7 @@ function abandonable<C>(
     [Symbol.asyncIterator](): AsyncIterator<C> {
       const inner = generate();
       return {
-        next: () => inner.next().finally(() => void stream),
+        next: () => inner.next().finally(() => keepReachable(stream)),
         // The generator takes a close only after the read it waits in: the teardown ends that read.
         async return(value?: unknown): Promise<IteratorResult<C>> {
           await teardown();

@@ -222,7 +222,7 @@ export function parseDecisionRequest(value: unknown): DecisionRequest {
   return {
     model: requireString(obj, "model", label),
     state: parseDecisionState(obj["state"]),
-    questions: questions.map(parseQuestion),
+    questions: questions.map((question, index) => parseQuestion(question, index)),
     ...providerOptions(obj, label),
   };
 }
