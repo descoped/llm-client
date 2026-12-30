@@ -235,38 +235,49 @@ func geminiQuota(body map[string]any) bool {
 func BodyDelayHint(kind ProviderKind, body []byte, now time.Time) (millis int64, ok bool) {
 	switch kind {
 	case ProviderKindGemini:
-		val, err := decodeJSONMap(body)
-		if err != nil || geminiQuota(val) {
-			return 0, false
-		}
-		infos := googleDetails(val, geminiRetryInfoType)
-		if len(infos) == 0 {
-			return 0, false
-		}
-		delay, ok := jsonString(infos[0], "retryDelay")
-		if !ok {
-			return 0, false
-		}
-		return parseProtoDuration(delay)
+		return geminiDelayHint(body)
 	case ProviderKindOpenRouter:
-		val, err := decodeJSONMap(body)
-		if err != nil {
-			return 0, false
-		}
-		errObj, _ := jsonMap(val, "error")
-		metadata, _ := jsonMap(errObj, "metadata")
-		if source, _ := jsonString(metadata, "limit_source"); source != openRouterFreeModelLimit && source != openRouterNewAccountLimit {
-			return 0, false
-		}
-		headers, _ := jsonMap(metadata, "headers")
-		text, _ := jsonString(headers, "X-RateLimit-Reset")
-		reset, valid := parseUnsignedOWS(text)
-		if nowMs := uint64(now.UnixMilli()); valid && reset > nowMs {
-			return int64(min(reset-nowMs, math.MaxInt64)), true
-		}
-		return 0, false
+		return openRouterDelayHint(body, now)
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic, ProviderKindSystemOne:
 		return 0, false
+	}
+	return 0, false
+}
+
+// geminiDelayHint is the RetryInfo.retryDelay of a rate limit; a quota gives none.
+func geminiDelayHint(body []byte) (millis int64, ok bool) {
+	val, err := decodeJSONMap(body)
+	if err != nil || geminiQuota(val) {
+		return 0, false
+	}
+	infos := googleDetails(val, geminiRetryInfoType)
+	if len(infos) == 0 {
+		return 0, false
+	}
+	delay, ok := jsonString(infos[0], "retryDelay")
+	if !ok {
+		return 0, false
+	}
+	return parseProtoDuration(delay)
+}
+
+// openRouterDelayHint is the time from now until a per-minute limit resets, which X-RateLimit-Reset states in
+// milliseconds since the epoch.
+func openRouterDelayHint(body []byte, now time.Time) (millis int64, ok bool) {
+	val, err := decodeJSONMap(body)
+	if err != nil {
+		return 0, false
+	}
+	errObj, _ := jsonMap(val, "error")
+	metadata, _ := jsonMap(errObj, "metadata")
+	if source, _ := jsonString(metadata, "limit_source"); source != openRouterFreeModelLimit && source != openRouterNewAccountLimit {
+		return 0, false
+	}
+	headers, _ := jsonMap(metadata, "headers")
+	text, _ := jsonString(headers, "X-RateLimit-Reset")
+	reset, valid := parseUnsignedOWS(text)
+	if nowMs := uint64(now.UnixMilli()); valid && reset > nowMs {
+		return int64(min(reset-nowMs, math.MaxInt64)), true
 	}
 	return 0, false
 }
