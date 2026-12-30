@@ -472,6 +472,59 @@ function mediaPart(block: MediaBlock): Record<string, unknown> {
       };
 }
 
+/** Collects the input items of one message, with its text and media in the message item that is still open. */
+class MessageItems {
+  readonly #role: Role;
+  readonly #items: unknown[] = [];
+  #parts: unknown[] = [];
+  #phase: string | undefined;
+
+  constructor(role: Role) {
+    this.#role = role;
+  }
+
+  /** Adds a text to the open message item, or to a new one when the phase changes. */
+  addText(block: Extract<ContentBlock, { kind: "text" }>): void {
+    const isAnswer = this.#role === "assistant";
+    // OpenAI asks for the phase of every assistant message back (spec §7).
+    const phase = isAnswer ? block.phase : undefined;
+    if (phase !== this.#phase) {
+      this.#endMessage();
+      this.#phase = phase;
+    }
+    this.addPart({ type: isAnswer ? "output_text" : "input_text", text: block.text });
+  }
+
+  /** Adds a part to the open message item. */
+  addPart(part: Record<string, unknown>): void {
+    this.#parts.push(part);
+  }
+
+  /** Adds an item of its own after the open message item. */
+  addItem(item: Record<string, unknown>): void {
+    this.#endMessage();
+    this.#items.push(item);
+  }
+
+  /** The items, the open message item too. */
+  finish(): unknown[] {
+    this.#endMessage();
+    return this.#items;
+  }
+
+  #endMessage(): void {
+    if (this.#parts.length > 0) {
+      this.#items.push({
+        type: "message",
+        role: this.#role,
+        content: this.#parts,
+        ...(this.#phase !== undefined ? { phase: this.#phase } : {}),
+      });
+      this.#parts = [];
+    }
+  }
+}
+
 /**
  * The input items of one message: its text and media as message items, split
  * where a call, a result, reasoning or a provider's tool item comes between them.
@@ -481,55 +534,29 @@ function messageItems(
   content: readonly ContentBlock[],
   toolsets: ReadonlyMap<string, string>,
 ): unknown[] {
-  const inputItems: unknown[] = [];
-  const textPartType = role === "assistant" ? "output_text" : "input_text";
-  let pendingParts: unknown[] = [];
-  let pendingPhase: string | undefined;
-  const flushParts = (): void => {
-    if (pendingParts.length > 0) {
-      inputItems.push({
-        type: "message",
-        role,
-        content: pendingParts,
-        ...(pendingPhase !== undefined ? { phase: pendingPhase } : {}),
-      });
-      pendingParts = [];
-    }
-  };
-
+  const items = new MessageItems(role);
   for (const block of content) {
     switch (block.kind) {
-      case "text": {
+      case "text":
         // Only Gemini reads a signature, and without a text nothing else is there.
-        if (block.text === "" && block.signature !== undefined) {
-          break;
+        if (block.text !== "" || block.signature === undefined) {
+          items.addText(block);
         }
-        // OpenAI asks for the phase of every assistant message back (spec §7).
-        const phase = role === "assistant" ? block.phase : undefined;
-        if (phase !== pendingPhase) {
-          flushParts();
-          pendingPhase = phase;
-        }
-        pendingParts.push({ type: textPartType, text: block.text });
         break;
-      }
       case "image":
       case "document":
-        pendingParts.push(mediaPart(block));
+        items.addPart(mediaPart(block));
         break;
       case "tool_use":
-        flushParts();
-        inputItems.push(callItem(block));
+        items.addItem(callItem(block));
         break;
       case "tool_result":
-        flushParts();
-        inputItems.push(callOutputItem(block, toolsets));
+        items.addItem(callOutputItem(block, toolsets));
         break;
       case "thinking": {
         const item = reasoningItem(block);
         if (item !== undefined) {
-          flushParts();
-          inputItems.push(item);
+          items.addItem(item);
         }
         break;
       }
@@ -537,16 +564,14 @@ function messageItems(
         break;
       case "provider_tool":
         if (block.provider === "openai") {
-          flushParts();
-          inputItems.push(block.data);
+          items.addItem(block.data);
         }
         break;
       default:
         assertNever(block, "unhandled ContentBlock");
     }
   }
-  flushParts();
-  return inputItems;
+  return items.finish();
 }
 
 /** A tool call as a `computer_call` item, or as a `function_call` item. */

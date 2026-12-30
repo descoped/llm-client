@@ -783,6 +783,39 @@ function thinkingPart(text: string, signature: string | undefined): Record<strin
   };
 }
 
+/** What a `thinking` block sends back: its part of the `content`, and the text a reasoning field holds in its place. */
+interface ThinkingInput {
+  readonly part: Record<string, unknown>;
+  /** Whether the `content` must be a list of parts for it. */
+  readonly needsParts: boolean;
+  readonly reasoning: string;
+}
+
+/** A `thinking` block for the profile's provider; `undefined` for what another provider signed or encrypted. */
+function thinkingInput(
+  block: Extract<ContentBlock, { kind: "thinking" }>,
+  profile: ProviderProfile,
+): ThinkingInput | undefined {
+  if (block.signature !== undefined && block.provider === profile.kind) {
+    return { part: thinkingPart(block.text, block.signature), needsParts: true, reasoning: "" };
+  }
+  if (block.encrypted === undefined && block.signature === undefined && block.text !== "") {
+    return {
+      part: thinkingPart(block.text, undefined),
+      needsParts: profile.reasoningField === "content",
+      reasoning: block.text,
+    };
+  }
+  return undefined;
+}
+
+/** The entries of `reasoning_details` that OpenRouter gave in a `thinking` block. */
+function openRouterDetails(block: Extract<ContentBlock, { kind: "thinking" }>): readonly unknown[] {
+  return block.encrypted !== undefined && block.provider === "openrouter"
+    ? parseReasoningDetails(block.encrypted)
+    : [];
+}
+
 /**
  * An assistant message: its text, its tool calls, and its reasoning where the dialect takes it back. The `content`
  * is a list of parts when a block of this provider kind goes back only as a part, or when the profile's
@@ -814,20 +847,16 @@ function assistantMessage(
           function: { name: block.name, arguments: jsonInString(block.input) },
         });
         break;
-      // What another provider signed or encrypted is left out.
-      case "thinking":
-        if (block.signature !== undefined && block.provider === profile.kind) {
-          needsParts = true;
-          parts.push(thinkingPart(block.text, block.signature));
-        } else if (block.encrypted === undefined && block.signature === undefined && block.text !== "") {
-          needsParts ||= profile.reasoningField === "content";
-          reasoning += block.text;
-          parts.push(thinkingPart(block.text, undefined));
+      case "thinking": {
+        const input = thinkingInput(block, profile);
+        if (input !== undefined) {
+          needsParts ||= input.needsParts;
+          reasoning += input.reasoning;
+          parts.push(input.part);
         }
-        if (block.encrypted !== undefined && block.provider === "openrouter") {
-          reasoningDetails.push(...parseReasoningDetails(block.encrypted));
-        }
+        reasoningDetails.push(...openRouterDetails(block));
         break;
+      }
       case "redacted_thinking":
         break;
       case "provider_tool":
@@ -1339,35 +1368,43 @@ function pushContent(
   // A refusal before the content is a text block of its own.
   const start = content.length;
   for (const piece of pieces) {
-    const last = content.at(-1);
-    switch (piece.kind) {
-      case "text":
-        if (last?.kind === "text" && content.length > start) {
-          content[content.length - 1] = { ...last, text: last.text + piece.text };
-        } else {
-          content.push({ kind: "text", text: piece.text });
-        }
-        break;
-      case "thinking": {
-        const signed = piece.signature !== undefined ? { signature: piece.signature, provider } : {};
-        if (last?.kind === "thinking" && last.signature === undefined) {
-          content[content.length - 1] = { ...last, text: last.text + piece.text, ...signed };
-        } else {
-          content.push({ kind: "thinking", text: piece.text, ...signed });
-        }
-        break;
-      }
-      case "other":
-        content.push(providerToolBlock(provider, piece.data));
-        break;
-      default:
-        assertNever(piece, "unhandled ContentPiece");
-    }
+    pushPiece(content, piece, provider, start);
   }
   const at = content.findLastIndex((block) => block.kind === "text");
   const cited = content[at];
   if (at >= start && cited?.kind === "text") {
     content[at] = citedText(cited.text, citations);
+  }
+}
+
+/**
+ * Adds one piece to the blocks: a text goes on with the text before it, from `start` on, and a thought with the
+ * thought before it, without a signature.
+ */
+function pushPiece(content: ContentBlock[], piece: ContentPiece, provider: ProviderKind, start: number): void {
+  const last = content.at(-1);
+  switch (piece.kind) {
+    case "text":
+      if (last?.kind === "text" && content.length > start) {
+        content[content.length - 1] = { ...last, text: last.text + piece.text };
+      } else {
+        content.push({ kind: "text", text: piece.text });
+      }
+      break;
+    case "thinking": {
+      const signed = piece.signature !== undefined ? { signature: piece.signature, provider } : {};
+      if (last?.kind === "thinking" && last.signature === undefined) {
+        content[content.length - 1] = { ...last, text: last.text + piece.text, ...signed };
+      } else {
+        content.push({ kind: "thinking", text: piece.text, ...signed });
+      }
+      break;
+    }
+    case "other":
+      content.push(providerToolBlock(provider, piece.data));
+      break;
+    default:
+      assertNever(piece, "unhandled ContentPiece");
   }
 }
 

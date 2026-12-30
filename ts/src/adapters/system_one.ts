@@ -38,7 +38,7 @@ import {
 } from "../provider.js";
 import {
   isPlainObject,
-  parseWireJson,
+  defined,
   writtenAsInteger,
   type JsonObject,
   type JsonValue,
@@ -56,7 +56,7 @@ import {
   requireWellFormedJson,
   vendorText,
 } from "./shared.js";
-import { refuseUpstreamError } from "./errors.js";
+import { jsonObject, refuseUpstreamError } from "./errors.js";
 import { withOptions } from "./provider_options.js";
 
 export const SYSTEM_ONE_DEFAULT_BASE_URL = "https://api.typesafe.ai";
@@ -251,20 +251,22 @@ export function systemOneBody(request: DecisionRequest, provider?: JsonValue): (
   return () => requireWellFormedJson(
     writeObject(body, [], (key, value) =>
       key === "questions" && isPlainObject(value)
-        ? writeObject(value, ids, (id, fields) => {
-            const question = byId.get(id);
-            if (question?.kind !== "choice" || !isPlainObject(fields)) {
-              return JSON.stringify(fields);
-            }
-            const names = question.options.map((option) => option.name);
-            return writeObject(fields, [], (field, criteria) =>
-              field === "criteria" && isPlainObject(criteria)
-                ? writeObject(criteria, names, (_, v) => JSON.stringify(v))
-                : JSON.stringify(criteria),
-            );
-          })
+        ? writeObject(value, ids, (id, fields) => writeQuestion(byId.get(id), fields))
         : JSON.stringify(value),
     ),
+  );
+}
+
+/** The fields of a question on the wire as JSON text, a choice's `criteria` in the order of its options. */
+function writeQuestion(question: Question | undefined, fields: unknown): string {
+  if (question?.kind !== "choice" || !isPlainObject(fields)) {
+    return JSON.stringify(fields);
+  }
+  const names = question.options.map((option) => option.name);
+  return writeObject(fields, [], (field, criteria) =>
+    field === "criteria" && isPlainObject(criteria)
+      ? writeObject(criteria, names, (_, v) => JSON.stringify(v))
+      : JSON.stringify(criteria),
   );
 }
 
@@ -409,64 +411,91 @@ function readUniqueKeys(raw: Uint8Array): unknown {
 /**
  * What first breaks the structure of JSON text: a key that an object holds twice, or an object or array nested more
  * than `MAX_STATE_DEPTH` levels deep; `undefined` when neither does, or when the text is not JSON, which the parse
- * that follows refuses. A string is read to its closing quote, and a key is told from a value by the `{`, `,` or `:`
- * before it. Walks without recursion.
+ * that follows refuses. A key is told from a value by the `{`, `,` or `:` before it. Walks without recursion.
  */
 function structureFault(text: string): string | undefined {
   // One entry per open object or array: the keys of an object, `undefined` for an array.
   const open: Array<Set<string> | undefined> = [];
-  let expectKey = false;
-  for (let i = 0; i < text.length; i++) {
-    switch (text[i]) {
+  // The keys of the object whose next string is a key, `undefined` where a string is a value.
+  let keys: Set<string> | undefined;
+  for (const token of structureTokens(text)) {
+    switch (token) {
       case "{":
+        keys = new Set();
+        open.push(keys);
+        break;
       case "[":
-        if (open.length === MAX_STATE_DEPTH) {
-          return `the body is nested more than ${MAX_STATE_DEPTH} levels deep`;
-        }
-        open.push(text[i] === "{" ? new Set() : undefined);
-        expectKey = text[i] === "{";
+        keys = undefined;
+        open.push(keys);
         break;
       case "}":
       case "]":
+        keys = undefined;
         open.pop();
-        expectKey = false;
         break;
       case ",":
-        expectKey = open.at(-1) !== undefined;
+        keys = open.at(-1);
         break;
       case ":":
-        expectKey = false;
+        keys = undefined;
         break;
-      case '"': {
-        let end = i + 1;
-        while (end < text.length && text[end] !== '"') {
-          end += text[end] === "\\" ? 2 : 1;
+      default: {
+        if (keys === undefined) {
+          break;
         }
-        if (end >= text.length) {
+        const key = readString(token);
+        if (key === undefined) {
           return undefined;
         }
-        const keys = open.at(-1);
-        if (expectKey && keys !== undefined) {
-          let key: string;
-          try {
-            key = JSON.parse(text.slice(i, end + 1)) as string;
-          } catch {
-            return undefined;
-          }
-          if (keys.has(key)) {
-            return "an object holds a key twice";
-          }
-          keys.add(key);
-          expectKey = false;
+        if (keys.has(key)) {
+          return "an object holds a key twice";
         }
-        i = end;
-        break;
+        keys.add(key);
+        keys = undefined;
       }
-      default:
-        break;
+    }
+    if (open.length > MAX_STATE_DEPTH) {
+      return `the body is nested more than ${MAX_STATE_DEPTH} levels deep`;
     }
   }
   return undefined;
+}
+
+/**
+ * The `{`, `}`, `[`, `]`, `,` and `:` of JSON text and its strings, each to its closing quote, in order; it ends at a
+ * string without one.
+ */
+function* structureTokens(text: string): Generator<string, void, void> {
+  let at = 0;
+  while (at < text.length) {
+    const char = text[at]!;
+    const end = char === '"' ? stringEnd(text, at) : at + 1;
+    if (end > text.length) {
+      return;
+    }
+    if ('{}[],:"'.includes(char)) {
+      yield text.slice(at, end);
+    }
+    at = end;
+  }
+}
+
+/** The index after the string that starts at `start`, above the length of `text` for one without a closing quote. */
+function stringEnd(text: string, start: number): number {
+  let at = start + 1;
+  while (at < text.length && text[at] !== '"') {
+    at += text[at] === "\\" ? 2 : 1;
+  }
+  return at + 1;
+}
+
+/** The string of a JSON string literal, `undefined` when it is not valid. */
+function readString(literal: string): string | undefined {
+  try {
+    return JSON.parse(literal) as string;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The fields of an object, taken one by one; the rest are the `vendor` fields. */
@@ -586,8 +615,8 @@ export function readAnswer(question: Question, answer: Fields, wire: AnswerWire)
         {
           kind: "yes_no",
           id,
-          ...(probability !== undefined ? { probability } : {}),
-          ...(confidence !== undefined ? { confidence } : {}),
+          ...defined("probability", probability),
+          ...defined("confidence", confidence),
         },
         answer,
       );
@@ -609,9 +638,9 @@ export function readAnswer(question: Question, answer: Fields, wire: AnswerWire)
         {
           kind: "choice",
           id,
-          ...(choice !== undefined ? { choice } : {}),
-          ...(probabilities !== undefined ? { probabilities } : {}),
-          ...(confidence !== undefined ? { confidence } : {}),
+          ...defined("choice", choice),
+          ...defined("probabilities", probabilities),
+          ...defined("confidence", confidence),
         },
         answer,
       );
@@ -635,9 +664,9 @@ export function readAnswer(question: Question, answer: Fields, wire: AnswerWire)
         {
           kind: "score",
           id,
-          ...(score !== undefined ? { score } : {}),
-          ...(probabilities !== undefined ? { probabilities } : {}),
-          ...(confidence !== undefined ? { confidence } : {}),
+          ...defined("score", score),
+          ...defined("probabilities", probabilities),
+          ...defined("confidence", confidence),
         },
         answer,
       );
@@ -756,12 +785,7 @@ export function systemOneContextExceeded(
 
 /** The text of an error body, read from the shapes the servers of the protocol send. */
 export function errorText(body: Uint8Array): string {
-  let fields: Record<string, unknown> | undefined;
-  try {
-    fields = asRecord(parseWireJson(decodeUtf8Lossy(body)));
-  } catch {
-    fields = undefined;
-  }
+  const fields = jsonObject(decodeUtf8Lossy(body));
   if (fields === undefined) {
     return decodeUtf8Lossy(body);
   }
