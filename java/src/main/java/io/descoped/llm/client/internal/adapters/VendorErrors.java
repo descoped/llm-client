@@ -23,6 +23,8 @@ import org.jspecify.annotations.Nullable;
  */
 final class VendorErrors {
     /** The text of an error object that has no message. */
+    private static final String ERROR_KEY = "error";
+    private static final String MESSAGE_KEY = "message";
     private static final String NO_ERROR_MESSAGE = "upstream stream error";
 
     private static final HttpHeaders NO_HEADERS = HttpHeaders.of(Map.of(), (_, _) -> true);
@@ -53,7 +55,7 @@ final class VendorErrors {
      */
     static void refuse(
             ProviderKind kind, JsonValue.JsonObject answer, HttpEgress.ErrorClassifier classify) {
-        Optional<JsonValue.JsonObject> error = answer.getObject("error");
+        Optional<JsonValue.JsonObject> error = answer.getObject(ERROR_KEY);
         if (error.isPresent()) {
             throw afterHead(kind, error.get(), classify).toException();
         }
@@ -66,9 +68,9 @@ final class VendorErrors {
     static LlmProviderError afterHead(
             ProviderKind kind, JsonValue.JsonObject stated, HttpEgress.ErrorClassifier classify) {
         Map<String, JsonValue> fields = new LinkedHashMap<>(stated.fields());
-        boolean hasMessage = stated.getString("message").isPresent();
+        boolean hasMessage = stated.getString(MESSAGE_KEY).isPresent();
         if (!hasMessage) {
-            fields.put("message", JsonValue.of(NO_ERROR_MESSAGE));
+            fields.put(MESSAGE_KEY, JsonValue.of(NO_ERROR_MESSAGE));
         }
         JsonValue.JsonObject error = new JsonValue.JsonObject(fields);
         // Any other number counts as absent.
@@ -77,7 +79,7 @@ final class VendorErrors {
                         .filter(code -> code >= 400 && code <= 599)
                         .<StatusOf>map(code -> new StatusOf.Known(code.intValue()))
                         .orElseGet(() -> namedStatus(kind, error));
-        JsonValue body = JsonValue.objectBuilder().put("error", error).build();
+        JsonValue body = JsonValue.objectBuilder().put(ERROR_KEY, error).build();
         LlmProviderError classified =
                 classify.classify(
                         new HttpEgress.ErrorResponse(
@@ -128,7 +130,7 @@ final class VendorErrors {
         String type = AdapterSupport.nonEmpty(error, "type").orElse(null);
         return switch (kind) {
             case OPENAI, OPENAI_COMPATIBLE, OPENROUTER -> {
-                if (isContextOverflow(code, type, error.getString("message").orElse(""))) {
+                if (isContextOverflow(code, type, error.getString(MESSAGE_KEY).orElse(""))) {
                     yield new StatusOf.ReadAs(400);
                 }
                 if ("rate_limit_exceeded".equals(code)
@@ -202,12 +204,12 @@ final class VendorErrors {
             return HttpEgress.classifyGenericStatus(resp, raw);
         }
         JsonValue.JsonObject stated =
-                answer.get().getObject("error").orElseGet(JsonValue::emptyObject);
+                answer.get().getObject(ERROR_KEY).orElseGet(JsonValue::emptyObject);
         boolean isOpenRouter = resp.kind() == ProviderKind.OPENROUTER;
         JsonValue.JsonObject error = isOpenRouter ? withProviderMessage(stated) : stated;
         String code = AdapterSupport.nonEmpty(error, "code").orElse(null);
         String type = AdapterSupport.nonEmpty(error, "type").orElse(null);
-        String message = error.getString("message").orElse(raw);
+        String message = error.getString(MESSAGE_KEY).orElse(raw);
         String text = code == null ? message : code + ": " + message;
         if (isOpenRouter) {
             Optional<LlmProviderError> own = openRouter(resp, error, model, text);
@@ -218,14 +220,9 @@ final class VendorErrors {
         if (resp.status() == 400 && isContextOverflow(code, type, message)) {
             return new LlmProviderError.ContextExceeded(model);
         }
-        // Not for a refused redirect, whose body says nothing about the call.
-        if (resp.status() >= 400 && code != null) {
-            if (REFUSED_PROMPT_CODES.contains(code)) {
-                return new LlmProviderError.Filtered(SafetyCategory.SAFETY);
-            }
-            if (!isOpenRouter && AdapterSupport.isOpenAiQuotaCode(code)) {
-                return HttpEgress.rateLimited(RateLimitReason.QUOTA, resp.retryAfter(), text);
-            }
+        Optional<LlmProviderError> named = namedByCode(resp, code, text);
+        if (named.isPresent()) {
+            return named.get();
         }
         LlmProviderError generic = HttpEgress.classifyGenericStatus(resp, text);
         // Without a code the text of an error after a 2xx head names the type (spec §2.6).
@@ -235,6 +232,23 @@ final class VendorErrors {
                         && generic instanceof LlmProviderError.Transient(var status, var detail)
                 ? new LlmProviderError.Transient(status, type + ": " + detail)
                 : generic;
+    }
+
+    /** The error that the {@code code} names by itself: a refused prompt, or a quota that is used up. */
+    private static Optional<LlmProviderError> namedByCode(
+            HttpEgress.ErrorResponse resp, @Nullable String code, String text) {
+        // Not for a refused redirect, whose body says nothing about the call.
+        if (code == null || resp.status() < 400) {
+            return Optional.empty();
+        }
+        if (REFUSED_PROMPT_CODES.contains(code)) {
+            return Optional.of(new LlmProviderError.Filtered(SafetyCategory.SAFETY));
+        }
+        if (resp.kind() != ProviderKind.OPENROUTER && AdapterSupport.isOpenAiQuotaCode(code)) {
+            return Optional.of(
+                    HttpEgress.rateLimited(RateLimitReason.QUOTA, resp.retryAfter(), text));
+        }
+        return Optional.empty();
     }
 
     /**
@@ -271,19 +285,19 @@ final class VendorErrors {
      * it came when it states none.
      */
     static JsonValue.JsonObject withProviderMessage(JsonValue.JsonObject error) {
-        Optional<String> message = error.getString("message");
+        Optional<String> message = error.getString(MESSAGE_KEY);
         Optional<String> raw = error.getObject("metadata").flatMap(m -> m.getString("raw"));
         if (message.isEmpty() || raw.isEmpty()) {
             return error;
         }
         Optional<JsonValue.JsonObject> payload = parseObject(raw.get());
         String text =
-                payload.flatMap(p -> p.getObject("error"))
-                        .flatMap(e -> e.getString("message"))
-                        .or(() -> payload.flatMap(p -> p.getString("message")))
+                payload.flatMap(p -> p.getObject(ERROR_KEY))
+                        .flatMap(e -> e.getString(MESSAGE_KEY))
+                        .or(() -> payload.flatMap(p -> p.getString(MESSAGE_KEY)))
                         .orElse(raw.get());
         Map<String, JsonValue> fields = new LinkedHashMap<>(error.fields());
-        fields.put("message", JsonValue.of(message.get() + ": " + text));
+        fields.put(MESSAGE_KEY, JsonValue.of(message.get() + ": " + text));
         return new JsonValue.JsonObject(fields);
     }
 
@@ -294,8 +308,8 @@ final class VendorErrors {
     static String openRouterMessage(byte[] body) {
         String raw = new String(body, StandardCharsets.UTF_8);
         return parseObject(raw)
-                .flatMap(answer -> answer.getObject("error"))
-                .flatMap(error -> withProviderMessage(error).getString("message"))
+                .flatMap(answer -> answer.getObject(ERROR_KEY))
+                .flatMap(error -> withProviderMessage(error).getString(MESSAGE_KEY))
                 .orElse(raw);
     }
 
