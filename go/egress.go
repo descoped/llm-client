@@ -235,38 +235,49 @@ func geminiQuota(body map[string]any) bool {
 func BodyDelayHint(kind ProviderKind, body []byte, now time.Time) (millis int64, ok bool) {
 	switch kind {
 	case ProviderKindGemini:
-		val, err := decodeJSONMap(body)
-		if err != nil || geminiQuota(val) {
-			return 0, false
-		}
-		infos := googleDetails(val, geminiRetryInfoType)
-		if len(infos) == 0 {
-			return 0, false
-		}
-		delay, ok := jsonString(infos[0], "retryDelay")
-		if !ok {
-			return 0, false
-		}
-		return parseProtoDuration(delay)
+		return geminiDelayHint(body)
 	case ProviderKindOpenRouter:
-		val, err := decodeJSONMap(body)
-		if err != nil {
-			return 0, false
-		}
-		errObj, _ := jsonMap(val, "error")
-		metadata, _ := jsonMap(errObj, "metadata")
-		if source, _ := jsonString(metadata, "limit_source"); source != openRouterFreeModelLimit && source != openRouterNewAccountLimit {
-			return 0, false
-		}
-		headers, _ := jsonMap(metadata, "headers")
-		text, _ := jsonString(headers, "X-RateLimit-Reset")
-		reset, valid := parseUnsignedOWS(text)
-		if nowMs := uint64(now.UnixMilli()); valid && reset > nowMs {
-			return int64(min(reset-nowMs, math.MaxInt64)), true
-		}
-		return 0, false
+		return openRouterDelayHint(body, now)
 	case ProviderKindOpenAI, ProviderKindOpenAICompatible, ProviderKindAnthropic, ProviderKindSystemOne:
 		return 0, false
+	}
+	return 0, false
+}
+
+// geminiDelayHint is the RetryInfo.retryDelay of a rate limit; a quota gives none.
+func geminiDelayHint(body []byte) (millis int64, ok bool) {
+	val, err := decodeJSONMap(body)
+	if err != nil || geminiQuota(val) {
+		return 0, false
+	}
+	infos := googleDetails(val, geminiRetryInfoType)
+	if len(infos) == 0 {
+		return 0, false
+	}
+	delay, ok := jsonString(infos[0], "retryDelay")
+	if !ok {
+		return 0, false
+	}
+	return parseProtoDuration(delay)
+}
+
+// openRouterDelayHint is the time from now until a per-minute limit resets, which X-RateLimit-Reset states in
+// milliseconds since the epoch.
+func openRouterDelayHint(body []byte, now time.Time) (millis int64, ok bool) {
+	val, err := decodeJSONMap(body)
+	if err != nil {
+		return 0, false
+	}
+	errObj, _ := jsonMap(val, "error")
+	metadata, _ := jsonMap(errObj, "metadata")
+	if source, _ := jsonString(metadata, "limit_source"); source != openRouterFreeModelLimit && source != openRouterNewAccountLimit {
+		return 0, false
+	}
+	headers, _ := jsonMap(metadata, "headers")
+	text, _ := jsonString(headers, "X-RateLimit-Reset")
+	reset, valid := parseUnsignedOWS(text)
+	if nowMs := uint64(now.UnixMilli()); valid && reset > nowMs {
+		return int64(min(reset-nowMs, math.MaxInt64)), true
 	}
 	return 0, false
 }
@@ -1034,14 +1045,7 @@ func (e *httpEgress) attempts(
 		if !failed {
 			reportAttempt(ctx, sent.resp.StatusCode, sent.resp.Header, sent.duration, nil, queued)
 			e.onSuccess(call)
-			if isContentEncoded(sent.resp.Header) {
-				_ = sent.resp.Body.Close()
-				cancelReq()
-				refused := NewParseError("response is content-encoded although identity was requested")
-				permit.release(refused, nil)
-				return nil, nil, nil, refused
-			}
-			return sent.resp, cancelReq, permit, nil
+			return acceptHead(sent.resp, cancelReq, permit)
 		}
 		// Classified from the vendor's own text; from here on nobody sees that text (spec §2.6).
 		f.err = secrets.clean(f.err)
@@ -1055,6 +1059,23 @@ func (e *httpEgress) attempts(
 			return nil, nil, nil, err
 		}
 	}
+}
+
+// acceptHead hands on the response with a 2xx head, its request's cancel function and its permit, or ends all three
+// when the response has a content coding.
+func acceptHead(
+	resp *http.Response,
+	cancelReq context.CancelFunc,
+	permit *permitGuard,
+) (*http.Response, context.CancelFunc, *permitGuard, error) {
+	if !isContentEncoded(resp.Header) {
+		return resp, cancelReq, permit, nil
+	}
+	_ = resp.Body.Close()
+	cancelReq()
+	refused := NewParseError("response is content-encoded although identity was requested")
+	permit.release(refused, nil)
+	return nil, nil, nil, refused
 }
 
 // stillAllowed is the time an admitted attempt may take, or why it may no longer be sent: the wait for the limiter used

@@ -4,23 +4,22 @@ System One's readers for the body, the usage and the numbers."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import media_url
 from descoped_llm_client.adapters._errors import openai_dialect_error, refuse_upstream_error
 from descoped_llm_client.adapters._provider_options import with_options
 from descoped_llm_client.adapters.system_one import (
+    _AnswerForm,
     _check_sum,
     _number,
+    _read_answer,
     _read_body,
-    _take,
     _usage,
 )
 from descoped_llm_client.decision import (
     Answer,
-    ChoiceAnswer,
-    ChoiceProbability,
     ChoiceQuestion,
     DecisionCapabilities,
     DecisionRequest,
@@ -31,13 +30,10 @@ from descoped_llm_client.decision import (
     PartsState,
     Question,
     QuestionType,
-    RefusedAnswer,
-    ScoreAnswer,
     ScoreQuestion,
     StatePart,
     TextPart,
     TextState,
-    YesNoAnswer,
     YesNoQuestion,
 )
 from descoped_llm_client.egress import ErrorResponse
@@ -131,7 +127,7 @@ def _json_part(value: Any) -> dict[str, Any]:
 
 def _wire_question(question: Question) -> dict[str, Any]:
     wire: dict[str, Any] = {
-        "type": _wire_type(question),
+        "type": _ANSWERS.wire_type(question),
         "name": question.id,
         "instructions": question.instructions,
     }
@@ -151,18 +147,6 @@ def _wire_question(question: Question) -> dict[str, Any]:
         case _:
             assert_never(question)
     return wire
-
-
-def _wire_type(question: Question) -> str:
-    match question:
-        case YesNoQuestion():
-            return "predicate"
-        case ChoiceQuestion():
-            return "choice"
-        case ScoreQuestion():
-            return "score"
-        case _:
-            assert_never(question)
 
 
 def parse_openai_decision(request: DecisionRequest, raw_body: bytes) -> DecisionResponse:
@@ -195,7 +179,7 @@ def parse_openai_decision(request: DecisionRequest, raw_body: bytes) -> Decision
     for question in request.questions:
         if question.id not in by_id:
             raise LlmProviderError.parse(f"no answer to {question.id!r}")
-        read.append(_read_answer(question, by_id[question.id]))
+        read.append(_read_answer(question, by_id[question.id], _ANSWERS))
     return DecisionResponse(
         answers=tuple(read),
         model=model if isinstance(model, str) and model else None,
@@ -204,84 +188,10 @@ def parse_openai_decision(request: DecisionRequest, raw_body: bytes) -> Decision
     )
 
 
-def _read_answer(question: Question, answer: dict[str, Any]) -> Answer:
-    """One answer, of the question's type or a refusal; what is left of ``answer`` is its
-    ``vendor``."""
-    id_ = question.id
-
-    def fail(detail: str) -> LlmProviderError:
-        return LlmProviderError.parse(f"the answer to {id_!r}: {detail}")
-
-    wire_type = _wire_type(question)
-    found = answer.pop("type", None)
-    if found == "refusal":
-        return RefusedAnswer(id=id_, vendor=answer)
-    if found != wire_type:
-        raise fail(f"its type is {found!r}, not {wire_type} or refusal")
-
-    confidence = _take_number(answer, "confidence", 1, fail)
-    match question:
-        case YesNoQuestion():
-            return YesNoAnswer(
-                id=id_,
-                probability=_take_number(answer, "probability", 1, fail),
-                confidence=confidence,
-                vendor=answer,
-            )
-        case ChoiceQuestion(options=options):
-            names = [option.name for option in options]
-            choice = _take(answer, "choice")
-            if choice is not None and (not isinstance(choice, str) or choice not in names):
-                raise fail("choice is not the name of an option")
-            probabilities = _take(answer, "probabilities")
-            return ChoiceAnswer(
-                id=id_,
-                choice=choice,
-                probabilities=(
-                    None
-                    if probabilities is None
-                    else tuple(
-                        ChoiceProbability(name, p)
-                        for name, p in zip(names, _listed(probabilities, names, fail), strict=True)
-                    )
-                ),
-                confidence=confidence,
-                vendor=answer,
-            )
-        case ScoreQuestion(levels=levels):
-            score = _take_number(answer, "score", len(levels) - 1, fail)
-            probabilities = _take(answer, "probabilities")
-            return ScoreAnswer(
-                id=id_,
-                score=score,
-                probabilities=(
-                    None
-                    if probabilities is None
-                    else _listed(probabilities, list(range(len(levels))), fail)
-                ),
-                confidence=confidence,
-                vendor=answer,
-            )
-        case _:
-            assert_never(question)
-
-
-def _take_number(
-    answer: dict[str, Any], name: str, top: int, fail: Callable[[str], LlmProviderError]
-) -> float | None:
-    """A field of an answer that is a number from 0 to ``top``, taken out of it; None when it is
-    absent."""
-    value = _take(answer, name)
-    if value is None:
-        return None
-    number = _number(value, top)
-    if number is None:
-        raise fail(f"{name} is not a number from 0 to {top}")
-    return number
-
-
 def _listed(
-    value: object, keys: list[str] | list[int], fail: Callable[[str], LlmProviderError]
+    value: object,
+    keys: Sequence[str] | Sequence[int],
+    fail: Callable[[str], LlmProviderError],
 ) -> tuple[float, ...]:
     """The probabilities of a list of ``{ value, probability }`` entries, one for each of
     ``keys`` (the names of the options or the indexes of the levels), in the order of ``keys`` and
@@ -311,6 +221,13 @@ def _listed(
     probabilities = tuple(read[key] for key in keys)
     _check_sum(probabilities, fail)
     return probabilities
+
+
+#: OpenAI's form: the probabilities are a list of entries, each with the option name or the level
+#: index as its ``value``.
+_ANSWERS = _AnswerForm(
+    yes_no_type="predicate", yes_no_field="probability", legend=False, probabilities=_listed
+)
 
 
 def classify_error(resp: ErrorResponse, model: str) -> LlmProviderError:

@@ -313,12 +313,7 @@ def _sample_request(model: str = "test-model") -> LlmRequest:
 
 
 def _secret_buf_len(cred: ProviderCredential) -> int:
-    if isinstance(cred, ApiKeyCredential):
-        return len(cred._key_buf)
-    if isinstance(cred, OauthBearerCredential):
-        return len(cred._token_buf)
-    assert isinstance(cred, GcpAdcCredential)
-    return 0 if cred._access_token_buf is None else len(cred._access_token_buf)
+    return len(cred._buf)
 
 
 def _provider_owned_cred(provider: Provider) -> ProviderCredential | None:
@@ -345,28 +340,28 @@ def test_clone_credential_is_internal_and_independent() -> None:
     api = ApiKeyCredential(_SECRET_MARKER)
     api_clone = _clone_credential(api)
     assert api_clone is not api
-    assert api_clone._key_buf is not api._key_buf
+    assert api_clone._buf is not api._buf
     api.close()
     assert api.is_closed
-    assert len(api._key_buf) == 0
+    assert len(api._buf) == 0
     assert not api_clone.is_closed
     assert api_clone._expose_key() == _SECRET_MARKER
     api_clone.close()
     assert api_clone.is_closed
-    assert len(api_clone._key_buf) == 0
+    assert len(api_clone._buf) == 0
 
     # OauthBearerCredential
     oauth = OauthBearerCredential(_SECRET_MARKER)
     oauth_clone = _clone_credential(oauth)
     assert oauth_clone is not oauth
-    assert oauth_clone._token_buf is not oauth._token_buf
+    assert oauth_clone._buf is not oauth._buf
     oauth.close()
     assert oauth.is_closed
     assert not oauth_clone.is_closed
     assert oauth_clone._expose_token() == _SECRET_MARKER
     oauth_clone.close()
     assert oauth_clone.is_closed
-    assert len(oauth_clone._token_buf) == 0
+    assert len(oauth_clone._buf) == 0
 
     # GcpAdcCredential with token
     gcp = GcpAdcCredential(project="demo-proj", location="us-central1", access_token=_SECRET_MARKER)
@@ -374,15 +369,14 @@ def test_clone_credential_is_internal_and_independent() -> None:
     assert gcp_clone is not gcp
     assert gcp_clone.project == "demo-proj"
     assert gcp_clone.location == "us-central1"
-    assert gcp_clone._access_token_buf is not gcp._access_token_buf
+    assert gcp_clone._buf is not gcp._buf
     gcp.close()
     assert gcp.is_closed
     assert not gcp_clone.is_closed
     assert gcp_clone._expose_access_token() == _SECRET_MARKER
     gcp_clone.close()
     assert gcp_clone.is_closed
-    assert gcp_clone._access_token_buf is not None
-    assert len(gcp_clone._access_token_buf) == 0
+    assert len(gcp_clone._buf) == 0
 
     # GcpAdcCredential without token
     gcp_no_tok = GcpAdcCredential(project="demo-proj", location="global")

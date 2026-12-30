@@ -358,7 +358,7 @@ public final class SystemOneProvider implements Provider {
             if (!(answer instanceof JsonValue.JsonObject fields)) {
                 throw malformed("the answer to " + quoted + " is not an object");
             }
-            read.add(readAnswer(question, new LinkedHashMap<>(fields.fields()), quoted));
+            read.add(readAnswer(question, new LinkedHashMap<>(fields.fields()), ANSWERS));
         }
         return new DecisionResponse(model, read, usage, upstreamRoute, new JsonValue.JsonObject(body));
     }
@@ -409,19 +409,60 @@ public final class SystemOneProvider implements Provider {
                 new JsonValue.JsonObject(vendor));
     }
 
+    /**
+     * How a wire writes an answer, where System One's and OpenAI's differ.
+     *
+     * @param yesNoType the type of the answer to a yes or no question
+     * @param yesNoField the field of that answer with its probability
+     * @param legend whether the answer to a score question gives the levels again as {@code legend}
+     * @param byName reads the probabilities of the options with these names, in their order
+     * @param byLevel reads the probabilities of the levels from 0, as many as given, in their order
+     */
+    record AnswerForm(
+            String yesNoType,
+            String yesNoField,
+            boolean legend,
+            ProbabilityReader<List<String>> byName,
+            ProbabilityReader<Integer> byLevel) {
+        String wireType(Question question) {
+            return switch (question) {
+                case Question.YesNo _ -> yesNoType;
+                case Question.Choice _ -> "choice";
+                case Question.Score _ -> "score";
+            };
+        }
+    }
+
+    /** Reads one probability for each option or level, adding up to 1. */
+    @FunctionalInterface
+    interface ProbabilityReader<T> {
+        List<Double> read(JsonValue value, T of, Function<String, LlmProviderException> wrong);
+    }
+
+    /** System One's form: the probabilities are an object, keyed by option name or level index. */
+    private static final AnswerForm ANSWERS =
+            new AnswerForm(
+                    "noul",
+                    "noul",
+                    true,
+                    SystemOneProvider::keyed,
+                    (value, levels, wrong) ->
+                            keyed(
+                                    value,
+                                    IntStream.range(0, levels).mapToObj(Integer::toString).toList(),
+                                    wrong));
+
     /** One answer, of the question's type or a refusal. */
-    private static Answer readAnswer(
-            Question question, Map<String, JsonValue> answer, String quoted) {
+    static Answer readAnswer(Question question, Map<String, JsonValue> answer, AnswerForm form) {
         String id = question.id();
-        String wireType =
-                switch (question) {
-                    case Question.YesNo _ -> "noul";
-                    case Question.Choice _ -> "choice";
-                    case Question.Score _ -> "score";
-                };
         Function<String, LlmProviderException> wrong =
-                detail -> malformed("the answer to " + quoted + ": " + detail);
-        if (takeRefusal(answer, wireType, wrong)) {
+                detail ->
+                        malformed(
+                                "the answer to "
+                                        + AdapterSupport.jsonInString(JsonValue.of(id))
+                                        + ": "
+                                        + detail);
+        if (takeRefusal(answer, form.wireType(question), wrong)) {
             return new Answer.Refused(id, new JsonValue.JsonObject(answer));
         }
         Double confidence = probabilityField(answer, "confidence", wrong);
@@ -429,7 +470,7 @@ public final class SystemOneProvider implements Provider {
             case Question.YesNo _ ->
                     new Answer.YesNo(
                             id,
-                            probabilityField(answer, "noul", wrong),
+                            probabilityField(answer, form.yesNoField(), wrong),
                             confidence,
                             new JsonValue.JsonObject(answer));
             case Question.Choice(_, _, var options) -> {
@@ -437,19 +478,21 @@ public final class SystemOneProvider implements Provider {
                 String choice = choiceField(answer, names, wrong);
                 List<ChoiceProbability> probabilities =
                         take(answer, "probabilities")
-                                .map(v -> byName(names, keyed(v, names, wrong)))
+                                .map(v -> byName(names, form.byName().read(v, names, wrong)))
                                 .orElse(null);
                 yield new Answer.Choice(
                         id, choice, probabilities, confidence, new JsonValue.JsonObject(answer));
             }
             case Question.Score(_, _, var levels) -> {
-                // The levels again by index: the caller has them.
-                answer.remove("legend");
+                if (form.legend()) {
+                    // The levels again by index: the caller has them.
+                    answer.remove("legend");
+                }
                 Double score = scoreField(answer, levels.size(), wrong);
-                List<String> indexes =
-                        IntStream.range(0, levels.size()).mapToObj(Integer::toString).toList();
                 List<Double> probabilities =
-                        take(answer, "probabilities").map(v -> keyed(v, indexes, wrong)).orElse(null);
+                        take(answer, "probabilities")
+                                .map(v -> form.byLevel().read(v, levels.size(), wrong))
+                                .orElse(null);
                 yield new Answer.Score(
                         id, score, probabilities, confidence, new JsonValue.JsonObject(answer));
             }
@@ -460,7 +503,7 @@ public final class SystemOneProvider implements Provider {
      * Takes {@code type} out of an answer: {@code true} for a refusal, {@code false} for the
      * question's own type; any other is refused.
      */
-    static boolean takeRefusal(
+    private static boolean takeRefusal(
             Map<String, JsonValue> answer,
             String wireType,
             Function<String, LlmProviderException> wrong) {
@@ -481,7 +524,7 @@ public final class SystemOneProvider implements Provider {
     }
 
     /** The {@code choice} of an answer: absent, or the name of an option. */
-    static @Nullable String choiceField(
+    private static @Nullable String choiceField(
             Map<String, JsonValue> answer,
             List<String> names,
             Function<String, LlmProviderException> wrong) {
@@ -498,7 +541,7 @@ public final class SystemOneProvider implements Provider {
     }
 
     /** The {@code score} of an answer: absent, or a number from 0 to the index of the last level. */
-    static @Nullable Double scoreField(
+    private static @Nullable Double scoreField(
             Map<String, JsonValue> answer,
             int levels,
             Function<String, LlmProviderException> wrong) {
@@ -518,14 +561,14 @@ public final class SystemOneProvider implements Provider {
     }
 
     /** The probability of each option, {@code probabilities} being in the order of {@code names}. */
-    static List<ChoiceProbability> byName(List<String> names, List<Double> probabilities) {
+    private static List<ChoiceProbability> byName(List<String> names, List<Double> probabilities) {
         return IntStream.range(0, names.size())
                 .mapToObj(i -> new ChoiceProbability(names.get(i), probabilities.get(i)))
                 .toList();
     }
 
     /** A probability or a confidence of an answer: absent, or a number from 0 to 1. */
-    static @Nullable Double probabilityField(
+    private static @Nullable Double probabilityField(
             Map<String, JsonValue> answer, String name, Function<String, LlmProviderException> wrong) {
         return take(answer, name)
                 .map(
@@ -537,7 +580,7 @@ public final class SystemOneProvider implements Provider {
     }
 
     /** A field of an answer; one whose value is null is absent. */
-    static Optional<JsonValue> take(Map<String, JsonValue> answer, String name) {
+    private static Optional<JsonValue> take(Map<String, JsonValue> answer, String name) {
         return Optional.ofNullable(answer.remove(name)).filter(v -> !v.isNull());
     }
 

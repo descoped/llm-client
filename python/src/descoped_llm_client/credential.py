@@ -27,41 +27,77 @@ def _validate_header_secret(val: str, label: str) -> bytes:
     return val.encode("ascii")
 
 
-def _wipe_bytearray(buf: bytearray | None) -> None:
-    if buf is None:
-        return
+def _wipe_bytearray(buf: bytearray) -> None:
     for i in range(len(buf)):
         buf[i] = 0
     buf.clear()
 
 
-# What every credential answers when asked to leave the process: its secret never does.
-_NO_DICT = "ProviderCredential cannot be serialized to dict or JSON"
-_NO_SERIALIZATION = "ProviderCredential cannot be serialized"
-_NO_PICKLE = "ProviderCredential cannot be pickled"
+class _SecretHolder:
+    """What holds a secret: it is wiped on close and when the holder goes, and it never leaves as
+    text, JSON or a pickle."""
 
+    __slots__ = ("_buf", "_closed")
 
-class ApiKeyCredential:
-    """Redacting API key credential backed by a wipeable bytearray."""
-
-    __slots__ = ("_closed", "_key_buf")
-    kind: Literal["api_key"] = "api_key"
-
-    def __init__(self, key: str) -> None:
-        encoded = _validate_header_secret(key, "api_key")
-        self._key_buf: bytearray = bytearray(encoded)
+    def __init__(self, secret: bytes | bytearray) -> None:
+        self._buf: bytearray = bytearray(secret)
         self._closed: bool = False
-
-    @classmethod
-    def _from_buf(cls, buf: bytearray) -> Self:
-        obj = cls.__new__(cls)
-        obj._key_buf = bytearray(buf)
-        obj._closed = False
-        return obj
 
     @property
     def is_closed(self) -> bool:
         return self._closed
+
+    def redacted_string(self) -> str:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        if not self._closed:
+            _wipe_bytearray(self._buf)
+            self._closed = True
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        if hasattr(self, "_buf"):
+            _wipe_bytearray(self._buf)
+
+    def __str__(self) -> str:
+        return self.redacted_string()
+
+    def __repr__(self) -> str:
+        return self.redacted_string()
+
+    def __format__(self, format_spec: str) -> str:
+        return self.redacted_string()
+
+    def to_dict(self) -> NoReturn:
+        raise TypeError("ProviderCredential cannot be serialized to dict or JSON")
+
+    def __getstate__(self) -> NoReturn:
+        raise TypeError("ProviderCredential cannot be serialized")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("ProviderCredential cannot be pickled")
+
+
+class ApiKeyCredential(_SecretHolder):
+    """Redacting API key credential backed by a wipeable bytearray."""
+
+    __slots__ = ()
+    kind: Literal["api_key"] = "api_key"
+
+    def __init__(self, key: str) -> None:
+        super().__init__(_validate_header_secret(key, "api_key"))
+
+    @classmethod
+    def _from_buf(cls, buf: bytearray) -> Self:
+        obj = cls.__new__(cls)
+        _SecretHolder.__init__(obj, buf)
+        return obj
 
     def auth_mode(self) -> ProviderAuthMode:
         return ProviderAuthMode.API_KEY
@@ -72,63 +108,23 @@ class ApiKeyCredential:
     def _expose_key(self) -> str:
         if self._closed:
             raise LlmProviderError.configuration("api_key credential has been closed")
-        return self._key_buf.decode("utf-8")
-
-    def close(self) -> None:
-        if not self._closed:
-            _wipe_bytearray(self._key_buf)
-            self._closed = True
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        self.close()
-
-    def __del__(self) -> None:
-        if hasattr(self, "_key_buf"):
-            _wipe_bytearray(self._key_buf)
-
-    def __str__(self) -> str:
-        return self.redacted_string()
-
-    def __repr__(self) -> str:
-        return self.redacted_string()
-
-    def __format__(self, format_spec: str) -> str:
-        return self.redacted_string()
-
-    def to_dict(self) -> NoReturn:
-        raise TypeError(_NO_DICT)
-
-    def __getstate__(self) -> NoReturn:
-        raise TypeError(_NO_SERIALIZATION)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(_NO_PICKLE)
+        return self._buf.decode("utf-8")
 
 
-class OauthBearerCredential:
+class OauthBearerCredential(_SecretHolder):
     """Redacting OAuth bearer credential backed by a wipeable bytearray."""
 
-    __slots__ = ("_closed", "_token_buf")
+    __slots__ = ()
     kind: Literal["oauth_bearer"] = "oauth_bearer"
 
     def __init__(self, token: str) -> None:
-        encoded = _validate_header_secret(token, "oauth_bearer")
-        self._token_buf: bytearray = bytearray(encoded)
-        self._closed: bool = False
+        super().__init__(_validate_header_secret(token, "oauth_bearer"))
 
     @classmethod
     def _from_buf(cls, buf: bytearray) -> Self:
         obj = cls.__new__(cls)
-        obj._token_buf = bytearray(buf)
-        obj._closed = False
+        _SecretHolder.__init__(obj, buf)
         return obj
-
-    @property
-    def is_closed(self) -> bool:
-        return self._closed
 
     def auth_mode(self) -> ProviderAuthMode:
         return ProviderAuthMode.OAUTH_BEARER
@@ -139,46 +135,14 @@ class OauthBearerCredential:
     def _expose_token(self) -> str:
         if self._closed:
             raise LlmProviderError.configuration("oauth_bearer credential has been closed")
-        return self._token_buf.decode("utf-8")
-
-    def close(self) -> None:
-        if not self._closed:
-            _wipe_bytearray(self._token_buf)
-            self._closed = True
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        self.close()
-
-    def __del__(self) -> None:
-        if hasattr(self, "_token_buf"):
-            _wipe_bytearray(self._token_buf)
-
-    def __str__(self) -> str:
-        return self.redacted_string()
-
-    def __repr__(self) -> str:
-        return self.redacted_string()
-
-    def __format__(self, format_spec: str) -> str:
-        return self.redacted_string()
-
-    def to_dict(self) -> NoReturn:
-        raise TypeError(_NO_DICT)
-
-    def __getstate__(self) -> NoReturn:
-        raise TypeError(_NO_SERIALIZATION)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(_NO_PICKLE)
+        return self._buf.decode("utf-8")
 
 
-class GcpAdcCredential:
-    """Redacting GCP ADC / Vertex AI credential backed by a wipeable bytearray."""
+class GcpAdcCredential(_SecretHolder):
+    """Redacting GCP ADC / Vertex AI credential backed by a wipeable bytearray, which is empty
+    without an access token."""
 
-    __slots__ = ("_access_token_buf", "_closed", "_location", "_project")
+    __slots__ = ("_location", "_project")
     kind: Literal["gcp_adc"] = "gcp_adc"
 
     def __init__(
@@ -195,34 +159,25 @@ class GcpAdcCredential:
             raise LlmProviderError.configuration(
                 "gcp_adc location must match ^[a-z0-9][a-z0-9-]{0,62}$"
             )
-        token_buf: bytearray | None = None
+        token = b""
         if access_token is not None:
-            encoded = _validate_header_secret(access_token, "gcp_adc.access_token")
-            token_buf = bytearray(encoded)
+            token = _validate_header_secret(access_token, "gcp_adc.access_token")
+        super().__init__(token)
         self._project: str = project
         self._location: str = location
-        self._access_token_buf: bytearray | None = token_buf
-        self._closed: bool = False
 
     @classmethod
     def _from_buf(
         cls,
         project: str,
         location: str,
-        access_token_buf: bytearray | None,
+        access_token_buf: bytearray,
     ) -> Self:
         obj = cls.__new__(cls)
+        _SecretHolder.__init__(obj, access_token_buf)
         obj._project = project
         obj._location = location
-        obj._access_token_buf = (
-            bytearray(access_token_buf) if access_token_buf is not None else None
-        )
-        obj._closed = False
         return obj
-
-    @property
-    def is_closed(self) -> bool:
-        return self._closed
 
     @property
     def project(self) -> str:
@@ -241,42 +196,7 @@ class GcpAdcCredential:
     def _expose_access_token(self) -> str | None:
         if self._closed:
             raise LlmProviderError.configuration("gcp_adc credential has been closed")
-        if self._access_token_buf is None:
-            return None
-        return self._access_token_buf.decode("utf-8")
-
-    def close(self) -> None:
-        if not self._closed:
-            _wipe_bytearray(self._access_token_buf)
-            self._closed = True
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        self.close()
-
-    def __del__(self) -> None:
-        if hasattr(self, "_access_token_buf"):
-            _wipe_bytearray(self._access_token_buf)
-
-    def __str__(self) -> str:
-        return self.redacted_string()
-
-    def __repr__(self) -> str:
-        return self.redacted_string()
-
-    def __format__(self, format_spec: str) -> str:
-        return self.redacted_string()
-
-    def to_dict(self) -> NoReturn:
-        raise TypeError(_NO_DICT)
-
-    def __getstate__(self) -> NoReturn:
-        raise TypeError(_NO_SERIALIZATION)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(_NO_PICKLE)
+        return self._buf.decode("utf-8") or None
 
 
 ProviderCredential: TypeAlias = ApiKeyCredential | OauthBearerCredential | GcpAdcCredential
@@ -304,14 +224,14 @@ def _clone_credential(cred: ProviderCredential) -> ProviderCredential:
         raise LlmProviderError.configuration("credential has been closed")
     match cred:
         case ApiKeyCredential():
-            return ApiKeyCredential._from_buf(cred._key_buf)
+            return ApiKeyCredential._from_buf(cred._buf)
         case OauthBearerCredential():
-            return OauthBearerCredential._from_buf(cred._token_buf)
+            return OauthBearerCredential._from_buf(cred._buf)
         case GcpAdcCredential():
             return GcpAdcCredential._from_buf(
                 cred._project,
                 cred._location,
-                cred._access_token_buf,
+                cred._buf,
             )
         case _:
             assert_never(cred)
@@ -322,16 +242,7 @@ def _copy_secret(cred: ProviderCredential) -> bytearray | None:
     `gcp_adc` without an access token."""
     if cred.is_closed:
         return None
-    match cred:
-        case ApiKeyCredential():
-            return bytearray(cred._key_buf)
-        case OauthBearerCredential():
-            return bytearray(cred._token_buf)
-        case GcpAdcCredential():
-            buf = cred._access_token_buf
-            return None if buf is None else bytearray(buf)
-        case _:
-            assert_never(cred)
+    return bytearray(cred._buf) or None
 
 
 def credential_auth_mode(credential: ProviderCredential | None) -> ProviderAuthMode:

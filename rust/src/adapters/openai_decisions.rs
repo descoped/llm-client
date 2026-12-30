@@ -3,11 +3,13 @@
 //! usage and the numbers.
 
 use crate::adapters::provider_options::with_options;
-use crate::adapters::system_one::{adds_up_to_one, probability, read_body, read_usage, take};
+use crate::adapters::system_one::{
+    AnswerForm, adds_up_to_one, probability, read_answer, read_body, read_usage,
+};
 use crate::adapters::{media_url, openai_dialect_error, take_key, upstream_error};
 use crate::decision::{
-    Answer, ChoiceProbability, DecisionCapabilities, DecisionRequest, DecisionResponse,
-    DecisionState, Question, QuestionType, StatePart,
+    DecisionCapabilities, DecisionRequest, DecisionResponse, DecisionState, Question, QuestionType,
+    StatePart,
 };
 use crate::egress::ErrorResponse;
 use crate::error::LlmProviderError;
@@ -164,7 +166,7 @@ pub(crate) fn parse_answer(
         .questions
         .iter()
         .map(|question| match by_id.remove(question.id()) {
-            Some(answer) => read_answer(question, answer),
+            Some(answer) => read_answer(question, answer, &ANSWERS),
             None => Err(parse(format!("no answer to {:?}", question.id()))),
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -177,109 +179,25 @@ pub(crate) fn parse_answer(
     })
 }
 
-/// One answer, of the question's type or a refusal.
-fn read_answer(
-    question: &Question,
-    mut answer: Map<String, Value>,
-) -> Result<Answer, LlmProviderError> {
-    let id = question.id().to_owned();
-    let wire_type = match question {
-        Question::YesNo { .. } => "predicate",
-        Question::Choice { .. } => "choice",
-        Question::Score { .. } => "score",
-    };
-    let parse = |detail: String| LlmProviderError::parse(format!("the answer to {id:?}: {detail}"));
-    let found = take_key(&mut answer, "type");
-    match found.as_ref().and_then(Value::as_str) {
-        Some("refusal") => return Ok(Answer::Refused { id, vendor: answer }),
-        Some(t) if t == wire_type => {}
-        _ => {
-            return Err(parse(format!(
-                "its type is {}, not {wire_type} or refusal",
-                found.map_or_else(|| "absent".to_owned(), |t| t.to_string())
-            )));
-        }
-    }
-    let read_probability = |answer: &mut Map<String, Value>, name: &str| {
-        take(answer, name)
-            .map(|v| {
-                probability(&v).ok_or_else(|| parse(format!("{name} is not a number from 0 to 1")))
-            })
-            .transpose()
-    };
-    let confidence = read_probability(&mut answer, "confidence")?;
-    match question {
-        Question::YesNo { .. } => {
-            let probability = read_probability(&mut answer, "probability")?;
-            Ok(Answer::YesNo {
-                id: id.clone(),
-                probability,
-                confidence,
-                vendor: answer,
-            })
-        }
-        Question::Choice { options, .. } => {
-            let choice = match take(&mut answer, "choice") {
-                None => None,
-                Some(Value::String(name)) if options.iter().any(|o| o.name == name) => Some(name),
-                Some(_) => return Err(parse("choice is not the name of an option".into())),
-            };
-            let probabilities = take(&mut answer, "probabilities")
-                .map(|v| {
-                    let read = listed(&v, options.len(), |value| {
-                        let name = value.as_str()?;
-                        options.iter().position(|option| option.name == name)
-                    })
-                    .map_err(&parse)?;
-                    Ok::<_, LlmProviderError>(
-                        options
-                            .iter()
-                            .zip(read)
-                            .map(|(option, probability)| ChoiceProbability {
-                                name: option.name.clone(),
-                                probability,
-                            })
-                            .collect(),
-                    )
-                })
-                .transpose()?;
-            Ok(Answer::Choice {
-                id: id.clone(),
-                choice,
-                probabilities,
-                confidence,
-                vendor: answer,
-            })
-        }
-        Question::Score { levels, .. } => {
-            let top = levels.len().saturating_sub(1) as f64;
-            let score = take(&mut answer, "score")
-                .map(|v| {
-                    v.as_f64()
-                        .filter(|s| (0.0..=top).contains(s))
-                        .ok_or_else(|| parse(format!("score is not a number from 0 to {top}")))
-                })
-                .transpose()?;
-            let probabilities = take(&mut answer, "probabilities")
-                .map(|v| {
-                    listed(&v, levels.len(), |value| {
-                        let index = value.as_f64()?;
-                        (index.fract() == 0.0 && (0.0..=top).contains(&index))
-                            .then_some(index as usize)
-                    })
-                    .map_err(&parse)
-                })
-                .transpose()?;
-            Ok(Answer::Score {
-                id: id.clone(),
-                score,
-                probabilities,
-                confidence,
-                vendor: answer,
-            })
-        }
-    }
-}
+/// OpenAI's form: the probabilities are a list of entries, each with the option name or the level index as its
+/// `value`.
+const ANSWERS: AnswerForm = AnswerForm {
+    yes_no_type: "predicate",
+    yes_no_field: "probability",
+    legend: false,
+    by_name: |value, names| {
+        listed(value, names.len(), |entry| {
+            let name = entry.as_str()?;
+            names.iter().position(|option| *option == name)
+        })
+    },
+    by_level: |value, count| {
+        listed(value, count, |entry| {
+            let index = entry.as_f64()?;
+            (index.fract() == 0.0 && (0.0..count as f64).contains(&index)).then_some(index as usize)
+        })
+    },
+};
 
 /// The probabilities of a list of `{ value, probability }` entries, one for each of `count` options or levels:
 /// `index_of` gives the place of an entry's `value`. They are returned in that order and add up to 1.
@@ -351,7 +269,7 @@ fn over_context(resp: &ErrorResponse<'_>, model: &str) -> Option<LlmProviderErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decision::ChoiceOption;
+    use crate::decision::{Answer, ChoiceOption};
 
     fn request(state: DecisionState) -> DecisionRequest {
         DecisionRequest::new(

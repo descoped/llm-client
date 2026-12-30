@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, assert_never
 
 from descoped_llm_client.adapters._common import (
@@ -304,18 +305,6 @@ def _wire_question(question: Question) -> dict[str, Any]:
             assert_never(question)
 
 
-def _wire_type(question: Question) -> str:
-    match question:
-        case YesNoQuestion():
-            return "noul"
-        case ChoiceQuestion():
-            return "choice"
-        case ScoreQuestion():
-            return "score"
-        case _:
-            assert_never(question)
-
-
 # A JSON string, read to its closing quote or, when it has none, to the end of the text, or one
 # bracket of an object or an array. The closing quote is optional so that a match never fails and
 # is tried again further on: the scan stays linear in the size of the body.
@@ -389,7 +378,7 @@ def _read_decision(request: DecisionRequest, body: dict[str, Any]) -> DecisionRe
         answer = answers[question.id]
         if not isinstance(answer, dict):
             raise LlmProviderError.parse(f"the answer to {question.id!r} is not an object")
-        read.append(_read_answer(question, answer))
+        read.append(_read_answer(question, answer, _ANSWERS))
     return DecisionResponse(
         answers=tuple(read),
         model=model if isinstance(model, str) and model else None,
@@ -436,7 +425,36 @@ def _usage(usage: object) -> DecisionUsage | None:
     )
 
 
-def _read_answer(question: Question, answer: dict[str, Any]) -> Answer:
+@dataclass(frozen=True, slots=True)
+class _AnswerForm:
+    """How a wire writes an answer, where System One's and OpenAI's differ."""
+
+    #: The type of the answer to a ``yes_no`` question.
+    yes_no_type: str
+    #: The field of that answer with its probability.
+    yes_no_field: str
+    #: Whether the answer to a ``score`` question gives the levels again as ``legend``.
+    legend: bool
+    #: Reads one probability for each of the names of the options or the indexes of the levels, in
+    #: their order.
+    probabilities: Callable[
+        [object, Sequence[str] | Sequence[int], Callable[[str], LlmProviderError]],
+        tuple[float, ...],
+    ]
+
+    def wire_type(self, question: Question) -> str:
+        match question:
+            case YesNoQuestion():
+                return self.yes_no_type
+            case ChoiceQuestion():
+                return "choice"
+            case ScoreQuestion():
+                return "score"
+            case _:
+                assert_never(question)
+
+
+def _read_answer(question: Question, answer: dict[str, Any], form: _AnswerForm) -> Answer:
     """One answer, of the question's type or a refusal; what is left of ``answer`` is its
     ``vendor``."""
     id_ = question.id
@@ -444,57 +462,55 @@ def _read_answer(question: Question, answer: dict[str, Any]) -> Answer:
     def fail(detail: str) -> LlmProviderError:
         return LlmProviderError.parse(f"the answer to {id_!r}: {detail}")
 
-    wire_type = _wire_type(question)
+    wire_type = form.wire_type(question)
     found = answer.pop("type", None)
     if found == "refusal":
         return RefusedAnswer(id=id_, vendor=answer)
     if found != wire_type:
         raise fail(f"its type is {found!r}, not {wire_type} or refusal")
 
-    def probability(name: str) -> float | None:
-        value = _take(answer, name)
-        if value is None:
-            return None
-        read = _number(value, 1)
-        if read is None:
-            raise fail(f"{name} is not a number from 0 to 1")
-        return read
-
-    confidence = probability("confidence")
+    confidence = _take_number(answer, "confidence", 1, fail)
     match question:
         case YesNoQuestion():
             return YesNoAnswer(
-                id=id_, probability=probability("noul"), confidence=confidence, vendor=answer
+                id=id_,
+                probability=_take_number(answer, form.yes_no_field, 1, fail),
+                confidence=confidence,
+                vendor=answer,
             )
         case ChoiceQuestion(options=options):
             names = [option.name for option in options]
-            choice = _choice(answer, names, fail)
-            probabilities = _take(answer, "probabilities")
+            choice = _take(answer, "choice")
+            if choice is not None and (not isinstance(choice, str) or choice not in names):
+                raise fail("choice is not the name of an option")
+            stated = _take(answer, "probabilities")
             return ChoiceAnswer(
                 id=id_,
                 choice=choice,
                 probabilities=(
                     None
-                    if probabilities is None
+                    if stated is None
                     else tuple(
                         ChoiceProbability(name, p)
-                        for name, p in zip(names, _keyed(probabilities, names, fail), strict=True)
+                        for name, p in zip(
+                            names, form.probabilities(stated, names, fail), strict=True
+                        )
                     )
                 ),
                 confidence=confidence,
                 vendor=answer,
             )
         case ScoreQuestion(levels=levels):
-            # The levels again by index: the caller has them.
-            answer.pop("legend", None)
-            score = _score(answer, len(levels) - 1, fail)
-            probabilities = _take(answer, "probabilities")
-            indexes = [str(i) for i in range(len(levels))]
+            if form.legend:
+                # The levels again by index: the caller has them.
+                answer.pop("legend", None)
+            score = _take_number(answer, "score", len(levels) - 1, fail)
+            stated = _take(answer, "probabilities")
             return ScoreAnswer(
                 id=id_,
                 score=score,
                 probabilities=(
-                    None if probabilities is None else _keyed(probabilities, indexes, fail)
+                    None if stated is None else form.probabilities(stated, range(len(levels)), fail)
                 ),
                 confidence=confidence,
                 vendor=answer,
@@ -503,27 +519,18 @@ def _read_answer(question: Question, answer: dict[str, Any]) -> Answer:
             assert_never(question)
 
 
-def _choice(
-    answer: dict[str, Any], names: list[str], fail: Callable[[str], LlmProviderError]
-) -> str | None:
-    """The option the answer names, taken out of it."""
-    choice = _take(answer, "choice")
-    if choice is not None and (not isinstance(choice, str) or choice not in names):
-        raise fail("choice is not the name of an option")
-    return choice
-
-
-def _score(
-    answer: dict[str, Any], top: int, fail: Callable[[str], LlmProviderError]
+def _take_number(
+    answer: dict[str, Any], name: str, top: int, fail: Callable[[str], LlmProviderError]
 ) -> float | None:
-    """The score of the answer, from 0 to ``top``, taken out of it."""
-    stated = _take(answer, "score")
-    if stated is None:
+    """A field of an answer that is a number from 0 to ``top``, taken out of it; None when it is
+    absent."""
+    value = _take(answer, name)
+    if value is None:
         return None
-    score = _number(stated, top)
-    if score is None:
-        raise fail(f"score is not a number from 0 to {top}")
-    return score
+    number = _number(value, top)
+    if number is None:
+        raise fail(f"{name} is not a number from 0 to {top}")
+    return number
 
 
 def _take(answer: dict[str, Any], name: str) -> Any:
@@ -539,16 +546,18 @@ def _number(value: object, top: float) -> float | None:
 
 
 def _keyed(
-    value: object, keys: list[str], fail: Callable[[str], LlmProviderError]
+    value: object,
+    keys: Sequence[str] | Sequence[int],
+    fail: Callable[[str], LlmProviderError],
 ) -> tuple[float, ...]:
-    """The probabilities of an object whose keys are exactly ``keys``, in their order, adding up
-    to 1."""
+    """The probabilities of an object whose keys are exactly ``keys`` as text, in their order,
+    adding up to 1."""
     if not isinstance(value, dict):
         raise fail("probabilities is not an object")
     if len(value) != len(keys):
         raise fail("probabilities does not have one entry per option or level")
     read: list[float] = []
-    for key in keys:
+    for key in map(str, keys):
         if key not in value:
             raise fail(f"probabilities has no entry for {key!r}")
         probability = _number(value[key], 1)
@@ -557,6 +566,10 @@ def _keyed(
         read.append(probability)
     _check_sum(read, fail)
     return tuple(read)
+
+
+#: System One's form: the probabilities are an object, keyed by option name or level index.
+_ANSWERS = _AnswerForm(yes_no_type="noul", yes_no_field="noul", legend=True, probabilities=_keyed)
 
 
 def _check_sum(probabilities: Sequence[float], fail: Callable[[str], LlmProviderError]) -> None:

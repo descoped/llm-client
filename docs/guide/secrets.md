@@ -28,6 +28,10 @@ The private key of a [client certificate](providers.md#certificates-of-one-provi
 once, at construction, and retains no copy of the PEM text. The TLS library holds the parsed key until the provider's
 connections are released, and `llm-client` cannot wipe that copy.
 
+Python's TLS library reads the key only from a path. On Linux and macOS the key passes through a pipe and never reaches
+a file. On Windows it is written to a temporary file in a folder of its own, which is overwritten and deleted before the
+constructor returns.
+
 ## Safe headers, transport errors and redirects
 
 `capture_safe_headers` (`SafeHeaders.capture` in Java) filters response headers through an explicit allowlist. Exact
