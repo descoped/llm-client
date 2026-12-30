@@ -19,6 +19,9 @@ import (
 
 const openRouterDefaultBaseURL = "https://openrouter.ai/api/v1"
 
+// chatCompletionsAnswer names a Chat Completions answer in an error.
+const chatCompletionsAnswer = "Chat Completions"
+
 type chatDialect uint8
 
 const (
@@ -355,7 +358,7 @@ func (c chatCompletionsChat) Dispatch(ctx context.Context, req LlmRequest) (*Llm
 		p.chatRequest(req, bodyMap, false),
 		func(r errorResponse) *LlmProviderError { return classifyOpenAIDialect(r, req.Model) },
 		func(rawBody []byte) (*LlmResponse, error) {
-			val, err := readAnswer(rawBody, "Chat Completions")
+			val, err := readAnswer(rawBody, chatCompletionsAnswer)
 			if err != nil {
 				return nil, err
 			}
@@ -1232,14 +1235,14 @@ func mapChatFinishReason(raw string) FinishReason {
 
 func parseChatBody(val map[string]any, fallbackModel string, kind ProviderKind) (*LlmResponse, error) {
 	if choices, _ := jsonSlice(val, "choices"); len(choices) == 0 {
-		return nil, noAnswer("Chat Completions", "choices")
+		return nil, noAnswer(chatCompletionsAnswer, "choices")
 	}
 	firstChoice := chatFirstChoice(val)
 	frRaw, _ := jsonString(firstChoice, "finish_reason")
 
 	msg, ok := jsonMap(firstChoice, "message")
 	if !ok {
-		return nil, noAnswer("Chat Completions", "message")
+		return nil, noAnswer(chatCompletionsAnswer, "message")
 	}
 	content, sawRefusal, sawToolCall, err := parseChatMessage(msg, frRaw, kind)
 	if err != nil {

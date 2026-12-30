@@ -1152,10 +1152,10 @@ func isValidQuestionID(id string) bool {
 	return true
 }
 
-// depthExceeds reports whether a plain JSON value is nested more than max levels deep: an object or an array is
+// depthExceeds reports whether a plain JSON value is nested more than limit levels deep: an object or an array is
 // one level deeper than the deepest object or array in it, and one that holds neither is one level. It walks
 // without recursion.
-func depthExceeds(value any, max int) bool {
+func depthExceeds(value any, limit int) bool {
 	type entry struct {
 		value any
 		depth int
@@ -1173,7 +1173,7 @@ func depthExceeds(value any, max int) bool {
 		default:
 			continue
 		}
-		if top.depth > max {
+		if top.depth > limit {
 			return true
 		}
 		for _, child := range children {

@@ -959,6 +959,7 @@ func TestAStreamIsTornDownBeforeItsCallIsReported(t *testing.T) {
 		},
 		"All": func(stream *ChunkStream) {
 			for range stream.All() {
+				// Only the end of the stream matters.
 			}
 		},
 	}
