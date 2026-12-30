@@ -2359,46 +2359,58 @@ type liveSmokeTarget struct {
 func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded Provider, targetName, model string) {
 	t.Helper()
 	if embeddingModel := envTrimmed("SMOKE_COMPAT_EMBEDDING_MODEL"); embeddingModel != "" {
-		embedder, ok := recorded.Embedder()
-		if !ok {
-			t.Fatalf("%s/embeddings: the provider gives out no embedder", targetName)
-		}
-		resp, err := embedder.Embed(ctx, EmbeddingRequest{Model: embeddingModel, Inputs: smokeEmbeddingTexts})
-		if err != nil {
-			t.Fatalf("%s/embeddings: embed failed: %v", targetName, err)
-		}
-		if len(resp.Embeddings) != 3 {
-			t.Fatalf("%s/embeddings: %d vectors for 3 texts", targetName, len(resp.Embeddings))
-		}
-		near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
-		far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
-		if math.IsNaN(near) || math.IsNaN(far) || near <= far {
-			t.Fatalf("%s/embeddings: texts that mean the same are not closer: %v and %v", targetName, near, far)
-		}
+		smokeCompatEmbeddings(t, ctx, recorded, targetName, embeddingModel)
 		logSmokeOK(t, targetName, model, "embeddings")
 	}
 	if transcriptionModel := envTrimmed("SMOKE_COMPAT_TRANSCRIPTION_MODEL"); transcriptionModel != "" {
-		transcriber, ok := recorded.Transcriber()
-		if !ok {
-			t.Fatalf("%s/transcription: the provider gives out no transcriber", targetName)
-		}
-		recording := readSmokeMedia(t).Recording
-		resp, err := transcriber.Transcribe(ctx, TranscriptionRequest{
-			Model:     transcriptionModel,
-			Audio:     Base64Source{MediaType: recording.MediaType, Data: recording.Data},
-			Languages: []string{recording.Language},
-		})
-		if err != nil {
-			t.Fatalf("%s/transcription: transcribe failed: %v", targetName, err)
-		}
-		if !strings.Contains(strings.ToLower(resp.Text), recording.Says) {
-			t.Fatalf("%s/transcription: unexpected transcript %q", targetName, resp.Text)
-		}
+		smokeCompatTranscription(t, ctx, recorded, targetName, transcriptionModel)
 		logSmokeOK(t, targetName, model, "transcription")
 	}
 	if speechModel := envTrimmed("SMOKE_COMPAT_SPEECH_MODEL"); speechModel != "" {
 		logSmokeOK(t, targetName, model, "speech", smokeSpeak(t, ctx, recorded, targetName, speechModel, ""))
 		logSmokeOK(t, targetName, model, "speech_stream", smokeSpeakStream(t, ctx, recorded, targetName, speechModel, ""))
+	}
+}
+
+// smokeCompatEmbeddings checks that texts that mean the same come back closer than others.
+func smokeCompatEmbeddings(t *testing.T, ctx context.Context, provider Provider, targetName, model string) {
+	t.Helper()
+	embedder, ok := provider.Embedder()
+	if !ok {
+		t.Fatalf("%s/embeddings: the provider gives out no embedder", targetName)
+	}
+	resp, err := embedder.Embed(ctx, EmbeddingRequest{Model: model, Inputs: smokeEmbeddingTexts})
+	if err != nil {
+		t.Fatalf("%s/embeddings: embed failed: %v", targetName, err)
+	}
+	if len(resp.Embeddings) != 3 {
+		t.Fatalf("%s/embeddings: %d vectors for 3 texts", targetName, len(resp.Embeddings))
+	}
+	near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
+	far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
+	if math.IsNaN(near) || math.IsNaN(far) || near <= far {
+		t.Fatalf("%s/embeddings: texts that mean the same are not closer: %v and %v", targetName, near, far)
+	}
+}
+
+// smokeCompatTranscription checks that smoke-media.json's recording comes back as its words.
+func smokeCompatTranscription(t *testing.T, ctx context.Context, provider Provider, targetName, model string) {
+	t.Helper()
+	transcriber, ok := provider.Transcriber()
+	if !ok {
+		t.Fatalf("%s/transcription: the provider gives out no transcriber", targetName)
+	}
+	recording := readSmokeMedia(t).Recording
+	resp, err := transcriber.Transcribe(ctx, TranscriptionRequest{
+		Model:     model,
+		Audio:     Base64Source{MediaType: recording.MediaType, Data: recording.Data},
+		Languages: []string{recording.Language},
+	})
+	if err != nil {
+		t.Fatalf("%s/transcription: transcribe failed: %v", targetName, err)
+	}
+	if !strings.Contains(strings.ToLower(resp.Text), recording.Says) {
+		t.Fatalf("%s/transcription: unexpected transcript %q", targetName, resp.Text)
 	}
 }
 
