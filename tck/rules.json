@@ -298,12 +298,12 @@
         "go/unit_test.go::TestDirectVendorFactoriesAndSecretZeroing"
       ]
     },
-    "direct-vendor-factories-validate-fail-closed-and-wipe-on-aclose-2": {
+    "keyless-loopback-has-no-credential": {
       "in": [
-        "rust/tests/tck.rs::closed_vocabulary_exhaustive_canaries",
+        "rust/tests/tck.rs::direct_vendor_factories_validate_and_fail_closed",
         "ts/tests/adapters-edge-cases.test.ts::builds a loopback openai_compatible provider without a credential",
         "python/tests/test_tck.py::test_direct_vendor_factories_validate_fail_closed_and_wipe_on_aclose",
-        "java/src/test/java/io/descoped/llm/client/FacadeErgonomicsTest.java::openaiFactoryConstructsAndWipesCharArrays",
+        "java/src/test/java/io/descoped/llm/client/FacadeErgonomicsTest.java::openaiCompatibleFactoryConstructsAndRefusesARemoteWithoutKey",
         "go/unit_test.go::TestDirectVendorFactoriesAndSecretZeroing"
       ]
     },
@@ -477,6 +477,7 @@
     },
     "the-longer-secret-first-and-never-searches-a-replacement": {
       "in": [
+        "rust/src/redact.rs::replaces_the_longer_secret_first_and_never_searches_a_replacement",
         "rust/tests/redaction.rs::neither_the_key_nor_an_mcp_token_reaches_the_error_or_the_limiter",
         "ts/tests/redact.test.ts::replaces the longer secret first and never searches a replacement",
         "python/tests/test_redact.py::test_the_longer_secret_first_and_never_searches_a_replacement",
@@ -779,7 +780,7 @@
     { "section": "2.1", "digest": "b65eb3da9162", "text": "`ProviderAuthMode` is a secret-free projection of how a provider authenticates, " },
     { "section": "2.1", "digest": "bffb872f64ca", "text": "| `ProviderAuthMode` | Meaning |" },
     { "section": "2.1", "digest": "a6c5963934b7", "text": "| `\"unspecified\"` | No credential supplied (permitted only on keyless loopback `", "rules": [
-      {"rule": "No credential supplied (permitted only on keyless loopback `openai_compatible` and", "tests": ["direct-vendor-factories-validate-fail-closed-and-wipe-on-aclose-2"]}
+      {"rule": "No credential supplied (permitted only on keyless loopback `openai_compatible` and", "tests": ["keyless-loopback-has-no-credential"]}
     ] },
     { "section": "2.1", "digest": "fdb8ddbd766c", "text": "| `\"api_key\"` | Authenticated with an API key. |" },
     { "section": "2.1", "digest": "215ed5f54fff", "text": "| `\"oauth_bearer\"` | Authenticated with an OAuth bearer token. |" },
@@ -816,7 +817,7 @@
       {"rule": "and its kind is `system_one`, or `openai_compatible` with neither Azure field", "cases": ["vectors/credential/accept-azure-loopback-with-credential", "vectors/credential/reject-absent-azure-loopback", "vectors/credential/accept-system-one-api-key", "vectors/credential/accept-system-one-oauth-bearer"]}
     ] },
     { "section": "2.2", "digest": "63ae451680d3", "text": "The `auth_mode()` projection returns `\"api_key\"`, `\"oauth_bearer\"`, `\"gcp_adc\"`,", "rules": [
-      {"rule": "The `auth_mode()` projection returns `\"api_key\"`, `\"oauth_bearer\"`, `\"gcp_adc\"`, or (for an", "tests": ["direct-vendor-factories-validate-fail-closed-and-wipe-on-aclose-2"]}
+      {"rule": "The `auth_mode()` projection returns `\"api_key\"`, `\"oauth_bearer\"`, `\"gcp_adc\"`, or (for an", "cases": ["vectors/credential/api-key-redaction", "vectors/credential/oauth-bearer-redaction", "vectors/credential/gcp-adc-redaction"], "tests": ["keyless-loopback-has-no-credential"]}
     ] },
     { "section": "2.3", "digest": "45f37e34afea", "text": "`ProviderProfile` is an immutable, secret-free description of one configured end", "rules": [
       {"rule": "It is created through a validating constructor or a JSON/map parser that refuses unknown keys.", "cases": ["vectors/profile/err-unknown-field"]}
@@ -1404,7 +1405,7 @@
       {"rule": "that cannot be merged into the body (§7, \"Provider options\").", "cases": ["wire/preflight/err-provider-options-object-over-list", "wire/preflight/err-provider-options-replace-a-field", "wire/preflight/err-provider-options-replace-a-nested-field", "wire/preflight/err-provider-options-same-value", "wire/preflight/err-provider-options-stream", "wire/preflight/err-provider-options-value-over-object", "wire/anthropic/err-provider-options-before-admission"]}
     ] },
     { "section": "2.6", "digest": "dfba2c914440", "text": "Every operational failure from a provider surfaces as one of twelve closed `LlmP", "rules": [
-      {"rule": "Every operational failure from a provider surfaces as one of twelve", "tests": ["closed-vocabulary-exhaustive-canaries"]},
+      {"rule": "Every operational failure from a provider surfaces as one of twelve", "cases": ["vectors/json-forms/llm-provider-error-cancelled", "vectors/json-forms/llm-provider-error-configuration", "vectors/json-forms/llm-provider-error-capability-unsupported", "vectors/json-forms/llm-provider-error-context-exceeded", "vectors/json-forms/llm-provider-error-filtered", "vectors/json-forms/llm-provider-error-rate-limited", "vectors/json-forms/llm-provider-error-transient", "vectors/json-forms/llm-provider-error-upstream-timeout", "vectors/json-forms/llm-provider-error-status", "vectors/json-forms/llm-provider-error-parse", "vectors/json-forms/llm-provider-error-http", "vectors/json-forms/llm-provider-error-internal"]},
       {"rule": "JSON that is nested deeper than the client takes is `configuration` in a request and `parse`", "tests": ["json-nested-too-deeply"]},
       {"rule": "Error messages MUST NEVER leak credentials, echo raw untrusted caller", "tests": ["malformed-base-url-error-does-not-echo-the-url"]}
     ] },
@@ -1516,7 +1517,7 @@
       {"rule": "An underlying read timeout while waiting for the next raw wire bytes", "cases": ["wire/openai-responses/err-stream-idle-timeout", "wire/speech/err-stream-compat-idle"]}
     ] },
     { "section": "4.1", "digest": "85aec64f39aa", "text": "Streaming adapters translate vendor SSE events into a closed union of seventeen ", "rules": [
-      {"rule": "Streaming adapters translate vendor SSE events into a closed union of seventeen", "tests": ["closed-vocabulary-exhaustive-canaries"]}
+      {"rule": "Streaming adapters translate vendor SSE events into a closed union of seventeen", "cases": ["vectors/json-forms/streaming-chunk-text-delta", "vectors/json-forms/streaming-chunk-text-signature", "vectors/json-forms/streaming-chunk-text-stop", "vectors/json-forms/streaming-chunk-citation", "vectors/json-forms/streaming-chunk-thinking-delta", "vectors/json-forms/streaming-chunk-thinking-signature", "vectors/json-forms/streaming-chunk-thinking-encrypted", "vectors/json-forms/streaming-chunk-thinking-stop", "vectors/json-forms/streaming-chunk-redacted-thinking", "vectors/json-forms/streaming-chunk-provider-tool", "vectors/json-forms/streaming-chunk-tool-use-start", "vectors/json-forms/streaming-chunk-tool-use-delta", "vectors/json-forms/streaming-chunk-tool-use-signature", "vectors/json-forms/streaming-chunk-tool-use-stop", "vectors/json-forms/streaming-chunk-message-delta", "vectors/json-forms/streaming-chunk-model-id", "vectors/json-forms/streaming-chunk-upstream-route"]}
     ] },
     { "section": "4.1", "digest": "c136284b1af2", "text": "| `StreamingChunk` kind | Fields | Meaning |" },
     { "section": "4.1", "digest": "eae2a42cda6f", "text": "| `text_delta` | `text: string`, `phase?: string` | A fragment of assistant answ", "rules": [

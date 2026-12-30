@@ -2858,6 +2858,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 	chunks := []StreamingChunk{
 		TextDeltaChunk{Text: "a"},
 		TextStopChunk{},
+		TextSignatureChunk{Signature: "s"},
 		CitationChunk{Citation: Citation{URL: new("https://example.com")}},
 		ProviderToolChunk{Provider: ProviderKindOpenAI, Data: map[string]any{}},
 		ThinkingDeltaChunk{Text: "t"},
@@ -2874,7 +2875,7 @@ func TestClosedVocabularyExhaustiveCanaries(t *testing.T) {
 		UpstreamRouteChunk{Route: UpstreamRoute{}},
 	}
 	requireCanaryHandlesVariants[StreamingChunk](t, "StreamingChunk", chunks,
-		TextDeltaChunk{}, TextStopChunk{}, CitationChunk{}, ProviderToolChunk{},
+		TextDeltaChunk{}, TextStopChunk{}, TextSignatureChunk{}, CitationChunk{}, ProviderToolChunk{},
 		ThinkingDeltaChunk{}, ThinkingSignatureChunk{}, ThinkingEncryptedChunk{},
 		ThinkingStopChunk{}, RedactedThinkingChunk{}, ToolUseStartChunk{}, ToolUseDeltaChunk{}, ToolUseSignatureChunk{},
 		ToolUseStopChunk{}, MessageDeltaChunk{}, ModelIDChunk{}, UpstreamRouteChunk{})
