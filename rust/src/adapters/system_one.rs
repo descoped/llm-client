@@ -411,7 +411,7 @@ pub(crate) fn read_decision(
         .map(|question| {
             let id = question.id();
             match take_key(&mut answers, id) {
-                Some(Value::Object(answer)) => read_answer(question, answer),
+                Some(Value::Object(answer)) => read_answer(question, answer, &ANSWERS),
                 Some(_) => Err(parse(format!("the answer to {id:?} is not an object"))),
                 None => Err(parse(format!("no answer to {id:?}"))),
             }
@@ -461,23 +461,51 @@ pub(crate) fn read_usage(usage: Value) -> Option<DecisionUsage> {
     })
 }
 
+/// How a wire writes an answer, where System One's and OpenAI's differ.
+pub(crate) struct AnswerForm {
+    /// The type of the answer to a `yes_no` question.
+    pub(crate) yes_no_type: &'static str,
+    /// The field of that answer with its probability.
+    pub(crate) yes_no_field: &'static str,
+    /// Whether the answer to a `score` question gives the levels again as `legend`.
+    pub(crate) legend: bool,
+    /// Reads the probabilities of the options with these names, in their order.
+    pub(crate) by_name: fn(&Value, &[&str]) -> Result<Vec<f64>, String>,
+    /// Reads the probabilities of the levels from 0, as many as given, in their order.
+    pub(crate) by_level: fn(&Value, usize) -> Result<Vec<f64>, String>,
+}
+
+/// System One's form: the probabilities are an object, keyed by option name or level index.
+const ANSWERS: AnswerForm = AnswerForm {
+    yes_no_type: "noul",
+    yes_no_field: "noul",
+    legend: true,
+    by_name: keyed,
+    by_level: |value, count| {
+        let indexes: Vec<String> = (0..count).map(|i| i.to_string()).collect();
+        keyed(
+            value,
+            &indexes.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    },
+};
+
 /// One answer, of the question's type or a refusal.
-fn read_answer(
+pub(crate) fn read_answer(
     question: &Question,
     mut answer: Map<String, Value>,
+    form: &AnswerForm,
 ) -> Result<Answer, LlmProviderError> {
     let id = question.id().to_owned();
     let wire_type = match question {
-        Question::YesNo { .. } => "noul",
+        Question::YesNo { .. } => form.yes_no_type,
         Question::Choice { .. } => "choice",
         Question::Score { .. } => "score",
     };
     let parse = |detail: String| LlmProviderError::parse(format!("the answer to {id:?}: {detail}"));
     let found = take_key(&mut answer, "type");
     match found.as_ref().and_then(Value::as_str) {
-        Some("refusal") => {
-            return Ok(Answer::Refused { id, vendor: answer });
-        }
+        Some("refusal") => return Ok(Answer::Refused { id, vendor: answer }),
         Some(t) if t == wire_type => {}
         _ => {
             return Err(parse(format!(
@@ -486,18 +514,18 @@ fn read_answer(
             )));
         }
     }
-    let confidence = take(&mut answer, "confidence")
-        .map(|v| {
-            probability(&v).ok_or_else(|| parse("confidence is not a number from 0 to 1".into()))
-        })
-        .transpose()?;
+    let number = |answer: &mut Map<String, Value>, name: &str, top: f64| {
+        take(answer, name)
+            .map(|v| {
+                number_up_to(&v, top)
+                    .ok_or_else(|| parse(format!("{name} is not a number from 0 to {top}")))
+            })
+            .transpose()
+    };
+    let confidence = number(&mut answer, "confidence", 1.0)?;
     match question {
         Question::YesNo { .. } => {
-            let probability = take(&mut answer, "noul")
-                .map(|v| {
-                    probability(&v).ok_or_else(|| parse("noul is not a number from 0 to 1".into()))
-                })
-                .transpose()?;
+            let probability = number(&mut answer, form.yes_no_field, 1.0)?;
             Ok(Answer::YesNo {
                 id: id.clone(),
                 probability,
@@ -513,14 +541,14 @@ fn read_answer(
             };
             let probabilities = take(&mut answer, "probabilities")
                 .map(|v| {
-                    let names = options.iter().map(|o| o.name.as_str());
-                    let read = keyed(&v, names).map_err(&parse)?;
+                    let names: Vec<&str> = options.iter().map(|o| o.name.as_str()).collect();
+                    let read = (form.by_name)(&v, &names).map_err(&parse)?;
                     Ok::<_, LlmProviderError>(
-                        options
-                            .iter()
+                        names
+                            .into_iter()
                             .zip(read)
-                            .map(|(option, probability)| ChoiceProbability {
-                                name: option.name.clone(),
+                            .map(|(name, probability)| ChoiceProbability {
+                                name: name.to_owned(),
                                 probability,
                             })
                             .collect(),
@@ -536,21 +564,13 @@ fn read_answer(
             })
         }
         Question::Score { levels, .. } => {
-            // The levels again by index: the caller has them.
-            take_key(&mut answer, "legend");
-            let top = levels.len().saturating_sub(1) as f64;
-            let score = take(&mut answer, "score")
-                .map(|v| {
-                    v.as_f64()
-                        .filter(|s| (0.0..=top).contains(s))
-                        .ok_or_else(|| parse(format!("score is not a number from 0 to {top}")))
-                })
-                .transpose()?;
+            if form.legend {
+                // The levels again by index: the caller has them.
+                take_key(&mut answer, "legend");
+            }
+            let score = number(&mut answer, "score", levels.len().saturating_sub(1) as f64)?;
             let probabilities = take(&mut answer, "probabilities")
-                .map(|v| {
-                    let indexes: Vec<String> = (0..levels.len()).map(|i| i.to_string()).collect();
-                    keyed(&v, indexes.iter().map(String::as_str)).map_err(&parse)
-                })
+                .map(|v| (form.by_level)(&v, levels.len()).map_err(&parse))
                 .transpose()?;
             Ok(Answer::Score {
                 id: id.clone(),
@@ -564,15 +584,12 @@ fn read_answer(
 }
 
 /// A field of an answer; one whose value is null is absent.
-pub(crate) fn take(answer: &mut Map<String, Value>, name: &str) -> Option<Value> {
+fn take(answer: &mut Map<String, Value>, name: &str) -> Option<Value> {
     take_key(answer, name).filter(|v| !v.is_null())
 }
 
 /// The probabilities of an object whose keys are exactly `keys`, in their order, adding up to 1.
-fn keyed<'a>(
-    value: &Value,
-    keys: impl ExactSizeIterator<Item = &'a str>,
-) -> Result<Vec<f64>, String> {
+fn keyed(value: &Value, keys: &[&str]) -> Result<Vec<f64>, String> {
     let Value::Object(map) = value else {
         return Err("probabilities is not an object".into());
     };
@@ -580,7 +597,8 @@ fn keyed<'a>(
         return Err("probabilities does not have one entry per option or level".into());
     }
     let read = keys
-        .map(|key| {
+        .iter()
+        .map(|&key| {
             let p = map
                 .get(key)
                 .ok_or_else(|| format!("probabilities has no entry for {key:?}"))?;
@@ -603,7 +621,12 @@ pub(crate) fn adds_up_to_one(probabilities: &[f64]) -> Result<(), String> {
 
 /// A number from 0 to 1.
 pub(crate) fn probability(value: &Value) -> Option<f64> {
-    value.as_f64().filter(|p| (0.0..=1.0).contains(p))
+    number_up_to(value, 1.0)
+}
+
+/// A number from 0 to `top`.
+fn number_up_to(value: &Value, top: f64) -> Option<f64> {
+    value.as_f64().filter(|n| (0.0..=top).contains(n))
 }
 
 /// A JSON body read with its depth bounded and every object's keys checked (`spec/v0.3.md` §7.6): a body nested more

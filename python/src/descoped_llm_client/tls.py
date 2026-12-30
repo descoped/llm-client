@@ -12,11 +12,11 @@ import ssl
 import tempfile
 import threading
 from collections.abc import Generator
-from typing import NoReturn, Self
+from typing import NoReturn
 
 import httpx
 
-from descoped_llm_client.credential import _wipe_bytearray
+from descoped_llm_client.credential import _SecretHolder, _wipe_bytearray
 from descoped_llm_client.error import LlmProviderError
 
 #: The first line of a PEM block. Text outside the blocks is ignored.
@@ -73,7 +73,7 @@ def _read_certificates(option: str, pem: object, into: ssl.SSLContext) -> bytes:
     return chain.encode()
 
 
-class ClientIdentity:
+class ClientIdentity(_SecretHolder):
     """The certificate and private key a provider presents to a server that asks for a client
     certificate.
 
@@ -82,7 +82,8 @@ class ClientIdentity:
     reads it once, when it is built, so the identity may be closed right after.
     """
 
-    __slots__ = ("_chain", "_closed", "_key_buf")
+    __slots__ = ("_chain",)
+    _named = "ClientIdentity"
 
     def __init__(self, certificate_chain_pem: str, private_key_pem: str) -> None:
         # A context of its own, which holds the chain alone: no trust store is read.
@@ -90,17 +91,12 @@ class ClientIdentity:
         chain = _read_certificates(
             "ClientIdentity.certificate_chain_pem", certificate_chain_pem, check
         )
-        self._key_buf: bytearray = bytearray(_text(_KEY_OPTION, private_key_pem))
+        super().__init__(_text(_KEY_OPTION, private_key_pem))
         self._chain: bytes = chain
-        self._closed: bool = False
-        labels = [label for label in _BLOCK.findall(self._key_buf) if label != _EC_PARAMETERS]
+        labels = [label for label in _BLOCK.findall(self._secret) if label != _EC_PARAMETERS]
         if len(labels) != 1 or labels[0] not in _PRIVATE_KEYS:
             raise _refused(_KEY_OPTION, _KEY_RULE)
         self._present_in(check)
-
-    @property
-    def is_closed(self) -> bool:
-        return self._closed
 
     def redacted_string(self) -> str:
         return "<redacted:client_identity>"
@@ -110,7 +106,7 @@ class ClientIdentity:
         first certificate."""
         if self._closed:
             raise _refused("ClientOptions.client_identity", "has been closed")
-        key = bytearray(self._key_buf)
+        key = bytearray(self._secret)
         try:
             _load_cert_chain(context, self._chain, key)
             return
@@ -119,39 +115,6 @@ class ClientIdentity:
         finally:
             _wipe_bytearray(key)
         raise _refused("ClientIdentity", "cannot be given to the TLS stack, which reads it by path")
-
-    def close(self) -> None:
-        if not self._closed:
-            _wipe_bytearray(self._key_buf)
-            self._closed = True
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        self.close()
-
-    def __del__(self) -> None:
-        if hasattr(self, "_key_buf"):
-            _wipe_bytearray(self._key_buf)
-
-    def __str__(self) -> str:
-        return self.redacted_string()
-
-    def __repr__(self) -> str:
-        return self.redacted_string()
-
-    def __format__(self, format_spec: str) -> str:
-        return self.redacted_string()
-
-    def to_dict(self) -> NoReturn:
-        raise TypeError("ClientIdentity cannot be serialized to dict or JSON")
-
-    def __getstate__(self) -> NoReturn:
-        raise TypeError("ClientIdentity cannot be serialized")
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError("ClientIdentity cannot be pickled")
 
 
 def _no_password() -> NoReturn:

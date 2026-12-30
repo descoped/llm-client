@@ -2,7 +2,6 @@ package io.descoped.llm.client.internal.adapters;
 
 import io.descoped.llm.client.Answer;
 import io.descoped.llm.client.ChoiceOption;
-import io.descoped.llm.client.ChoiceProbability;
 import io.descoped.llm.client.DecisionCapabilities;
 import io.descoped.llm.client.DecisionRequest;
 import io.descoped.llm.client.DecisionResponse;
@@ -24,7 +23,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 import org.jspecify.annotations.Nullable;
@@ -123,7 +121,7 @@ final class OpenAiDecisions {
     private static JsonValue.JsonObject wireQuestion(Question question) {
         JsonValue.JsonObject.Builder wire =
                 JsonValue.objectBuilder()
-                        .put("type", wireType(question))
+                        .put("type", ANSWERS.wireType(question))
                         .put("name", question.id())
                         .put("instructions", question.instructions());
         switch (question) {
@@ -147,14 +145,6 @@ final class OpenAiDecisions {
             wire.put("description", option.description());
         }
         return wire.build();
-    }
-
-    private static String wireType(Question question) {
-        return switch (question) {
-            case Question.YesNo _ -> "predicate";
-            case Question.Choice _ -> "choice";
-            case Question.Score _ -> "score";
-        };
     }
 
     private static <T> JsonValue.JsonArray list(
@@ -183,7 +173,7 @@ final class OpenAiDecisions {
             if (answer == null) {
                 throw SystemOneProvider.malformed("no answer to " + quoted(question.id()));
             }
-            answers.add(readAnswer(question, answer));
+            answers.add(SystemOneProvider.readAnswer(question, answer, ANSWERS));
         }
         return new DecisionResponse(model, answers, usage, null, new JsonValue.JsonObject(body));
     }
@@ -212,47 +202,23 @@ final class OpenAiDecisions {
         return byId;
     }
 
-    /** One answer, of the question's type or a refusal. */
-    private static Answer readAnswer(Question question, Map<String, JsonValue> answer) {
-        String id = question.id();
-        Function<String, LlmProviderException> wrong =
-                detail ->
-                        SystemOneProvider.malformed(
-                                "the answer to " + quoted(id) + ": " + detail);
-        if (SystemOneProvider.takeRefusal(answer, wireType(question), wrong)) {
-            return new Answer.Refused(id, new JsonValue.JsonObject(answer));
-        }
-        Double confidence = SystemOneProvider.probabilityField(answer, "confidence", wrong);
-        return switch (question) {
-            case Question.YesNo _ ->
-                    new Answer.YesNo(
-                            id,
-                            SystemOneProvider.probabilityField(answer, "probability", wrong),
-                            confidence,
-                            new JsonValue.JsonObject(answer));
-            case Question.Choice(_, _, var options) -> {
-                List<String> names = options.stream().map(ChoiceOption::name).toList();
-                String choice = SystemOneProvider.choiceField(answer, names, wrong);
-                List<Double> read =
-                        listed(
-                                answer,
-                                names.size(),
-                                value -> value.asString().map(names::indexOf).orElse(-1),
-                                wrong);
-                List<ChoiceProbability> probabilities =
-                        read == null ? null : SystemOneProvider.byName(names, read);
-                yield new Answer.Choice(
-                        id, choice, probabilities, confidence, new JsonValue.JsonObject(answer));
-            }
-            case Question.Score(_, _, var levels) -> {
-                Double score = SystemOneProvider.scoreField(answer, levels.size(), wrong);
-                List<Double> probabilities =
-                        listed(answer, levels.size(), value -> levelIndex(value, levels.size()), wrong);
-                yield new Answer.Score(
-                        id, score, probabilities, confidence, new JsonValue.JsonObject(answer));
-            }
-        };
-    }
+    /**
+     * OpenAI's form: the probabilities are a list of entries, each with the option name or the level
+     * index as its {@code value}.
+     */
+    private static final SystemOneProvider.AnswerForm ANSWERS =
+            new SystemOneProvider.AnswerForm(
+                    "predicate",
+                    "probability",
+                    false,
+                    (value, names, wrong) ->
+                            listed(
+                                    value,
+                                    names.size(),
+                                    entry -> entry.asString().map(names::indexOf).orElse(-1),
+                                    wrong),
+                    (value, levels, wrong) ->
+                            listed(value, levels, entry -> levelIndex(entry, levels), wrong));
 
     /** The index a number is equal to, or {@code -1} when it is no level's. */
     private static int levelIndex(JsonValue value, int levels) {
@@ -264,22 +230,18 @@ final class OpenAiDecisions {
     }
 
     /**
-     * Takes {@code probabilities} out of an answer: absent, or a list of {@code { value,
-     * probability }} entries, one for each of {@code count} options or levels, adding up to 1.
+     * The probabilities of a list of {@code { value, probability }} entries, one for each of {@code
+     * count} options or levels, adding up to 1.
      *
      * @param indexOf the place of an entry's {@code value}, or {@code -1} when it has none
      * @return the probabilities in the order of the places
      */
-    private static @Nullable List<Double> listed(
-            Map<String, JsonValue> answer,
+    private static List<Double> listed(
+            JsonValue probabilities,
             int count,
             ToIntFunction<JsonValue> indexOf,
             Function<String, LlmProviderException> wrong) {
-        Optional<JsonValue> found = SystemOneProvider.take(answer, "probabilities");
-        if (found.isEmpty()) {
-            return null;
-        }
-        if (!(found.get() instanceof JsonValue.JsonArray(var entries))) {
+        if (!(probabilities instanceof JsonValue.JsonArray(var entries))) {
             throw wrong.apply("probabilities is not a list");
         }
         if (entries.size() != count) {
@@ -313,9 +275,9 @@ final class OpenAiDecisions {
                                                             + " is not a number from 0 to 1"));
         }
         // One entry for each place and none twice, so every place is filled.
-        List<Double> probabilities = List.copyOf(Arrays.asList(read));
-        SystemOneProvider.checkSum(probabilities, wrong);
-        return probabilities;
+        List<Double> inOrder = List.copyOf(Arrays.asList(read));
+        SystemOneProvider.checkSum(inOrder, wrong);
+        return inOrder;
     }
 
     /**
