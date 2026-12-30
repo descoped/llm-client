@@ -8,7 +8,7 @@ import re
 import threading
 import unicodedata
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import dropwhile, takewhile
 from typing import Any, Self, assert_never
@@ -494,7 +494,7 @@ def _check_counts(request: LlmRequest) -> None:
             case FileSearch():
                 counts.append(("max_results", tool.max_results))
             case CodeExecution() | Mcp() | ToolSearch():
-                pass
+                pass  # have no counts
             case _:
                 assert_never(tool)
     for name, value in counts:
@@ -538,43 +538,32 @@ def _check_capabilities(
     streaming: bool,
 ) -> None:
     """Refuse what the chat does not advertise, or its wire has no form for (§2.5, step 5)."""
-    if request.tools and ChatCapability.TOOL_USE not in caps:
-        raise LlmProviderError.capability_unsupported(ChatCapability.TOOL_USE)
-
-    if (
-        isinstance(request.response_format, ResponseFormatJsonSchema)
-        and ChatCapability.STRUCTURED_OUTPUTS not in caps
-    ):
-        raise LlmProviderError.capability_unsupported(ChatCapability.STRUCTURED_OUTPUTS)
-
-    if streaming and ChatCapability.STREAMING not in caps:
-        raise LlmProviderError.capability_unsupported(ChatCapability.STREAMING)
-
-    if request.prompt_caching and ChatCapability.PROMPT_CACHING not in caps:
-        raise LlmProviderError.capability_unsupported(ChatCapability.PROMPT_CACHING)
-
-    for provider_tool in request.provider_tools:
-        capability = ChatCapability(provider_tool.kind)
-        if capability not in caps or not _has_wire_form(kind, auth_mode, provider_tool):
+    for capability, has_wire_form in _used_capabilities(kind, auth_mode, request, streaming):
+        if capability not in caps or not has_wire_form:
             raise LlmProviderError.capability_unsupported(capability)
 
-    if request.computer_use is not None and not (
-        ChatCapability.COMPUTER_USE in caps and _has_computer_use(kind)
-    ):
-        raise LlmProviderError.capability_unsupported(ChatCapability.COMPUTER_USE)
 
-    if (
-        _opening_system_messages(request.messages) > 1
-        and ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES not in caps
-    ):
-        raise LlmProviderError.capability_unsupported(
-            ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES
-        )
-
-    if _has_later_system_message(request.messages) and not (
-        ChatCapability.LATER_SYSTEM_MESSAGE in caps and _takes_later_system_message(kind)
-    ):
-        raise LlmProviderError.capability_unsupported(ChatCapability.LATER_SYSTEM_MESSAGE)
+def _used_capabilities(
+    kind: ProviderKind, auth_mode: ProviderAuthMode, request: LlmRequest, streaming: bool
+) -> Iterator[tuple[ChatCapability, bool]]:
+    """What a call needs, in the order it is refused in, each with whether the wire of ``kind`` has
+    a form for it."""
+    if request.tools:
+        yield ChatCapability.TOOL_USE, True
+    if isinstance(request.response_format, ResponseFormatJsonSchema):
+        yield ChatCapability.STRUCTURED_OUTPUTS, True
+    if streaming:
+        yield ChatCapability.STREAMING, True
+    if request.prompt_caching:
+        yield ChatCapability.PROMPT_CACHING, True
+    for tool in request.provider_tools:
+        yield ChatCapability(tool.kind), _has_wire_form(kind, auth_mode, tool)
+    if request.computer_use is not None:
+        yield ChatCapability.COMPUTER_USE, _has_computer_use(kind)
+    if _opening_system_messages(request.messages) > 1:
+        yield ChatCapability.MULTIPLE_OPENING_SYSTEM_MESSAGES, True
+    if _has_later_system_message(request.messages):
+        yield ChatCapability.LATER_SYSTEM_MESSAGE, _takes_later_system_message(kind)
 
 
 def _check_sampling_and_reasoning(kind: ProviderKind, request: LlmRequest) -> None:
@@ -1031,7 +1020,7 @@ def _check_role(role: Role, block: ContentBlock) -> None:
     holds is checked when the request is built, and an image or a document by `_check_media`."""
     match block:
         case TextBlock() | ImageBlock() | DocumentBlock():
-            pass
+            pass  # not a matter of the role
         case ToolResultBlock():
             if role is Role.ASSISTANT:
                 raise LlmProviderError.configuration(

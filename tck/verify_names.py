@@ -38,28 +38,32 @@ SOURCES = {
 PACKAGE_ROWS = ("Package or module", "Import name")
 
 # Public names that one language has by its own conventions, so that no table lists them.
+DEFAULTS = r"DEFAULT_\w+"
+PROVIDERS = {
+    r"(Anthropic|Gemini|OpenAiChat|OpenAiResponses|SystemOne)Provider|ANTHROPIC_\w+": "a provider, its constants"
+}
 OWN = {
     "rust": {
-        r"DEFAULT_\w+": "a default value, a field of the default parameters",
-        r"(Anthropic|Gemini|OpenAiChat|OpenAiResponses|SystemOne)Provider|ANTHROPIC_\w+": "a provider, its constants",
+        DEFAULTS: "a default value, a field of the default parameters",
+        **PROVIDERS,
     },
     "ts": {
         r"ALL_\w+": "the values of a closed vocabulary, which is a string union",
-        r"DEFAULT_\w+": "a default value, a field of the default parameters in Rust, Java and Go",
+        DEFAULTS: "a default value, a field of the default parameters in Rust, Java and Go",
         r"parse[A-Z]\w*": "reads the JSON form, because a type has no methods",
         r"\w+ToJson": "writes the JSON form",
         r"is[A-Z]\w*": "a type guard",
         r"assertNever": "makes a switch exhaustive, which the other languages do by themselves",
         r"format\w+Error": "the message of an error, which is a plain object",
-        r"(Anthropic|Gemini|OpenAiChat|OpenAiResponses|SystemOne)Provider|ANTHROPIC_\w+": "a provider, its constants",
+        **PROVIDERS,
     },
     "python": {
         r"\w+_(to|from)_dict": "the JSON form of a union, which has no class of its own",
-        r"DEFAULT_\w+": "a default value, a field of the default parameters in Rust, Java and Go",
+        DEFAULTS: "a default value, a field of the default parameters in Rust, Java and Go",
         r"\w+Detail": "a variant of an error, or the union of them",
         r"\w+(Block|Chunk)": "a variant of ContentBlock, StreamingChunk or SpeechChunk",
         r"(FinishReason|ResponseFormat|SafetyCategory|ToolChoice)[A-Z]\w*": "a variant of the union",
-        r"(Anthropic|Gemini|OpenAiChat|OpenAiResponses|SystemOne)Provider|ANTHROPIC_\w+": "a provider, its constants",
+        **PROVIDERS,
     },
     "java": {},
     "go": {
@@ -77,7 +81,7 @@ OWN = {
 
 
 def snake(name: str) -> str:
-    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
+    name = re.sub(r"([A-Z])([A-Z][a-z])", r"\1_\2", name)
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
 
 
@@ -115,37 +119,45 @@ def words_in(language: str, text: str) -> set[str]:
     return set(re.findall(r"[A-Za-z_]\w*", without_comments(text)))
 
 
-def exported(language: str, sources: dict[Path, str]) -> set[str]:
-    """The public names at the top level of the package."""
-    if language == "python":
-        module = ast.parse(sources[REPO / "python/src/descoped_llm_client/__init__.py"])
-        for node in module.body:
-            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "__all__":
-                return set(ast.literal_eval(node.value))
-    if language == "ts":
-        index = without_comments(sources[REPO / "ts/src/index.ts"])
-        lists = re.findall(r"export (?:type )?\{([^}]*)\}", index)
-        return {item.split()[-1] for names in lists for item in names.split(",") if item.strip()}
-    if language == "rust":
-        root = without_comments(sources[REPO / "rust/src/lib.rs"])
-        uses = re.findall(r"pub use ([^;]+);", root)
-        names = {re.split(r"::|\s", item.strip())[-1] for use in uses for item in re.split(r"[{},]", use)}
-        # An item of a public module is public as well.
-        for module in re.findall(r"^pub mod (\w+);", root, re.MULTILINE):
-            for file, text in sources.items():
-                if file.relative_to(REPO / "rust/src").parts[0] in (module, f"{module}.rs"):
-                    items = r"^pub (?:async |const )?(?:fn|struct|enum|trait|const|static|type) (\w+)"
-                    names |= set(re.findall(items, text, re.MULTILINE))
-        return names - {""}
-    if language == "java":
-        module = next(text for file, text in sources.items() if file.name == "module-info.java")
-        packages = {package.replace(".", "/") for package in re.findall(r"exports ([\w.]+);", module)}
-        return {
-            file.stem
-            for file, text in sources.items()
-            if any(str(file.parent).endswith("/" + package) for package in packages)
-            and re.search(rf"^public .*\b{file.stem}\b", text, re.MULTILINE)
-        }
+def exported_python(sources: dict[Path, str]) -> set[str]:
+    module = ast.parse(sources[REPO / "python/src/descoped_llm_client/__init__.py"])
+    assigned = [node for node in module.body if isinstance(node, ast.Assign)]
+    names = next(node.value for node in assigned if ast.unparse(node.targets[0]) == "__all__")
+    return set(ast.literal_eval(names))
+
+
+def exported_ts(sources: dict[Path, str]) -> set[str]:
+    index = without_comments(sources[REPO / "ts/src/index.ts"])
+    lists = re.findall(r"export (?:type )?\{([^}]*)\}", index)
+    return {item.split()[-1] for names in lists for item in names.split(",") if item.strip()}
+
+
+def exported_rust(sources: dict[Path, str]) -> set[str]:
+    root = without_comments(sources[REPO / "rust/src/lib.rs"])
+    uses = re.findall(r"pub use ([^;]+);", root)
+    names = {re.split(r"::|\s", item.strip())[-1] for use in uses for item in re.split(r"[{},]", use)}
+    # An item of a public module is public as well.
+    modules = re.findall(r"^pub mod (\w+);", root, re.MULTILINE)
+    places = {place for module in modules for place in (module, f"{module}.rs")}
+    items = r"^pub (?:async |const )?(?:fn|struct|enum|trait|const|static|type) (\w+)"
+    for file, text in sources.items():
+        if file.relative_to(REPO / "rust/src").parts[0] in places:
+            names |= set(re.findall(items, text, re.MULTILINE))
+    return names - {""}
+
+
+def exported_java(sources: dict[Path, str]) -> set[str]:
+    module = next(text for file, text in sources.items() if file.name == "module-info.java")
+    packages = {package.replace(".", "/") for package in re.findall(r"exports ([\w.]+);", module)}
+    return {
+        file.stem
+        for file, text in sources.items()
+        if any(str(file.parent).endswith("/" + package) for package in packages)
+        and re.search(rf"^public .*\b{file.stem}\b", text, re.MULTILINE)
+    }
+
+
+def exported_go(sources: dict[Path, str]) -> set[str]:
     names, values = set(), set()
     for text in map(without_comments, sources.values()):
         # A value of a closed vocabulary is a constant of its type.
@@ -154,6 +166,16 @@ def exported(language: str, sources: dict[Path, str]) -> set[str]:
         for block in re.findall(r"^(?:const|var|type) \(\n(.*?)^\)", text, re.MULTILINE | re.DOTALL):
             names |= set(re.findall(r"^\t([A-Z]\w*)", block, re.MULTILINE))
     return names - values
+
+
+# The public names at the top level of the package.
+EXPORTED = {
+    "rust": exported_rust,
+    "ts": exported_ts,
+    "python": exported_python,
+    "java": exported_java,
+    "go": exported_go,
+}
 
 
 # How a language declares a name at the top level of a file, exported from the package or not.
@@ -205,7 +227,7 @@ def fields(language: str, name: str, sources: dict[Path, str]) -> set[str] | Non
         if language == "python":
             found = re.search(rf"^class {name}\b[^\n]*:\n(.*?)(?=^\S|\Z)", text, re.MULTILINE | re.DOTALL)
             is_record = found and re.search(rf"^@dataclass[^\n]*\n(?:@[^\n]*\n)*class {name}\b", text, re.MULTILINE)
-            body = found and re.findall(r"^    (\w+)\s*:", found[1], re.MULTILINE)
+            body = found and re.findall(r"^ {4}(\w+)\s*:", found[1], re.MULTILINE)
             if is_record:
                 return {alike(field) for field in body if not field.startswith("_")}
             continue
@@ -223,37 +245,55 @@ def alike(field: str) -> str:
     return re.sub(r"_(ms|seconds)$", "", snake(field)).replace("open_router", "openrouter")
 
 
+def name_problems(language: str, listed: set[str], texts: dict[Path, str]) -> list[str]:
+    """The names of the tables that the language does not have or export, and its public names in no table."""
+    public = EXPORTED[language](texts)
+    words = set().union(*(words_in(language, text) for text in texts.values()))
+    hidden = (listed & declared(language, texts)) - public
+    own = "|".join(f"(?:{pattern})" for pattern in OWN[language])
+    unlisted = {name for name in public - listed if not (own and re.fullmatch(own, name))}
+    return [
+        *(f"{language}: `{name}` in the tables does not exist" for name in sorted(listed - words)),
+        *(f"{language}: `{name}` in the tables is not exported" for name in sorted(hidden)),
+        *(f"{language}: `{name}` is public and in no table" for name in sorted(unlisted)),
+    ]
+
+
+def fields_by_language(
+    name: str, rows: list[dict[str, set[str]]], sources: dict[str, dict[Path, str]]
+) -> dict[str, set[str]]:
+    """The fields of a type of Rust in each language that has it as a record."""
+    found: dict[str, set[str]] = {}
+    for row in (row for row in rows if name in row["rust"]):
+        for language in row.keys() - found.keys():
+            same = sorted(other for other in row[language] if snake(other) == snake(name))
+            own = fields(language, same[0], sources[language]) if same else None
+            if own:
+                # TypeScript tells the variants of a union apart by `kind`; there it is no field of its own.
+                found[language] = own - {"kind"} if "kind" in row["ts"] else own
+    return {language: found[language] for language in SOURCES if language in found}
+
+
+def field_problems(name: str, found: dict[str, set[str]]) -> list[str]:
+    problems = []
+    for field in sorted(set().union(*found.values())):
+        missing = [language for language, own in found.items() if field not in own]
+        if missing:
+            problems.append(f"{name}: no field `{field}` in {', '.join(missing)}")
+    return problems
+
+
 def main() -> int:
     rows = table_rows()
     sources = {language: read_sources(language) for language in SOURCES}
     problems = []
     for language, texts in sources.items():
-        listed = set().union(*(row[language] for row in rows))
-        public = exported(language, texts)
-        words = set().union(*(words_in(language, text) for text in texts.values()))
-        problems += [f"{language}: `{name}` in the tables does not exist" for name in sorted(listed - words)]
-        hidden = (listed & declared(language, texts)) - public
-        problems += [f"{language}: `{name}` in the tables is not exported" for name in sorted(hidden)]
-        problems += [
-            f"{language}: `{name}` is public and in no table"
-            for name in sorted(public - listed)
-            if not any(re.fullmatch(pattern, name) for pattern in OWN[language])
-        ]
+        problems += name_problems(language, set().union(*(row[language] for row in rows)), texts)
     compared = 0
-    types = {name for row in rows for name in row["rust"] if name[0].isupper()}
-    for name in sorted(types):
-        found = {}
-        for row in rows:
-            for language, names in row.items():
-                if name in row["rust"] and language not in found:
-                    same = sorted(other for other in names if snake(other) == snake(name))
-                    if own := fields(language, same[0], sources[language]) if same else None:
-                        # TypeScript tells the variants of a union apart by `kind`; there it is no field of its own.
-                        found[language] = own - {"kind"} if "kind" in row["ts"] else own
+    for name in sorted({name for row in rows for name in row["rust"] if name[0].isupper()}):
+        found = fields_by_language(name, rows, sources)
         compared += len(found) > 1
-        for field in sorted(set().union(*found.values())):
-            if missing := [language for language, own in found.items() if field not in own]:
-                problems.append(f"{name}: no field `{field}` in {', '.join(missing)}")
+        problems += field_problems(name, found)
     print("\n".join(problems))
     print(f"{len(rows)} concepts, the fields of {compared} types, {len(problems)} problems")
     return 1 if problems else 0

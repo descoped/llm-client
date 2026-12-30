@@ -115,23 +115,35 @@ def _child_pointer(base: str, segment: str) -> str:
     return f"{base}/{_escape_json_pointer(segment)}"
 
 
+def _names(node: Mapping[Any, Any]) -> list[str]:
+    """The keys that JSON can have, in code-point order."""
+    return sorted(key for key in node if isinstance(key, str))
+
+
+def _nodes_below(node: Mapping[Any, Any]) -> Iterator[Any]:
+    """What is below a schema node, in code-point order of its keys, without its definitions. A
+    property may have the name of a definition container, so names are not keywords."""
+    for key in _names(node):
+        value = node[key]
+        if key == "properties" and isinstance(value, Mapping):
+            yield from (value[name] for name in _names(value))
+        elif key not in _DEFINITION_CONTAINERS:
+            yield value
+
+
 def _collect_refs(node: Any, out: list[str]) -> None:
-    """The `$ref`s of a schema node, its own first and then those below it in code-point order of
-    its keys. A property may have the name of a definition container, so names are not keywords."""
+    """The `$ref`s of a schema node, its own first and then those below it."""
     if isinstance(node, Mapping):
         ref = node.get("$ref")
         if isinstance(ref, str):
             out.append(ref)
-        for key in sorted(k for k in node if isinstance(k, str)):
-            value = node[key]
-            if key == "properties" and isinstance(value, Mapping):
-                for name in sorted(k for k in value if isinstance(k, str)):
-                    _collect_refs(value[name], out)
-            elif key not in _DEFINITION_CONTAINERS:
-                _collect_refs(value, out)
+        below: Iterable[Any] = _nodes_below(node)
     elif isinstance(node, list):
-        for item in node:
-            _collect_refs(item, out)
+        below = node
+    else:
+        return
+    for child in below:
+        _collect_refs(child, out)
 
 
 def _check_ref_cycles(defs: dict[str, Any]) -> None:
@@ -209,13 +221,7 @@ def _node_violation(node: Mapping[str, Any], is_root: bool, defs: dict[str, Any]
             return f"keyword '{beside}' is not allowed beside $ref"
         return _ref_violation(node["$ref"], defs)
     if "anyOf" in node:
-        beside = next((key for key in keys if key != "anyOf" and key not in _ANNOTATIONS), None)
-        if beside is not None:
-            return f"keyword '{beside}' is not allowed beside anyOf"
-        branches = node["anyOf"]
-        if not isinstance(branches, list) or not branches:
-            return "anyOf must be a non-empty list of schemas"
-        return None
+        return _any_of_violation(node["anyOf"], keys)
     types = _node_types(node)
     if types is None:
         return "type must be a JSON Schema type or a list of them without a repeat"
@@ -226,6 +232,17 @@ def _node_violation(node: Mapping[str, Any], is_root: bool, defs: dict[str, Any]
     if not types and "enum" not in node:
         return "a schema node must have a type, an enum, an anyOf or a $ref"
     return _values_violation(node, types) or _typed_violation(node, types)
+
+
+def _any_of_violation(branches: Any, keys: list[str]) -> str | None:
+    """`anyOf` is a list of schemas, with only annotations beside it; `keys` are those of its
+    node."""
+    beside = next((key for key in keys if key != "anyOf" and key not in _ANNOTATIONS), None)
+    if beside is not None:
+        return f"keyword '{beside}' is not allowed beside anyOf"
+    if not isinstance(branches, list) or not branches:
+        return "anyOf must be a non-empty list of schemas"
+    return None
 
 
 def _root_violation(root: Mapping[str, Any]) -> str | None:
@@ -294,6 +311,11 @@ def _typed_violation(node: Mapping[str, Any], types: list[str]) -> str | None:
         return "array schema must have items"
     if "minItems" in node and not (_is_count(node["minItems"]) and node["minItems"] <= 1):
         return "minItems must be 0 or 1 in cross-provider dialect"
+    return _string_violation(node)
+
+
+def _string_violation(node: Mapping[str, Any]) -> str | None:
+    """The values of the keywords of a string."""
     for key in ("minLength", "maxLength"):
         if key in node and not _is_count(node[key]):
             return f"{key} must be a whole number of 0 or more"

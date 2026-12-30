@@ -203,6 +203,9 @@ _DEFAULT_CAPABILITIES: frozenset[ChatCapability] = frozenset(
         ChatCapability.LATER_SYSTEM_MESSAGE,
     }
 )
+#: What an error calls an answer of this API.
+_ANSWER = "Chat Completions"
+
 _OPENROUTER_CAPABILITIES = _DEFAULT_CAPABILITIES | {
     ChatCapability.WEB_SEARCH,
     ChatCapability.WEB_FETCH,
@@ -665,7 +668,7 @@ def parse_decision_answer(request: DecisionRequest, raw_body: bytes) -> Decision
 
 def _read_chat_answer(kind: ProviderKind, raw_body: bytes, model: str) -> LlmResponse:
     """One Chat Completions answer, or the error it carries."""
-    val = read_answer(raw_body, "Chat Completions")
+    val = read_answer(raw_body, _ANSWER)
 
     def refuse(error: object) -> None:
         refuse_upstream_error(kind, error, lambda resp: openai_dialect_error(resp, model))
@@ -841,7 +844,7 @@ def _content_parts(msg: Message, profile: ProviderProfile) -> list[dict[str, Any
                 | DocumentBlock()
                 | ToolResultBlock()
             ):
-                pass
+                pass  # nothing to send, or sent outside the content
             case _:
                 assert_never(block)
     return parts if needs_parts else None
@@ -1404,12 +1407,12 @@ def _parse_chat_body(
     kind: ProviderKind,
 ) -> LlmResponse:
     if not isinstance(val.get("choices"), list) or not val["choices"]:
-        raise no_answer("Chat Completions", "choices")
+        raise no_answer(_ANSWER, "choices")
     choice = _first_choice(val) or {}
     raw_fr = non_empty_str(choice.get("finish_reason"))
     msg = choice.get("message")
     if not isinstance(msg, dict):
-        raise no_answer("Chat Completions", "message")
+        raise no_answer(_ANSWER, "message")
     content = _message_content(msg, kind, is_cut_off=raw_fr in _ENDS_MID_CALL)
     saw_refusal = _refusal(msg) is not None
 

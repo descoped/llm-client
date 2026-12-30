@@ -128,7 +128,7 @@ def _copied(response: LlmResponse) -> LlmResponse:
                 | ThinkingBlock()
                 | RedactedThinkingBlock()
             ):
-                pass
+                pass  # hold no JSON
             case _:
                 assert_never(block)
     return copy.deepcopy(response, copies)

@@ -128,8 +128,9 @@ async def test_transport_failure_does_not_echo_the_request_url() -> None:
     provider = openai_compatible("http://127.0.0.1:1")
     request = LlmRequest(model="m", messages=(Message.user("hi"),), max_tokens=16)
     try:
+        chat = _chat(provider)
         with pytest.raises(LlmProviderError) as raised:
-            await _chat(provider).dispatch(request)
+            await chat.dispatch(request)
     finally:
         await provider.aclose()
     assert "/v1/chat/completions" not in f"{raised.value} {raised.value!r}"
@@ -225,12 +226,16 @@ async def test_a_speech_answer_nested_too_deep_for_the_parser_is_parse(streaming
     async with _server(nested) as base_url, openai_compatible(base_url) as provider:
         generator = provider.speech_generator()
         assert generator is not None
-        with pytest.raises(LlmProviderError) as raised:
+
+        async def speak() -> None:
             if streaming:
                 async for _ in await generator.generate_speech_stream(request):
                     pass
             else:
                 await generator.generate_speech(request)
+
+        with pytest.raises(LlmProviderError) as raised:
+            await speak()
     assert raised.value.kind == "parse"
 
 

@@ -122,6 +122,19 @@ def _host_of(authority: str) -> str:
     return host
 
 
+def _check_authority(authority: str) -> None:
+    """ASCII only (an IDNA mapping would turn it into another host), and no ``\\`` (read as a path
+    delimiter), ``%`` (decoded into the host) or userinfo."""
+    if not authority.isascii():
+        raise ProfileError.invalid_base_url(
+            "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)"
+        )
+    if "\\" in authority or "%" in authority:
+        raise ProfileError.invalid_base_url("base_url authority must not contain '\\' or '%'")
+    if "@" in authority:
+        raise ProfileError.invalid_base_url("base_url must not contain userinfo")
+
+
 def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
     """Check a base URL as written (spec §2.3), so what is judged is what the request goes to, and
     every language refuses the same ones. No message but ``insecure_base_url``'s echoes ``raw``: it
@@ -137,18 +150,9 @@ def validate_and_normalize_base_url(raw: str) -> tuple[str, bool]:
         raise ProfileError.invalid_base_url(
             "base_url must be an absolute URL with scheme://authority"
         )
-    # ASCII only (an IDNA mapping would turn it into another host), and no `\\` (read as a path
-    # delimiter) or `%` (decoded into the host).
     authority = re.split("[/?#]", after_scheme, maxsplit=1)[0]
     path = after_scheme[len(authority) :]
-    if not authority.isascii():
-        raise ProfileError.invalid_base_url(
-            "base_url host must be ASCII; write an internationalized host in its IDNA form (xn--)"
-        )
-    if "\\" in authority or "%" in authority:
-        raise ProfileError.invalid_base_url("base_url authority must not contain '\\' or '%'")
-    if "@" in authority:
-        raise ProfileError.invalid_base_url("base_url must not contain userinfo")
+    _check_authority(authority)
     if "?" in path or "#" in path:
         raise ProfileError.invalid_base_url("base_url must not contain query or fragment")
     host = _host_of(authority)

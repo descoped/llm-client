@@ -110,7 +110,11 @@ async def test_lone_surrogate_in_openrouter_preferences_is_configuration() -> No
         embedder, transcriber = provider.embedder(), provider.transcriber()
         generator, speaker = provider.image_generator(), provider.speech_generator()
         decider = provider.decider()
-        assert embedder and transcriber and generator and speaker and decider
+        assert embedder
+        assert transcriber
+        assert generator
+        assert speaker
+        assert decider
         chat = _request("m", Message.user("hi"))
         audio = Base64Source("audio/wav", "UklGRg==")
         speech = SpeechRequest("m", "hi", SpeechFormat.MP3)

@@ -288,7 +288,8 @@ def test_a_body_nested_more_than_64_levels_is_refused_before_it_is_parsed() -> N
     response = parse_decision(
         ProviderKind.SYSTEM_ONE, request, b'{"q":"[[[[","x":' + deep + b"," + answers + b"}"
     )
-    assert response.vendor is not None and response.vendor["q"] == "[[[["
+    assert response.vendor is not None
+    assert response.vendor["q"] == "[[[["
     for body in (
         b'{"x":[' + deep + b"]," + answers + b"}",
         b"[" * (8 * 1024 * 1024) + b"]" * (8 * 1024 * 1024),
@@ -314,8 +315,9 @@ def test_a_string_never_closed_is_scanned_in_linear_time() -> None:
 @pytest.mark.parametrize("value", [True, "0.5", 1.5, -0.1])
 def test_a_probability_is_a_number_from_0_to_1(value: object) -> None:
     body = json.dumps({"answers": {"a": {"type": "noul", "noul": value}}}).encode()
+    request = _request(YesNoQuestion("a", "x"))
     with pytest.raises(LlmProviderError) as err:
-        parse_decision(ProviderKind.SYSTEM_ONE, _request(YesNoQuestion("a", "x")), body)
+        parse_decision(ProviderKind.SYSTEM_ONE, request, body)
     assert err.value.kind == "parse"
 
 
@@ -404,8 +406,9 @@ async def test_closing_wipes_the_secret_and_ends_the_decider() -> None:
     assert owned is not None
     await provider.aclose()
     assert owned.is_closed
+    request = _request(YesNoQuestion(id="a", instructions="x"))
     with pytest.raises(LlmProviderError) as err:
-        await decider.decide(_request(YesNoQuestion(id="a", instructions="x")))
+        await decider.decide(request)
     assert err.value.kind == "configuration"
     assert "ts-key-canary" not in repr(err.value)
 
@@ -511,8 +514,9 @@ async def test_closing_openrouter_wipes_the_secret_and_ends_the_decider() -> Non
     assert owned is not None
     await provider.aclose()
     assert owned.is_closed
+    request = _request(YesNoQuestion(id="a", instructions="x"))
     with pytest.raises(LlmProviderError) as err:
-        await decider.decide(_request(YesNoQuestion(id="a", instructions="x")))
+        await decider.decide(request)
     assert err.value.kind == "configuration"
     assert "sk-or-canary" not in repr(err.value)
 
@@ -538,14 +542,13 @@ async def test_openai_refuses_a_tuple_state_of_anything_but_objects() -> None:
     async with openai("sk-canary", base_url="http://127.0.0.1:9") as provider:
         decider = provider.decider()
         assert decider is not None
+        request = DecisionRequest(
+            model="m",
+            state=JsonState(({"a": 1}, 2)),
+            questions=(YesNoQuestion(id="a", instructions="x"),),
+        )
         with pytest.raises(LlmProviderError) as err:
-            await decider.decide(
-                DecisionRequest(
-                    model="m",
-                    state=JsonState(({"a": 1}, 2)),
-                    questions=(YesNoQuestion(id="a", instructions="x"),),
-                )
-            )
+            await decider.decide(request)
     assert err.value.kind == "configuration"
     assert "array of objects" in str(err.value)
 
@@ -555,11 +558,13 @@ def test_an_openai_level_index_is_a_number(value: object) -> None:
     # True equals 1 in Python, and a list or an object is no dict key.
     entries = [{"value": 0, "probability": 0.5}, {"value": value, "probability": 0.5}]
     answer = {"type": "score", "name": "a", "probabilities": entries}
+    request = _request(ScoreQuestion(id="a", instructions="x", levels=("low", "high")))
+    body = json.dumps({"answers": [answer]}).encode()
     with pytest.raises(LlmProviderError) as err:
         parse_decision(
             ProviderKind.OPENAI,
-            _request(ScoreQuestion(id="a", instructions="x", levels=("low", "high"))),
-            json.dumps({"answers": [answer]}).encode(),
+            request,
+            body,
         )
     assert err.value.kind == "parse"
 
@@ -594,7 +599,8 @@ async def test_closing_openai_wipes_the_secret_and_ends_the_decider() -> None:
     owned = provider._credential
     await provider.aclose()
     assert owned.is_closed
+    request = _request(YesNoQuestion(id="a", instructions="x"))
     with pytest.raises(LlmProviderError) as err:
-        await decider.decide(_request(YesNoQuestion(id="a", instructions="x")))
+        await decider.decide(request)
     assert err.value.kind == "configuration"
     assert "sk-canary" not in repr(err.value)

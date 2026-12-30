@@ -5,7 +5,7 @@ The request and response types and the rules a request must keep; `parse_decisio
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from typing import Any, assert_never
@@ -636,19 +636,24 @@ def check_decision_request(request: DecisionRequest, capabilities: DecisionCapab
             raise LlmProviderError.configuration(f"two questions have the id {question.id!r}")
         ids.add(question.id)
     for question in questions:
-        kind = question_type(question)
-        if kind not in capabilities.question_types:
-            raise LlmProviderError.configuration(f"this decider has no {kind.value} questions")
-        if (
-            isinstance(question, YesNoQuestion)
-            and (question.true_means is not None or question.false_means is not None)
-            and not capabilities.yes_no_definitions
-        ):
-            raise LlmProviderError.configuration(
-                "this decider has no definitions for a yes/no question"
-            )
+        _check_capability(question, capabilities)
     if isinstance(request.state, PartsState) and not capabilities.state_parts:
         raise LlmProviderError.configuration("this decider has no state made of parts")
+
+
+def _check_capability(question: Question, capabilities: DecisionCapabilities) -> None:
+    """Refuses a question that the decider cannot send."""
+    kind = question_type(question)
+    if kind not in capabilities.question_types:
+        raise LlmProviderError.configuration(f"this decider has no {kind.value} questions")
+    if (
+        isinstance(question, YesNoQuestion)
+        and (question.true_means is not None or question.false_means is not None)
+        and not capabilities.yes_no_definitions
+    ):
+        raise LlmProviderError.configuration(
+            "this decider has no definitions for a yes/no question"
+        )
 
 
 def _check_state(state: DecisionState) -> None:
@@ -705,29 +710,34 @@ def _check_state_json(value: Any, what: str) -> None:
     stack: list[tuple[Any, int]] = [(value, 1)]
     while stack:
         item, depth = stack.pop()
-        if isinstance(item, dict):
-            if not all(isinstance(key, str) for key in item):
-                raise LlmProviderError.configuration(f"{what} has an object key that is no text")
-            children = item.values()
-        elif isinstance(item, (list, tuple)):
-            children = item
-        elif isinstance(item, float):
-            if not math.isfinite(item):
-                raise LlmProviderError.configuration(
-                    f"{what} must not hold NaN or an infinity, which JSON cannot carry"
-                )
+        children = _json_children(item, what)
+        if children is None:
             continue
-        elif item is None or isinstance(item, (str, int)):
-            continue
-        else:
-            raise LlmProviderError.configuration(
-                f"{what} must not hold a {type(item).__name__}, which JSON cannot carry"
-            )
         if depth > MAX_STATE_DEPTH:
             raise LlmProviderError.configuration(
                 f"{what} must not be nested more than {MAX_STATE_DEPTH} levels deep"
             )
         stack.extend((child, depth + 1) for child in children)
+
+
+def _json_children(item: object, what: str) -> Iterable[object] | None:
+    """The values in an object or an array, None for any other JSON value. What JSON cannot carry is
+    refused; ``what`` names the whole in the error."""
+    if isinstance(item, dict):
+        if not all(isinstance(key, str) for key in item):
+            raise LlmProviderError.configuration(f"{what} has an object key that is no text")
+        return item.values()
+    if isinstance(item, (list, tuple)):
+        return item
+    if isinstance(item, float) and not math.isfinite(item):
+        raise LlmProviderError.configuration(
+            f"{what} must not hold NaN or an infinity, which JSON cannot carry"
+        )
+    if item is None or isinstance(item, (str, int, float)):
+        return None
+    raise LlmProviderError.configuration(
+        f"{what} must not hold a {type(item).__name__}, which JSON cannot carry"
+    )
 
 
 def _check_question(question: Question) -> None:

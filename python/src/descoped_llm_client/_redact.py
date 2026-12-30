@@ -82,27 +82,21 @@ class Secrets:
     def _clean_detail(self, detail: LlmProviderErrorDetail) -> LlmProviderErrorDetail:
         """``detail`` itself when its text has none of the secrets."""
         match detail:
-            case ConfigurationErrorDetail(message=text):
-                clean = self._redact(text)
-                return detail if clean is text else ConfigurationErrorDetail(clean)
-            case TransientErrorDetail(status=status, detail=text):
-                clean = self._redact(text)
-                return detail if clean is text else TransientErrorDetail(status, clean)
-            case RateLimitedErrorDetail(message=str(text)):
+            case (
+                ConfigurationErrorDetail(message=text)
+                | RateLimitedErrorDetail(message=str(text))
+                | StatusErrorDetail(message=text)
+            ):
                 clean = self._redact(text)
                 return detail if clean is text else replace(detail, message=clean)
-            case StatusErrorDetail(status=status, message=text):
+            case (
+                TransientErrorDetail(detail=text)
+                | ParseErrorDetail(detail=text)
+                | HttpErrorDetail(detail=text)
+                | InternalErrorDetail(detail=text)
+            ):
                 clean = self._redact(text)
-                return detail if clean is text else StatusErrorDetail(status, clean)
-            case ParseErrorDetail(detail=text):
-                clean = self._redact(text)
-                return detail if clean is text else ParseErrorDetail(clean)
-            case HttpErrorDetail(detail=text):
-                clean = self._redact(text)
-                return detail if clean is text else HttpErrorDetail(clean)
-            case InternalErrorDetail(detail=text):
-                clean = self._redact(text)
-                return detail if clean is text else InternalErrorDetail(clean)
+                return detail if clean is text else replace(detail, detail=clean)
             case FilteredErrorDetail(reason=SafetyCategoryOther(reason=text)):
                 clean = self._redact(text)
                 return detail if clean is text else FilteredErrorDetail(SafetyCategoryOther(clean))

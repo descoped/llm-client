@@ -238,8 +238,9 @@ class _CallingLimiter:
 
     async def acquire(self, info: CallInfo, cancel: CancellationToken | None) -> Permit:
         async with _unreachable_provider(ClientOptions()) as inner:
+            chat, request = _chat(inner), _request()
             with pytest.raises(LlmProviderError):
-                await _chat(inner).dispatch(_request())
+                await chat.dispatch(request)
         return _FreePermit()
 
 
@@ -262,15 +263,17 @@ class _CallingObserver(_Attempts):
 
     async def _call(self) -> None:
         async with _unreachable_provider(ClientOptions()) as inner:
+            chat, request = _chat(inner), _request()
             with pytest.raises(LlmProviderError):
-                await _chat(inner).dispatch(_request())
+                await chat.dispatch(request)
 
 
 async def test_a_call_of_an_observer_is_no_attempt_of_the_call_it_reports() -> None:
     observer = _CallingObserver()
     async with _unreachable_provider(ClientOptions(observer=observer)) as provider:
+        chat, request = _chat(provider), _request()
         with pytest.raises(LlmProviderError):
-            await _chat(provider).dispatch(_request())
+            await chat.dispatch(request)
     assert observer.own is not None
     await observer.own
     assert len(observer.events) == 1
@@ -713,11 +716,12 @@ async def test_a_provider_options_refusal_comes_before_admission(kind: str, fiel
                 provider_options={field: "taken"},
                 provider_tools=provider_tools,
             )
+            chat = _chat(provider)
             with pytest.raises(LlmProviderError) as unary:
-                await _chat(provider).dispatch(req)
+                await chat.dispatch(req)
             assert unary.value.kind == "configuration"
             with pytest.raises(LlmProviderError) as streamed:
-                async for _ in await _chat(provider).dispatch_stream(req):
+                async for _ in await chat.dispatch_stream(req):
                     pass
             assert streamed.value.kind == "configuration"
     assert limiter.acquired == 0
@@ -755,9 +759,10 @@ async def test_call_ids_count_from_one_for_each_provider() -> None:
     observer = _Attempts()
     for _ in range(2):
         async with _unreachable_provider(ClientOptions(observer=observer)) as provider:
+            chat, request = _chat(provider), _request()
             for _ in range(2):
                 with pytest.raises(LlmProviderError):
-                    await _chat(provider).dispatch(_request())
+                    await chat.dispatch(request)
     assert [event.call_id for event in observer.events] == [1, 2, 1, 2]
 
 

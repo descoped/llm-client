@@ -257,11 +257,12 @@ async def test_unencodable_request_is_refused_as_configuration(request_: LlmRequ
     async with _loopback(respond) as (base, seen):
         provider = openai_compatible(base)
         async with provider:
+            chat = _chat(provider)
             with pytest.raises(LlmProviderError) as info:
-                await _chat(provider).dispatch(request_)
+                await chat.dispatch(request_)
             assert isinstance(info.value.detail, ConfigurationErrorDetail)
             with pytest.raises(LlmProviderError) as info:
-                await _chat(provider).dispatch_stream(request_)
+                await chat.dispatch_stream(request_)
             assert isinstance(info.value.detail, ConfigurationErrorDetail)
     assert seen == []
 
@@ -270,12 +271,13 @@ async def test_unusable_request_url_is_refused_as_configuration() -> None:
     provider = openai_compatible("https://xn--zn7c.com", api_key="sk-local")
     request = _request()
     async with provider:
+        chat = _chat(provider)
         with pytest.raises(LlmProviderError) as info:
-            await _chat(provider).dispatch(request)
+            await chat.dispatch(request)
         assert isinstance(info.value.detail, ConfigurationErrorDetail)
         assert "example" not in str(info.value)
         with pytest.raises(LlmProviderError) as info:
-            await _chat(provider).dispatch_stream(request)
+            await chat.dispatch_stream(request)
         assert isinstance(info.value.detail, ConfigurationErrorDetail)
 
 
@@ -290,8 +292,9 @@ async def test_an_adapter_fault_while_building_the_request_is_not_configuration(
     monkeypatch.setattr(provider, "_headers", broken_headers)
     request = _request()
     async with provider:
+        chat = _chat(provider)
         with pytest.raises(TypeError, match="adapter bug"):
-            await _chat(provider).dispatch(request)
+            await chat.dispatch(request)
 
 
 def test_request_digest_refuses_a_lone_surrogate_as_internal() -> None:
