@@ -2608,6 +2608,44 @@ func logNoLiveSmokeTargets(t *testing.T) {
 	}
 }
 
+// smokeVendor runs every check of one configured target against its live API.
+func smokeVendor(t *testing.T, target liveSmokeTarget) {
+	provider := newSmokeTargetProvider(t, target)
+	// The recorder passes every call through and keeps the unary replies, so a passing
+	// target leaves a cassette at no extra cost.
+	recorder := NewRecordingProvider(provider)
+	// Closing the recorder closes the provider, which wipes its copy of the key.
+	defer recorder.Close()
+
+	if target.name == "system_one" {
+		// Decisions are not recorded, so this target leaves no cassette.
+		runSmokeSystemOne(t, t.Context(), provider, target.name, target.model)
+		if t.Failed() {
+			t.Logf("[smoke] FAIL %s: see the failure above", target.name)
+		}
+		return
+	}
+
+	edges := smokeLiveEdges[target.name]
+	runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges)
+	if edges != nil && !t.Failed() {
+		badKey := newSmokeBadKeyProvider(t, edges, envTrimmed(edges.baseURLEnv))
+		defer badKey.Close()
+		// Calls whose request carries an earlier reply, or a stream, go to the unwrapped provider.
+		runSmokeEdges(t, t.Context(), smokeEdgeRun{
+			vendor: edges, recorded: recorder, direct: provider, badKey: badKey, targetName: target.name, model: target.model,
+		})
+	}
+	if target.name == "compat" && !t.Failed() {
+		runSmokeCompatExtras(t, t.Context(), recorder, target.name, target.model)
+	}
+	if t.Failed() {
+		t.Logf("[smoke] FAIL %s: see the failure above", target.name)
+		return
+	}
+	writeSmokeCassette(t, recorder, target.name)
+}
+
 func TestLiveVendorSmoke(t *testing.T) {
 	if os.Getenv("LLM_CLIENT_LIVE_SMOKE") != "1" {
 		t.Skip("opt-in live vendor smoke test (run via just smoke-go)")
@@ -2620,41 +2658,6 @@ func TestLiveVendorSmoke(t *testing.T) {
 	}
 
 	for _, target := range targets {
-		t.Run(target.name, func(t *testing.T) {
-			provider := newSmokeTargetProvider(t, target)
-			// The recorder passes every call through and keeps the unary replies, so a passing
-			// target leaves a cassette at no extra cost.
-			recorder := NewRecordingProvider(provider)
-			// Closing the recorder closes the provider, which wipes its copy of the key.
-			defer recorder.Close()
-
-			if target.name == "system_one" {
-				// Decisions are not recorded, so this target leaves no cassette.
-				runSmokeSystemOne(t, t.Context(), provider, target.name, target.model)
-				if t.Failed() {
-					t.Logf("[smoke] FAIL %s: see the failure above", target.name)
-				}
-				return
-			}
-
-			edges := smokeLiveEdges[target.name]
-			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges)
-			if edges != nil && !t.Failed() {
-				badKey := newSmokeBadKeyProvider(t, edges, envTrimmed(edges.baseURLEnv))
-				defer badKey.Close()
-				// Calls whose request carries an earlier reply, or a stream, go to the unwrapped provider.
-				runSmokeEdges(t, t.Context(), smokeEdgeRun{
-					vendor: edges, recorded: recorder, direct: provider, badKey: badKey, targetName: target.name, model: target.model,
-				})
-			}
-			if target.name == "compat" && !t.Failed() {
-				runSmokeCompatExtras(t, t.Context(), recorder, target.name, target.model)
-			}
-			if t.Failed() {
-				t.Logf("[smoke] FAIL %s: see the failure above", target.name)
-				return
-			}
-			writeSmokeCassette(t, recorder, target.name)
-		})
+		t.Run(target.name, func(t *testing.T) { smokeVendor(t, target) })
 	}
 }

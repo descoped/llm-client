@@ -947,6 +947,50 @@ type endObserver func(CallEndEvent)
 func (endObserver) OnAttemptEnd(context.Context, AttemptEndEvent)     {}
 func (o endObserver) OnCallEnd(_ context.Context, event CallEndEvent) { o(event) }
 
+// streamEnd is one way a stream ends: with its body, or with a cancel after it, and the outcome that is reported.
+type streamEnd struct {
+	body    string
+	cancel  bool
+	outcome CallOutcome
+}
+
+// checkTornDownBeforeReport reads a stream that ends as end says: at the one report of its call, none is open.
+func checkTornDownBeforeReport(t *testing.T, name string, read func(*ChunkStream), end streamEnd) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, end.body)
+	}))
+	defer server.Close()
+	var egress *httpEgress
+	ended := 0
+	options := DefaultClientOptions()
+	options.Observer = endObserver(func(event CallEndEvent) {
+		ended++
+		egress.mu.Lock()
+		defer egress.mu.Unlock()
+		if event.Outcome != end.outcome || egress.running != 0 {
+			t.Errorf("%s: %s with %d streams open, want %s", name, event.Outcome, egress.running, end.outcome)
+		}
+	})
+	provider := keyedLoopback(t, server.URL, options)
+	egress = provider.(*observedProvider).inner.(*OpenAIChatProvider).egress
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream, err := chatOf(t, provider).DispatchStream(ctx, pingRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end.cancel {
+		cancel()
+	}
+	read(stream)
+	_ = stream.Close()
+	if ended != 1 {
+		t.Errorf("%s: %d reports", name, ended)
+	}
+}
+
 // Whatever ends a stream, it is torn down before its call is reported (spec §6.5).
 func TestAStreamIsTornDownBeforeItsCallIsReported(t *testing.T) {
 	reads := map[string]func(*ChunkStream){
@@ -964,47 +1008,12 @@ func TestAStreamIsTornDownBeforeItsCallIsReported(t *testing.T) {
 		},
 	}
 	for name, read := range reads {
-		for _, end := range []struct {
-			body    string
-			cancel  bool
-			outcome CallOutcome
-		}{
+		for _, end := range []streamEnd{
 			{openChunk + "data: [DONE]\n\n", false, CallOutcomeOK},
 			{openChunk + "data: {\n\n", false, CallOutcomeError},
 			{openChunk, true, CallOutcomeError},
 		} {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = io.WriteString(w, end.body)
-			}))
-			var egress *httpEgress
-			ended := 0
-			options := DefaultClientOptions()
-			options.Observer = endObserver(func(event CallEndEvent) {
-				ended++
-				egress.mu.Lock()
-				defer egress.mu.Unlock()
-				if event.Outcome != end.outcome || egress.running != 0 {
-					t.Errorf("%s: %s with %d streams open, want %s", name, event.Outcome, egress.running, end.outcome)
-				}
-			})
-			provider := keyedLoopback(t, server.URL, options)
-			egress = provider.(*observedProvider).inner.(*OpenAIChatProvider).egress
-			ctx, cancel := context.WithCancel(context.Background())
-			stream, err := chatOf(t, provider).DispatchStream(ctx, pingRequest())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if end.cancel {
-				cancel()
-			}
-			read(stream)
-			_ = stream.Close()
-			if ended != 1 {
-				t.Errorf("%s: %d reports", name, ended)
-			}
-			cancel()
-			server.Close()
+			checkTornDownBeforeReport(t, name, read, end)
 		}
 	}
 }
