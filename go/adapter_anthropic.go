@@ -598,14 +598,8 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 		"max_tokens": req.MaxTokens,
 		"messages":   messages,
 	}
-	if len(opening) == 1 {
-		body["system"] = opening[0]
-	} else if len(opening) > 1 {
-		blocks := make([]any, len(opening))
-		for i, text := range opening {
-			blocks[i] = map[string]any{"type": "text", "text": text}
-		}
-		body["system"] = blocks
+	if len(opening) > 0 {
+		body["system"] = anthropicSystem(opening)
 	}
 	if stream {
 		body["stream"] = true
@@ -647,6 +641,19 @@ func buildAnthropicBody(req LlmRequest, stream bool) (map[string]any, error) {
 	return withProviderOptions(body, req.ProviderOptions)
 }
 
+// anthropicSystem is the opening system messages of a request: the text of a single one, a text block for each of
+// several.
+func anthropicSystem(opening []string) any {
+	if len(opening) == 1 {
+		return opening[0]
+	}
+	blocks := make([]any, len(opening))
+	for i, text := range opening {
+		blocks[i] = map[string]any{"type": "text", "text": text}
+	}
+	return blocks
+}
+
 // checkAnthropicEnd refuses a conversation that ends, but for its system messages, on neither a user turn nor an
 // answer Anthropic paused.
 func checkAnthropicEnd(conversation []Message) error {
@@ -682,12 +689,7 @@ func anthropicMessageContent(msg Message, toolsets map[string]string) ([]any, er
 			if b.Text == "" && b.Signature != nil {
 				continue
 			}
-			wire := map[string]any{"type": "text", "text": b.Text}
-			// Anthropic refuses citations in a user message (spec §7).
-			if citations := anthropicCitations(b.Citations); msg.Role == RoleAssistant && len(citations) > 0 {
-				wire["citations"] = citations
-			}
-			blocks = append(blocks, wire)
+			blocks = append(blocks, anthropicText(b, msg.Role))
 		case ProviderToolBlock:
 			if b.Provider == ProviderKindAnthropic && isAnthropicMessageBlock(b.Data) {
 				blocks = append(blocks, b.Data)
@@ -724,6 +726,16 @@ func anthropicMessageContent(msg Message, toolsets map[string]string) ([]any, er
 		}
 	}
 	return blocks, nil
+}
+
+// anthropicText is a text of a message of role as a text block, with its citations in an answer.
+func anthropicText(b TextBlock, role Role) map[string]any {
+	wire := map[string]any{"type": "text", "text": b.Text}
+	// Anthropic refuses citations in a user message (spec §7).
+	if citations := anthropicCitations(b.Citations); role == RoleAssistant && len(citations) > 0 {
+		wire["citations"] = citations
+	}
+	return wire
 }
 
 // anthropicID is the id of a call as Anthropic takes it: it refuses every other character (spec §7).

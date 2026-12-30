@@ -317,25 +317,30 @@ func systemOneBody(req DecisionRequest, provider any) (map[string]any, error) {
 		return nil, err
 	}
 	if merged, ok := body["questions"].(map[string]any); ok {
-		for _, question := range req.Questions {
-			choice, isChoice := question.(ChoiceQuestion)
-			fields, isObject := merged[choice.ID].(map[string]any)
-			if !isChoice || !isObject {
-				continue
-			}
-			if criteria, ok := fields["criteria"].(map[string]any); ok {
-				names := make([]string, 0, len(choice.Options))
-				for _, option := range choice.Options {
-					names = append(names, option.Name)
-				}
-				fields = maps.Clone(fields)
-				fields["criteria"] = orderedObject{first: names, members: criteria}
-				merged[choice.ID] = fields
-			}
-		}
+		orderCriteria(merged, req.Questions)
 		body["questions"] = orderedObject{first: ids, members: merged}
 	}
 	return body, nil
+}
+
+// orderCriteria puts the criteria of each choice in merged, the questions of a body, in the order of its options.
+func orderCriteria(merged map[string]any, questions []Question) {
+	for _, question := range questions {
+		choice, isChoice := question.(ChoiceQuestion)
+		fields, isObject := merged[choice.ID].(map[string]any)
+		if !isChoice || !isObject {
+			continue
+		}
+		if criteria, ok := fields["criteria"].(map[string]any); ok {
+			names := make([]string, 0, len(choice.Options))
+			for _, option := range choice.Options {
+				names = append(names, option.Name)
+			}
+			fields = maps.Clone(fields)
+			fields["criteria"] = orderedObject{first: names, members: criteria}
+			merged[choice.ID] = fields
+		}
+	}
 }
 
 // wireState is the state as the wire takes it: the text, or the JSON value. A state of parts was refused with the

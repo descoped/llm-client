@@ -1616,8 +1616,27 @@ func (t *chatStreamTranslator) translateDelta(chunks []StreamingChunk, delta map
 	return t.blocks.after(chunks, 0), nil
 }
 
+// startToolCall ends the call still open and starts one, with the last id its index had when id is empty.
+func (t *chatStreamTranslator) startToolCall(chunks []StreamingChunk, idx uint64, id, name string) []StreamingChunk {
+	if t.hasOpenTool {
+		chunks = append(chunks, ToolUseStopChunk{})
+	}
+	if id == "" {
+		id = t.earlyIDs[idx]
+	}
+	if id == "" {
+		id = mintedChatCallID()
+	}
+	delete(t.earlyIDs, idx)
+	t.hasOpenTool = true
+	t.openToolIndex = idx
+	t.openToolID = id
+	t.openToolArgs.Reset()
+	return append(chunks, ToolUseStartChunk{ID: id, Name: name})
+}
+
 // translateToolCallDelta translates one tool call of a delta: a name with a new index or id starts a
-// call, ending the one still open, with the last id its index had; the open call's arguments go on.
+// call; the open call's arguments go on.
 func (t *chatStreamTranslator) translateToolCallDelta(
 	chunks []StreamingChunk, tc map[string]any,
 ) ([]StreamingChunk, error) {
@@ -1631,22 +1650,7 @@ func (t *chatStreamTranslator) translateToolCallDelta(
 
 	sameOpenTool := t.hasOpenTool && t.openToolIndex == idx && (id == "" || id == t.openToolID)
 	if !sameOpenTool && name != "" {
-		if t.hasOpenTool {
-			chunks = append(chunks, ToolUseStopChunk{})
-		}
-		toolID := id
-		if toolID == "" {
-			toolID = t.earlyIDs[idx]
-		}
-		if toolID == "" {
-			toolID = mintedChatCallID()
-		}
-		delete(t.earlyIDs, idx)
-		t.hasOpenTool = true
-		t.openToolIndex = idx
-		t.openToolID = toolID
-		t.openToolArgs.Reset()
-		chunks = append(chunks, ToolUseStartChunk{ID: toolID, Name: name})
+		chunks = t.startToolCall(chunks, idx, id, name)
 	}
 	args, err := toolArguments(fn, "arguments")
 	if err != nil {

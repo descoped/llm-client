@@ -166,14 +166,13 @@ func classifyOpenAIDialect(r errorResponse, model string) *LlmProviderError {
 	if r.status == http.StatusBadRequest && isOpenAIContextOverflow(code, errType, message) {
 		return NewContextExceededError(model)
 	}
-	// Not for a refused redirect, whose body says nothing about the call.
-	if r.status >= 400 {
-		if isRefusedPromptCode(code) {
-			return NewFilteredError(SafetyCategorySafety{})
-		}
-		if !isOpenRouter && isOpenAIQuotaCode(code) {
-			return r.rateLimited(RateLimitReasonQuota, text)
-		}
+	// The body of a refused redirect says nothing about the call.
+	aboutCall := r.status >= 400
+	if aboutCall && isRefusedPromptCode(code) {
+		return NewFilteredError(SafetyCategorySafety{})
+	}
+	if aboutCall && !isOpenRouter && isOpenAIQuotaCode(code) {
+		return r.rateLimited(RateLimitReasonQuota, text)
 	}
 	generic := classifyGenericStatus(r, text)
 	if r.afterHead && code == "" && errType != "" && generic.Kind == ErrKindTransient {

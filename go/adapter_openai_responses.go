@@ -576,27 +576,7 @@ func responsesInputItems(messages []Message) ([]any, error) {
 // items, broken by an item of its own for each tool call, tool result, reasoning and OpenAI tool
 // block.
 func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, error) {
-	textPartType := "input_text"
-	if msg.Role == RoleAssistant {
-		textPartType = "output_text"
-	}
-	var items []any
-	var pendingParts []any
-	var pendingPhase *string
-	flushParts := func() {
-		if len(pendingParts) > 0 {
-			item := map[string]any{
-				"type":    "message",
-				"role":    string(msg.Role),
-				"content": pendingParts,
-			}
-			if pendingPhase != nil {
-				item["phase"] = *pendingPhase
-			}
-			items = append(items, item)
-			pendingParts = nil
-		}
-	}
+	input := responsesInput{role: msg.Role}
 	for _, block := range msg.Content {
 		switch b := block.(type) {
 		case TextBlock:
@@ -604,50 +584,84 @@ func responsesMessageItems(msg Message, toolsets map[string]string) ([]any, erro
 			if b.Text == "" && b.Signature != nil {
 				continue
 			}
-			// OpenAI asks for the phase of every assistant message back (spec §7).
-			if msg.Role == RoleAssistant && !equalStrings(b.Phase, pendingPhase) {
-				flushParts()
-				pendingPhase = b.Phase
-			}
-			pendingParts = append(pendingParts, map[string]any{
-				"type": textPartType,
-				"text": b.Text,
-			})
+			input.addText(b)
 		case ImageBlock, DocumentBlock:
 			part, err := responsesMediaPart(block)
 			if err != nil {
 				return nil, err
 			}
-			pendingParts = append(pendingParts, part)
+			input.parts = append(input.parts, part)
 		case ToolUseBlock:
-			flushParts()
 			call, err := responsesToolCallItem(b)
 			if err != nil {
 				return nil, err
 			}
-			items = append(items, call)
+			input.addItem(call)
 		case ToolResultBlock:
-			flushParts()
 			result, err := responsesToolResultItem(b, toolsets)
 			if err != nil {
 				return nil, err
 			}
-			items = append(items, result)
+			input.addItem(result)
 		case ThinkingBlock:
 			if reasoning, ok := responsesReasoningItem(b); ok {
-				flushParts()
-				items = append(items, reasoning)
+				input.addItem(reasoning)
 			}
 		case ProviderToolBlock:
 			if b.Provider == ProviderKindOpenAI {
-				flushParts()
-				items = append(items, b.Data)
+				input.addItem(b.Data)
 			}
 		case RedactedThinkingBlock:
 		}
 	}
-	flushParts()
-	return items, nil
+	input.endMessage()
+	return input.items, nil
+}
+
+// responsesInput collects the input items of one message. parts is the content of the message item that is still
+// open, and phase its phase.
+type responsesInput struct {
+	role  Role
+	items []any
+	parts []any
+	phase *string
+}
+
+// endMessage adds the open message item, when it has any content.
+func (in *responsesInput) endMessage() {
+	if len(in.parts) == 0 {
+		return
+	}
+	item := map[string]any{
+		"type":    "message",
+		"role":    string(in.role),
+		"content": in.parts,
+	}
+	if in.phase != nil {
+		item["phase"] = *in.phase
+	}
+	in.items = append(in.items, item)
+	in.parts = nil
+}
+
+// addItem adds an item of its own after the open message item.
+func (in *responsesInput) addItem(item any) {
+	in.endMessage()
+	in.items = append(in.items, item)
+}
+
+// addText adds a text to the open message item, or to a new one when the phase changes.
+func (in *responsesInput) addText(b TextBlock) {
+	partType := "input_text"
+	if in.role == RoleAssistant {
+		partType = "output_text"
+		// OpenAI asks for the phase of every assistant message back (spec §7).
+		if !equalStrings(b.Phase, in.phase) {
+			in.endMessage()
+			in.phase = b.Phase
+		}
+	}
+	in.parts = append(in.parts, map[string]any{"type": partType, "text": b.Text})
 }
 
 // responsesToolCallItem is the input item of a tool call: a computer_call as it came, else a
@@ -1347,10 +1361,7 @@ func (t *responsesStreamTranslator) contentDone(idx uint64, content []ContentBlo
 	part := uint64(0)
 	for _, block := range content {
 		if text, ok := block.(TextBlock); ok && !streamed {
-			chunks = t.blocks.pushInPhase(chunks, textBlockKey{idx, part}, text.Text, text.Phase)
-			for _, citation := range text.Citations {
-				chunks = append(chunks, CitationChunk{Citation: citation})
-			}
+			chunks = t.wholeText(chunks, textBlockKey{idx, part}, text)
 		}
 		if thinking, ok := block.(ThinkingBlock); ok {
 			if thinking.Text != "" && !streamed {
@@ -1361,6 +1372,17 @@ func (t *responsesStreamTranslator) contentDone(idx uint64, content []ContentBlo
 			}
 		}
 		part++
+	}
+	return chunks
+}
+
+// wholeText adds a text that came without a delta, and its citations.
+func (t *responsesStreamTranslator) wholeText(
+	chunks []StreamingChunk, key textBlockKey, text TextBlock,
+) []StreamingChunk {
+	chunks = t.blocks.pushInPhase(chunks, key, text.Text, text.Phase)
+	for _, citation := range text.Citations {
+		chunks = append(chunks, CitationChunk{Citation: citation})
 	}
 	return chunks
 }
