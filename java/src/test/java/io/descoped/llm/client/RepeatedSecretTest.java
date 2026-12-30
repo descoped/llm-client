@@ -39,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -500,15 +501,18 @@ class RepeatedSecretTest {
                 });
         assertWipedAfter(
                 (stream, cancel, _) -> {
-                    onceItReads(Thread.currentThread(), cancel::cancel);
+                    CompletableFuture<Void> read =
+                            onceItReads(Thread.currentThread(), cancel::cancel);
                     drain(stream);
+                    read.join();
                 });
         assertWipedAfter(
                 (stream, _, _) -> {
                     Thread reader = Thread.currentThread();
-                    onceItReads(reader, reader::interrupt);
+                    CompletableFuture<Void> read = onceItReads(reader, reader::interrupt);
                     drain(stream);
                     assertTrue(Thread.interrupted());
+                    read.join();
                 });
         assertWipedAfter(
                 (stream, _, vendor) -> {
@@ -517,17 +521,20 @@ class RepeatedSecretTest {
                 });
     }
 
-    /** Runs {@code cancel} on another thread once {@code reader} waits for the next bytes. */
-    private static void onceItReads(Thread reader, Runnable cancel) {
-        Thread.ofVirtual()
-                .start(
-                        () -> {
-                            try {
-                                awaitRead(reader);
-                            } finally {
-                                cancel.run();
-                            }
-                        });
+    /**
+     * Runs {@code cancel} on another thread once {@code reader} waits for the next bytes, and also when
+     * it never does, so that the reader ends; the result then fails.
+     */
+    private static CompletableFuture<Void> onceItReads(Thread reader, Runnable cancel) {
+        return CompletableFuture.runAsync(
+                () -> {
+                    try {
+                        awaitRead(reader);
+                    } finally {
+                        cancel.run();
+                    }
+                },
+                Thread::startVirtualThread);
     }
 
     /** Waits until {@code reader} waits for bytes: a read is a wait with a time limit. */
@@ -550,8 +557,9 @@ class RepeatedSecretTest {
                 Provider provider = compatible(vendor, options);
                 ChunkStream stream =
                         provider.chat().orElseThrow().dispatchStream(request, cancel)) {
-            onceItReads(Thread.currentThread(), cancel::cancel);
+            CompletableFuture<Void> read = onceItReads(Thread.currentThread(), cancel::cancel);
             drain(stream);
+            read.join();
             assertEquals(1, outcomes.released.size());
             assertEquals(new LlmProviderError.Cancelled(), outcomes.released.getFirst().error());
         }

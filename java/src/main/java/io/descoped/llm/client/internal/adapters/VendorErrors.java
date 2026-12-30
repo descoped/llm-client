@@ -22,9 +22,10 @@ import org.jspecify.annotations.Nullable;
  * error object of any kind after a {@code 2xx} head.
  */
 final class VendorErrors {
-    /** The text of an error object that has no message. */
     private static final String ERROR_KEY = "error";
     private static final String MESSAGE_KEY = "message";
+
+    /** The text of an error object that has no message. */
     private static final String NO_ERROR_MESSAGE = "upstream stream error";
 
     private static final HttpHeaders NO_HEADERS = HttpHeaders.of(Map.of(), (_, _) -> true);
