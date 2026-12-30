@@ -7,20 +7,6 @@
     "reason": "The HeapSecretBox built in the try is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
   },
   {
-    "key": "AaKWJk0h9kD6lmq-FlBv",
-    "rule": "java:S2583",
-    "file": "java/src/main/java/io/descoped/llm/client/LlmProviders.java",
-    "resolution": "falsepositive",
-    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest, which passes (char[]) null to geminiVertex)."
-  },
-  {
-    "key": "AaKWJk0h9kD6lmq-FlBw",
-    "rule": "java:S2589",
-    "file": "java/src/main/java/io/descoped/llm/client/LlmProviders.java",
-    "resolution": "falsepositive",
-    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by FacadeErgonomicsTest.nullSecretsAndProfileFieldsFromJavaCallersFailClosed through geminiVertex(String) with null)."
-  },
-  {
     "key": "AaKWJk1k9kD6lmq-FlDs",
     "rule": "java:S2589",
     "file": "java/src/main/java/io/descoped/llm/client/Message.java",
@@ -182,13 +168,6 @@
     "reason": "Each \"detail\" names the component of its own error record in Objects.requireNonNull; they are three different records."
   },
   {
-    "key": "AaKWJkzS9kD6lmq-Fk_9",
-    "rule": "java:S1192",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
-    "resolution": "falsepositive",
-    "reason": "Each \"cancel\" is the parameter name in its own method's Objects.requireNonNull (dispatch, dispatchStream, listModels); the names are independent, so one constant would tie unrelated parameters together."
-  },
-  {
     "key": "AaKWJkzS9kD6lmq-FlAI",
     "rule": "java:S1192",
     "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
@@ -201,13 +180,6 @@
     "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
     "resolution": "falsepositive",
     "reason": "\"title\" is two different fields, neither used 3 times: a document block's title (mediaBlock) and a web_search_result_location's title (wireCitations, parseCitation)."
-  },
-  {
-    "key": "AaKWJkzS9kD6lmq-FlAM",
-    "rule": "java:S1192",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
-    "resolution": "falsepositive",
-    "reason": "\"server_tool_use\" is two different things, twice each: the usage object's count field (webSearches, addUsage) and a content block type (isServerToolCall, isProviderToolBlock)."
   },
   {
     "key": "AaKWJkzS9kD6lmq-Fk_5",
@@ -399,20 +371,6 @@
     "reason": "Thread.sleep paces a poll loop bounded by a 5 s deadline that waits for another thread to change the AimdLimiter's queue; the test asserts that state, not a timing, and the limiter has no event to wait on"
   },
   {
-    "key": "AaKWYE93dFLeNZfj6d3G",
-    "rule": "java:S1192",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
-    "resolution": "falsepositive",
-    "reason": "\"message\" is two different fields, neither used 3 times: the message object of a message_start event (translateEvent) and the text of an error object (streamError and classifyError); one constant would tie the two together."
-  },
-  {
-    "key": "AaKWYE93dFLeNZfj6d3F",
-    "rule": "java:S1192",
-    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
-    "resolution": "falsepositive",
-    "reason": "\"error\" is two different things, neither used 3 times: the type of a stream event (a case label in translateEvent) and the error object of an error body (streamError and classifyError); one constant would tie the two together."
-  },
-  {
     "key": "AaKWJk0L9kD6lmq-FlBj",
     "rule": "java:S1192",
     "file": "java/src/main/java/io/descoped/llm/client/streaming/StreamingChunk.java",
@@ -502,5 +460,33 @@
     "file": "java/src/test/java/io/descoped/llm/client/RepeatedSecretTest.java",
     "resolution": "falsepositive",
     "reason": "The sleep paces the simulated vendor's chunks, it waits for nothing: the loop ends by the IOException of the write once the client has closed the connection, and nothing asserts a time."
+  },
+  {
+    "key": "AaLHZfNwueBT7CGRcFW1",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/adapters/AnthropicProvider.java",
+    "resolution": "falsepositive",
+    "reason": "\"system\" is two different things, neither used 3 times: the system field of a request (buildBody, twice) and the role of a message (wireMessages, once)."
+  },
+  {
+    "key": "AaLHZfQeueBT7CGRcFYS",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/Answer.java",
+    "resolution": "falsepositive",
+    "reason": "What is left is the kind \"choice\" (toJson and fromJson, once each), a value of another vocabulary than the key of the same text, which is now Choice.CHOICE_KEY."
+  },
+  {
+    "key": "AaLHZfQeueBT7CGRcFYP",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/Answer.java",
+    "resolution": "falsepositive",
+    "reason": "What is left is the kind \"score\" (toJson and fromJson, once each), a value of another vocabulary than the key of the same text, which is now Score.SCORE_KEY."
+  },
+  {
+    "key": "AaLHZfPNueBT7CGRcFXn",
+    "rule": "java:S1192",
+    "file": "java/src/main/java/io/descoped/llm/client/DecisionState.java",
+    "resolution": "falsepositive",
+    "reason": "What is left is the kind \"parts\" (toJson and fromJson, once each), a value of another vocabulary than the key of the same text, which is now Parts.PARTS_KEY."
   }
 ]
