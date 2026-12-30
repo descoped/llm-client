@@ -477,6 +477,7 @@
     },
     "the-longer-secret-first-and-never-searches-a-replacement": {
       "in": [
+        "rust/src/redact.rs::replaces_the_longer_secret_first_and_never_searches_a_replacement",
         "rust/tests/redaction.rs::neither_the_key_nor_an_mcp_token_reaches_the_error_or_the_limiter",
         "ts/tests/redact.test.ts::replaces the longer secret first and never searches a replacement",
         "python/tests/test_redact.py::test_the_longer_secret_first_and_never_searches_a_replacement",
