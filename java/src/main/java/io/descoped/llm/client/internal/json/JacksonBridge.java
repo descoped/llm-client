@@ -28,6 +28,8 @@ import tools.jackson.databind.node.ObjectNode;
  * Never exported from module {@code io.descoped.llm.client}.
  */
 public final class JacksonBridge {
+    private static final String INVALID_JSON = "Invalid JSON";
+
     /**
      * The egress bounds what it reads (spec §6.1): a string or a name of that text has no other limit,
      * such as the base64 of a large image, which Jackson's own limit for a string would refuse.
@@ -90,13 +92,16 @@ public final class JacksonBridge {
             return;
         }
         boolean high = false;
-        for (int i = 0; i < json.length(); i++) {
-            // What the escape at i is: a high surrogate is lone unless a low one follows it at once.
+        int at = 0;
+        while (at < json.length()) {
+            // What the escape is: a high surrogate is lone unless a low one follows it at once.
             int unit = -1;
-            if (json.charAt(i) == '\\') {
-                unit = escapedUnit(json, i);
-                i += unit < 0 ? 1 : 5;
+            int length = 1;
+            if (json.charAt(at) == '\\') {
+                unit = escapedUnit(json, at);
+                length = unit < 0 ? 2 : 6;
             }
+            at += length;
             boolean low = unit >= Character.MIN_LOW_SURROGATE && unit <= Character.MAX_LOW_SURROGATE;
             if (high != low) {
                 throw new IllegalArgumentException("Invalid JSON: a string holds a lone surrogate");
@@ -154,7 +159,7 @@ public final class JacksonBridge {
             }
             return fromNode(node);
         } catch (JacksonException ex) {
-            throw malformed("Invalid JSON", ex);
+            throw malformed(INVALID_JSON, ex);
         }
     }
 
@@ -174,7 +179,7 @@ public final class JacksonBridge {
             }
             return fromNode(node);
         } catch (JacksonException ex) {
-            throw malformed("Invalid JSON", ex);
+            throw malformed(INVALID_JSON, ex);
         }
     }
 
@@ -227,7 +232,7 @@ public final class JacksonBridge {
             JsonNode taken = object.remove(key);
             return new Apart(toObject(object), taken);
         } catch (JacksonException ex) {
-            throw malformed("Invalid JSON", ex);
+            throw malformed(INVALID_JSON, ex);
         }
     }
 

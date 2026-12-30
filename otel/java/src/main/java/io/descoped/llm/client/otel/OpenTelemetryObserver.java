@@ -311,19 +311,7 @@ public final class OpenTelemetryObserver implements LlmObserver {
         }
         TokenUsage usage = event.usage();
         if (usage != null) {
-            if (usage.inputTokens() != null) {
-                attributes.put(INPUT_TOKENS, usage.inputTokens());
-            }
-            if (usage.outputTokens() != null) {
-                attributes.put(OUTPUT_TOKENS, usage.outputTokens());
-            }
-            // The conventions want these two only above 0.
-            if (usage.cachedTokens() != null && usage.cachedTokens() > 0) {
-                attributes.put(CACHED_TOKENS, usage.cachedTokens());
-            }
-            if (usage.cacheWriteTokens() != null && usage.cacheWriteTokens() > 0) {
-                attributes.put(CACHE_WRITE_TOKENS, usage.cacheWriteTokens());
-            }
+            putTokens(attributes, usage);
         }
         if (event.audioSeconds() != null) {
             attributes.put(AUDIO_SECONDS, event.audioSeconds());
@@ -346,6 +334,23 @@ public final class OpenTelemetryObserver implements LlmObserver {
             span.setStatus(StatusCode.ERROR);
         }
         span.end(end);
+    }
+
+    /** The token counts of a span, without those the provider did not report. */
+    private static void putTokens(AttributesBuilder attributes, TokenUsage usage) {
+        if (usage.inputTokens() != null) {
+            attributes.put(INPUT_TOKENS, usage.inputTokens());
+        }
+        if (usage.outputTokens() != null) {
+            attributes.put(OUTPUT_TOKENS, usage.outputTokens());
+        }
+        // The conventions want these two only above 0.
+        if (usage.cachedTokens() != null && usage.cachedTokens() > 0) {
+            attributes.put(CACHED_TOKENS, usage.cachedTokens());
+        }
+        if (usage.cacheWriteTokens() != null && usage.cacheWriteTokens() > 0) {
+            attributes.put(CACHE_WRITE_TOKENS, usage.cacheWriteTokens());
+        }
     }
 
     private void measureEmbeddings(CallEndEvent event, Attributes common) {
