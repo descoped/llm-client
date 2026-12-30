@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import ClassVar, Literal, NoReturn, Self, TypeAlias, assert_never, overload
+from typing import Literal, NoReturn, Self, TypeAlias, assert_never, overload
 
 from descoped_llm_client.error import LlmProviderError
 from descoped_llm_client.types import ProviderAuthMode
@@ -38,8 +38,6 @@ class _SecretHolder:
     text, JSON or a pickle."""
 
     __slots__ = ("_buf", "_closed")
-    #: The name a refusal to serialize gives the holder.
-    _named: ClassVar[str]
 
     def __init__(self, secret: bytes | bytearray) -> None:
         self._buf: bytearray = bytearray(secret)
@@ -77,20 +75,19 @@ class _SecretHolder:
         return self.redacted_string()
 
     def to_dict(self) -> NoReturn:
-        raise TypeError(f"{self._named} cannot be serialized to dict or JSON")
+        raise TypeError("ProviderCredential cannot be serialized to dict or JSON")
 
     def __getstate__(self) -> NoReturn:
-        raise TypeError(f"{self._named} cannot be serialized")
+        raise TypeError("ProviderCredential cannot be serialized")
 
     def __reduce__(self) -> NoReturn:
-        raise TypeError(f"{self._named} cannot be pickled")
+        raise TypeError("ProviderCredential cannot be pickled")
 
 
 class ApiKeyCredential(_SecretHolder):
     """Redacting API key credential backed by a wipeable bytearray."""
 
     __slots__ = ()
-    _named = "ProviderCredential"
     kind: Literal["api_key"] = "api_key"
 
     def __init__(self, key: str) -> None:
@@ -118,7 +115,6 @@ class OauthBearerCredential(_SecretHolder):
     """Redacting OAuth bearer credential backed by a wipeable bytearray."""
 
     __slots__ = ()
-    _named = "ProviderCredential"
     kind: Literal["oauth_bearer"] = "oauth_bearer"
 
     def __init__(self, token: str) -> None:
@@ -147,7 +143,6 @@ class GcpAdcCredential(_SecretHolder):
     without an access token."""
 
     __slots__ = ("_location", "_project")
-    _named = "ProviderCredential"
     kind: Literal["gcp_adc"] = "gcp_adc"
 
     def __init__(
