@@ -33,7 +33,7 @@ public record TokenUsage(
     private static final String CACHED_TOKENS = "cached_tokens";
     private static final String CACHE_WRITE_TOKENS = "cache_write_tokens";
     private static final String WEB_SEARCH_REQUESTS = "web_search_requests";
-    private static final String VENDOR = "vendor";
+    private static final String VENDOR_KEY = "vendor";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
@@ -42,11 +42,11 @@ public record TokenUsage(
                     CACHED_TOKENS,
                     CACHE_WRITE_TOKENS,
                     WEB_SEARCH_REQUESTS,
-                    VENDOR);
+                    VENDOR_KEY);
 
     /** Compact constructor requiring {@code vendor}. */
     public TokenUsage {
-        Objects.requireNonNull(vendor, VENDOR);
+        Objects.requireNonNull(vendor, VENDOR_KEY);
     }
 
     /**
@@ -74,7 +74,7 @@ public record TokenUsage(
                 .put(CACHED_TOKENS, cachedTokens)
                 .put(CACHE_WRITE_TOKENS, cacheWriteTokens)
                 .put(WEB_SEARCH_REQUESTS, webSearchRequests)
-                .nonEmpty(VENDOR, vendor)
+                .nonEmpty(VENDOR_KEY, vendor)
                 .build();
     }
 
@@ -93,7 +93,7 @@ public record TokenUsage(
                 fields.optionalCount(CACHED_TOKENS),
                 fields.optionalCount(CACHE_WRITE_TOKENS),
                 fields.optionalCount(WEB_SEARCH_REQUESTS),
-                fields.objectOrEmpty(VENDOR));
+                fields.objectOrEmpty(VENDOR_KEY));
         if (!usage.hasCount()) {
             throw JsonFields.refused("TokenUsage must have a count");
         }

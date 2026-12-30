@@ -9,7 +9,9 @@ import java.util.Set;
  * @param inputTokens tokens of all texts together
  */
 public record EmbeddingUsage(long inputTokens) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("input_tokens");
+    private static final String INPUT_TOKENS_KEY = "input_tokens";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of(INPUT_TOKENS_KEY);
 
     /**
      * Serializes this usage to its JSON form.
@@ -17,7 +19,7 @@ public record EmbeddingUsage(long inputTokens) {
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        return new JsonWriter().put("input_tokens", inputTokens).build();
+        return new JsonWriter().put(INPUT_TOKENS_KEY, inputTokens).build();
     }
 
     /**
@@ -28,6 +30,6 @@ public record EmbeddingUsage(long inputTokens) {
      */
     public static EmbeddingUsage fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "EmbeddingUsage", KNOWN_FIELDS);
-        return new EmbeddingUsage(fields.count("input_tokens"));
+        return new EmbeddingUsage(fields.count(INPUT_TOKENS_KEY));
     }
 }

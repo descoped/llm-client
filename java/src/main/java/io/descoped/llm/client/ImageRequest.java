@@ -42,6 +42,13 @@ public record ImageRequest(
     private static final String MODEL_KEY = "model";
     private static final String PROMPT_KEY = "prompt";
     private static final String IMAGES_KEY = "images";
+    private static final String ASPECT_RATIO_KEY = "aspect_ratio";
+    private static final String RESOLUTION_KEY = "resolution";
+    private static final String QUALITY_KEY = "quality";
+    private static final String BACKGROUND_KEY = "background";
+    private static final String OUTPUT_FORMAT_KEY = "output_format";
+    private static final String COUNT_KEY = "count";
+    private static final String PROVIDER_OPTIONS_KEY = "provider_options";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
@@ -49,14 +56,14 @@ public record ImageRequest(
                     PROMPT_KEY,
                     IMAGES_KEY,
                     "size",
-                    "aspect_ratio",
-                    "resolution",
-                    "quality",
-                    "background",
-                    "output_format",
-                    "count",
+                    ASPECT_RATIO_KEY,
+                    RESOLUTION_KEY,
+                    QUALITY_KEY,
+                    BACKGROUND_KEY,
+                    OUTPUT_FORMAT_KEY,
+                    COUNT_KEY,
                     "seed",
-                    "provider_options");
+                    PROVIDER_OPTIONS_KEY);
 
     /** Compact constructor taking an immutable copy of the images. */
     public ImageRequest {
@@ -265,14 +272,14 @@ public record ImageRequest(
                 fields.string(PROMPT_KEY),
                 fields.listOrEmpty(IMAGES_KEY, MediaSource::fromJson),
                 fields.optionalOf("size", ImageSize::fromJson),
-                fields.optionalString("aspect_ratio"),
-                fields.optionalString("resolution"),
-                fields.optionalString("quality"),
-                fields.optionalMember("background", ImageBackground::fromWireValue),
-                fields.optionalMember("output_format", ImageFormat::fromWireValue),
-                fields.optionalInt("count"),
+                fields.optionalString(ASPECT_RATIO_KEY),
+                fields.optionalString(RESOLUTION_KEY),
+                fields.optionalString(QUALITY_KEY),
+                fields.optionalMember(BACKGROUND_KEY, ImageBackground::fromWireValue),
+                fields.optionalMember(OUTPUT_FORMAT_KEY, ImageFormat::fromWireValue),
+                fields.optionalInt(COUNT_KEY),
                 fields.optionalCount("seed"),
-                fields.objectOrEmpty("provider_options"));
+                fields.objectOrEmpty(PROVIDER_OPTIONS_KEY));
     }
 
     /**
@@ -286,14 +293,14 @@ public record ImageRequest(
                 .put(PROMPT_KEY, prompt)
                 .nonEmpty(IMAGES_KEY, images.stream().map(MediaSource::toJson).toList())
                 .put("size", size == null ? null : size.toJson())
-                .put("aspect_ratio", aspectRatio)
-                .put("resolution", resolution)
-                .put("quality", quality)
-                .put("background", background == null ? null : background.wireValue())
-                .put("output_format", outputFormat == null ? null : outputFormat.wireValue())
-                .put("count", count)
+                .put(ASPECT_RATIO_KEY, aspectRatio)
+                .put(RESOLUTION_KEY, resolution)
+                .put(QUALITY_KEY, quality)
+                .put(BACKGROUND_KEY, background == null ? null : background.wireValue())
+                .put(OUTPUT_FORMAT_KEY, outputFormat == null ? null : outputFormat.wireValue())
+                .put(COUNT_KEY, count)
                 .put("seed", seed)
-                .nonEmpty("provider_options", providerOptions)
+                .nonEmpty(PROVIDER_OPTIONS_KEY, providerOptions)
                 .build();
     }
 }

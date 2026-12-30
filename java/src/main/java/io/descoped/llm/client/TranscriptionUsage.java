@@ -15,8 +15,12 @@ import org.jspecify.annotations.Nullable;
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record TranscriptionUsage(
         @Nullable Double audioSeconds, @Nullable Long inputTokens, @Nullable Long outputTokens) {
+    private static final String AUDIO_SECONDS_KEY = "audio_seconds";
+    private static final String INPUT_TOKENS_KEY = "input_tokens";
+    private static final String OUTPUT_TOKENS_KEY = "output_tokens";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("audio_seconds", "input_tokens", "output_tokens");
+            Set.of(AUDIO_SECONDS_KEY, INPUT_TOKENS_KEY, OUTPUT_TOKENS_KEY);
 
     /**
      * Serializes this usage to its JSON form.
@@ -25,9 +29,9 @@ public record TranscriptionUsage(
      */
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
-                .put("audio_seconds", audioSeconds)
-                .put("input_tokens", inputTokens)
-                .put("output_tokens", outputTokens)
+                .put(AUDIO_SECONDS_KEY, audioSeconds)
+                .put(INPUT_TOKENS_KEY, inputTokens)
+                .put(OUTPUT_TOKENS_KEY, outputTokens)
                 .build();
     }
 
@@ -41,9 +45,9 @@ public record TranscriptionUsage(
         JsonFields fields = JsonFields.of(value, "TranscriptionUsage", KNOWN_FIELDS);
         TranscriptionUsage usage =
                 new TranscriptionUsage(
-                        fields.optionalNumber("audio_seconds"),
-                        fields.optionalCount("input_tokens"),
-                        fields.optionalCount("output_tokens"));
+                        fields.optionalNumber(AUDIO_SECONDS_KEY),
+                        fields.optionalCount(INPUT_TOKENS_KEY),
+                        fields.optionalCount(OUTPUT_TOKENS_KEY));
         if (usage.equals(new TranscriptionUsage(null, null, null))) {
             throw JsonFields.refused("TranscriptionUsage must have a count");
         }

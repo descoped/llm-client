@@ -111,13 +111,13 @@ public sealed interface Question permits Question.YesNo, Question.Choice, Questi
                 new JsonWriter()
                         .put("kind", type().wireValue())
                         .put("id", id())
-                        .put("instructions", instructions());
+                        .put(SharedKeys.INSTRUCTIONS, instructions());
         switch (this) {
             case YesNo(_, _, var trueMeans, var falseMeans) ->
                     out.put("true_means", trueMeans).put("false_means", falseMeans);
             case Choice(_, _, var options) ->
-                    out.put("options", options.stream().map(ChoiceOption::toJson).toList());
-            case Score(_, _, var levels) -> out.put("levels", levels);
+                    out.put(Choice.OPTIONS_KEY, options.stream().map(ChoiceOption::toJson).toList());
+            case Score(_, _, var levels) -> out.put(Score.LEVELS_KEY, levels);
         }
         return out.build();
     }
@@ -140,35 +140,49 @@ public sealed interface Question permits Question.YesNo, Question.Choice, Questi
         return switch (kind) {
             case "yes_no" -> {
                 JsonFields fields =
-                        JsonFields.of(
+                        read(
                                 value,
-                                "Question",
-                                Set.of("kind", "id", "instructions", "true_means", "false_means"));
+                                Set.of(
+                                        "kind",
+                                        "id",
+                                        SharedKeys.INSTRUCTIONS,
+                                        "true_means",
+                                        "false_means"));
                 yield new YesNo(
                         fields.string("id"),
-                        fields.string("instructions"),
+                        fields.string(SharedKeys.INSTRUCTIONS),
                         fields.optionalString("true_means"),
                         fields.optionalString("false_means"));
             }
             case "choice" -> {
                 JsonFields fields =
-                        JsonFields.of(value, "Question", Set.of("kind", "id", "instructions", "options"));
+                        read(
+                                value,
+                                Set.of("kind", "id", SharedKeys.INSTRUCTIONS, Choice.OPTIONS_KEY));
                 yield new Choice(
                         fields.string("id"),
-                        fields.string("instructions"),
-                        fields.list("options", ChoiceOption::fromJson));
+                        fields.string(SharedKeys.INSTRUCTIONS),
+                        fields.list(Choice.OPTIONS_KEY, ChoiceOption::fromJson));
             }
             case "score" -> {
                 JsonFields fields =
-                        JsonFields.of(value, "Question", Set.of("kind", "id", "instructions", "levels"));
+                        read(
+                                value,
+                                Set.of("kind", "id", SharedKeys.INSTRUCTIONS, Score.LEVELS_KEY));
                 yield new Score(
-                        fields.string("id"), fields.string("instructions"), fields.strings("levels"));
+                        fields.string("id"),
+                        fields.string(SharedKeys.INSTRUCTIONS),
+                        fields.strings(Score.LEVELS_KEY));
             }
             default ->
                     throw new LlmProviderError.Configuration(
                                     "unknown Question kind '" + kind + "'")
                             .toException();
         };
+    }
+
+    private static JsonFields read(JsonValue value, Set<String> known) {
+        return JsonFields.of(value, "Question", known);
     }
 
     /**
@@ -189,7 +203,7 @@ public sealed interface Question permits Question.YesNo, Question.Choice, Questi
         /** Compact constructor checking required fields. */
         public YesNo {
             Objects.requireNonNull(id, "id");
-            Objects.requireNonNull(instructions, "instructions");
+            Objects.requireNonNull(instructions, SharedKeys.INSTRUCTIONS);
         }
 
         /**
@@ -213,11 +227,13 @@ public sealed interface Question permits Question.YesNo, Question.Choice, Questi
      */
     record Choice(String id, String instructions, List<ChoiceOption> options)
             implements Question {
+        private static final String OPTIONS_KEY = "options";
+
         /** Compact constructor taking an immutable copy of the options. */
         public Choice {
             Objects.requireNonNull(id, "id");
-            Objects.requireNonNull(instructions, "instructions");
-            options = List.copyOf(Objects.requireNonNull(options, "options"));
+            Objects.requireNonNull(instructions, SharedKeys.INSTRUCTIONS);
+            options = List.copyOf(Objects.requireNonNull(options, OPTIONS_KEY));
         }
     }
 
@@ -229,11 +245,13 @@ public sealed interface Question permits Question.YesNo, Question.Choice, Questi
      * @param levels the levels, lowest first
      */
     record Score(String id, String instructions, List<String> levels) implements Question {
+        private static final String LEVELS_KEY = "levels";
+
         /** Compact constructor taking an immutable copy of the levels. */
         public Score {
             Objects.requireNonNull(id, "id");
-            Objects.requireNonNull(instructions, "instructions");
-            levels = List.copyOf(Objects.requireNonNull(levels, "levels"));
+            Objects.requireNonNull(instructions, SharedKeys.INSTRUCTIONS);
+            levels = List.copyOf(Objects.requireNonNull(levels, LEVELS_KEY));
         }
     }
 }

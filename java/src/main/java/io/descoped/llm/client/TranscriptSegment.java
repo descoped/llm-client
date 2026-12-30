@@ -21,8 +21,12 @@ public record TranscriptSegment(
         @Nullable Double end,
         @Nullable String speaker,
         @Nullable String language) {
+    private static final String START_KEY = "start";
+    private static final String SPEAKER_KEY = "speaker";
+    private static final String LANGUAGE_KEY = "language";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("text", "start", "end", "speaker", "language");
+            Set.of("text", START_KEY, "end", SPEAKER_KEY, LANGUAGE_KEY);
 
     /** Compact constructor validating required components. */
     public TranscriptSegment {
@@ -37,10 +41,10 @@ public record TranscriptSegment(
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
                 .put("text", text)
-                .put("start", start)
+                .put(START_KEY, start)
                 .put("end", end)
-                .put("speaker", speaker)
-                .put("language", language)
+                .put(SPEAKER_KEY, speaker)
+                .put(LANGUAGE_KEY, language)
                 .build();
     }
 
@@ -54,9 +58,9 @@ public record TranscriptSegment(
         JsonFields fields = JsonFields.of(value, "TranscriptSegment", KNOWN_FIELDS);
         return new TranscriptSegment(
                 fields.string("text"),
-                fields.optionalNumber("start"),
+                fields.optionalNumber(START_KEY),
                 fields.optionalNumber("end"),
-                fields.optionalString("speaker"),
-                fields.optionalString("language"));
+                fields.optionalString(SPEAKER_KEY),
+                fields.optionalString(LANGUAGE_KEY));
     }
 }

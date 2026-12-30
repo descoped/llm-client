@@ -15,7 +15,10 @@ import org.jspecify.annotations.Nullable;
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record TranscriptWord(String text, double start, double end, @Nullable String speaker) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("text", "start", "end", "speaker");
+    private static final String START_KEY = "start";
+    private static final String SPEAKER_KEY = "speaker";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of("text", START_KEY, "end", SPEAKER_KEY);
 
     /** Compact constructor validating required components. */
     public TranscriptWord {
@@ -30,9 +33,9 @@ public record TranscriptWord(String text, double start, double end, @Nullable St
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
                 .put("text", text)
-                .put("start", start)
+                .put(START_KEY, start)
                 .put("end", end)
-                .put("speaker", speaker)
+                .put(SPEAKER_KEY, speaker)
                 .build();
     }
 
@@ -46,8 +49,8 @@ public record TranscriptWord(String text, double start, double end, @Nullable St
         JsonFields fields = JsonFields.of(value, "TranscriptWord", KNOWN_FIELDS);
         return new TranscriptWord(
                 fields.string("text"),
-                fields.number("start"),
+                fields.number(START_KEY),
                 fields.number("end"),
-                fields.optionalString("speaker"));
+                fields.optionalString(SPEAKER_KEY));
     }
 }
