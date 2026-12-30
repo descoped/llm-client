@@ -305,18 +305,6 @@ def _wire_question(question: Question) -> dict[str, Any]:
             assert_never(question)
 
 
-def _wire_type(question: Question) -> str:
-    match question:
-        case YesNoQuestion():
-            return "noul"
-        case ChoiceQuestion():
-            return "choice"
-        case ScoreQuestion():
-            return "score"
-        case _:
-            assert_never(question)
-
-
 # A JSON string, read to its closing quote or, when it has none, to the end of the text, or one
 # bracket of an object or an array. The closing quote is optional so that a match never fails and
 # is tried again further on: the scan stays linear in the size of the body.
