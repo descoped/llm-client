@@ -1,1 +1,9 @@
-[]
+[
+  {
+    "key": "AaLHZp4XXeuPgS8S5sdU",
+    "rule": "secrets:S6706",
+    "file": "rust/src/egress.rs",
+    "resolution": "falsepositive",
+    "reason": "The key is client-ec.pkcs8.key of tck/tls, byte for byte: public test data that nothing trusts (tck/tls/README.md, whose authority keys were deleted). It is a constant of the #[cfg(test)] module, used by one unit test only, and is embedded because the published crate, whose tests CI builds, does not hold tck/tls."
+  }
+]

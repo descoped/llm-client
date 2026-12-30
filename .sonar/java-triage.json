@@ -418,5 +418,89 @@
     "file": "java/src/main/java/io/descoped/llm/client/streaming/StreamingChunk.java",
     "resolution": "falsepositive",
     "reason": "This \"citation\" is the chunk kind in fromJson's switch, where every kind (text_delta, thinking_signature, model_id and the rest) is written as a literal; the constant (now CITATION_KEY) is CitationChunk's field key, a separate vocabulary that only shares the spelling."
+  },
+  {
+    "key": "AaLHZfRoueBT7CGRcFY1",
+    "rule": "javabugs:S6417",
+    "file": "java/src/main/java/io/descoped/llm/client/CancellationToken.java",
+    "resolution": "falsepositive",
+    "reason": "listeners is a CopyOnWriteArrayList: its iterator walks the snapshot taken when the loop starts and never throws ConcurrentModificationException, so removing from the list inside the loop is defined."
+  },
+  {
+    "key": "AaLHZfQWueBT7CGRcFYD",
+    "rule": "java:S2093",
+    "file": "java/src/main/java/io/descoped/llm/client/ClientIdentity.java",
+    "resolution": "falsepositive",
+    "reason": "The ClientIdentity built in the try, with its SecretBox, is returned to the caller open; try-with-resources would close it. The finally only wipes the temporary bytes."
+  },
+  {
+    "key": "AaLHZfQWueBT7CGRcFYB",
+    "rule": "java:S2583",
+    "file": "java/src/main/java/io/descoped/llm/client/ClientIdentity.java",
+    "resolution": "falsepositive",
+    "reason": "@NullMarked is not checked at run time, so a Java caller can pass null here; the guard turns it into the documented configuration error (pinned by TransportOptionsTest, which passes null for the chain and for the key)."
+  },
+  {
+    "key": "AaLHZfQ3ueBT7CGRcFYf",
+    "rule": "javabugs:S2259",
+    "file": "java/src/main/java/io/descoped/llm/client/LlmProviders.java",
+    "resolution": "falsepositive",
+    "reason": "opts cannot be null: it is the caller's options, or ClientOptions.DEFAULTS when those are null, and DEFAULTS is a static final field set to builder().build()."
+  },
+  {
+    "key": "AaLHZfOfueBT7CGRcFXN",
+    "rule": "java:S3077",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/observer/CallObservation.java",
+    "resolution": "falsepositive",
+    "reason": "The field only ever holds a TokenUsage, an immutable record (Long counts and a JsonObject over an unmodifiable copy), or null; volatile publishes the reference, and nothing mutates the object."
+  },
+  {
+    "key": "AaLHZfLvueBT7CGRcFWv",
+    "rule": "java:S6218",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/tls/Pem.java",
+    "resolution": "falsepositive",
+    "reason": "Pem.Block lives in a non-exported internal package and is only built, read by label() and der(), and wiped by Pem and ClientKey; it is never compared, hashed or printed."
+  },
+  {
+    "key": "AaLHZfLvueBT7CGRcFWw",
+    "rule": "java:S2093",
+    "file": "java/src/main/java/io/descoped/llm/client/internal/tls/Pem.java",
+    "resolution": "falsepositive",
+    "reason": "The only closeable made in the try is a ByteArrayInputStream, whose close() has no effect by its contract, so nothing can leak; the finally wipes the blocks, which are not closeable."
+  },
+  {
+    "key": "AaLHZfR9ueBT7CGRcFZB",
+    "rule": "java:S3457",
+    "file": "java/src/test/java/io/descoped/llm/client/AnswersTest.java",
+    "resolution": "falsepositive",
+    "reason": "The string is an HTTP/1.1 response head, where every line ends in CRLF on every platform (RFC 9112 section 2.1); %n would write CR CR LF on Windows."
+  },
+  {
+    "key": "AaLHZfScueBT7CGRcFZL",
+    "rule": "java:S3457",
+    "file": "java/src/test/java/io/descoped/llm/client/TransportOptionsTest.java",
+    "resolution": "falsepositive",
+    "reason": "The string is PEM text that the library parses, not output for the platform; its line ending is part of the test's input and must be the same everywhere, which %n is not."
+  },
+  {
+    "key": "AaLHZfTIueBT7CGRcFZc",
+    "rule": "java:S1130",
+    "file": "java/src/test/java/io/descoped/llm/client/RepeatedSecretTest.java",
+    "resolution": "falsepositive",
+    "reason": "The field initializer new ServerSocket(...) throws IOException, which every constructor must declare (JLS 11.2.3); without it javac reports an unreported exception."
+  },
+  {
+    "key": "AaLHZfTEueBT7CGRcFZZ",
+    "rule": "java:S2925",
+    "file": "java/src/test/java/io/descoped/llm/client/LoopbackProxyTest.java",
+    "resolution": "falsepositive",
+    "reason": "The sleep is the input of the test, not a wait for an event: the proxy takes 700 ms to open the tunnel, and the test proves that this time counts against the 1 s connect timeout."
+  },
+  {
+    "key": "AaLHZfTIueBT7CGRcFZk",
+    "rule": "java:S2925",
+    "file": "java/src/test/java/io/descoped/llm/client/RepeatedSecretTest.java",
+    "resolution": "falsepositive",
+    "reason": "The sleep paces the simulated vendor's chunks, it waits for nothing: the loop ends by the IOException of the write once the client has closed the connection, and nothing asserts a time."
   }
 ]
