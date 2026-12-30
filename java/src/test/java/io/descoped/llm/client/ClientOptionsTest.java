@@ -258,10 +258,9 @@ class ClientOptionsTest {
                         .build();
         try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1")) {
             Chat chat = provider.chat().orElseThrow();
+            CancellationToken none = CancellationToken.none();
             LlmProviderException refused =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> chat.dispatch(request, CancellationToken.none()));
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
             assertInstanceOf(LlmProviderError.Configuration.class, refused.error());
             assertTrue(refused.toString().contains("messages"), refused.toString());
             assertFalse(refused.toString().contains("s3cret"), refused.toString());

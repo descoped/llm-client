@@ -23,8 +23,12 @@ class ProviderCloseTest {
     private static final String CHUNK =
             "data: {\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n";
     private static final String END =
-            "data: {\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
-                    + "data: [DONE]\n\n";
+            """
+            data: {"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+            data: [DONE]
+
+            """;
 
     @Test
     void theConnectionOfAClosedProviderGoesWithItsLastStream() throws Exception {

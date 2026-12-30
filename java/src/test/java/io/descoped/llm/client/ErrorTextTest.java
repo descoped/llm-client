@@ -62,8 +62,9 @@ class ErrorTextTest {
             LlmRequest req =
                     LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
             CancellationToken none = CancellationToken.none();
+            Chat chat = provider.chat().orElseThrow();
             LlmProviderException ex =
-                    assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(req, none));
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(req, none));
             assertFalse(
                     (ex + " " + ex.getMessage() + " " + ex.error()).contains("/v1/chat/completions"),
                     () -> "error leaked the request URL: " + ex);
