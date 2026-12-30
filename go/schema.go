@@ -77,27 +77,37 @@ func ValidateDialect(schema any) *DialectViolation {
 }
 
 // collectRefs adds the $refs of a schema node, its own first and then those below it in code-point order of its
-// keys. A property may have the name of a definition container, so names are not keywords.
+// keys.
 func collectRefs(node any, out *[]string) {
 	switch n := node.(type) {
 	case map[string]any:
 		if r, ok := n["$ref"].(string); ok {
 			*out = append(*out, r)
 		}
-		for _, k := range sortedMapKeys(n) {
-			if props, ok := n[k].(map[string]any); ok && k == "properties" {
-				for _, name := range sortedMapKeys(props) {
-					collectRefs(props[name], out)
-				}
-			} else if k != "$defs" && k != "definitions" {
-				collectRefs(n[k], out)
-			}
+		for _, value := range valuesBelow(n) {
+			collectRefs(value, out)
 		}
 	case []any:
 		for _, item := range n {
 			collectRefs(item, out)
 		}
 	}
+}
+
+// valuesBelow is the values of a schema node's keywords without its definitions, with each of its properties by itself,
+// in code-point order of the keys. A property may have the name of a definition container, so names are not keywords.
+func valuesBelow(node map[string]any) []any {
+	var values []any
+	for _, key := range sortedMapKeys(node) {
+		if props, ok := node[key].(map[string]any); ok && key == "properties" {
+			for _, name := range sortedMapKeys(props) {
+				values = append(values, props[name])
+			}
+		} else if key != "$defs" && key != "definitions" {
+			values = append(values, node[key])
+		}
+	}
+	return values
 }
 
 // refVisit is a definition on the path of the search for recursive $ref cycles, with its $refs not yet followed.
@@ -181,46 +191,30 @@ func (w *dialectWalk) node(node any, path string) *DialectViolation {
 
 // nodeViolation says what the dialect refuses in a node's own keywords, without the schemas below it; "" when nothing.
 func (w *dialectWalk) nodeViolation(obj map[string]any, isRoot bool) string {
-	if ty, _ := obj["type"].(string); isRoot && ty != "object" {
-		return "the root must be an object schema with type \"object\""
-	}
+	keys := sortedMapKeys(obj)
 	if isRoot {
 		if reason := rootViolation(obj); reason != "" {
 			return reason
 		}
+		keys = slices.DeleteFunc(keys, isDialectRootKeyword)
 	}
 	if reason := annotationViolation(obj); reason != "" {
 		return reason
 	}
-	// keyOutside is the node's first keyword in code-point order that allowed does not take.
-	keyOutside := func(allowed func(key string) bool) (string, bool) {
-		for _, key := range sortedMapKeys(obj) {
-			if !allowed(key) && !(isRoot && isDialectRootKeyword(key)) {
-				return key, true
-			}
-		}
-		return "", false
-	}
 	if target, isRef := obj["$ref"]; isRef {
-		if key, found := keyOutside(func(key string) bool { return key == "$ref" }); found {
+		if key, found := firstOutside(keys, func(key string) bool { return key == "$ref" }); found {
 			return fmt.Sprintf("keyword %q is not allowed beside $ref", key)
 		}
 		return w.refViolation(target)
 	}
 	if value, isAnyOf := obj["anyOf"]; isAnyOf {
-		if key, found := keyOutside(func(key string) bool { return key == "anyOf" || isAnnotation(key) }); found {
-			return fmt.Sprintf("keyword %q is not allowed beside anyOf", key)
-		}
-		if branches, ok := value.([]any); !ok || len(branches) == 0 {
-			return "anyOf must be a non-empty list of schemas"
-		}
-		return ""
+		return anyOfViolation(value, keys)
 	}
 	types, ok := nodeTypes(obj)
 	if !ok {
 		return "type must be a JSON Schema type or a list of them without a repeat"
 	}
-	if key, found := keyOutside(func(key string) bool { return isDialectKeyword(types, key) }); found {
+	if key, found := firstOutside(keys, func(key string) bool { return isDialectKeyword(types, key) }); found {
 		return fmt.Sprintf("keyword %q is not allowed here in cross-provider dialect", key)
 	}
 	if _, hasEnum := obj["enum"]; len(types) == 0 && !hasEnum {
@@ -232,8 +226,32 @@ func (w *dialectWalk) nodeViolation(obj map[string]any, isRoot bool) string {
 	return typedViolation(obj, types)
 }
 
-// rootViolation checks the values of the keywords that only the root has.
+// firstOutside is the first of a node's keywords that allowed does not take.
+func firstOutside(keys []string, allowed func(key string) bool) (string, bool) {
+	for _, key := range keys {
+		if !allowed(key) {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+// anyOfViolation checks an anyOf and keys, the keywords of its node.
+func anyOfViolation(value any, keys []string) string {
+	if key, found := firstOutside(keys, func(key string) bool { return key == "anyOf" || isAnnotation(key) }); found {
+		return fmt.Sprintf("keyword %q is not allowed beside anyOf", key)
+	}
+	if branches, ok := value.([]any); !ok || len(branches) == 0 {
+		return "anyOf must be a non-empty list of schemas"
+	}
+	return ""
+}
+
+// rootViolation checks the root's type and the values of the keywords that only the root has.
 func rootViolation(root map[string]any) string {
+	if ty, _ := root["type"].(string); ty != "object" {
+		return "the root must be an object schema with type \"object\""
+	}
 	for _, key := range []string{"$defs", "definitions"} {
 		if value, exists := root[key]; exists {
 			if _, ok := value.(map[string]any); !ok {
@@ -347,6 +365,20 @@ func typedViolation(obj map[string]any, types []string) string {
 	if _, hasItems := obj["items"]; isArray && !hasItems {
 		return "array schema must have items"
 	}
+	if reason := sizeViolation(obj); reason != "" {
+		return reason
+	}
+	if format, exists := obj["format"]; exists && !isAllowedFormat(format) {
+		return fmt.Sprintf("unsupported string format %q", fmt.Sprint(format))
+	}
+	if pattern, exists := obj["pattern"]; exists && !isDialectPattern(pattern) {
+		return "pattern must be a string without a word boundary, a backreference, a Unicode property and any (? but (?:"
+	}
+	return ""
+}
+
+// sizeViolation checks the values of the keywords that bound the size of an array or a string.
+func sizeViolation(obj map[string]any) string {
 	if minItems, exists := obj["minItems"]; exists {
 		if n, ok := asNonNegInt(minItems); !ok || n > 1 {
 			return "minItems must be 0 or 1 in cross-provider dialect"
@@ -358,12 +390,6 @@ func typedViolation(obj map[string]any, types []string) string {
 				return key + " must be a whole number of 0 or more"
 			}
 		}
-	}
-	if format, exists := obj["format"]; exists && !isAllowedFormat(format) {
-		return fmt.Sprintf("unsupported string format %q", fmt.Sprint(format))
-	}
-	if pattern, exists := obj["pattern"]; exists && !isDialectPattern(pattern) {
-		return "pattern must be a string without a word boundary, a backreference, a Unicode property and any (? but (?:"
 	}
 	return ""
 }
@@ -549,9 +575,26 @@ func (s strictSchema) node(node any, level int) bool {
 		return len(obj) == 1 && s.ref(target)
 	}
 	types, ok := nodeTypes(obj)
-	if !ok {
+	if !ok || !hasStrictForm(obj, types) {
 		return false
 	}
+	if slices.Contains(types, "object") {
+		level++
+	}
+	if level > maxStrictObjectLevels {
+		return false
+	}
+	for key, value := range obj {
+		if !isStrictKeyword(types, key) || !s.value(key, value, types, level) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasStrictForm reports whether a node has what the strict mode asks of its types: a type, an enum or an anyOf, the
+// items of an array, and a strict object.
+func hasStrictForm(obj map[string]any, types []string) bool {
 	_, hasEnum := obj["enum"]
 	_, hasAnyOf := obj["anyOf"]
 	if len(types) == 0 && !hasEnum && !hasAnyOf {
@@ -560,18 +603,7 @@ func (s strictSchema) node(node any, level int) bool {
 	if _, hasItems := obj["items"]; !hasItems && slices.Contains(types, "array") {
 		return false
 	}
-	if slices.Contains(types, "object") {
-		level++
-		if level > maxStrictObjectLevels || !isStrictObject(obj) {
-			return false
-		}
-	}
-	for key, value := range obj {
-		if !isStrictKeyword(types, key) || !s.value(key, value, types, level) {
-			return false
-		}
-	}
-	return true
+	return !slices.Contains(types, "object") || isStrictObject(obj)
 }
 
 // value reports whether the strict mode takes the value of a keyword; level counts the objects around it.
