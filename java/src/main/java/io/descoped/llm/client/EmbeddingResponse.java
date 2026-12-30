@@ -23,12 +23,16 @@ public record EmbeddingResponse(
         @Nullable String model,
         @Nullable EmbeddingUsage usage,
         @Nullable UpstreamRoute upstreamRoute) {
+    private static final String EMBEDDINGS_KEY = "embeddings";
+    private static final String MODEL_KEY = "model";
+    private static final String USAGE_KEY = "usage";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("embeddings", "model", "usage", "upstream_route");
+            Set.of(EMBEDDINGS_KEY, MODEL_KEY, USAGE_KEY, "upstream_route");
 
     /** Compact constructor taking an immutable copy of the list. */
     public EmbeddingResponse {
-        embeddings = List.copyOf(Objects.requireNonNull(embeddings, "embeddings"));
+        embeddings = List.copyOf(Objects.requireNonNull(embeddings, EMBEDDINGS_KEY));
     }
 
     @Override
@@ -55,9 +59,9 @@ public record EmbeddingResponse(
      */
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
-                .put("embeddings", embeddings.stream().map(EmbeddingResponse::numbers).toList())
-                .put("model", model)
-                .put("usage", usage == null ? null : usage.toJson())
+                .put(EMBEDDINGS_KEY, embeddings.stream().map(EmbeddingResponse::numbers).toList())
+                .put(MODEL_KEY, model)
+                .put(USAGE_KEY, usage == null ? null : usage.toJson())
                 .route(upstreamRoute)
                 .build();
     }
@@ -71,9 +75,9 @@ public record EmbeddingResponse(
     public static EmbeddingResponse fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "EmbeddingResponse", KNOWN_FIELDS);
         return new EmbeddingResponse(
-                fields.list("embeddings", EmbeddingResponse::vector),
-                fields.optionalString("model"),
-                fields.optionalOf("usage", EmbeddingUsage::fromJson),
+                fields.list(EMBEDDINGS_KEY, EmbeddingResponse::vector),
+                fields.optionalString(MODEL_KEY),
+                fields.optionalOf(USAGE_KEY, EmbeddingUsage::fromJson),
                 fields.route());
     }
 

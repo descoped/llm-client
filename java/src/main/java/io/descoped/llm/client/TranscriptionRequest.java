@@ -37,6 +37,10 @@ public record TranscriptionRequest(
     private static final String AUDIO_KEY = "audio";
     private static final String LANGUAGES_KEY = "languages";
     private static final String VOCABULARY_KEY = "vocabulary";
+    private static final String PROMPT_KEY = "prompt";
+    private static final String WORD_TIMESTAMPS_KEY = "word_timestamps";
+    private static final String SPEAKERS_KEY = "speakers";
+    private static final String PROVIDER_OPTIONS_KEY = "provider_options";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
@@ -44,10 +48,10 @@ public record TranscriptionRequest(
                     AUDIO_KEY,
                     LANGUAGES_KEY,
                     VOCABULARY_KEY,
-                    "prompt",
-                    "word_timestamps",
-                    "speakers",
-                    "provider_options");
+                    PROMPT_KEY,
+                    WORD_TIMESTAMPS_KEY,
+                    SPEAKERS_KEY,
+                    PROVIDER_OPTIONS_KEY);
 
     /** Compact constructor taking immutable copies of the lists. */
     public TranscriptionRequest {
@@ -193,10 +197,10 @@ public record TranscriptionRequest(
                 MediaSource.fromJson(fields.object(AUDIO_KEY)),
                 fields.stringsOrEmpty(LANGUAGES_KEY),
                 fields.stringsOrEmpty(VOCABULARY_KEY),
-                fields.optionalString("prompt"),
-                Boolean.TRUE.equals(fields.optionalBoolean("word_timestamps")),
-                Boolean.TRUE.equals(fields.optionalBoolean("speakers")),
-                fields.objectOrEmpty("provider_options"));
+                fields.optionalString(PROMPT_KEY),
+                Boolean.TRUE.equals(fields.optionalBoolean(WORD_TIMESTAMPS_KEY)),
+                Boolean.TRUE.equals(fields.optionalBoolean(SPEAKERS_KEY)),
+                fields.objectOrEmpty(PROVIDER_OPTIONS_KEY));
     }
 
     /**
@@ -210,10 +214,10 @@ public record TranscriptionRequest(
                 .put(AUDIO_KEY, audio.toJson())
                 .nonEmpty(LANGUAGES_KEY, languages)
                 .nonEmpty(VOCABULARY_KEY, vocabulary)
-                .put("prompt", prompt)
-                .flag("word_timestamps", wordTimestamps)
-                .flag("speakers", speakers)
-                .nonEmpty("provider_options", providerOptions)
+                .put(PROMPT_KEY, prompt)
+                .flag(WORD_TIMESTAMPS_KEY, wordTimestamps)
+                .flag(SPEAKERS_KEY, speakers)
+                .nonEmpty(PROVIDER_OPTIONS_KEY, providerOptions)
                 .build();
     }
 }

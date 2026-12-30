@@ -594,7 +594,7 @@ class StreamBlocks:
                     | ModelIdChunk()
                     | UpstreamRouteChunk()
                 ):
-                    pass
+                    pass  # leaves an open text block open
                 case _:
                     assert_never(chunk)
 
@@ -631,7 +631,7 @@ class StreamBlocks:
                     | ModelIdChunk()
                     | UpstreamRouteChunk()
                 ):
-                    pass
+                    pass  # leaves an open thinking block open
                 case _:
                     assert_never(chunk)
         if stop_at is not None:

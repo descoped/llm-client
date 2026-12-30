@@ -100,18 +100,7 @@ public sealed interface ProviderTool
         JsonValue.JsonObject.Builder b =
                 JsonValue.objectBuilder().put("kind", capability().wireValue());
         if (this instanceof WebTool web) {
-            Integer uses = web.maxUses();
-            if (uses != null) {
-                b.put(SharedKeys.MAX_USES, uses.longValue());
-            }
-            List<String> allowed = web.allowedDomains();
-            if (allowed != null) {
-                b.put(SharedKeys.ALLOWED_DOMAINS, JsonValue.fromJava(allowed));
-            }
-            List<String> blocked = web.blockedDomains();
-            if (blocked != null) {
-                b.put(SharedKeys.BLOCKED_DOMAINS, JsonValue.fromJava(blocked));
-            }
+            putWebLimits(b, web);
         }
         switch (this) {
             case WebSearch(_, _, _, var userLocation, var timeRange) -> {
@@ -152,6 +141,22 @@ public sealed interface ProviderTool
             }
         }
         return b.build();
+    }
+
+    /** The limits that a web search and a web fetch share, without those that are not set. */
+    private static void putWebLimits(JsonValue.JsonObject.Builder b, WebTool web) {
+        Integer uses = web.maxUses();
+        if (uses != null) {
+            b.put(SharedKeys.MAX_USES, uses.longValue());
+        }
+        List<String> allowed = web.allowedDomains();
+        if (allowed != null) {
+            b.put(SharedKeys.ALLOWED_DOMAINS, JsonValue.fromJava(allowed));
+        }
+        List<String> blocked = web.blockedDomains();
+        if (blocked != null) {
+            b.put(SharedKeys.BLOCKED_DOMAINS, JsonValue.fromJava(blocked));
+        }
     }
 
     /**

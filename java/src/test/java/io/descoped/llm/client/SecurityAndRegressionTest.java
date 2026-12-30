@@ -286,10 +286,9 @@ final class SecurityAndRegressionTest {
                 // Closing the provider wipes its owned Secret; subsequent dispatch fails closed.
                 provider.close();
                 CancellationToken none = CancellationToken.none();
+                Chat chat = provider.chat().orElseThrow();
                 LlmProviderException afterProviderClose =
-                        assertThrows(
-                                LlmProviderException.class,
-                                () -> provider.chat().orElseThrow().dispatch(req, none));
+                        assertThrows(LlmProviderException.class, () -> chat.dispatch(req, none));
                 assertInstanceOf(LlmProviderError.Configuration.class, afterProviderClose.error());
                 assertFalse(afterProviderClose.getMessage().contains("sk-ant-tck"));
             } finally {
@@ -645,13 +644,14 @@ final class SecurityAndRegressionTest {
 
             try (ReplayProvider replayer =
                     ReplayProvider.fromCassette(ProviderKind.OPENAI_COMPATIBLE, reparsed)) {
-                LlmResponse replayResp = replayer.chat().orElseThrow().dispatch(req, cancel);
+                Chat replayed = replayer.chat().orElseThrow();
+                LlmResponse replayResp = replayed.dispatch(req, cancel);
                 assertEquals(liveResp, replayResp);
 
                 // Exhausted FIFO queue fails closed with internal error.
                 LlmProviderException miss =
                         assertThrows(
-                                LlmProviderException.class, () -> replayer.chat().orElseThrow().dispatch(req, cancel));
+                                LlmProviderException.class, () -> replayed.dispatch(req, cancel));
                 assertEquals("internal", miss.error().kind());
             }
         }
@@ -779,8 +779,9 @@ final class SecurityAndRegressionTest {
                                     32)
                             .build();
             CancellationToken none = CancellationToken.none();
+            Chat chat = compat.chat().orElseThrow();
             LlmProviderException badBlock =
-                    assertThrows(LlmProviderException.class, () -> compat.chat().orElseThrow().dispatch(badReq, none));
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(badReq, none));
             assertInstanceOf(LlmProviderError.Configuration.class, badBlock.error());
         }
 

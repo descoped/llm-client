@@ -795,7 +795,7 @@ export function parseEmbeddingResponse(value: unknown): EmbeddingResponse {
   const label = "EmbeddingResponse";
   const obj = readObject(value, EMBEDDING_RESPONSE_KEYS, label);
   return {
-    embeddings: requireArray(obj, "embeddings", label).map(readVector),
+    embeddings: requireArray(obj, "embeddings", label).map((vector, index) => readVector(vector, index)),
     ...defined("model", optionalString(obj, "model", label)),
     ...defined(
       "usage",
@@ -986,7 +986,7 @@ export function parseDecisionResponse(value: unknown): DecisionResponse {
   const obj = readObject(value, DECISION_RESPONSE_KEYS, label);
   return {
     ...defined("model", optionalString(obj, "model", label)),
-    answers: requireArray(obj, "answers", label).map(readAnswer),
+    answers: requireArray(obj, "answers", label).map((answer, index) => readAnswer(answer, index)),
     ...defined("usage", optionalField(obj, "usage", readDecisionUsage)),
     ...defined("upstream_route", optionalField(obj, "upstream_route", parseUpstreamRoute)),
     ...readVendor(obj, label),

@@ -22,12 +22,17 @@ public record DecisionUsage(
         @Nullable Long outputTokens,
         @Nullable Long cachedInputTokens,
         JsonValue.JsonObject vendor) {
+    private static final String INPUT_TOKENS_KEY = "input_tokens";
+    private static final String OUTPUT_TOKENS_KEY = "output_tokens";
+    private static final String CACHED_INPUT_TOKENS_KEY = "cached_input_tokens";
+    private static final String VENDOR_KEY = "vendor";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("input_tokens", "output_tokens", "cached_input_tokens", "vendor");
+            Set.of(INPUT_TOKENS_KEY, OUTPUT_TOKENS_KEY, CACHED_INPUT_TOKENS_KEY, VENDOR_KEY);
 
     /** Compact constructor requiring {@code vendor}. */
     public DecisionUsage {
-        Objects.requireNonNull(vendor, "vendor");
+        Objects.requireNonNull(vendor, VENDOR_KEY);
     }
 
     /**
@@ -47,10 +52,10 @@ public record DecisionUsage(
      */
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
-                .put("input_tokens", inputTokens)
-                .put("output_tokens", outputTokens)
-                .put("cached_input_tokens", cachedInputTokens)
-                .nonEmpty("vendor", vendor)
+                .put(INPUT_TOKENS_KEY, inputTokens)
+                .put(OUTPUT_TOKENS_KEY, outputTokens)
+                .put(CACHED_INPUT_TOKENS_KEY, cachedInputTokens)
+                .nonEmpty(VENDOR_KEY, vendor)
                 .build();
     }
 
@@ -63,9 +68,9 @@ public record DecisionUsage(
     public static DecisionUsage fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "DecisionUsage", KNOWN_FIELDS);
         return new DecisionUsage(
-                fields.count("input_tokens"),
-                fields.optionalCount("output_tokens"),
-                fields.optionalCount("cached_input_tokens"),
-                fields.objectOrEmpty("vendor"));
+                fields.count(INPUT_TOKENS_KEY),
+                fields.optionalCount(OUTPUT_TOKENS_KEY),
+                fields.optionalCount(CACHED_INPUT_TOKENS_KEY),
+                fields.objectOrEmpty(VENDOR_KEY));
     }
 }

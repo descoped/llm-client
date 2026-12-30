@@ -132,6 +132,11 @@ def _ended(
     return None
 
 
+def _raise_if_cancelled(cancel: CancellationToken | None) -> None:
+    if cancel is not None and cancel.is_cancelled:
+        raise LlmProviderError.cancelled()
+
+
 async def cancel_or(
     cancel: CancellationToken | None,
     coro: Coroutine[Any, Any, T],
@@ -1545,13 +1550,11 @@ class HttpEgress:
             byte_iter = resp.aiter_raw().__aiter__()
             while True:
                 for c in pending:
-                    if cancel is not None and cancel.is_cancelled:
-                        raise LlmProviderError.cancelled()
+                    _raise_if_cancelled(cancel)
                     permit.stated(decoder.usage())
                     yield c
                 if ended:
-                    if cancel is not None and cancel.is_cancelled:
-                        raise LlmProviderError.cancelled()
+                    _raise_if_cancelled(cancel)
                     permit.stated(decoder.usage())
                     permit.release(None)
                     return

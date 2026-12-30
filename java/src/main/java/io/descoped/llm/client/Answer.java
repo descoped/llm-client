@@ -43,28 +43,28 @@ public sealed interface Answer
                     out.put("kind", "yes_no")
                             .put("id", id)
                             .put("probability", probability)
-                            .put("confidence", confidence);
+                            .put(SharedKeys.CONFIDENCE, confidence);
             case Choice(var id, var choice, var probabilities, var confidence, _) ->
                     out.put("kind", "choice")
                             .put("id", id)
-                            .put("choice", choice)
+                            .put(Choice.CHOICE_KEY, choice)
                             .put(
-                                    "probabilities",
+                                    SharedKeys.PROBABILITIES,
                                     probabilities == null
                                             ? null
                                             : probabilities.stream()
                                                     .map(ChoiceProbability::toJson)
                                                     .toList())
-                            .put("confidence", confidence);
+                            .put(SharedKeys.CONFIDENCE, confidence);
             case Score(var id, var score, var probabilities, var confidence, _) ->
                     out.put("kind", "score")
                             .put("id", id)
-                            .put("score", score)
-                            .put("probabilities", probabilities)
-                            .put("confidence", confidence);
+                            .put(Score.SCORE_KEY, score)
+                            .put(SharedKeys.PROBABILITIES, probabilities)
+                            .put(SharedKeys.CONFIDENCE, confidence);
             case Refused(var id, _) -> out.put("kind", "refused").put("id", id);
         }
-        return out.nonEmpty("vendor", vendor()).build();
+        return out.nonEmpty(SharedKeys.VENDOR, vendor()).build();
     }
 
     /**
@@ -84,49 +84,66 @@ public sealed interface Answer
         return switch (kind) {
             case "yes_no" -> {
                 JsonFields fields =
-                        JsonFields.of(
+                        read(
                                 value,
-                                "Answer",
-                                Set.of("kind", "id", "probability", "confidence", "vendor"));
+                                Set.of(
+                                        "kind",
+                                        "id",
+                                        "probability",
+                                        SharedKeys.CONFIDENCE,
+                                        SharedKeys.VENDOR));
                 yield new YesNo(
                         fields.string("id"),
                         fields.optionalNumber("probability"),
-                        fields.optionalNumber("confidence"),
-                        fields.objectOrEmpty("vendor"));
+                        fields.optionalNumber(SharedKeys.CONFIDENCE),
+                        fields.objectOrEmpty(SharedKeys.VENDOR));
             }
             case "choice" -> {
                 JsonFields fields =
-                        JsonFields.of(
+                        read(
                                 value,
-                                "Answer",
-                                Set.of("kind", "id", "choice", "probabilities", "confidence", "vendor"));
+                                Set.of(
+                                        "kind",
+                                        "id",
+                                        Choice.CHOICE_KEY,
+                                        SharedKeys.PROBABILITIES,
+                                        SharedKeys.CONFIDENCE,
+                                        SharedKeys.VENDOR));
                 yield new Choice(
                         fields.string("id"),
-                        fields.optionalString("choice"),
-                        fields.optionalList("probabilities", ChoiceProbability::fromJson),
-                        fields.optionalNumber("confidence"),
-                        fields.objectOrEmpty("vendor"));
+                        fields.optionalString(Choice.CHOICE_KEY),
+                        fields.optionalList(SharedKeys.PROBABILITIES, ChoiceProbability::fromJson),
+                        fields.optionalNumber(SharedKeys.CONFIDENCE),
+                        fields.objectOrEmpty(SharedKeys.VENDOR));
             }
             case "score" -> {
                 JsonFields fields =
-                        JsonFields.of(
+                        read(
                                 value,
-                                "Answer",
-                                Set.of("kind", "id", "score", "probabilities", "confidence", "vendor"));
+                                Set.of(
+                                        "kind",
+                                        "id",
+                                        Score.SCORE_KEY,
+                                        SharedKeys.PROBABILITIES,
+                                        SharedKeys.CONFIDENCE,
+                                        SharedKeys.VENDOR));
                 yield new Score(
                         fields.string("id"),
-                        fields.optionalNumber("score"),
-                        fields.optionalNumbers("probabilities"),
-                        fields.optionalNumber("confidence"),
-                        fields.objectOrEmpty("vendor"));
+                        fields.optionalNumber(Score.SCORE_KEY),
+                        fields.optionalNumbers(SharedKeys.PROBABILITIES),
+                        fields.optionalNumber(SharedKeys.CONFIDENCE),
+                        fields.objectOrEmpty(SharedKeys.VENDOR));
             }
             case "refused" -> {
-                JsonFields fields =
-                        JsonFields.of(value, "Answer", Set.of("kind", "id", "vendor"));
-                yield new Refused(fields.string("id"), fields.objectOrEmpty("vendor"));
+                JsonFields fields = read(value, Set.of("kind", "id", SharedKeys.VENDOR));
+                yield new Refused(fields.string("id"), fields.objectOrEmpty(SharedKeys.VENDOR));
             }
             default -> throw JsonFields.refused("unknown Answer kind '" + kind + "'");
         };
+    }
+
+    private static JsonFields read(JsonValue value, Set<String> known) {
+        return JsonFields.of(value, "Answer", known);
     }
 
     /**
@@ -147,7 +164,7 @@ public sealed interface Answer
         /** Compact constructor checking required fields. */
         public YesNo {
             Objects.requireNonNull(id, "id");
-            Objects.requireNonNull(vendor, "vendor");
+            Objects.requireNonNull(vendor, SharedKeys.VENDOR);
         }
     }
 
@@ -170,10 +187,12 @@ public sealed interface Answer
             @Nullable Double confidence,
             JsonValue.JsonObject vendor)
             implements Answer {
+        private static final String CHOICE_KEY = "choice";
+
         /** Compact constructor taking an immutable copy of the probabilities. */
         public Choice {
             Objects.requireNonNull(id, "id");
-            Objects.requireNonNull(vendor, "vendor");
+            Objects.requireNonNull(vendor, SharedKeys.VENDOR);
             probabilities = probabilities == null ? null : List.copyOf(probabilities);
         }
     }
@@ -197,10 +216,12 @@ public sealed interface Answer
             @Nullable Double confidence,
             JsonValue.JsonObject vendor)
             implements Answer {
+        private static final String SCORE_KEY = "score";
+
         /** Compact constructor taking an immutable copy of the probabilities. */
         public Score {
             Objects.requireNonNull(id, "id");
-            Objects.requireNonNull(vendor, "vendor");
+            Objects.requireNonNull(vendor, SharedKeys.VENDOR);
             probabilities = probabilities == null ? null : List.copyOf(probabilities);
         }
     }
@@ -215,7 +236,7 @@ public sealed interface Answer
         /** Compact constructor checking required fields. */
         public Refused {
             Objects.requireNonNull(id, "id");
-            Objects.requireNonNull(vendor, "vendor");
+            Objects.requireNonNull(vendor, SharedKeys.VENDOR);
         }
     }
 }

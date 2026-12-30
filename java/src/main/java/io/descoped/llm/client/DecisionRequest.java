@@ -23,14 +23,19 @@ public record DecisionRequest(
         DecisionState state,
         List<Question> questions,
         JsonValue.JsonObject providerOptions) {
+    private static final String MODEL_KEY = "model";
+    private static final String STATE_KEY = "state";
+    private static final String QUESTIONS_KEY = "questions";
+    private static final String PROVIDER_OPTIONS_KEY = "provider_options";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("model", "state", "questions", "provider_options");
+            Set.of(MODEL_KEY, STATE_KEY, QUESTIONS_KEY, PROVIDER_OPTIONS_KEY);
 
     /** Compact constructor taking an immutable copy of the questions. */
     public DecisionRequest {
-        Objects.requireNonNull(model, "model");
-        Objects.requireNonNull(state, "state");
-        questions = List.copyOf(Objects.requireNonNull(questions, "questions"));
+        Objects.requireNonNull(model, MODEL_KEY);
+        Objects.requireNonNull(state, STATE_KEY);
+        questions = List.copyOf(Objects.requireNonNull(questions, QUESTIONS_KEY));
         providerOptions = providerOptions == null ? JsonValue.JsonObject.EMPTY : providerOptions;
     }
 
@@ -77,10 +82,10 @@ public record DecisionRequest(
     public static DecisionRequest fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "DecisionRequest", KNOWN_FIELDS);
         return new DecisionRequest(
-                fields.string("model"),
-                DecisionState.fromJson(fields.object("state")),
-                fields.list("questions", Question::fromJson),
-                fields.objectOrEmpty("provider_options"));
+                fields.string(MODEL_KEY),
+                DecisionState.fromJson(fields.object(STATE_KEY)),
+                fields.list(QUESTIONS_KEY, Question::fromJson),
+                fields.objectOrEmpty(PROVIDER_OPTIONS_KEY));
     }
 
     /**
@@ -90,10 +95,10 @@ public record DecisionRequest(
      */
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
-                .put("model", model)
-                .put("state", state.toJson())
-                .put("questions", questions.stream().map(Question::toJson).toList())
-                .nonEmpty("provider_options", providerOptions)
+                .put(MODEL_KEY, model)
+                .put(STATE_KEY, state.toJson())
+                .put(QUESTIONS_KEY, questions.stream().map(Question::toJson).toList())
+                .nonEmpty(PROVIDER_OPTIONS_KEY, providerOptions)
                 .build();
     }
 }

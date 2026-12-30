@@ -816,32 +816,37 @@ func rawJSONWellFormed(b []byte) bool {
 	if !bytes.Contains(b, []byte(`\ud`)) && !bytes.Contains(b, []byte(`\uD`)) {
 		return true
 	}
-	for i := 0; i < len(b); i++ {
+	for i := 0; i < len(b); {
 		if b[i] != '\\' || i+1 >= len(b) {
-			continue
-		}
-		if b[i+1] != 'u' {
 			i++
 			continue
 		}
-		r, ok := hex4(b, i+2)
-		switch {
-		case !ok:
-			i++
-		case r >= 0xD800 && r <= 0xDBFF:
-			if lo, ok := hex4(b, i+8); ok && i+7 < len(b) && b[i+6] == '\\' && b[i+7] == 'u' &&
-				lo >= 0xDC00 && lo <= 0xDFFF {
-				i += 11
-				continue
-			}
+		size, ok := jsonEscapeSize(b[i:])
+		if !ok {
 			return false
-		case r >= 0xDC00 && r <= 0xDFFF:
-			return false
-		default:
-			i += 5
 		}
+		i += size
 	}
 	return true
+}
+
+// jsonEscapeSize is the number of bytes of the escape that b, of two bytes or more, starts with: both halves for a
+// surrogate pair, false for a lone surrogate.
+func jsonEscapeSize(b []byte) (int, bool) {
+	if b[1] != 'u' {
+		return 2, true
+	}
+	r, ok := hex4(b, 2)
+	switch {
+	case !ok:
+		return 2, true
+	case r >= 0xD800 && r <= 0xDBFF:
+		lo, ok := hex4(b, 8)
+		return 12, ok && b[6] == '\\' && b[7] == 'u' && lo >= 0xDC00 && lo <= 0xDFFF
+	case r >= 0xDC00 && r <= 0xDFFF:
+		return 0, false
+	}
+	return 6, true
 }
 
 // hex4 reads the four hex digits at b[at:at+4].

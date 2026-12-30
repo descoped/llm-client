@@ -564,23 +564,26 @@ func preflightCounts(req LlmRequest) error {
 			return NewConfigurationError(fmt.Sprintf("request %s must not be above %d", c.field, maxCount))
 		}
 	}
-	for _, message := range req.Messages {
+	return preflightCitations(req.Messages)
+}
+
+// preflightCitations refuses a citation with a number above the largest every language can hold.
+func preflightCitations(messages []Message) error {
+	for _, message := range messages {
 		for _, block := range message.Content {
-			text, ok := block.(TextBlock)
-			if !ok {
-				continue
-			}
-			for _, c := range text.Citations {
-				for _, n := range []*uint64{c.Page, c.Start, c.End} {
-					if n != nil && *n > maxInteger {
-						return NewConfigurationError(fmt.Sprintf(
-							"the page, start and end of a citation must not be above %d", uint64(maxInteger)))
-					}
-				}
+			if text, ok := block.(TextBlock); ok && slices.ContainsFunc(text.Citations, hasTooLargeNumber) {
+				return NewConfigurationError(fmt.Sprintf(
+					"the page, start and end of a citation must not be above %d", uint64(maxInteger)))
 			}
 		}
 	}
 	return nil
+}
+
+func hasTooLargeNumber(c Citation) bool {
+	return slices.ContainsFunc([]*uint64{c.Page, c.Start, c.End}, func(n *uint64) bool {
+		return n != nil && *n > maxInteger
+	})
 }
 
 // preflightToolDefinitions refuses a blank or repeated tool name, and two provider tools of one kind
@@ -617,32 +620,30 @@ func preflightCapabilities(
 	chat Chat, kind ProviderKind, authMode ProviderAuthMode, req LlmRequest, streaming bool,
 ) error {
 	caps := chat.Capabilities()
-	if len(req.Tools) > 0 && !caps.Has(CapabilityToolUse) {
-		return NewCapabilityUnsupportedError(CapabilityToolUse)
+	type need struct {
+		capability  ChatCapability
+		asked       bool
+		hasWireForm bool
 	}
-	if _, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema); isSchema && !caps.Has(CapabilityStructuredOutputs) {
-		return NewCapabilityUnsupportedError(CapabilityStructuredOutputs)
-	}
-	if streaming && !caps.Has(CapabilityStreaming) {
-		return NewCapabilityUnsupportedError(CapabilityStreaming)
-	}
-	if req.PromptCaching && !caps.Has(CapabilityPromptCaching) {
-		return NewCapabilityUnsupportedError(CapabilityPromptCaching)
+	_, isSchema := req.ResponseFormat.(ResponseFormatJSONSchema)
+	needs := []need{
+		{CapabilityToolUse, len(req.Tools) > 0, true},
+		{CapabilityStructuredOutputs, isSchema, true},
+		{CapabilityStreaming, streaming, true},
+		{CapabilityPromptCaching, req.PromptCaching, true},
 	}
 	for _, tool := range req.ProviderTools {
-		if capability := providerToolCapability(tool); !caps.Has(capability) || !hasWireForm(kind, authMode, tool) {
-			return NewCapabilityUnsupportedError(capability)
+		needs = append(needs, need{providerToolCapability(tool), true, hasWireForm(kind, authMode, tool)})
+	}
+	needs = append(needs,
+		need{CapabilityComputerUse, req.ComputerUse != nil, hasComputerUse(kind)},
+		need{CapabilityMultipleOpeningSystemMessages, openingSystemMessages(req.Messages) > 1, true},
+		need{CapabilityLaterSystemMessage, hasLaterSystemMessage(req.Messages), takesLaterSystemMessage(kind)},
+	)
+	for _, n := range needs {
+		if n.asked && !(n.hasWireForm && caps.Has(n.capability)) {
+			return NewCapabilityUnsupportedError(n.capability)
 		}
-	}
-	if req.ComputerUse != nil && !(caps.Has(CapabilityComputerUse) && hasComputerUse(kind)) {
-		return NewCapabilityUnsupportedError(CapabilityComputerUse)
-	}
-	if openingSystemMessages(req.Messages) > 1 && !caps.Has(CapabilityMultipleOpeningSystemMessages) {
-		return NewCapabilityUnsupportedError(CapabilityMultipleOpeningSystemMessages)
-	}
-	if hasLaterSystemMessage(req.Messages) &&
-		!(caps.Has(CapabilityLaterSystemMessage) && takesLaterSystemMessage(kind)) {
-		return NewCapabilityUnsupportedError(CapabilityLaterSystemMessage)
 	}
 	return nil
 }
@@ -867,13 +868,7 @@ func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequ
 	}
 	switch t := tool.(type) {
 	case WebSearchTool:
-		if t.TimeRange != nil && (kind != ProviderKindGemini || authMode == AuthModeGCPADC) {
-			return NewConfigurationError("only the Gemini API's web search takes a time_range")
-		}
-		if kind == ProviderKindOpenAI && t.MaxUses != nil && len(req.ProviderTools) > 1 {
-			return NewConfigurationError("OpenAI counts the calls of all its tools together; leave max_uses out beside another provider tool")
-		}
-		return checkWebTool(kind, t.AllowedDomains, t.BlockedDomains, t.UserLocation, t.MaxUses != nil)
+		return checkWebSearch(kind, authMode, req, t)
 	case WebFetchTool:
 		return checkWebTool(kind, t.AllowedDomains, t.BlockedDomains, nil, t.MaxUses != nil || t.MaxContentTokens != nil)
 	case CodeExecutionTool:
@@ -890,6 +885,16 @@ func checkProviderTool(kind ProviderKind, authMode ProviderAuthMode, req LlmRequ
 	case ToolSearchTool:
 	}
 	return nil
+}
+
+func checkWebSearch(kind ProviderKind, authMode ProviderAuthMode, req LlmRequest, tool WebSearchTool) error {
+	if tool.TimeRange != nil && (kind != ProviderKindGemini || authMode == AuthModeGCPADC) {
+		return NewConfigurationError("only the Gemini API's web search takes a time_range")
+	}
+	if kind == ProviderKindOpenAI && tool.MaxUses != nil && len(req.ProviderTools) > 1 {
+		return NewConfigurationError("OpenAI counts the calls of all its tools together; leave max_uses out beside another provider tool")
+	}
+	return checkWebTool(kind, tool.AllowedDomains, tool.BlockedDomains, tool.UserLocation, tool.MaxUses != nil)
 }
 
 // checkDeferred refuses a deferred tool or MCP server without a tool search to load it (spec §2.5,

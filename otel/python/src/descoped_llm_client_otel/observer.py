@@ -14,6 +14,7 @@ from descoped_llm_client import (
     CallOutcome,
     Operation,
     ProviderKind,
+    TokenUsage,
 )
 from opentelemetry.metrics import MeterProvider, get_meter
 from opentelemetry.trace import SpanKind, Status, StatusCode, TracerProvider, get_tracer
@@ -194,15 +195,7 @@ class OpenTelemetryObserver:
         if event.ttft_ms is not None:
             attributes["gen_ai.response.time_to_first_chunk"] = event.ttft_ms / 1000
         if event.usage is not None:
-            if event.usage.input_tokens is not None:
-                attributes["gen_ai.usage.input_tokens"] = event.usage.input_tokens
-            if event.usage.output_tokens is not None:
-                attributes["gen_ai.usage.output_tokens"] = event.usage.output_tokens
-            # The conventions want these two only above 0.
-            if event.usage.cached_tokens:
-                attributes["gen_ai.usage.cache_read.input_tokens"] = event.usage.cached_tokens
-            if event.usage.cache_write_tokens:
-                attributes["gen_ai.usage.cache_write.input_tokens"] = event.usage.cache_write_tokens
+            attributes |= _usage_attributes(event.usage)
         if event.audio_seconds is not None:
             attributes[_OWN + "audio_seconds"] = event.audio_seconds
         if event.error_kind is not None:
@@ -252,6 +245,20 @@ class OpenTelemetryObserver:
                 counter.add(count, tokens)
         if event.usage.web_search_requests:
             self._web_searches.add(event.usage.web_search_requests, attributes)
+
+
+def _usage_attributes(usage: TokenUsage) -> _Attributes:
+    attributes: _Attributes = {}
+    if usage.input_tokens is not None:
+        attributes["gen_ai.usage.input_tokens"] = usage.input_tokens
+    if usage.output_tokens is not None:
+        attributes["gen_ai.usage.output_tokens"] = usage.output_tokens
+    # The conventions want these two only above 0.
+    if usage.cached_tokens:
+        attributes["gen_ai.usage.cache_read.input_tokens"] = usage.cached_tokens
+    if usage.cache_write_tokens:
+        attributes["gen_ai.usage.cache_write.input_tokens"] = usage.cache_write_tokens
+    return attributes
 
 
 def _operation_name(operation: Operation, kind: ProviderKind) -> str:

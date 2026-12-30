@@ -1013,40 +1013,16 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 		}, nil
 	}
 
-	content := []ContentBlock{}
-	var grounding geminiGrounding
-	sawToolCall := false
-	parts, err := geminiCandidateParts(cand)
+	content, err := geminiCandidateContent(cand)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range parts {
-		block, err := parseGeminiPart(p, &grounding)
-		if err != nil {
-			return nil, err
-		}
-		if block == nil {
-			continue
-		}
-		if _, call := block.(ToolUseBlock); call {
-			sawToolCall = true
-		}
-		content = addGeminiPiece(content, block, &grounding)
-	}
-	grounding.add(cand)
-	for _, citation := range grounding.citations() {
-		citeLastText(content, citation)
-	}
-	if data := grounding.takeMetadata(); data != nil {
-		content = append(content, ProviderToolBlock{Provider: ProviderKindGemini, Data: data})
-	}
-
 	frRaw := nonEmptyString(cand, "finishReason")
 	if frRaw == nil {
 		return nil, noAnswer("Gemini", "finishReason")
 	}
 	finishReason := mapGeminiFinishReason(*frRaw)
-	if _, isEndTurn := finishReason.(FinishReasonEndTurn); isEndTurn && sawToolCall {
+	if _, isEndTurn := finishReason.(FinishReasonEndTurn); isEndTurn && slices.ContainsFunc(content, isToolUse) {
 		finishReason = FinishReasonToolUse{}
 	}
 
@@ -1057,6 +1033,39 @@ func parseGeminiBody(val map[string]any, fallbackModel string) (*LlmResponse, er
 		ModelID:      modelID,
 		ServiceTier:  serviceTier,
 	}, nil
+}
+
+// geminiCandidateContent is the blocks of a candidate's parts, the citations of its grounding on the last text, and
+// the grounding's metadata after them.
+func geminiCandidateContent(cand map[string]any) ([]ContentBlock, error) {
+	content := []ContentBlock{}
+	var grounding geminiGrounding
+	parts, err := geminiCandidateParts(cand)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range parts {
+		block, err := parseGeminiPart(p, &grounding)
+		if err != nil {
+			return nil, err
+		}
+		if block != nil {
+			content = addGeminiPiece(content, block, &grounding)
+		}
+	}
+	grounding.add(cand)
+	for _, citation := range grounding.citations() {
+		citeLastText(content, citation)
+	}
+	if data := grounding.takeMetadata(); data != nil {
+		content = append(content, ProviderToolBlock{Provider: ProviderKindGemini, Data: data})
+	}
+	return content, nil
+}
+
+func isToolUse(block ContentBlock) bool {
+	_, isCall := block.(ToolUseBlock)
+	return isCall
 }
 
 // geminiFirstCandidate is the first candidate of an answer, nil when it is no object; listed reports
@@ -1287,19 +1296,7 @@ func (t *geminiStreamTranslator) candidateChunks(
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(part) > 0 {
-			if t.textSigned && isTextPiece(part[0]) {
-				part = slices.Insert(part, 0, StreamingChunk(TextStopChunk{}))
-			}
-			_, t.textSigned = part[len(part)-1].(TextSignatureChunk)
-		}
-		part = t.blocks.after(part, t.signatures)
-		if len(part) > 0 {
-			if _, signed := part[len(part)-1].(ThinkingSignatureChunk); signed {
-				t.signatures++
-			}
-		}
-		chunks = append(chunks, part...)
+		chunks = append(chunks, t.withStops(part)...)
 	}
 	t.grounding.add(cand)
 	frStr, ok := jsonString(cand, "finishReason")
@@ -1313,6 +1310,24 @@ func (t *geminiStreamTranslator) candidateChunks(
 		chunks = append(chunks, ProviderToolChunk{Provider: ProviderKindGemini, Data: data})
 	}
 	return chunks, mapGeminiFinishReason(frStr), nil
+}
+
+// withStops is the chunks of one part with the stops of the blocks they end: a signature closes the text and the
+// thought before it.
+func (t *geminiStreamTranslator) withStops(part []StreamingChunk) []StreamingChunk {
+	if len(part) > 0 {
+		if t.textSigned && isTextPiece(part[0]) {
+			part = slices.Insert(part, 0, StreamingChunk(TextStopChunk{}))
+		}
+		_, t.textSigned = part[len(part)-1].(TextSignatureChunk)
+	}
+	part = t.blocks.after(part, t.signatures)
+	if len(part) > 0 {
+		if _, signed := part[len(part)-1].(ThinkingSignatureChunk); signed {
+			t.signatures++
+		}
+	}
+	return part
 }
 
 // isTextPiece is true for a chunk that adds to a text block.

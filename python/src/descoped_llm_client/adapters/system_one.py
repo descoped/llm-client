@@ -419,7 +419,7 @@ def _usage(usage: object) -> DecisionUsage | None:
     for name, value in usage.items():
         match name:
             case "input_tokens" | "output_tokens":
-                pass
+                pass  # counts, read above
             case "input_tokens_details":
                 if isinstance(value, dict):
                     details = {k: v for k, v in value.items() if k != "cached_tokens"}
@@ -468,9 +468,7 @@ def _read_answer(question: Question, answer: dict[str, Any]) -> Answer:
             )
         case ChoiceQuestion(options=options):
             names = [option.name for option in options]
-            choice = _take(answer, "choice")
-            if choice is not None and (not isinstance(choice, str) or choice not in names):
-                raise fail("choice is not the name of an option")
+            choice = _choice(answer, names, fail)
             probabilities = _take(answer, "probabilities")
             return ChoiceAnswer(
                 id=id_,
@@ -489,16 +487,12 @@ def _read_answer(question: Question, answer: dict[str, Any]) -> Answer:
         case ScoreQuestion(levels=levels):
             # The levels again by index: the caller has them.
             answer.pop("legend", None)
-            top = len(levels) - 1
-            score = _take(answer, "score")
-            read_score = None if score is None else _number(score, top)
-            if score is not None and read_score is None:
-                raise fail(f"score is not a number from 0 to {top}")
+            score = _score(answer, len(levels) - 1, fail)
             probabilities = _take(answer, "probabilities")
             indexes = [str(i) for i in range(len(levels))]
             return ScoreAnswer(
                 id=id_,
-                score=read_score,
+                score=score,
                 probabilities=(
                     None if probabilities is None else _keyed(probabilities, indexes, fail)
                 ),
@@ -507,6 +501,29 @@ def _read_answer(question: Question, answer: dict[str, Any]) -> Answer:
             )
         case _:
             assert_never(question)
+
+
+def _choice(
+    answer: dict[str, Any], names: list[str], fail: Callable[[str], LlmProviderError]
+) -> str | None:
+    """The option the answer names, taken out of it."""
+    choice = _take(answer, "choice")
+    if choice is not None and (not isinstance(choice, str) or choice not in names):
+        raise fail("choice is not the name of an option")
+    return choice
+
+
+def _score(
+    answer: dict[str, Any], top: int, fail: Callable[[str], LlmProviderError]
+) -> float | None:
+    """The score of the answer, from 0 to ``top``, taken out of it."""
+    stated = _take(answer, "score")
+    if stated is None:
+        return None
+    score = _number(stated, top)
+    if score is None:
+        raise fail(f"score is not a number from 0 to {top}")
+    return score
 
 
 def _take(answer: dict[str, Any], name: str) -> Any:

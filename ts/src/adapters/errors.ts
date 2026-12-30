@@ -209,7 +209,7 @@ function namedFields(error: Record<string, unknown> | undefined): NamedFields {
 }
 
 /** A body as a JSON object, or `undefined`: its text is then no error message to match a rule against. */
-function jsonObject(raw: string): Record<string, unknown> | undefined {
+export function jsonObject(raw: string): Record<string, unknown> | undefined {
   try {
     return asRecord(parseWireJson(raw));
   } catch {
@@ -241,14 +241,13 @@ export function openAiDialectError(resp: ErrorResponse, model: string): LlmClien
   if (resp.status === 400 && isContextOverflow(code, type, message)) {
     return LlmClientError.contextExceeded(model);
   }
-  // Not for a refused redirect, whose body says nothing about the call.
-  if (resp.status >= 400 && code !== undefined) {
-    if (REFUSED_PROMPT_CODES.has(code)) {
-      return LlmClientError.filtered({ kind: "safety" });
-    }
-    if (!isOpenRouter && isOpenAiQuotaCode(code)) {
-      return LlmClientError.rateLimited("quota", retryAfterSeconds(resp), text);
-    }
+  // The body of a refused redirect says nothing about the call.
+  const aboutCall = resp.status >= 400;
+  if (aboutCall && code !== undefined && REFUSED_PROMPT_CODES.has(code)) {
+    return LlmClientError.filtered({ kind: "safety" });
+  }
+  if (aboutCall && !isOpenRouter && isOpenAiQuotaCode(code)) {
+    return LlmClientError.rateLimited("quota", retryAfterSeconds(resp), text);
   }
   const err = classifyGenericStatus(resp, text);
   // Without a code the text of an error after a `2xx` head names the type (spec §2.6).

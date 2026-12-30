@@ -73,12 +73,7 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		a.flushText()
 		return nil
 	case CitationChunk:
-		// Of the open text block, or else of the last one in the content.
-		if a.textBuf.Len() > 0 {
-			a.citationsBuf = append(a.citationsBuf, c.Citation)
-		} else {
-			citeLastText(a.content, c.Citation)
-		}
+		a.addCitation(c.Citation)
 		return nil
 	case ThinkingDeltaChunk:
 		a.flushText()
@@ -113,18 +108,7 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 		a.content = append(a.content, ProviderToolBlock{Provider: c.Provider, Data: c.Data})
 		return nil
 	case ToolUseStartChunk:
-		a.flushText()
-		a.flushThinking()
-		if a.toolUseBuf != nil {
-			return &AggregatorError{Kind: AggErrOverlappingToolUseStart}
-		}
-		a.toolUseBuf = &toolUseInFlight{
-			id:        c.ID,
-			name:      c.Name,
-			toolset:   c.Toolset,
-			namespace: c.Namespace,
-		}
-		return nil
+		return a.startToolUse(c)
 	case ToolUseDeltaChunk:
 		if a.toolUseBuf == nil {
 			return &AggregatorError{Kind: AggErrUnstartedToolUseDelta}
@@ -155,6 +139,31 @@ func (a *StreamAggregator) Push(chunk StreamingChunk) error {
 	// *TextDeltaChunk satisfies StreamingChunk but matches no case above). The caller's stream is
 	// wrong, not the library's invariant, so it is a parse error, never a panic.
 	return fmt.Errorf("unsupported streaming chunk %T", chunk)
+}
+
+// addCitation adds a citation to the open text block, or else to the last one in the content.
+func (a *StreamAggregator) addCitation(citation Citation) {
+	if a.textBuf.Len() > 0 {
+		a.citationsBuf = append(a.citationsBuf, citation)
+	} else {
+		citeLastText(a.content, citation)
+	}
+}
+
+// startToolUse opens a tool call, which ends the text and the thinking before it.
+func (a *StreamAggregator) startToolUse(c ToolUseStartChunk) error {
+	a.flushText()
+	a.flushThinking()
+	if a.toolUseBuf != nil {
+		return &AggregatorError{Kind: AggErrOverlappingToolUseStart}
+	}
+	a.toolUseBuf = &toolUseInFlight{
+		id:        c.ID,
+		name:      c.Name,
+		toolset:   c.Toolset,
+		namespace: c.Namespace,
+	}
+	return nil
 }
 
 // finishToolUse closes the tool call in flight: its streamed arguments become the block's input,

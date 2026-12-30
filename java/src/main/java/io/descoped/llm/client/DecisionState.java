@@ -62,10 +62,10 @@ public sealed interface DecisionState
         JsonWriter out = new JsonWriter();
         switch (this) {
             case Text(var text) -> out.put("kind", "text").put("text", text);
-            case Json(var value) -> out.put("kind", "json").put("value", value);
+            case Json(var value) -> out.put("kind", "json").put(Json.VALUE_KEY, value);
             case Parts(var parts) ->
                     out.put("kind", "parts")
-                            .put("parts", parts.stream().map(StatePart::toJson).toList());
+                            .put(Parts.PARTS_KEY, parts.stream().map(StatePart::toJson).toList());
         }
         return out.build();
     }
@@ -87,22 +87,23 @@ public sealed interface DecisionState
                                                 .toException());
         return switch (kind) {
             case "text" ->
-                    new Text(
-                            JsonFields.of(value, "DecisionState", Set.of("kind", "text"))
-                                    .string("text"));
+                    new Text(read(value, Set.of("kind", "text")).string("text"));
             case "json" ->
                     new Json(
-                            JsonFields.of(value, "DecisionState", Set.of("kind", "value"))
-                                    .value("value"));
+                            read(value, Set.of("kind", Json.VALUE_KEY)).value(Json.VALUE_KEY));
             case "parts" ->
                     new Parts(
-                            JsonFields.of(value, "DecisionState", Set.of("kind", "parts"))
-                                    .list("parts", StatePart::fromJson));
+                            read(value, Set.of("kind", Parts.PARTS_KEY))
+                                    .list(Parts.PARTS_KEY, StatePart::fromJson));
             default ->
                     throw new LlmProviderError.Configuration(
                                     "unknown DecisionState kind '" + kind + "'")
                             .toException();
         };
+    }
+
+    private static JsonFields read(JsonValue value, Set<String> known) {
+        return JsonFields.of(value, "DecisionState", known);
     }
 
     /**
@@ -123,9 +124,11 @@ public sealed interface DecisionState
      * @param value the state
      */
     record Json(JsonValue value) implements DecisionState {
+        private static final String VALUE_KEY = "value";
+
         /** Compact constructor checking the value. */
         public Json {
-            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(value, VALUE_KEY);
         }
     }
 
@@ -136,9 +139,11 @@ public sealed interface DecisionState
      * @param parts the parts, at least one
      */
     record Parts(List<StatePart> parts) implements DecisionState {
+        private static final String PARTS_KEY = "parts";
+
         /** Compact constructor taking an immutable copy of the parts. */
         public Parts {
-            parts = List.copyOf(Objects.requireNonNull(parts, "parts"));
+            parts = List.copyOf(Objects.requireNonNull(parts, PARTS_KEY));
         }
     }
 }

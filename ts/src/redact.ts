@@ -26,7 +26,7 @@ export class Secrets {
       }
     }
     // The longer first, so that a secret that holds another is replaced whole.
-    this.#secrets = secrets.sort((a, b) => b.bytes.length - a.bytes.length);
+    this.#secrets = secrets.toSorted((a, b) => b.bytes.length - a.bytes.length);
   }
 
   /** `error` without any of the secrets in its text: itself when it has none, else a new error. */
@@ -100,6 +100,6 @@ export class Secrets {
 
 /** Whether `text` holds `bytes` at `at`; compared unit by unit, so that no string of the secret is made. */
 function startsWithAt(text: string, at: number, bytes: Uint8Array): boolean {
-  // Past the end of the text `charCodeAt` gives NaN, which equals no byte.
-  return bytes.every((byte, i) => text.charCodeAt(at + i) === byte);
+  // Past the end of the text `codePointAt` gives `undefined`, which equals no byte.
+  return bytes.every((byte, i) => text.codePointAt(at + i) === byte);
 }

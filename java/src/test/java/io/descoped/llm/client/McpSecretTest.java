@@ -112,8 +112,9 @@ final class McpSecretTest {
                         "http://127.0.0.1:9",
                         ClientOptions.builder().observer(observer).build())) {
             CancellationToken none = CancellationToken.none();
+            Chat chat = provider.chat().orElseThrow();
             LlmProviderException ex =
-                    assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request, none));
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
             assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
             assertFalse(ex.getMessage().contains(TOKEN));
         }

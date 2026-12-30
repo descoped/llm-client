@@ -2619,7 +2619,7 @@ class LlmResponse:
         for block in self.content:
             match block:
                 case TextBlock(phase="commentary"):
-                    pass
+                    pass  # no part of the answer
                 case TextBlock(text=text):
                     if after_tool:
                         parts.clear()
@@ -2635,7 +2635,7 @@ class LlmResponse:
                     | ThinkingBlock()
                     | RedactedThinkingBlock()
                 ):
-                    pass
+                    pass  # hold no text of the answer
                 case _:
                     assert_never(block)
         return "".join(parts)

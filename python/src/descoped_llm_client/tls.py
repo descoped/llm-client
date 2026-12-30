@@ -34,6 +34,7 @@ _PRIVATE_KEYS = (b"PRIVATE KEY", b"RSA PRIVATE KEY", b"EC PRIVATE KEY")
 #: OpenSSL writes it before an EC key; the key names its curve itself.
 _EC_PARAMETERS = b"EC PARAMETERS"
 
+_KEY_OPTION = "ClientIdentity.private_key_pem"
 _KEY_RULE = "must be one unencrypted private key"
 
 
@@ -89,14 +90,12 @@ class ClientIdentity:
         chain = _read_certificates(
             "ClientIdentity.certificate_chain_pem", certificate_chain_pem, check
         )
-        self._key_buf: bytearray = bytearray(
-            _text("ClientIdentity.private_key_pem", private_key_pem)
-        )
+        self._key_buf: bytearray = bytearray(_text(_KEY_OPTION, private_key_pem))
         self._chain: bytes = chain
         self._closed: bool = False
         labels = [label for label in _BLOCK.findall(self._key_buf) if label != _EC_PARAMETERS]
         if len(labels) != 1 or labels[0] not in _PRIVATE_KEYS:
-            raise _refused("ClientIdentity.private_key_pem", _KEY_RULE)
+            raise _refused(_KEY_OPTION, _KEY_RULE)
         self._present_in(check)
 
     @property
@@ -158,7 +157,7 @@ class ClientIdentity:
 def _no_password() -> NoReturn:
     """Asked for the password of an encrypted key, which in OpenSSL's older form has the label of
     an unencrypted one. Without this OpenSSL would ask on the terminal."""
-    raise _refused("ClientIdentity.private_key_pem", _KEY_RULE)
+    raise _refused(_KEY_OPTION, _KEY_RULE)
 
 
 def _load_paths(context: ssl.SSLContext, chain_path: str, key_path: str) -> None:
@@ -211,7 +210,7 @@ def _pipe(data: bytes | bytearray) -> Generator[str, None, None]:
             # process that does not ignore it.
             rest = bytearray(4096)
             while reader.readinto(rest):
-                pass
+                pass  # the bytes stay in the buffer, which is wiped below
             writer.join()
             _wipe_bytearray(rest)
 

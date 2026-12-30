@@ -12,7 +12,9 @@ import java.util.Set;
  * @param data the file's bytes; the array is not copied
  */
 public record GeneratedImage(String mediaType, byte[] data) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("media_type", "data");
+    private static final String MEDIA_TYPE_KEY = "media_type";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of(MEDIA_TYPE_KEY, "data");
 
     /** Compact constructor checking for {@code null}. */
     public GeneratedImage {
@@ -43,7 +45,7 @@ public record GeneratedImage(String mediaType, byte[] data) {
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        return new JsonWriter().put("media_type", mediaType).bytes("data", data).build();
+        return new JsonWriter().put(MEDIA_TYPE_KEY, mediaType).bytes("data", data).build();
     }
 
     /**
@@ -54,6 +56,6 @@ public record GeneratedImage(String mediaType, byte[] data) {
      */
     public static GeneratedImage fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "GeneratedImage", KNOWN_FIELDS);
-        return new GeneratedImage(fields.string("media_type"), fields.bytes("data"));
+        return new GeneratedImage(fields.string(MEDIA_TYPE_KEY), fields.bytes("data"));
     }
 }

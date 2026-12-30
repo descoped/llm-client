@@ -216,8 +216,9 @@ async def test_the_trace_context_callback_may_close_the_provider() -> None:
         provider = openai_compatible(
             server.base_url, api_key="k", options=ClientOptions(trace_context=close)
         )
+        chat, request = _chat(provider), _request()
         with pytest.raises(LlmProviderError) as refused:
-            await _chat(provider).dispatch(_request())
+            await chat.dispatch(request)
         await provider.aclose()
     assert closed == [True]
     assert refused.value.kind == "configuration"
@@ -293,8 +294,9 @@ async def test_a_native_cancellation_leaves_the_trace_context_callback() -> None
         raise asyncio.CancelledError
 
     async with _plain_server().running() as server:
+        options = ClientOptions(trace_context=cancelled, limiter=OnePermit())
         with pytest.raises(asyncio.CancelledError):
-            await _ask(server.base_url, ClientOptions(trace_context=cancelled, limiter=OnePermit()))
+            await _ask(server.base_url, options)
     assert server.headers == []
     assert [o.error.kind for o in released if o.error is not None] == ["cancelled"]
 
@@ -354,8 +356,9 @@ async def test_the_alert_of_a_server_that_wants_a_certificate_is_http(stream: bo
     try:
         async with openai_compatible(base_url, api_key="k", options=options) as provider:
             chat = _chat(provider)
+            call, request = chat.dispatch_stream if stream else chat.dispatch, _request()
             with pytest.raises(LlmProviderError) as refused:
-                await (chat.dispatch_stream if stream else chat.dispatch)(_request())
+                await call(request)
     finally:
         read_by_the_client.set()
         server.join(10)
@@ -467,12 +470,11 @@ def test_a_fork_waits_until_the_pipes_are_closed(monkeypatch: pytest.MonkeyPatch
 
 
 def test_openssl_never_asks_for_a_password() -> None:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    chain = _pem("client-ec.pem").encode()
+    key = bytearray(_pem("client-ec.encrypted.key").encode())
     with pytest.raises(LlmProviderError) as refused:
-        tls._load_cert_chain(
-            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
-            _pem("client-ec.pem").encode(),
-            bytearray(_pem("client-ec.encrypted.key").encode()),
-        )
+        tls._load_cert_chain(context, chain, key)
     assert "must be one unencrypted private key" in str(refused.value)
 
 

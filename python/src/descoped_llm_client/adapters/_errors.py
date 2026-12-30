@@ -185,17 +185,26 @@ def openai_dialect_error(resp: ErrorResponse, model: str) -> LlmProviderError:
         return own
     if resp.status == 400 and _is_context_overflow(code, error_type, message):
         return LlmProviderError.context_exceeded(model=model)
-    # Not for a refused redirect, whose body says nothing about the call.
-    if resp.status >= 400:
-        if code in _REFUSED_PROMPT_CODES:
-            return LlmProviderError.filtered(SafetyCategorySafety())
-        if not is_openrouter and is_openai_quota_code(code):
-            return LlmProviderError.rate_limited(RateLimitReason.QUOTA, _delay_hint(resp), text)
+    named = _error_of_code(resp, code, text)
+    if named is not None:
+        return named
     err = classify_generic_status(resp, text)
     if resp.after_head and code is None and error_type and err.kind == "transient":
         # Without a code the text of an error after a 2xx head names the type (spec §2.6).
         return LlmProviderError.transient(status=resp.status, detail=f"{error_type}: {message}")
     return err
+
+
+def _error_of_code(resp: ErrorResponse, code: str | None, text: str) -> LlmProviderError | None:
+    """The error whose ``code`` alone says what it is: a refused prompt, or a spent quota."""
+    if resp.status < 400:
+        # A refused redirect, whose body says nothing about the call.
+        return None
+    if code in _REFUSED_PROMPT_CODES:
+        return LlmProviderError.filtered(SafetyCategorySafety())
+    if resp.kind is not ProviderKind.OPENROUTER and is_openai_quota_code(code):
+        return LlmProviderError.rate_limited(RateLimitReason.QUOTA, _delay_hint(resp), text)
+    return None
 
 
 def _delay_hint(resp: ErrorResponse) -> int | None:

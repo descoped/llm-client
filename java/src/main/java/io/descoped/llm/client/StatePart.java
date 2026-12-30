@@ -50,8 +50,9 @@ public sealed interface StatePart permits StatePart.Text, StatePart.Json, StateP
         JsonWriter out = new JsonWriter();
         switch (this) {
             case Text(var text) -> out.put("kind", "text").put("text", text);
-            case Json(var value) -> out.put("kind", "json").put("value", value);
-            case Image(var source) -> out.put("kind", "image").put("source", source.toJson());
+            case Json(var value) -> out.put("kind", "json").put(Json.VALUE_KEY, value);
+            case Image(var source) ->
+                    out.put("kind", "image").put(SharedKeys.SOURCE, source.toJson());
         }
         return out.build();
     }
@@ -74,23 +75,24 @@ public sealed interface StatePart permits StatePart.Text, StatePart.Json, StateP
                                                 .toException());
         return switch (kind) {
             case "text" ->
-                    new Text(
-                            JsonFields.of(value, "StatePart", Set.of("kind", "text"))
-                                    .string("text"));
+                    new Text(read(value, Set.of("kind", "text")).string("text"));
             case "json" ->
                     new Json(
-                            JsonFields.of(value, "StatePart", Set.of("kind", "value"))
-                                    .value("value"));
+                            read(value, Set.of("kind", Json.VALUE_KEY)).value(Json.VALUE_KEY));
             case "image" ->
                     new Image(
                             MediaSource.fromJson(
-                                    JsonFields.of(value, "StatePart", Set.of("kind", "source"))
-                                            .object("source")));
+                                    read(value, Set.of("kind", SharedKeys.SOURCE))
+                                            .object(SharedKeys.SOURCE)));
             default ->
                     throw new LlmProviderError.Configuration(
                                     "unknown StatePart kind '" + kind + "'")
                             .toException();
         };
+    }
+
+    private static JsonFields read(JsonValue value, Set<String> known) {
+        return JsonFields.of(value, "StatePart", known);
     }
 
     /**
@@ -111,9 +113,11 @@ public sealed interface StatePart permits StatePart.Text, StatePart.Json, StateP
      * @param value the value
      */
     record Json(JsonValue value) implements StatePart {
+        private static final String VALUE_KEY = "value";
+
         /** Compact constructor checking the value. */
         public Json {
-            Objects.requireNonNull(value, "value");
+            Objects.requireNonNull(value, VALUE_KEY);
         }
     }
 
@@ -125,7 +129,7 @@ public sealed interface StatePart permits StatePart.Text, StatePart.Json, StateP
     record Image(MediaSource source) implements StatePart {
         /** Compact constructor checking the source. */
         public Image {
-            Objects.requireNonNull(source, "source");
+            Objects.requireNonNull(source, SharedKeys.SOURCE);
         }
     }
 }

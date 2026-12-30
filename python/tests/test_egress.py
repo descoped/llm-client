@@ -231,8 +231,9 @@ async def test_the_first_x_should_retry_counts() -> None:
     options = ClientOptions(retry_policy=ResilientRetry(max_retries=2, backoff_base=0))
     with _server(handle) as url:
         async with openai_compatible(url, options=options) as provider:
+            chat = _chat(provider)
             with pytest.raises(LlmProviderError):
-                await _chat(provider).dispatch(REQUEST)
+                await chat.dispatch(REQUEST)
     assert requests == 1
 
 
@@ -280,8 +281,9 @@ def test_a_token_keeps_nothing_of_a_closed_event_loop() -> None:
     token = CancellationToken()
 
     async def wait() -> None:
+        waiting = token.wait()
         with pytest.raises(TimeoutError):
-            await asyncio.wait_for(token.wait(), 0.001)
+            await asyncio.wait_for(waiting, 0.001)
 
     for _ in range(3):
         asyncio.run(wait())
@@ -304,13 +306,15 @@ def test_a_provider_is_refused_on_a_second_event_loop() -> None:
         chat = _chat(provider)
         assert asyncio.run(chat.dispatch(REQUEST)).text == "pong"
         for _ in range(2):
+            call = chat.dispatch(REQUEST)
             with pytest.raises(LlmProviderError, match="event loop") as info:
-                asyncio.run(chat.dispatch(REQUEST))
+                asyncio.run(call)
             assert info.value.kind == "configuration"
         assert len(requests) == 1
         asyncio.run(provider.aclose())
+        call = chat.dispatch(REQUEST)
         with pytest.raises(LlmProviderError, match="closed"):
-            asyncio.run(chat.dispatch(REQUEST))
+            asyncio.run(call)
 
     assert limiter.held == 0
 
@@ -583,6 +587,7 @@ async def test_a_redirect_is_a_status_whatever_its_address(location: str) -> Non
 
     with _server(redirect) as base_url:
         async with openai_compatible(base_url) as provider:
+            chat = _chat(provider)
             with pytest.raises(LlmProviderError) as caught:
-                await _chat(provider).dispatch(REQUEST)
+                await chat.dispatch(REQUEST)
     assert caught.value.kind == "status"

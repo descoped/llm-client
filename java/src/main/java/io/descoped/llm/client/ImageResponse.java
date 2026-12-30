@@ -20,12 +20,16 @@ public record ImageResponse(
         @Nullable String model,
         @Nullable ImageUsage usage,
         @Nullable UpstreamRoute upstreamRoute) {
+    private static final String IMAGES_KEY = "images";
+    private static final String MODEL_KEY = "model";
+    private static final String USAGE_KEY = "usage";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("images", "model", "usage", "upstream_route");
+            Set.of(IMAGES_KEY, MODEL_KEY, USAGE_KEY, "upstream_route");
 
     /** Compact constructor taking an immutable copy of the list. */
     public ImageResponse {
-        images = List.copyOf(Objects.requireNonNull(images, "images"));
+        images = List.copyOf(Objects.requireNonNull(images, IMAGES_KEY));
     }
 
     /**
@@ -35,9 +39,9 @@ public record ImageResponse(
      */
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
-                .put("images", images.stream().map(GeneratedImage::toJson).toList())
-                .put("model", model)
-                .put("usage", usage == null ? null : usage.toJson())
+                .put(IMAGES_KEY, images.stream().map(GeneratedImage::toJson).toList())
+                .put(MODEL_KEY, model)
+                .put(USAGE_KEY, usage == null ? null : usage.toJson())
                 .route(upstreamRoute)
                 .build();
     }
@@ -51,9 +55,9 @@ public record ImageResponse(
     public static ImageResponse fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "ImageResponse", KNOWN_FIELDS);
         return new ImageResponse(
-                fields.list("images", GeneratedImage::fromJson),
-                fields.optionalString("model"),
-                fields.optionalOf("usage", ImageUsage::fromJson),
+                fields.list(IMAGES_KEY, GeneratedImage::fromJson),
+                fields.optionalString(MODEL_KEY),
+                fields.optionalOf(USAGE_KEY, ImageUsage::fromJson),
                 fields.route());
     }
 }

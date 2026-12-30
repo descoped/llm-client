@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.descoped.llm.client.egress.RetryContext;
 import io.descoped.llm.client.egress.RetryDecision;
 import io.descoped.llm.client.egress.RetryPolicy;
 import io.descoped.llm.client.error.AggregatorException;
@@ -40,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -61,10 +61,14 @@ class RepeatedSecretTest {
     /** Admits every attempt and keeps the outcome each permit is released with. */
     private static final class Outcomes implements Limiter {
         final List<AttemptOutcome> released = new CopyOnWriteArrayList<>();
+        final CountDownLatch firstRelease = new CountDownLatch(1);
 
         @Override
         public Permit acquire(CallInfo call, CancellationToken cancel) {
-            return released::add;
+            return outcome -> {
+                released.add(outcome);
+                firstRelease.countDown();
+            };
         }
     }
 
@@ -160,11 +164,10 @@ class RepeatedSecretTest {
             return "http://127.0.0.1:" + listener.getLocalPort();
         }
 
-        /** Sends the error event and waits until it is there to read. */
+        /** Sends the error event. */
         void sendError() throws InterruptedException {
             release.countDown();
             assertTrue(errorSent.await(10, TimeUnit.SECONDS));
-            Thread.sleep(200);
         }
 
         @Override
@@ -202,13 +205,13 @@ class RepeatedSecretTest {
     }
 
     private static LlmProviderException drain(ChunkStream stream) {
-        return assertThrows(
-                LlmProviderException.class,
-                () -> {
-                    while (stream.next().isPresent()) {
-                        // Reads on to the error.
-                    }
-                });
+        return assertThrows(LlmProviderException.class, () -> readToEnd(stream));
+    }
+
+    private static void readToEnd(ChunkStream stream) {
+        while (stream.next().isPresent()) {
+            // Reads on to the error.
+        }
     }
 
     /** The exception says {@code text}, and no exception behind it says anything else. */
@@ -287,12 +290,9 @@ class RepeatedSecretTest {
         Outcomes limiter = new Outcomes();
         List<LlmProviderError> asked = new CopyOnWriteArrayList<>();
         RetryPolicy policy =
-                new RetryPolicy() {
-                    @Override
-                    public RetryDecision decide(RetryContext context) {
-                        asked.add(context.error());
-                        return RetryDecision.stop();
-                    }
+                context -> {
+                    asked.add(context.error());
+                    return RetryDecision.stop();
                 };
         try (Vendor vendor = Vendor.answering(500, "sent " + KEY);
                 Provider provider =
@@ -300,8 +300,9 @@ class RepeatedSecretTest {
                                 vendor,
                                 ClientOptions.builder().limiter(limiter).retryPolicy(policy).build())) {
             Chat chat = provider.chat().orElseThrow();
+            LlmRequest request = ping();
             LlmProviderException ex =
-                    assertThrows(LlmProviderException.class, () -> chat.dispatch(ping()));
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request));
             assertCleaned(ex, "sent <redacted:api_key>");
             assertEquals(List.of(ex.error()), asked);
             assertEquals(1, limiter.released.size());
@@ -333,8 +334,11 @@ class RepeatedSecretTest {
     @Test
     void aStreamOutlivesItsMcpCredentialAndStillRedacts() throws Exception {
         String start =
-                "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":"
-                        + "\"m\",\"usage\":{\"input_tokens\":1}}}\n\n";
+                """
+                event: message_start
+                data: {"type":"message_start","message":{"model":"m","usage":{"input_tokens":1}}}
+
+                """;
         ProviderCredential token = ProviderCredential.oauthBearer(TOKEN);
         try (Vendor vendor = Vendor.streaming(start, "refused " + TOKEN);
                 Provider provider = LlmProviders.anthropic(KEY, vendor.url(), null);
@@ -380,8 +384,9 @@ class RepeatedSecretTest {
             try (Vendor vendor = Vendor.saying(200, "application/json", body);
                     Provider provider = compatible(vendor, ClientOptions.DEFAULTS)) {
                 Chat chat = provider.chat().orElseThrow();
+                LlmRequest request = ping();
                 LlmProviderException ex =
-                        assertThrows(LlmProviderException.class, () -> chat.dispatch(ping()));
+                        assertThrows(LlmProviderException.class, () -> chat.dispatch(request));
                 assertInstanceOf(LlmProviderError.Parse.class, ex.error());
                 assertNoPieceOfTheKey(ex);
             }
@@ -496,15 +501,18 @@ class RepeatedSecretTest {
                 });
         assertWipedAfter(
                 (stream, cancel, _) -> {
-                    Thread.ofVirtual().start(() -> cancelSoon(cancel::cancel));
+                    CompletableFuture<Void> read =
+                            onceItReads(Thread.currentThread(), cancel::cancel);
                     drain(stream);
+                    read.join();
                 });
         assertWipedAfter(
                 (stream, _, _) -> {
                     Thread reader = Thread.currentThread();
-                    Thread.ofVirtual().start(() -> cancelSoon(reader::interrupt));
+                    CompletableFuture<Void> read = onceItReads(reader, reader::interrupt);
                     drain(stream);
                     assertTrue(Thread.interrupted());
+                    read.join();
                 });
         assertWipedAfter(
                 (stream, _, vendor) -> {
@@ -513,14 +521,30 @@ class RepeatedSecretTest {
                 });
     }
 
-    /** Once the reader waits for the next bytes. */
-    private static void cancelSoon(Runnable cancel) {
-        try {
-            Thread.sleep(200);
-        } catch (InterruptedException _) {
-            return;
+    /**
+     * Runs {@code cancel} on another thread once {@code reader} waits for the next bytes, and also when
+     * it never does, so that the reader ends; the result then fails.
+     */
+    private static CompletableFuture<Void> onceItReads(Thread reader, Runnable cancel) {
+        return CompletableFuture.runAsync(
+                () -> {
+                    try {
+                        awaitRead(reader);
+                    } finally {
+                        cancel.run();
+                    }
+                },
+                Thread::startVirtualThread);
+    }
+
+    /** Waits until {@code reader} waits for bytes: a read is a wait with a time limit. */
+    static void awaitRead(Thread reader) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (reader.getState() != Thread.State.TIMED_WAITING) {
+            assertTrue(System.nanoTime() < deadline, "the reader never waited");
+            Thread.onSpinWait();
+            Thread.yield();
         }
-        cancel.run();
     }
 
     @Test
@@ -533,8 +557,9 @@ class RepeatedSecretTest {
                 Provider provider = compatible(vendor, options);
                 ChunkStream stream =
                         provider.chat().orElseThrow().dispatchStream(request, cancel)) {
-            Thread.ofVirtual().start(() -> cancelSoon(cancel::cancel));
+            CompletableFuture<Void> read = onceItReads(Thread.currentThread(), cancel::cancel);
             drain(stream);
+            read.join();
             assertEquals(1, outcomes.released.size());
             assertEquals(new LlmProviderError.Cancelled(), outcomes.released.getFirst().error());
         }
@@ -559,11 +584,14 @@ class RepeatedSecretTest {
                         loopback("http://127.0.0.1:" + listener.getLocalPort(), options)) {
             Thread.ofVirtual().start(() -> streamUntilGone(listener, gone));
             provider.chat().orElseThrow().dispatchStream(request);
-            for (int i = 0; i < 100 && (gone.getCount() > 0 || outcomes.released.isEmpty()); i++) {
+            boolean dropped = false;
+            for (int i = 0; i < 100 && !dropped; i++) {
                 System.gc();
-                Thread.sleep(50);
+                dropped =
+                        gone.await(50, TimeUnit.MILLISECONDS)
+                                && outcomes.firstRelease.await(50, TimeUnit.MILLISECONDS);
             }
-            assertEquals(0, gone.getCount());
+            assertTrue(dropped);
             assertEquals(new LlmProviderError.Cancelled(), outcomes.released.getFirst().error());
             assertEquals(List.of(), ended);
         }

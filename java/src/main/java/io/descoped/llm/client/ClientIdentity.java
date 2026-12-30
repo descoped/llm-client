@@ -21,7 +21,7 @@ import java.util.List;
  */
 public final class ClientIdentity implements AutoCloseable {
     private static final String REDACTED = "<redacted:client_identity>";
-    private static final String CHAIN = "ClientIdentity.certificateChainPem";
+    private static final String CHAIN_OPTION = "ClientIdentity.certificateChainPem";
     private static final String KEY = "ClientIdentity.privateKeyPem";
 
     static {
@@ -99,9 +99,9 @@ public final class ClientIdentity implements AutoCloseable {
             String certificateChainPem, char[] privateKeyPem, SecretStorage storage) {
         requireNonNull(privateKeyPem, KEY);
         try {
-            requireNonNull(certificateChainPem, CHAIN);
+            requireNonNull(certificateChainPem, CHAIN_OPTION);
             requireNonNull(storage, "secret storage");
-            List<X509Certificate> chain = Pem.certificates(CHAIN, certificateChainPem);
+            List<X509Certificate> chain = Pem.certificates(CHAIN_OPTION, certificateChainPem);
             byte[] pkcs8 = ClientKey.pkcs8(chain.getFirst(), CharBuffer.wrap(privateKeyPem));
             try {
                 return new ClientIdentity(chain, SecretHolder.allocate(pkcs8, storage));

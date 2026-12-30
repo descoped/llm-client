@@ -12,5 +12,12 @@
     "file": "go/provider.go",
     "resolution": "falsepositive",
     "reason": "The call's context bounds the stream's whole life, and its Next, All (iter.Seq2) and Close (io.Closer) cannot take one: the documented exception for a context stored in a struct."
+  },
+  {
+    "key": "AaLHZVlAGZKcKLe8UgU5",
+    "rule": "go:S8242",
+    "file": "go/egress.go",
+    "resolution": "falsepositive",
+    "reason": "closing is no call's context but the provider's own lifetime, made from context.Background() in newHTTPEgress and cancelled by close; every method already takes the caller's ctx as a parameter, and no caller holds this one to pass it."
   }
 ]

@@ -13,7 +13,9 @@ import org.jspecify.annotations.Nullable;
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ChoiceOption(String name, @Nullable String description) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("name", "description");
+    private static final String DESCRIPTION_KEY = "description";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of("name", DESCRIPTION_KEY);
 
     /** Compact constructor checking the name. */
     public ChoiceOption {
@@ -37,15 +39,15 @@ public record ChoiceOption(String name, @Nullable String description) {
      * @return the new option
      */
     public ChoiceOption withDescription(String description) {
-        return new ChoiceOption(name, Objects.requireNonNull(description, "description"));
+        return new ChoiceOption(name, Objects.requireNonNull(description, DESCRIPTION_KEY));
     }
 
     JsonValue.JsonObject toJson() {
-        return new JsonWriter().put("name", name).put("description", description).build();
+        return new JsonWriter().put("name", name).put(DESCRIPTION_KEY, description).build();
     }
 
     static ChoiceOption fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "ChoiceOption", KNOWN_FIELDS);
-        return new ChoiceOption(fields.string("name"), fields.optionalString("description"));
+        return new ChoiceOption(fields.string("name"), fields.optionalString(DESCRIPTION_KEY));
     }
 }

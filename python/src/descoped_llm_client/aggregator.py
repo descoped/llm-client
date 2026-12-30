@@ -147,11 +147,7 @@ class StreamAggregator:
             case TextStopChunk():
                 self._flush_text()
             case CitationChunk(citation=citation):
-                # Of the open text block, or else of the last one in the content.
-                if self._text_buf is not None and any(self._text_buf):
-                    self._citations_buf.append(citation)
-                else:
-                    cite_last_text(self._content, citation)
+                self._cite(citation)
             case ThinkingDeltaChunk(text=text):
                 self._flush_text()
                 if (
@@ -209,6 +205,13 @@ class StreamAggregator:
                 self._upstream_route = route
             case _:
                 assert_never(chunk)
+
+    def _cite(self, citation: Citation) -> None:
+        """A citation of the open text block, or else of the last one in the content."""
+        if self._text_buf is not None and any(self._text_buf):
+            self._citations_buf.append(citation)
+        else:
+            cite_last_text(self._content, citation)
 
     def _tool_use(
         self,

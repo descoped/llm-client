@@ -11,7 +11,9 @@ import java.util.Set;
  * @param probability its probability, from 0 to 1, as the provider sent it
  */
 public record ChoiceProbability(String name, double probability) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("name", "probability");
+    private static final String PROBABILITY_KEY = "probability";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of("name", PROBABILITY_KEY);
 
     /** Compact constructor checking the name. */
     public ChoiceProbability {
@@ -19,11 +21,11 @@ public record ChoiceProbability(String name, double probability) {
     }
 
     JsonValue.JsonObject toJson() {
-        return new JsonWriter().put("name", name).put("probability", probability).build();
+        return new JsonWriter().put("name", name).put(PROBABILITY_KEY, probability).build();
     }
 
     static ChoiceProbability fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "ChoiceProbability", KNOWN_FIELDS);
-        return new ChoiceProbability(fields.string("name"), fields.number("probability"));
+        return new ChoiceProbability(fields.string("name"), fields.number(PROBABILITY_KEY));
     }
 }

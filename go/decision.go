@@ -1085,11 +1085,7 @@ func checkQuestion(question Question) error {
 		if isBlank(q.Instructions) {
 			return errNoInstructions(id)
 		}
-		if (q.TrueMeans != nil && isBlank(*q.TrueMeans)) || (q.FalseMeans != nil && isBlank(*q.FalseMeans)) {
-			return NewConfigurationError(fmt.Sprintf(
-				"question %q: true_means and false_means must not be empty when given", id))
-		}
-		return nil
+		return checkMeanings(id, q)
 	case ChoiceQuestion:
 		if isBlank(q.Instructions) {
 			return errNoInstructions(id)
@@ -1099,19 +1095,33 @@ func checkQuestion(question Question) error {
 		if isBlank(q.Instructions) {
 			return errNoInstructions(id)
 		}
-		if len(q.Levels) < 2 || len(q.Levels) > MaxScoreLevels {
-			return NewConfigurationError(fmt.Sprintf("question %q must have 2 to %d levels", id, MaxScoreLevels))
-		}
-		if slices.ContainsFunc(q.Levels, isBlank) {
-			return NewConfigurationError(fmt.Sprintf("question %q: a level must not be empty", id))
-		}
-		return nil
+		return checkScoreLevels(id, q.Levels)
 	}
 	return NewConfigurationError(fmt.Sprintf("unknown question %T", question))
 }
 
 func errNoInstructions(id string) error {
 	return NewConfigurationError(fmt.Sprintf("question %q must have instructions", id))
+}
+
+// checkMeanings refuses a blank description of yes or of no.
+func checkMeanings(id string, q YesNoQuestion) error {
+	if (q.TrueMeans != nil && isBlank(*q.TrueMeans)) || (q.FalseMeans != nil && isBlank(*q.FalseMeans)) {
+		return NewConfigurationError(fmt.Sprintf(
+			"question %q: true_means and false_means must not be empty when given", id))
+	}
+	return nil
+}
+
+// checkScoreLevels refuses fewer than 2 or more than MaxScoreLevels levels, and a blank one.
+func checkScoreLevels(id string, levels []string) error {
+	if len(levels) < 2 || len(levels) > MaxScoreLevels {
+		return NewConfigurationError(fmt.Sprintf("question %q must have 2 to %d levels", id, MaxScoreLevels))
+	}
+	if slices.ContainsFunc(levels, isBlank) {
+		return NewConfigurationError(fmt.Sprintf("question %q: a level must not be empty", id))
+	}
+	return nil
 }
 
 // checkChoiceOptions refuses fewer than 2 or more than MaxChoiceOptions options, a blank name or description, and
@@ -1152,10 +1162,10 @@ func isValidQuestionID(id string) bool {
 	return true
 }
 
-// depthExceeds reports whether a plain JSON value is nested more than max levels deep: an object or an array is
+// depthExceeds reports whether a plain JSON value is nested more than limit levels deep: an object or an array is
 // one level deeper than the deepest object or array in it, and one that holds neither is one level. It walks
 // without recursion.
-func depthExceeds(value any, max int) bool {
+func depthExceeds(value any, limit int) bool {
 	type entry struct {
 		value any
 		depth int
@@ -1173,7 +1183,7 @@ func depthExceeds(value any, max int) bool {
 		default:
 			continue
 		}
-		if top.depth > max {
+		if top.depth > limit {
 			return true
 		}
 		for _, child := range children {

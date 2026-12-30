@@ -94,23 +94,7 @@ func joinChatContent(content, pieces []ContentBlock, citations []Citation) []Con
 	// A refusal before the content is a text block of its own.
 	start := len(content)
 	for _, piece := range pieces {
-		if last := len(content) - 1; last >= 0 {
-			switch piece := piece.(type) {
-			case TextBlock:
-				if before, ok := content[last].(TextBlock); ok && last >= start {
-					before.Text += piece.Text
-					content[last] = before
-					continue
-				}
-			case ThinkingBlock:
-				if before, ok := content[last].(ThinkingBlock); ok && before.Signature == nil {
-					piece.Text = before.Text + piece.Text
-					content[last] = piece
-					continue
-				}
-			}
-		}
-		content = append(content, piece)
+		content = addChatPiece(content, piece, start)
 	}
 	for at := len(content) - 1; at >= start; at-- {
 		if text, ok := content[at].(TextBlock); ok {
@@ -120,6 +104,30 @@ func joinChatContent(content, pieces []ContentBlock, citations []Citation) []Con
 		}
 	}
 	return content
+}
+
+// addChatPiece adds one piece to the blocks: a text goes on with the text before it, from start on, and a thought with
+// the thought before it, without a signature.
+func addChatPiece(content []ContentBlock, piece ContentBlock, start int) []ContentBlock {
+	last := len(content) - 1
+	if last < 0 {
+		return append(content, piece)
+	}
+	switch piece := piece.(type) {
+	case TextBlock:
+		if before, ok := content[last].(TextBlock); ok && last >= start {
+			before.Text += piece.Text
+			content[last] = before
+			return content
+		}
+	case ThinkingBlock:
+		if before, ok := content[last].(ThinkingBlock); ok && before.Signature == nil {
+			piece.Text = before.Text + piece.Text
+			content[last] = piece
+			return content
+		}
+	}
+	return append(content, piece)
 }
 
 // chatContentParts is the content of an assistant message as a list of parts, nil when nothing in it goes back
@@ -137,13 +145,9 @@ func chatContentParts(blocks []ContentBlock, kind ProviderKind, reasoningField *
 			}
 			continue
 		case ThinkingBlock:
-			switch {
-			case b.Signature != nil && b.Provider == kind:
-				needsParts = true
-				parts = append(parts, chatThinkingPart(b.Text, b.Signature))
-			case b.Signature == nil && b.Encrypted == nil && b.Text != "":
-				needsParts = needsParts || reasoningInContent
-				parts = append(parts, chatThinkingPart(b.Text, nil))
+			if part, signed := chatThinkingInput(b, kind); part != nil {
+				needsParts = needsParts || signed || reasoningInContent
+				parts = append(parts, part)
 			}
 			continue
 		case ProviderToolBlock:
@@ -161,6 +165,18 @@ func chatContentParts(blocks []ContentBlock, kind ProviderKind, reasoningField *
 		return nil, nil
 	}
 	return parts, nil
+}
+
+// chatThinkingInput is a thinking block as the part that goes back to a provider of kind, nil when it does not: signed
+// thinking of the kind's own, or only a text.
+func chatThinkingInput(b ThinkingBlock, kind ProviderKind) (part map[string]any, signed bool) {
+	switch {
+	case b.Signature != nil && b.Provider == kind:
+		return chatThinkingPart(b.Text, b.Signature), true
+	case b.Signature == nil && b.Encrypted == nil && b.Text != "":
+		return chatThinkingPart(b.Text, nil), false
+	}
+	return nil, false
 }
 
 func chatTextPart(text string) map[string]any {

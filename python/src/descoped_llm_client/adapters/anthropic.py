@@ -845,13 +845,7 @@ def _content_block(raw: Any) -> ContentBlock | None:
             return None
         return TextBlock(text=t, citations=citations_in(b.get("citations"), _parse_citation))
     if btype == "thinking":
-        raw_t = b.get("thinking")
-        text = raw_t if isinstance(raw_t, str) else ""
-        signature = non_empty_str(b.get("signature"))
-        if not text and signature is None:
-            return None
-        provider = None if signature is None else ProviderKind.ANTHROPIC
-        return ThinkingBlock(text=text, signature=signature, provider=provider)
+        return _thinking_block(b)
     if btype == "redacted_thinking":
         d = b.get("data")
         return RedactedThinkingBlock(data=d) if isinstance(d, str) else None
@@ -859,6 +853,17 @@ def _content_block(raw: Any) -> ContentBlock | None:
         return _tool_use_block(b)
     # Every other block is kept whole, whatever its type is (spec §7).
     return ProviderToolBlock(provider=ProviderKind.ANTHROPIC, data=b)
+
+
+def _thinking_block(b: dict[str, Any]) -> ThinkingBlock | None:
+    """None for one with neither a text nor a signature."""
+    raw_text = b.get("thinking")
+    text = raw_text if isinstance(raw_text, str) else ""
+    signature = non_empty_str(b.get("signature"))
+    if not text and signature is None:
+        return None
+    provider = None if signature is None else ProviderKind.ANTHROPIC
+    return ThinkingBlock(text=text, signature=signature, provider=provider)
 
 
 def _tool_use_block(b: dict[str, Any]) -> ToolUseBlock:

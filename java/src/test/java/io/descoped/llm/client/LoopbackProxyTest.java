@@ -79,7 +79,8 @@ class LoopbackProxyTest {
                 LlmRequest request =
                         LlmRequest.builder("m", List.of(Message.user("hi")), 16).build();
                 CancellationToken none = CancellationToken.none();
-                assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request, none));
+                Chat chat = provider.chat().orElseThrow();
+                assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
             }
             assertEquals(0, proxied.get(), "the loopback request reached the proxy");
             assertEquals(0, consulted.get(), "the proxy selector was asked for a loopback URL");
@@ -171,11 +172,10 @@ class LoopbackProxyTest {
                         .build();
         try (Provider provider = LlmProviders.openaiCompatible("https://" + host, "k", options)) {
             Chat chat = provider.chat().orElseThrow();
+            CancellationToken none = CancellationToken.none();
             long started = System.nanoTime();
             LlmProviderException ended =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> chat.dispatch(request, CancellationToken.none()));
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
             Duration took = Duration.ofNanos(System.nanoTime() - started);
             assertEquals(
                     new LlmProviderError.UpstreamTimeout(UpstreamTimeoutPhase.REQUEST_DEADLINE), ended.error());
@@ -188,7 +188,7 @@ class LoopbackProxyTest {
             Socket socket;
             try {
                 socket = proxy.accept();
-            } catch (IOException closed) {
+            } catch (IOException _) {
                 return;
             }
             Thread.ofVirtual()
@@ -208,7 +208,7 @@ class LoopbackProxyTest {
                                                                 .getBytes(StandardCharsets.US_ASCII));
                                     }
                                     in.transferTo(OutputStream.nullOutputStream());
-                                } catch (IOException | InterruptedException ended) {
+                                } catch (IOException | InterruptedException _) {
                                     // The client gave up.
                                 }
                             });

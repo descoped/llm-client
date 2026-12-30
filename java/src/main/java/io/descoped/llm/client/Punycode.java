@@ -35,7 +35,7 @@ final class Punycode {
             long before = offset;
             long weight = 1;
             for (long k = 36; ; k += 36) {
-                int digit = at < encoded.length() ? digit(encoded.charAt(at++)) : -1;
+                int digit = digit(encoded, at++);
                 offset += digit * weight;
                 if (digit < 0 || offset > MAX_OFFSET) {
                     return false;
@@ -50,16 +50,26 @@ final class Punycode {
             bias = adapt(offset - before, length, length == basicLength + 1);
             codePoint += offset / length;
             offset = offset % length + 1;
-            boolean surrogate =
-                    codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE;
-            if (codePoint <= LAST_CONTROL || codePoint > Character.MAX_CODE_POINT || surrogate) {
+            if (!isAllowed(codePoint)) {
                 return false;
             }
         }
         return true;
     }
 
-    private static int digit(char c) {
+    /** Whether a label may hold the decoded code point: no control, no surrogate. */
+    private static boolean isAllowed(long codePoint) {
+        boolean surrogate =
+                codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE;
+        return codePoint > LAST_CONTROL && codePoint <= Character.MAX_CODE_POINT && !surrogate;
+    }
+
+    /** The value of the digit at {@code at}, or -1 at the end and for any other character. */
+    private static int digit(String encoded, int at) {
+        if (at >= encoded.length()) {
+            return -1;
+        }
+        char c = encoded.charAt(at);
         if (c >= 'a' && c <= 'z') {
             return c - 'a';
         }

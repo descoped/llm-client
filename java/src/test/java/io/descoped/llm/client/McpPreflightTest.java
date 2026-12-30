@@ -26,7 +26,8 @@ final class McpPreflightTest {
         try (Provider provider =
                 LlmProviders.anthropic("sk-ant-test", "http://127.0.0.1:9", null)) {
             CancellationToken none = CancellationToken.none();
-            return assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request, none))
+            Chat chat = provider.chat().orElseThrow();
+            return assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none))
                     .error();
         }
     }

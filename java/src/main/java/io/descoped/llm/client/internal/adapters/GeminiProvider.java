@@ -26,7 +26,6 @@ import io.descoped.llm.client.ProviderKind;
 import io.descoped.llm.client.ProviderProfile;
 import io.descoped.llm.client.ProviderTool;
 import io.descoped.llm.client.ResponseFormat;
-import io.descoped.llm.client.Role;
 import io.descoped.llm.client.SafetyCategory;
 import io.descoped.llm.client.SpeechGenerator;
 import io.descoped.llm.client.SpeechRequest;
@@ -111,6 +110,14 @@ public final class GeminiProvider implements Provider {
     private static final String THOUGHT_SIGNATURE = "thoughtSignature";
     private static final String FUNCTION_CALL = "functionCall";
 
+    // Fields of an answer and of a stream's event.
+    private static final String CANDIDATES_KEY = "candidates";
+    private static final String FINISH_REASON_KEY = "finishReason";
+    private static final String PROMPT_FEEDBACK_KEY = "promptFeedback";
+
+    /** The vendor's name in an error. */
+    private static final String VENDOR = "Gemini";
+
     private final ProviderProfile profile;
     private final ProviderAuthMode authMode;
     private final AdapterSupport.AuthHeaderApplier authApplier;
@@ -145,12 +152,12 @@ public final class GeminiProvider implements Provider {
                         profile,
                         authApplier::copySecret);
         this.lifecycle = new ProviderLifecycle(egress, authApplier);
+        Set<ChatCapability> published =
+                authMode == ProviderAuthMode.GCP_ADC ? VERTEX_CAPABILITIES : DEFAULT_CAPABILITIES;
         this.capabilities =
                 options.chatCapabilitiesOverride() != null
                         ? options.chatCapabilitiesOverride()
-                        : authMode == ProviderAuthMode.GCP_ADC
-                                ? VERTEX_CAPABILITIES
-                                : DEFAULT_CAPABILITIES;
+                        : published;
     }
 
     private URI endpointUri(String model, boolean stream) {
@@ -252,7 +259,7 @@ public final class GeminiProvider implements Provider {
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(model, false), tokens.encode(wire), false),
                     resp -> classifyError(resp, model),
-                    body -> parseBody(readAnswer(body, "Gemini", model), model),
+                    body -> parseBody(readAnswer(body, VENDOR, model), model),
                     LlmResponse::usage);
         }
 
@@ -1105,8 +1112,8 @@ public final class GeminiProvider implements Provider {
     }
 
     private static LlmResponse parseBody(JsonValue.JsonObject obj, String fallbackModel) {
-        if (obj.getArray("candidates").isEmpty() && obj.getObject("promptFeedback").isEmpty()) {
-            throw AdapterSupport.noAnswer("Gemini", "candidates");
+        if (obj.getArray(CANDIDATES_KEY).isEmpty() && obj.getObject(PROMPT_FEEDBACK_KEY).isEmpty()) {
+            throw AdapterSupport.noAnswer(VENDOR, CANDIDATES_KEY);
         }
         String modelId =
                 obj.getString("modelVersion").filter(s -> !s.isEmpty()).orElse(fallbackModel);
@@ -1116,18 +1123,18 @@ public final class GeminiProvider implements Provider {
                 metadata.flatMap(m -> AdapterSupport.nonEmpty(m, SERVICE_TIER)).orElse(null);
 
         Optional<JsonValue.JsonObject> candOpt =
-                obj.getArray("candidates")
+                obj.getArray(CANDIDATES_KEY)
                         .filter(arr -> !arr.isEmpty())
                         .flatMap(arr -> arr.get(0).asObject());
         if (candOpt.isEmpty()) {
             FinishReason fr =
-                    obj.getObject("promptFeedback")
+                    obj.getObject(PROMPT_FEEDBACK_KEY)
                             .flatMap(p -> AdapterSupport.nonEmpty(p, "blockReason"))
                             .map(GeminiProvider::mapFinishReason)
                             .orElseThrow(
                                     () ->
                                             AdapterSupport.noAnswer(
-                                                    "Gemini", "candidate or blockReason"));
+                                                    VENDOR, "candidate or blockReason"));
             return new LlmResponse(List.of(), fr, usage, modelId, serviceTier, null);
         }
 
@@ -1149,9 +1156,9 @@ public final class GeminiProvider implements Provider {
                                         new ContentBlock.ProviderTool(ProviderKind.GEMINI, data)));
 
         FinishReason finishReason =
-                AdapterSupport.nonEmpty(cand, "finishReason")
+                AdapterSupport.nonEmpty(cand, FINISH_REASON_KEY)
                         .map(GeminiProvider::mapFinishReason)
-                        .orElseThrow(() -> AdapterSupport.noAnswer("Gemini", "finishReason"));
+                        .orElseThrow(() -> AdapterSupport.noAnswer(VENDOR, FINISH_REASON_KEY));
         boolean sawToolCall = content.stream().anyMatch(ContentBlock.ToolUse.class::isInstance);
         if (sawToolCall && finishReason instanceof FinishReason.EndTurn) {
             finishReason = FinishReason.TOOL_USE;
@@ -1166,22 +1173,31 @@ public final class GeminiProvider implements Provider {
     private static void addPiece(
             List<ContentBlock> content, ContentBlock block, GeminiGrounding grounding) {
         ContentBlock last = content.isEmpty() ? null : content.getLast();
-        if (block instanceof ContentBlock.Text(var text, _, _, var signature)) {
-            if (last instanceof ContentBlock.Text(var open, _, _, var signed) && signed == null) {
+        switch (block) {
+            case ContentBlock.Text(var text, _, _, var signature) -> {
+                if (last instanceof ContentBlock.Text(var open, _, _, var signed)
+                        && signed == null) {
+                    content.set(
+                            content.size() - 1,
+                            new ContentBlock.Text(open + text, List.of(), null, signature));
+                    return;
+                }
+            }
+            case ContentBlock.Thinking(var text, var signature, _, var provider)
+                    when last instanceof ContentBlock.Thinking(var open, var signed, _, _)
+                            && signed == null -> {
                 content.set(
                         content.size() - 1,
-                        new ContentBlock.Text(open + text, List.of(), null, signature));
+                        new ContentBlock.Thinking(open + text, signature, null, provider));
                 return;
             }
-        } else if (block instanceof ContentBlock.Thinking(var text, var signature, _, var provider)
-                && last instanceof ContentBlock.Thinking(var open, var signed, _, _)
-                && signed == null) {
-            content.set(
-                    content.size() - 1,
-                    new ContentBlock.Thinking(open + text, signature, null, provider));
-            return;
-        } else {
-            grounding.closeText();
+            case ContentBlock.Thinking _,
+                    ContentBlock.RedactedThinking _,
+                    ContentBlock.Media _,
+                    ContentBlock.ToolUse _,
+                    ContentBlock.ToolResult _,
+                    ContentBlock.ProviderTool _ ->
+                    grounding.closeText();
         }
         content.add(block);
     }
@@ -1204,15 +1220,13 @@ public final class GeminiProvider implements Provider {
         String sig = AdapterSupport.nonEmpty(p, THOUGHT_SIGNATURE).orElse(null);
         String text = p.getString("text").orElse("");
         return switch (PartForm.of(p)) {
-            case THOUGHT ->
-                    text.isEmpty() && sig == null
-                            ? Optional.empty()
-                            : Optional.of(
-                                    new ContentBlock.Thinking(
-                                            text,
-                                            sig,
-                                            null,
-                                            sig == null ? null : ProviderKind.GEMINI));
+            case THOUGHT -> {
+                if (text.isEmpty() && sig == null) {
+                    yield Optional.empty();
+                }
+                ProviderKind signer = sig == null ? null : ProviderKind.GEMINI;
+                yield Optional.of(new ContentBlock.Thinking(text, sig, null, signer));
+            }
             case CALL -> {
                 JsonValue.JsonObject fc = p.getObject(FUNCTION_CALL).orElseThrow();
                 String name = fc.getString("name").orElse("");
@@ -1288,7 +1302,7 @@ public final class GeminiProvider implements Provider {
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Gemini");
+            JsonValue.JsonObject val = AdapterSupport.readEvent(data, VENDOR);
             // Before anything that can fail: an event that fails states its usage too (spec §6.5).
             Optional<JsonValue.JsonObject> metadata = val.getObject(USAGE_METADATA);
             metadata.ifPresent(usage::add);
@@ -1302,13 +1316,13 @@ public final class GeminiProvider implements Provider {
                     .ifPresent(mv -> chunks.add(new StreamingChunk.ModelId(mv)));
 
             Optional<JsonValue.JsonObject> candOpt =
-                    val.getArray("candidates")
+                    val.getArray(CANDIDATES_KEY)
                             .filter(arr -> !arr.isEmpty())
                             .flatMap(arr -> arr.get(0).asObject());
             FinishReason finishReason =
                     candOpt.isPresent()
                             ? translateCandidate(candOpt.get(), chunks)
-                            : val.getObject("promptFeedback")
+                            : val.getObject(PROMPT_FEEDBACK_KEY)
                                     .flatMap(p -> AdapterSupport.nonEmpty(p, "blockReason"))
                                     .map(GeminiProvider::mapFinishReason)
                                     .orElse(null);
@@ -1345,7 +1359,7 @@ public final class GeminiProvider implements Provider {
                 chunks.addAll(part);
             }
             grounding.add(cand);
-            Optional<String> frOpt = AdapterSupport.nonEmpty(cand, "finishReason");
+            Optional<String> frOpt = AdapterSupport.nonEmpty(cand, FINISH_REASON_KEY);
             if (frOpt.isEmpty()) {
                 return null;
             }
@@ -1400,7 +1414,9 @@ public final class GeminiProvider implements Provider {
                     grounding.closeText();
                     chunks.add(new StreamingChunk.ProviderTool(ProviderKind.GEMINI, p));
                 }
-                case EMPTY -> {}
+                case EMPTY -> {
+                    // The part holds nothing.
+                }
             }
         }
 

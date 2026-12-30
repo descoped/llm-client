@@ -305,13 +305,13 @@ class TransportOptionsTest {
                                     return null;
                                 })
                         .build();
-        McpServer server = new McpServer("docs", "https://mcp.example").withAuthorization(token);
+        McpServer docs = new McpServer("docs", "https://mcp.example").withAuthorization(token);
         try (Provider provider =
                 LlmProviders.anthropic("sk-test", "http://127.0.0.1:1", options)) {
             Chat chat = provider.chat().orElseThrow();
             LlmRequest request =
                     LlmRequest.builder("m", List.of(Message.user("ping")), 16)
-                            .providerTools(List.of(new ProviderTool.Mcp(List.of(server))))
+                            .providerTools(List.of(new ProviderTool.Mcp(List.of(docs))))
                             .build();
             LlmProviderException ex =
                     assertThrows(LlmProviderException.class, () -> chat.dispatch(request));

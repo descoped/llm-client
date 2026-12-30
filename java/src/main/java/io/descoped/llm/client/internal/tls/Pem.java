@@ -81,12 +81,7 @@ public final class Pem {
                 CharSequence line = pem.subSequence(at, end);
                 at = end + 1;
                 if (label == null) {
-                    if (BEGINS.matcher(line).lookingAt()) {
-                        label = label(BEGIN, line);
-                        if (label == null) {
-                            throw unreadable(option);
-                        }
-                    }
+                    label = opened(option, line);
                 } else if (label.equals(label(END, line))) {
                     blocks.add(new Block(label, decode(option, base64, filled)));
                     label = null;
@@ -126,6 +121,18 @@ public final class Pem {
             end++;
         }
         return end;
+    }
+
+    /** The label of the block that {@code line} opens, or {@code null} for text outside a block. */
+    private static @Nullable String opened(String option, CharSequence line) {
+        if (!BEGINS.matcher(line).lookingAt()) {
+            return null;
+        }
+        String label = label(BEGIN, line);
+        if (label == null) {
+            throw unreadable(option);
+        }
+        return label;
     }
 
     /** The label of a block's first or last line, or {@code null} when {@code line} is not one. */

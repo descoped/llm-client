@@ -27,13 +27,18 @@ public record DecisionResponse(
         @Nullable DecisionUsage usage,
         @Nullable UpstreamRoute upstreamRoute,
         JsonValue.JsonObject vendor) {
+    private static final String MODEL_KEY = "model";
+    private static final String ANSWERS_KEY = "answers";
+    private static final String USAGE_KEY = "usage";
+    private static final String VENDOR_KEY = "vendor";
+
     private static final Set<String> KNOWN_FIELDS =
-            Set.of("model", "answers", "usage", "upstream_route", "vendor");
+            Set.of(MODEL_KEY, ANSWERS_KEY, USAGE_KEY, "upstream_route", VENDOR_KEY);
 
     /** Compact constructor taking an immutable copy of the answers. */
     public DecisionResponse {
-        answers = List.copyOf(Objects.requireNonNull(answers, "answers"));
-        Objects.requireNonNull(vendor, "vendor");
+        answers = List.copyOf(Objects.requireNonNull(answers, ANSWERS_KEY));
+        Objects.requireNonNull(vendor, VENDOR_KEY);
     }
 
     /**
@@ -54,11 +59,11 @@ public record DecisionResponse(
      */
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
-                .put("model", model)
-                .put("answers", answers.stream().map(Answer::toJson).toList())
-                .put("usage", usage == null ? null : usage.toJson())
+                .put(MODEL_KEY, model)
+                .put(ANSWERS_KEY, answers.stream().map(Answer::toJson).toList())
+                .put(USAGE_KEY, usage == null ? null : usage.toJson())
                 .route(upstreamRoute)
-                .nonEmpty("vendor", vendor)
+                .nonEmpty(VENDOR_KEY, vendor)
                 .build();
     }
 
@@ -71,10 +76,10 @@ public record DecisionResponse(
     public static DecisionResponse fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "DecisionResponse", KNOWN_FIELDS);
         return new DecisionResponse(
-                fields.optionalString("model"),
-                fields.list("answers", Answer::fromJson),
-                fields.optionalOf("usage", DecisionUsage::fromJson),
+                fields.optionalString(MODEL_KEY),
+                fields.list(ANSWERS_KEY, Answer::fromJson),
+                fields.optionalOf(USAGE_KEY, DecisionUsage::fromJson),
                 fields.route(),
-                fields.objectOrEmpty("vendor"));
+                fields.objectOrEmpty(VENDOR_KEY));
     }
 }

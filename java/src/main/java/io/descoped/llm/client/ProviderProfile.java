@@ -413,26 +413,25 @@ public final class ProviderProfile {
 
     /** A host, an IPv6 one with its brackets, and the port after it, if any. */
     private static final Pattern HOST_AND_PORT =
-            Pattern.compile("(\\[[^\\]]*\\]|[^:\\[][^:]*)(?::([0-9]*))?");
+            Pattern.compile("(\\[[^\\]]*\\]|[^:\\[][^:]*)(?::(\\d*))?");
 
-    private static final Pattern PORT = Pattern.compile("0*[1-9][0-9]{0,4}");
+    private static final Pattern PORT = Pattern.compile("0*[1-9]\\d{0,4}");
 
     /** The longest label and host name DNS carries (RFC 1035 section 2.3.4). */
     private static final int MAX_LABEL = 63;
 
     private static final int MAX_NAME = 253;
 
-    private static final Pattern LABEL =
-            Pattern.compile("[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?");
+    private static final Pattern LABEL = Pattern.compile("\\w(?:[\\w-]*\\w)?");
 
     /**
      * The last label of a host that URL parsers read as an IPv4 address (WHATWG URL, "ends in a
      * number").
      */
-    private static final Pattern NUMBER = Pattern.compile("[0-9]+|0[xX][0-9A-Fa-f]*");
+    private static final Pattern NUMBER = Pattern.compile("\\d+|0[xX][0-9A-Fa-f]*");
 
     private static final Pattern IPV4 =
-            Pattern.compile("(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?!$)|$)){4}");
+            Pattern.compile("(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?:\\.(?!$)|$)){4}");
 
     /** What an RFC 3986 path has no place for, a {@code %} without two hexadecimal digits included. */
     private static final Pattern NOT_IN_PATH =
@@ -461,19 +460,7 @@ public final class ProviderProfile {
         Matcher written = AUTHORITY.matcher(afterScheme);
         String authority = written.lookingAt() ? written.group() : "";
         String path = afterScheme.substring(authority.length());
-        // ASCII only (an IDNA mapping would turn it into another host), and no '\' (read as a path
-        // delimiter) or '%' (decoded into the host).
-        if (authority.chars().anyMatch(c -> c > 0x7F)) {
-            throw invalidBaseUrl(
-                    "base_url host must be ASCII; write an internationalized host in its IDNA form"
-                            + " (xn--)");
-        }
-        if (authority.indexOf('\\') >= 0 || authority.indexOf('%') >= 0) {
-            throw invalidBaseUrl("base_url authority must not contain '\\' or '%'");
-        }
-        if (authority.indexOf('@') >= 0) {
-            throw invalidBaseUrl("base_url must not contain userinfo");
-        }
+        checkAuthority(authority);
         if (path.indexOf('?') >= 0 || path.indexOf('#') >= 0) {
             throw invalidBaseUrl("base_url must not contain query or fragment");
         }
@@ -496,20 +483,44 @@ public final class ProviderProfile {
         if (NOT_IN_PATH.matcher(path).find()) {
             throw invalidBaseUrl("base_url path must be percent-encoded (RFC 3986)");
         }
-        // java.net.http sends only to a server-based authority; java.net.URI reads one it cannot
-        // address (my_host.example.com, api.1st) as registry-based, with no host.
-        try {
-            if (new URI(raw).getHost() == null) {
-                throw invalidBaseUrl("java.net.URI cannot address the host of base_url");
-            }
-        } catch (URISyntaxException _) {
-            throw invalidBaseUrl("malformed URL");
-        }
+        checkAddressable(raw);
         int end = raw.length();
         while (raw.charAt(end - 1) == '/') {
             end--;
         }
         return new ValidatedUrl(raw.substring(0, end), loopback);
+    }
+
+    /**
+     * ASCII only (an IDNA mapping would turn it into another host), no {@code \} (read as a path
+     * delimiter) or {@code %} (decoded into the host), and no userinfo.
+     */
+    private static void checkAuthority(String authority) {
+        if (authority.chars().anyMatch(c -> c > 0x7F)) {
+            throw invalidBaseUrl(
+                    "base_url host must be ASCII; write an internationalized host in its IDNA form"
+                            + " (xn--)");
+        }
+        if (authority.indexOf('\\') >= 0 || authority.indexOf('%') >= 0) {
+            throw invalidBaseUrl("base_url authority must not contain '\\' or '%'");
+        }
+        if (authority.indexOf('@') >= 0) {
+            throw invalidBaseUrl("base_url must not contain userinfo");
+        }
+    }
+
+    /**
+     * java.net.http sends only to a server-based authority; java.net.URI reads one it cannot address
+     * (my_host.example.com, api.1st) as registry-based, with no host.
+     */
+    private static void checkAddressable(String url) {
+        try {
+            if (new URI(url).getHost() == null) {
+                throw invalidBaseUrl("java.net.URI cannot address the host of base_url");
+            }
+        } catch (URISyntaxException _) {
+            throw invalidBaseUrl("malformed URL");
+        }
     }
 
     /**

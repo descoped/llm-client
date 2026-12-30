@@ -2359,46 +2359,58 @@ type liveSmokeTarget struct {
 func runSmokeCompatExtras(t *testing.T, ctx context.Context, recorded Provider, targetName, model string) {
 	t.Helper()
 	if embeddingModel := envTrimmed("SMOKE_COMPAT_EMBEDDING_MODEL"); embeddingModel != "" {
-		embedder, ok := recorded.Embedder()
-		if !ok {
-			t.Fatalf("%s/embeddings: the provider gives out no embedder", targetName)
-		}
-		resp, err := embedder.Embed(ctx, EmbeddingRequest{Model: embeddingModel, Inputs: smokeEmbeddingTexts})
-		if err != nil {
-			t.Fatalf("%s/embeddings: embed failed: %v", targetName, err)
-		}
-		if len(resp.Embeddings) != 3 {
-			t.Fatalf("%s/embeddings: %d vectors for 3 texts", targetName, len(resp.Embeddings))
-		}
-		near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
-		far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
-		if math.IsNaN(near) || math.IsNaN(far) || near <= far {
-			t.Fatalf("%s/embeddings: texts that mean the same are not closer: %v and %v", targetName, near, far)
-		}
+		smokeCompatEmbeddings(t, ctx, recorded, targetName, embeddingModel)
 		logSmokeOK(t, targetName, model, "embeddings")
 	}
 	if transcriptionModel := envTrimmed("SMOKE_COMPAT_TRANSCRIPTION_MODEL"); transcriptionModel != "" {
-		transcriber, ok := recorded.Transcriber()
-		if !ok {
-			t.Fatalf("%s/transcription: the provider gives out no transcriber", targetName)
-		}
-		recording := readSmokeMedia(t).Recording
-		resp, err := transcriber.Transcribe(ctx, TranscriptionRequest{
-			Model:     transcriptionModel,
-			Audio:     Base64Source{MediaType: recording.MediaType, Data: recording.Data},
-			Languages: []string{recording.Language},
-		})
-		if err != nil {
-			t.Fatalf("%s/transcription: transcribe failed: %v", targetName, err)
-		}
-		if !strings.Contains(strings.ToLower(resp.Text), recording.Says) {
-			t.Fatalf("%s/transcription: unexpected transcript %q", targetName, resp.Text)
-		}
+		smokeCompatTranscription(t, ctx, recorded, targetName, transcriptionModel)
 		logSmokeOK(t, targetName, model, "transcription")
 	}
 	if speechModel := envTrimmed("SMOKE_COMPAT_SPEECH_MODEL"); speechModel != "" {
 		logSmokeOK(t, targetName, model, "speech", smokeSpeak(t, ctx, recorded, targetName, speechModel, ""))
 		logSmokeOK(t, targetName, model, "speech_stream", smokeSpeakStream(t, ctx, recorded, targetName, speechModel, ""))
+	}
+}
+
+// smokeCompatEmbeddings checks that texts that mean the same come back closer than others.
+func smokeCompatEmbeddings(t *testing.T, ctx context.Context, provider Provider, targetName, model string) {
+	t.Helper()
+	embedder, ok := provider.Embedder()
+	if !ok {
+		t.Fatalf("%s/embeddings: the provider gives out no embedder", targetName)
+	}
+	resp, err := embedder.Embed(ctx, EmbeddingRequest{Model: model, Inputs: smokeEmbeddingTexts})
+	if err != nil {
+		t.Fatalf("%s/embeddings: embed failed: %v", targetName, err)
+	}
+	if len(resp.Embeddings) != 3 {
+		t.Fatalf("%s/embeddings: %d vectors for 3 texts", targetName, len(resp.Embeddings))
+	}
+	near := smokeCosine(resp.Embeddings[0], resp.Embeddings[1])
+	far := smokeCosine(resp.Embeddings[0], resp.Embeddings[2])
+	if math.IsNaN(near) || math.IsNaN(far) || near <= far {
+		t.Fatalf("%s/embeddings: texts that mean the same are not closer: %v and %v", targetName, near, far)
+	}
+}
+
+// smokeCompatTranscription checks that smoke-media.json's recording comes back as its words.
+func smokeCompatTranscription(t *testing.T, ctx context.Context, provider Provider, targetName, model string) {
+	t.Helper()
+	transcriber, ok := provider.Transcriber()
+	if !ok {
+		t.Fatalf("%s/transcription: the provider gives out no transcriber", targetName)
+	}
+	recording := readSmokeMedia(t).Recording
+	resp, err := transcriber.Transcribe(ctx, TranscriptionRequest{
+		Model:     model,
+		Audio:     Base64Source{MediaType: recording.MediaType, Data: recording.Data},
+		Languages: []string{recording.Language},
+	})
+	if err != nil {
+		t.Fatalf("%s/transcription: transcribe failed: %v", targetName, err)
+	}
+	if !strings.Contains(strings.ToLower(resp.Text), recording.Says) {
+		t.Fatalf("%s/transcription: unexpected transcript %q", targetName, resp.Text)
 	}
 }
 
@@ -2608,6 +2620,44 @@ func logNoLiveSmokeTargets(t *testing.T) {
 	}
 }
 
+// smokeVendor runs every check of one configured target against its live API.
+func smokeVendor(t *testing.T, target liveSmokeTarget) {
+	provider := newSmokeTargetProvider(t, target)
+	// The recorder passes every call through and keeps the unary replies, so a passing
+	// target leaves a cassette at no extra cost.
+	recorder := NewRecordingProvider(provider)
+	// Closing the recorder closes the provider, which wipes its copy of the key.
+	defer recorder.Close()
+
+	if target.name == "system_one" {
+		// Decisions are not recorded, so this target leaves no cassette.
+		runSmokeSystemOne(t, t.Context(), provider, target.name, target.model)
+		if t.Failed() {
+			t.Logf("[smoke] FAIL %s: see the failure above", target.name)
+		}
+		return
+	}
+
+	edges := smokeLiveEdges[target.name]
+	runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges)
+	if edges != nil && !t.Failed() {
+		badKey := newSmokeBadKeyProvider(t, edges, envTrimmed(edges.baseURLEnv))
+		defer badKey.Close()
+		// Calls whose request carries an earlier reply, or a stream, go to the unwrapped provider.
+		runSmokeEdges(t, t.Context(), smokeEdgeRun{
+			vendor: edges, recorded: recorder, direct: provider, badKey: badKey, targetName: target.name, model: target.model,
+		})
+	}
+	if target.name == "compat" && !t.Failed() {
+		runSmokeCompatExtras(t, t.Context(), recorder, target.name, target.model)
+	}
+	if t.Failed() {
+		t.Logf("[smoke] FAIL %s: see the failure above", target.name)
+		return
+	}
+	writeSmokeCassette(t, recorder, target.name)
+}
+
 func TestLiveVendorSmoke(t *testing.T) {
 	if os.Getenv("LLM_CLIENT_LIVE_SMOKE") != "1" {
 		t.Skip("opt-in live vendor smoke test (run via just smoke-go)")
@@ -2620,41 +2670,6 @@ func TestLiveVendorSmoke(t *testing.T) {
 	}
 
 	for _, target := range targets {
-		t.Run(target.name, func(t *testing.T) {
-			provider := newSmokeTargetProvider(t, target)
-			// The recorder passes every call through and keeps the unary replies, so a passing
-			// target leaves a cassette at no extra cost.
-			recorder := NewRecordingProvider(provider)
-			// Closing the recorder closes the provider, which wipes its copy of the key.
-			defer recorder.Close()
-
-			if target.name == "system_one" {
-				// Decisions are not recorded, so this target leaves no cassette.
-				runSmokeSystemOne(t, t.Context(), provider, target.name, target.model)
-				if t.Failed() {
-					t.Logf("[smoke] FAIL %s: see the failure above", target.name)
-				}
-				return
-			}
-
-			edges := smokeLiveEdges[target.name]
-			runSmokeTarget(t, t.Context(), recorder, target.name, target.model, edges)
-			if edges != nil && !t.Failed() {
-				badKey := newSmokeBadKeyProvider(t, edges, envTrimmed(edges.baseURLEnv))
-				defer badKey.Close()
-				// Calls whose request carries an earlier reply, or a stream, go to the unwrapped provider.
-				runSmokeEdges(t, t.Context(), smokeEdgeRun{
-					vendor: edges, recorded: recorder, direct: provider, badKey: badKey, targetName: target.name, model: target.model,
-				})
-			}
-			if target.name == "compat" && !t.Failed() {
-				runSmokeCompatExtras(t, t.Context(), recorder, target.name, target.model)
-			}
-			if t.Failed() {
-				t.Logf("[smoke] FAIL %s: see the failure above", target.name)
-				return
-			}
-			writeSmokeCassette(t, recorder, target.name)
-		})
+		t.Run(target.name, func(t *testing.T) { smokeVendor(t, target) })
 	}
 }

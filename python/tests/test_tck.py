@@ -3064,8 +3064,9 @@ async def test_python_311_structured_concurrency_cancellation() -> None:
 
             trigger = asyncio.create_task(_fire_token())
             try:
+                chat_a = _chat(provider_a)
                 with pytest.raises(LlmProviderError) as exc_info:
-                    await _chat(provider_a).dispatch(req_a, cancel=token_a)
+                    await chat_a.dispatch(req_a, cancel=token_a)
                 assert exc_info.value.kind == "cancelled"
             finally:
                 await trigger

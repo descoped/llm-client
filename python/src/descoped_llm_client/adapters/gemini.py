@@ -203,6 +203,10 @@ class GeminiProvider(Provider):
                 assert_never(credential)
 
         opts = options if options is not None else ClientOptions()
+        capabilities = opts.chat_capabilities_override
+        if capabilities is None:
+            on_vertex = isinstance(cloned, GcpAdcCredential)
+            capabilities = _VERTEX_CAPABILITIES if on_vertex else _DEFAULT_CAPABILITIES
         self._profile = profile
         self._credential: ProviderCredential = cloned
         self._auth_mode = cloned.auth_mode()
@@ -217,13 +221,7 @@ class GeminiProvider(Provider):
             ChatConnection(
                 kind=ProviderKind.GEMINI,
                 auth_mode=self._auth_mode,
-                capabilities=(
-                    opts.chat_capabilities_override
-                    if opts.chat_capabilities_override is not None
-                    else _VERTEX_CAPABILITIES
-                    if isinstance(cloned, GcpAdcCredential)
-                    else _DEFAULT_CAPABILITIES
-                ),
+                capabilities=capabilities,
                 min_output_tokens=1,
                 is_closed=lambda: self._closed,
                 send=self._send,
@@ -1224,17 +1222,7 @@ class _GeminiStreamTranslator:
         cand = _first_candidate(val)
         if cand is not None:
             for p in _candidate_parts(cand):
-                part = self._part_chunks(p)
-                if part:
-                    if self._text_signed and isinstance(
-                        part[0], TextDeltaChunk | TextSignatureChunk
-                    ):
-                        part.insert(0, TextStopChunk())
-                    self._text_signed = isinstance(part[-1], TextSignatureChunk)
-                self._blocks.after(part, self._signatures)
-                if part and isinstance(part[-1], ThinkingSignatureChunk):
-                    self._signatures += 1
-                chunks.extend(part)
+                chunks.extend(self._separated(self._part_chunks(p)))
             self._grounding.add(cand)
             raw_fr = non_empty_str(cand.get("finishReason"))
             if raw_fr is not None:
@@ -1252,6 +1240,18 @@ class _GeminiStreamTranslator:
                 )
             )
         return chunks
+
+    def _separated(self, part: list[StreamingChunk]) -> list[StreamingChunk]:
+        """The chunks of a part, with the stop before them of a text or thinking block that they do
+        not continue: a signature ends its block."""
+        if part:
+            if self._text_signed and isinstance(part[0], TextDeltaChunk | TextSignatureChunk):
+                part.insert(0, TextStopChunk())
+            self._text_signed = isinstance(part[-1], TextSignatureChunk)
+        self._blocks.after(part, self._signatures)
+        if part and isinstance(part[-1], ThinkingSignatureChunk):
+            self._signatures += 1
+        return part
 
     def _part_chunks(self, p: dict[str, Any]) -> list[StreamingChunk]:
         """The chunks of one part of a candidate."""

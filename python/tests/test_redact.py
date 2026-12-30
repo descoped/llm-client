@@ -216,8 +216,9 @@ async def test_an_mcp_token_closed_while_the_call_is_out(
         anthropic(KEY, base_url=url) as provider,
     ):
         chat = _chat(provider)
+        call = chat.dispatch_stream if streaming else chat.dispatch
         with pytest.raises(LlmProviderError) as info:
-            await (chat.dispatch_stream(request) if streaming else chat.dispatch(request))
+            await call(request)
     assert info.value.detail == StatusErrorDetail(
         400, "invalid_request_error: <redacted:oauth_bearer> and <redacted:api_key>"
     )
@@ -268,8 +269,9 @@ async def test_the_limiter_and_the_retry_policy_see_the_cleaned_error() -> None:
         _server(500, f'{{"error":{{"message":"sent {KEY}"}}}}') as url,
         openai_compatible(url, api_key=KEY, options=seen.options()) as provider,
     ):
+        chat = _chat(provider)
         with pytest.raises(LlmProviderError) as info:
-            await _chat(provider).dispatch(REQUEST)
+            await chat.dispatch(REQUEST)
     assert info.value.detail == TransientErrorDetail(500, "sent <redacted:api_key>")
     assert seen.released == [info.value]
     assert seen.decided == [info.value]
@@ -281,8 +283,9 @@ async def test_an_error_inside_a_2xx_body(frame_locals_holding: FrameLocalsHoldi
         _server(200, f'{{"error":{{"code":400,"message":"sent {KEY}"}}}}') as url,
         openai_compatible(url, api_key=KEY, options=seen.options()) as provider,
     ):
+        chat = _chat(provider)
         with pytest.raises(LlmProviderError) as info:
-            await _chat(provider).dispatch(REQUEST)
+            await chat.dispatch(REQUEST)
     assert info.value.detail == StatusErrorDetail(400, "sent <redacted:api_key>")
     assert seen.released == [info.value]
     _assert_unchained(info.value)
@@ -297,8 +300,9 @@ async def test_a_2xx_body_that_is_not_json_is_not_chained(
         _server(200, f"{KEY} is refused") as url,
         openai_compatible(url, api_key=KEY) as provider,
     ):
+        chat = _chat(provider)
         with pytest.raises(LlmProviderError) as info:
-            await _chat(provider).dispatch(REQUEST)
+            await chat.dispatch(REQUEST)
     assert isinstance(info.value.detail, ParseErrorDetail)
     assert KEY not in str(info.value)
     _assert_unchained(info.value)

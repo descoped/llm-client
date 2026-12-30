@@ -230,7 +230,7 @@ public sealed interface ContentBlock
                     b.put(Thinking.ENCRYPTED_KEY, encrypted);
                 }
                 if (provider != null) {
-                    b.put("provider", provider.wireValue());
+                    b.put(SharedKeys.PROVIDER, provider.wireValue());
                 }
                 yield b.build();
             }
@@ -242,7 +242,7 @@ public sealed interface ContentBlock
             case ProviderTool(var provider, var data) ->
                     JsonValue.objectBuilder()
                             .put("kind", "provider_tool")
-                            .put("provider", provider.wireValue())
+                            .put(SharedKeys.PROVIDER, provider.wireValue())
                             .put("data", data)
                             .build();
         };
@@ -388,7 +388,7 @@ public sealed interface ContentBlock
                                 "text",
                                 Thinking.SIGNATURE_KEY,
                                 Thinking.ENCRYPTED_KEY,
-                                "provider"),
+                                SharedKeys.PROVIDER),
                         "ContentBlock.thinking");
                 String text =
                         obj.getString("text")
@@ -399,7 +399,7 @@ public sealed interface ContentBlock
                                                         .toException());
                 String sig = optString(obj.get(Thinking.SIGNATURE_KEY), Thinking.SIGNATURE_KEY);
                 String enc = optString(obj.get(Thinking.ENCRYPTED_KEY), Thinking.ENCRYPTED_KEY);
-                JsonValue provider = obj.get("provider");
+                JsonValue provider = obj.get(SharedKeys.PROVIDER);
                 yield new Thinking(
                         text,
                         sig,
@@ -425,7 +425,7 @@ public sealed interface ContentBlock
                         JsonFields.of(
                                 obj,
                                 "ContentBlock.provider_tool",
-                                Set.of("kind", "provider", "data"));
+                                Set.of("kind", SharedKeys.PROVIDER, "data"));
                 yield new ProviderTool(fields.provider(), fields.object("data"));
             }
             default ->
@@ -674,7 +674,7 @@ public sealed interface ContentBlock
     record ProviderTool(ProviderKind provider, JsonValue.JsonObject data) implements ContentBlock {
         /** Compact constructor checking required fields. */
         public ProviderTool {
-            Objects.requireNonNull(provider, "provider");
+            Objects.requireNonNull(provider, SharedKeys.PROVIDER);
             Objects.requireNonNull(data, "data");
         }
     }

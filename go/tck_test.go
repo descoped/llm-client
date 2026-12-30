@@ -1161,7 +1161,7 @@ func runDecisionCase(c map[string]any) error {
 }
 
 // decodeTCKValue decodes a value of a vector into out, as its JSON form.
-func decodeTCKValue(value any, out any) error {
+func decodeTCKValue(value, out any) error {
 	encoded, err := marshalJSONNoEscape(value)
 	if err != nil {
 		return err

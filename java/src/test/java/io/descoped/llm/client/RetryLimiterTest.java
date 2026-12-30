@@ -46,6 +46,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -97,9 +98,8 @@ final class RetryLimiterTest {
             ClientOptions options = ClientOptions.builder().observer(calling).build();
             try (Provider provider = LlmProviders.create(profile, null, options)) {
                 Chat chat = provider.chat().orElseThrow();
-                assertThrows(
-                        LlmProviderException.class,
-                        () -> chat.dispatch(request, CancellationToken.none()));
+                CancellationToken none = CancellationToken.none();
+                assertThrows(LlmProviderException.class, () -> chat.dispatch(request, none));
             }
         }
         assertEquals(1, attempts.get());
@@ -138,9 +138,9 @@ final class RetryLimiterTest {
         CancellationToken cancel = CancellationToken.create();
         try (Provider provider =
                 LlmProviders.create(profile, null, options.observer(observer).build())) {
+            Chat chat = provider.chat().orElseThrow();
             LlmProviderException ex =
-                    assertThrows(
-                            LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request, cancel));
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request, cancel));
             return new Observed(ex.error(), List.copyOf(observer.events));
         }
     }
@@ -202,14 +202,16 @@ final class RetryLimiterTest {
             try (Provider provider =
                     LlmProviders.create(profile, null, ClientOptions.builder().observer(observer).build())) {
                 ChunkStream stream = provider.chat().orElseThrow().dispatchStream(request);
+                CompletableFuture<Thread> reading = new CompletableFuture<>();
                 Future<?> reader =
                         threads.submit(
                                 () -> {
+                                    reading.complete(Thread.currentThread());
                                     while (stream.next().isPresent()) {
                                         // Reads until the stream ends.
                                     }
                                 });
-                Thread.sleep(200);
+                RepeatedSecretTest.awaitRead(reading.get(5, TimeUnit.SECONDS));
                 stream.close();
                 ExecutionException ex =
                         assertThrows(ExecutionException.class, () -> reader.get(5, TimeUnit.SECONDS));
@@ -821,10 +823,9 @@ final class RetryLimiterTest {
                             cancel.cancel();
                         });
         try (Provider provider = LlmProviders.openaiCompatible("http://127.0.0.1:1", options)) {
+            Chat chat = provider.chat().orElseThrow();
             LlmProviderException ex =
-                    assertThrows(
-                            LlmProviderException.class,
-                            () -> provider.chat().orElseThrow().dispatch(request, cancel));
+                    assertThrows(LlmProviderException.class, () -> chat.dispatch(request, cancel));
             assertInstanceOf(LlmProviderError.Cancelled.class, ex.error());
         }
         assertEquals(6, policy.budgetTokens());

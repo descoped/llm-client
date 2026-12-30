@@ -121,7 +121,8 @@ class DecisionTest {
         DecisionState.Parts state = DecisionState.parts(given);
         given.clear();
         assertEquals(List.of(StatePart.text("a")), state.parts());
-        assertThrows(UnsupportedOperationException.class, () -> state.parts().clear());
+        List<StatePart> parts = state.parts();
+        assertThrows(UnsupportedOperationException.class, parts::clear);
     }
 
     @Test
@@ -254,7 +255,7 @@ class DecisionTest {
         }
         try (ProviderCredential adc = ProviderCredential.gcpAdc("p", "us-central1", "ya29.canary")) {
             LlmProviderException ex =
-                    assertThrows(LlmProviderException.class, () -> LlmProviders.create(profile, adc).close());
+                    assertThrows(LlmProviderException.class, () -> LlmProviders.create(profile, adc));
             assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
             assertFalse(String.valueOf(ex).contains("ya29.canary"));
         }
@@ -375,10 +376,9 @@ class DecisionTest {
         try (Provider provider = LlmProviders.openrouter("sk-or-canary")) {
             decider = provider.decider().orElseThrow();
         }
+        DecisionRequest request = request(Question.yesNo("a", "x"));
         LlmProviderException ex =
-                assertThrows(
-                        LlmProviderException.class,
-                        () -> decider.decide(request(Question.yesNo("a", "x"))));
+                assertThrows(LlmProviderException.class, () -> decider.decide(request));
         assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
         assertFalse(String.valueOf(ex).contains("sk-or-canary"));
     }
@@ -440,10 +440,9 @@ class DecisionTest {
                     new DecisionCapabilities(ALL.questionTypes(), false, true, true, true),
                     decider.capabilities());
         }
+        DecisionRequest request = request(Question.yesNo("a", "x"));
         LlmProviderException ex =
-                assertThrows(
-                        LlmProviderException.class,
-                        () -> decider.decide(request(Question.yesNo("a", "x"))));
+                assertThrows(LlmProviderException.class, () -> decider.decide(request));
         assertInstanceOf(LlmProviderError.Configuration.class, ex.error());
         assertFalse(String.valueOf(ex).contains("sk-canary"));
     }
@@ -483,7 +482,7 @@ class DecisionTest {
                 request,
                 status,
                 answer,
-                (url, options) -> LlmProviders.systemOne(url, options),
+                LlmProviders::systemOne,
                 ClientOptions.builder());
     }
 

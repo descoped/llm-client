@@ -396,6 +396,17 @@ class AnswersTest {
                     new UnknownType("openai", false, "{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"invented_part\",\"body\":\"quoted\"}]}]}", List.of("invented_part")),
                     new UnknownType("openai", true, "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[{\"type\":\"invented_part\",\"body\":\"quoted\"}]}}", List.of("invented_part")));
 
+    private static LlmProviderException refused(
+            Chat chat, boolean stream, CancellationToken cancel) {
+        if (!stream) {
+            return assertThrows(
+                    LlmProviderException.class, () -> chat.dispatch(REQUEST, cancel));
+        }
+        try (ChunkStream events = chat.dispatchStream(REQUEST, cancel)) {
+            return assertThrows(LlmProviderException.class, events::collect);
+        }
+    }
+
     @Test
     void anErrorNamesTheUnknownTypeAndQuotesNothingElse() throws Exception {
         CancellationToken cancel = CancellationToken.create();
@@ -407,16 +418,7 @@ class AnswersTest {
                             c.body(),
                             provider -> {
                                 Chat chat = provider.chat().orElseThrow();
-                                LlmProviderException ex =
-                                        assertThrows(
-                                                LlmProviderException.class,
-                                                () -> {
-                                                    if (c.stream()) {
-                                                        chat.dispatchStream(REQUEST, cancel).collect();
-                                                    } else {
-                                                        chat.dispatch(REQUEST, cancel);
-                                                    }
-                                                });
+                                LlmProviderException ex = refused(chat, c.stream(), cancel);
                                 return assertInstanceOf(LlmProviderError.Parse.class, ex.error())
                                         .detail();
                             });
@@ -769,12 +771,12 @@ class AnswersTest {
     }
 
     private static void drain(ChunkStream stream) {
-        assertThrows(
-                LlmProviderException.class,
-                () -> {
-                    while (stream.next().isPresent()) {
-                        // Reads on.
-                    }
-                });
+        assertThrows(LlmProviderException.class, () -> readToEnd(stream));
+    }
+
+    private static void readToEnd(ChunkStream stream) {
+        while (stream.next().isPresent()) {
+            // Reads on.
+        }
     }
 }

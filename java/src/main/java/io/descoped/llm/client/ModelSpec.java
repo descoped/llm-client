@@ -37,15 +37,18 @@ public record ModelSpec(
     private static final String ALIASES_KEY = "aliases";
     private static final String CAPABILITIES_KEY = "capabilities";
     private static final String SUPPORTED_REASONING_KEY = "supported_reasoning";
+    private static final String DISPLAY_NAME_KEY = "display_name";
+    private static final String CONTEXT_WINDOW_KEY = "context_window";
+    private static final String MAX_OUTPUT_KEY = "max_output";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
                     PROVIDER_KEY,
                     "id",
                     ALIASES_KEY,
-                    "display_name",
-                    "context_window",
-                    "max_output",
+                    DISPLAY_NAME_KEY,
+                    CONTEXT_WINDOW_KEY,
+                    MAX_OUTPUT_KEY,
                     CAPABILITIES_KEY,
                     SUPPORTED_REASONING_KEY);
 
@@ -79,11 +82,11 @@ public record ModelSpec(
                 fields.string(PROVIDER_KEY),
                 fields.string("id"),
                 fields.stringsOrEmpty(ALIASES_KEY),
-                fields.optionalString("display_name"),
-                fields.count("context_window"),
-                fields.count("max_output"),
+                fields.optionalString(DISPLAY_NAME_KEY),
+                fields.count(CONTEXT_WINDOW_KEY),
+                fields.count(MAX_OUTPUT_KEY),
                 Set.copyOf(capabilities),
-                fields.optionalMembers(SUPPORTED_REASONING_KEY, ReasoningEffort::fromWireValue));
+                fields.membersOrEmpty(SUPPORTED_REASONING_KEY, ReasoningEffort::fromWireValue));
     }
 
     /**
@@ -97,9 +100,9 @@ public record ModelSpec(
                 .put(PROVIDER_KEY, provider)
                 .put("id", id)
                 .put(ALIASES_KEY, aliases)
-                .put("display_name", displayName)
-                .put("context_window", contextWindow)
-                .put("max_output", maxOutput)
+                .put(DISPLAY_NAME_KEY, displayName)
+                .put(CONTEXT_WINDOW_KEY, contextWindow)
+                .put(MAX_OUTPUT_KEY, maxOutput)
                 .put(
                         CAPABILITIES_KEY,
                         Arrays.stream(ChatCapability.values())

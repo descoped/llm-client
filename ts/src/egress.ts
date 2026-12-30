@@ -855,6 +855,16 @@ interface Failure {
   readonly durationMs: number;
 }
 
+/**
+ * Whether the retry policy is asked about a failure: a non-2xx, non-3xx status, a transport error or a timeout, all
+ * before any 2xx head. Never a cancellation, a refused redirect, or an answer whose vendor says not to retry.
+ */
+function isRetryableInKind({ status, headers, error }: Failure): boolean {
+  const redirect = status !== undefined && status >= 300 && status < 400;
+  const refused = headers !== undefined && firstHeader(headers, "x-should-retry") === "false";
+  return !redirect && !refused && error.kind !== "cancelled";
+}
+
 /** What the egress does with a policy's answer, after checking it. */
 type Decided =
   | { readonly kind: "stop" }
@@ -960,6 +970,11 @@ function acquirePermit(
 /** Tears down a stream that is garbage-collected before it ended. Nothing the teardown holds may hold the stream. */
 const ABANDONED_STREAMS = new FinalizationRegistry<() => Promise<void>>((teardown) => void teardown());
 
+/** Does nothing: a closure that calls it holds `_object` until it has run. */
+function keepReachable(_object: object): void {
+  // The reference in the call is all that is needed.
+}
+
 /**
  * The stream over `generate`, torn down when it is collected. A pending read keeps the stream reachable: `next` holds
  * it until the read ends. In a scope of its own, because closures of one scope share what they capture: `teardown`,
@@ -973,7 +988,7 @@ function abandonable<C>(
     [Symbol.asyncIterator](): AsyncIterator<C> {
       const inner = generate();
       return {
-        next: () => inner.next().finally(() => void stream),
+        next: () => inner.next().finally(() => keepReachable(stream)),
         // The generator takes a close only after the read it waits in: the teardown ends that read.
         async return(value?: unknown): Promise<IteratorResult<C>> {
           await teardown();
@@ -1246,12 +1261,7 @@ export class HttpEgress {
       failure = { ...failure, error: secrets.clean(failure.error) };
       permit.release(failure.error.error, failure.retryAfterMs);
 
-      // Retryable in kind: a non-2xx, non-3xx status, a transport error or a timeout, all before any
-      // 2xx head. Never a cancellation, a refused redirect, or an answer whose vendor says not to retry.
-      const redirect = failure.status !== undefined && failure.status >= 300 && failure.status < 400;
-      const cancelled = failure.error.kind === "cancelled";
-      const refused = failure.headers !== undefined && firstHeader(failure.headers, "x-should-retry") === "false";
-      const decided = redirect || cancelled || refused ? STOP : this.#decide(call, attempt, failure);
+      const decided = isRetryableInKind(failure) ? this.#decide(call, attempt, failure) : STOP;
       const report = (retry: RetryWait | undefined): void => {
         const headers = failure.headers;
         reportAttemptEnd(
@@ -1655,7 +1665,6 @@ async function readBodyBounded(
   const chunks: Uint8Array[] = [];
   let total = 0;
   let readerDone = false;
-  let timedOut = false;
 
   const onAbort = (): void => {
     controller.abort(CANCEL_SENTINEL);
@@ -1666,19 +1675,10 @@ async function readBodyBounded(
 
   try {
     while (total < maxBytes) {
-      if (signal?.aborted) {
-        throw LlmClientError.cancelled();
-      }
-      const remaining = deadlineMs - performance.now();
-      if (remaining <= 0) {
-        timedOut = true;
-        throw LlmClientError.upstreamTimeout(timeoutPhase);
-      }
-
       const result = await readChunkWithTimeout(
         reader,
         controller,
-        remaining,
+        deadlineMs - performance.now(),
         timeoutPhase,
         signal,
       );
@@ -1696,7 +1696,7 @@ async function readBodyBounded(
     }
   } catch (err) {
     const failure =
-      err instanceof LlmClientError ? err : transportStepFailure(err, signal, timedOut, timeoutPhase);
+      err instanceof LlmClientError ? err : transportStepFailure(err, signal, false, timeoutPhase);
     if (options.keepPartial !== true || failure.kind === "cancelled") {
       throw failure;
     }
@@ -1714,6 +1714,7 @@ async function readBodyBounded(
 
 type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
 
+/** The next chunk of a body, or the error of a cancelled call or of a read that `timeoutMs` ends; 0 leaves no time. */
 async function readChunkWithTimeout(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   controller: AbortController,
@@ -1723,6 +1724,9 @@ async function readChunkWithTimeout(
 ): Promise<StreamReadResult> {
   if (signal?.aborted) {
     throw LlmClientError.cancelled();
+  }
+  if (timeoutMs <= 0) {
+    throw LlmClientError.upstreamTimeout(timeoutPhase);
   }
 
   let settled = false;

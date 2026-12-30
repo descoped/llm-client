@@ -14,11 +14,13 @@ import java.util.Set;
  */
 public record TimeRange(String start, String end) {
 
-    private static final Set<String> KNOWN_FIELDS = Set.of("start", "end");
+    private static final String START_KEY = "start";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of(START_KEY, "end");
 
     /** Compact constructor refusing an absent bound. */
     public TimeRange {
-        Objects.requireNonNull(start, "start");
+        Objects.requireNonNull(start, START_KEY);
         Objects.requireNonNull(end, "end");
     }
 
@@ -28,7 +30,7 @@ public record TimeRange(String start, String end) {
      * @return JSON object
      */
     public JsonValue.JsonObject toJson() {
-        return JsonValue.objectBuilder().put("start", start).put("end", end).build();
+        return JsonValue.objectBuilder().put(START_KEY, start).put("end", end).build();
     }
 
     /**
@@ -39,6 +41,6 @@ public record TimeRange(String start, String end) {
      */
     public static TimeRange fromJson(JsonValue value) {
         JsonFields fields = JsonFields.of(value, "TimeRange", KNOWN_FIELDS);
-        return new TimeRange(fields.string("start"), fields.string("end"));
+        return new TimeRange(fields.string(START_KEY), fields.string("end"));
     }
 }

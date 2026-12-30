@@ -244,17 +244,7 @@ fn check_dialect_node(
     if types.contains(&"array") && !obj.contains_key("items") {
         return refuse("array schema must have items".into());
     }
-    if obj
-        .get("minItems")
-        .is_some_and(|n| !matches!(n.as_u64(), Some(0 | 1)))
-    {
-        return refuse("minItems must be 0 or 1 in cross-provider dialect".into());
-    }
-    for key in ["minLength", "maxLength"] {
-        if obj.get(key).is_some_and(|value| !value.is_u64()) {
-            return refuse(format!("{key} must be a whole number of 0 or more"));
-        }
-    }
+    check_dialect_sizes(obj, path)?;
     if let Some(format) = obj.get("format")
         && !format
             .as_str()
@@ -268,6 +258,23 @@ fn check_dialect_node(
              a Unicode property and any (? but (?:"
                 .into(),
         );
+    }
+    Ok(())
+}
+
+/// The values of the keywords that bound the size of an array or a string.
+fn check_dialect_sizes(obj: &Map<String, Value>, path: &str) -> Result<(), DialectViolation> {
+    let refuse = |reason: String| Err(DialectViolation::new(path, reason));
+    if obj
+        .get("minItems")
+        .is_some_and(|n| !matches!(n.as_u64(), Some(0 | 1)))
+    {
+        return refuse("minItems must be 0 or 1 in cross-provider dialect".into());
+    }
+    for key in ["minLength", "maxLength"] {
+        if obj.get(key).is_some_and(|value| !value.is_u64()) {
+            return refuse(format!("{key} must be a whole number of 0 or more"));
+        }
     }
     Ok(())
 }

@@ -40,16 +40,6 @@ public final class McpTokens {
         COPIER.compareAndSet(null, Objects.requireNonNull(copier, "copier"));
     }
 
-    private static <T> Function<ProviderCredential, T> installed(
-            AtomicReference<@Nullable Function<ProviderCredential, T>> function) {
-        Function<ProviderCredential, T> found = function.get();
-        if (found == null) {
-            throw new LlmProviderError.Internal("the MCP token reader is not installed")
-                    .toException();
-        }
-        return found;
-    }
-
     /**
      * The MCP tokens of one request body ({@code spec/v0.3.md} §6.2.1, step 2). The body is put
      * together once, before the first attempt and with the provider options merged in, holding a
@@ -106,6 +96,16 @@ public final class McpTokens {
                         .toException();
             }
             return AdapterSupport.jsonBody(written);
+        }
+
+        private static <T> Function<ProviderCredential, T> installed(
+                AtomicReference<@Nullable Function<ProviderCredential, T>> function) {
+            Function<ProviderCredential, T> found = function.get();
+            if (found == null) {
+                throw new LlmProviderError.Internal("the MCP token reader is not installed")
+                        .toException();
+            }
+            return found;
         }
 
         private JsonValue fill(

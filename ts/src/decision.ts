@@ -222,7 +222,7 @@ export function parseDecisionRequest(value: unknown): DecisionRequest {
   return {
     model: requireString(obj, "model", label),
     state: parseDecisionState(obj["state"]),
-    questions: questions.map(parseQuestion),
+    questions: questions.map((question, index) => parseQuestion(question, index)),
     ...providerOptions(obj, label),
   };
 }
@@ -464,32 +464,9 @@ function checkQuestion(question: Question): void {
         );
       }
       return;
-    case "choice": {
-      const { options } = question;
-      if (options.length < 2 || options.length > MAX_CHOICE_OPTIONS) {
-        throw LlmClientError.configuration(
-          `question ${id} must have 2 to ${MAX_CHOICE_OPTIONS} options`,
-        );
-      }
-      const names = new Set<string>();
-      for (const option of options) {
-        if (
-          isBlank(option.name) ||
-          (option.description !== undefined && isBlank(option.description))
-        ) {
-          throw LlmClientError.configuration(
-            `question ${id}: an option's name, and its description when given, must not be empty`,
-          );
-        }
-        if (names.has(option.name)) {
-          throw LlmClientError.configuration(
-            `question ${id} has the option ${JSON.stringify(option.name)} twice`,
-          );
-        }
-        names.add(option.name);
-      }
+    case "choice":
+      checkChoiceOptions(id, question.options);
       return;
-    }
     case "score":
       if (question.levels.length < 2 || question.levels.length > MAX_SCORE_LEVELS) {
         throw LlmClientError.configuration(
@@ -505,6 +482,32 @@ function checkQuestion(question: Question): void {
   }
 }
 
+/** Refuses too few or too many options, a blank name or description, and a name given twice; `id` is quoted. */
+function checkChoiceOptions(id: string, options: readonly ChoiceOption[]): void {
+  if (options.length < 2 || options.length > MAX_CHOICE_OPTIONS) {
+    throw LlmClientError.configuration(
+      `question ${id} must have 2 to ${MAX_CHOICE_OPTIONS} options`,
+    );
+  }
+  const names = new Set<string>();
+  for (const option of options) {
+    if (
+      isBlank(option.name) ||
+      (option.description !== undefined && isBlank(option.description))
+    ) {
+      throw LlmClientError.configuration(
+        `question ${id}: an option's name, and its description when given, must not be empty`,
+      );
+    }
+    if (names.has(option.name)) {
+      throw LlmClientError.configuration(
+        `question ${id} has the option ${JSON.stringify(option.name)} twice`,
+      );
+    }
+    names.add(option.name);
+  }
+}
+
 /**
  * What a value is as JSON, walked without recursion: `too_deep` once an object or an array is nested more than
  * `maxDepth` levels (an object or an array is one level deeper than the deepest object or array in it, and one
@@ -515,11 +518,7 @@ function jsonShape(value: unknown, maxDepth: number): "json" | "not_json" | "too
   const stack: Array<readonly [unknown, number]> = [[value, 1]];
   for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
     const [item, depth] = next;
-    const children = Array.isArray(item)
-      ? item
-      : isPlainObject(item)
-        ? Object.values(item)
-        : undefined;
+    const children = childrenOf(item);
     if (children === undefined) {
       const scalar =
         item === null ||
@@ -539,4 +538,12 @@ function jsonShape(value: unknown, maxDepth: number): "json" | "not_json" | "too
     }
   }
   return "json";
+}
+
+/** The elements of an array or the values of an object; `undefined` for any other value. */
+function childrenOf(value: unknown): readonly unknown[] | undefined {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return isPlainObject(value) ? Object.values(value) : undefined;
 }

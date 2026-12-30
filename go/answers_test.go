@@ -323,20 +323,25 @@ func describeCount(count *uint64) string {
 	return fmt.Sprint(*count)
 }
 
-func describeAnswer(resp *LlmResponse, err error) string {
+// describeFailure is the kind of a provider error, with the status and the message where they tell more.
+func describeFailure(err error) string {
 	var pe *LlmProviderError
-	if errors.As(err, &pe) {
-		if pe.Kind == ErrKindStatus || pe.Kind == ErrKindTransient {
-			status := "-"
-			if pe.Status != 0 {
-				status = fmt.Sprint(pe.Status)
-			}
-			return fmt.Sprintf("%s %s %s", pe.Kind, status, pe.Message)
-		}
+	if !errors.As(err, &pe) {
+		return err.Error()
+	}
+	if pe.Kind != ErrKindStatus && pe.Kind != ErrKindTransient {
 		return string(pe.Kind)
 	}
+	status := "-"
+	if pe.Status != 0 {
+		status = fmt.Sprint(pe.Status)
+	}
+	return fmt.Sprintf("%s %s %s", pe.Kind, status, pe.Message)
+}
+
+func describeAnswer(resp *LlmResponse, err error) string {
 	if err != nil {
-		return err.Error()
+		return describeFailure(err)
 	}
 	value, err := asJSONValue(resp)
 	if err != nil {

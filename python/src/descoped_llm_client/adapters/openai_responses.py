@@ -559,6 +559,9 @@ def _media_part(block: ImageBlock | DocumentBlock) -> dict[str, Any]:
             assert_never(block)
 
 
+#: What an error calls an entry of ``output``.
+_OUTPUT_ITEM = "an OpenAI output item"
+
 #: The name of a computer call, which has none on the wire.
 _COMPUTER = "computer"
 
@@ -875,7 +878,7 @@ class _ResponseOutput:
         self.saw_cut_call = False
 
     def add(self, raw_item: Any) -> None:
-        item, ty = typed_entry(raw_item, "an OpenAI output item")
+        item, ty = typed_entry(raw_item, _OUTPUT_ITEM)
         if ty == "message":
             self._message(item)
         elif ty == "reasoning":
@@ -1197,7 +1200,7 @@ class _ResponsesStreamTranslator:
         """An output item ends, whole, by its type. What no delta brought is read from it, also when
         no ``added`` came before it (spec §7)."""
         idx = as_nonneg_int(val.get("output_index"))
-        item = json_entry(val.get("item"), "an OpenAI output item")
+        item = json_entry(val.get("item"), _OUTPUT_ITEM)
         kind = self._open_items.pop(idx, None) or item.get("type")
         is_streamed = idx in self._streamed
         self._streamed.discard(idx)
@@ -1214,7 +1217,7 @@ class _ResponsesStreamTranslator:
             self._content_done(idx, {**item, "type": kind}, chunks, is_streamed=is_streamed)
         else:
             # Every other item is kept whole, whatever its type is (spec §7).
-            typed_entry(item, "an OpenAI output item")
+            typed_entry(item, _OUTPUT_ITEM)
             chunks.append(ProviderToolChunk(provider=ProviderKind.OPENAI, data=item))
 
     def _function_call_done(

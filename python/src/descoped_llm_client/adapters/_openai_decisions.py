@@ -63,7 +63,7 @@ def check_state(request: DecisionRequest) -> None:
     array that holds anything else is `configuration`, as the whole state or as a part of it."""
     match request.state:
         case TextState():
-            pass
+            pass  # any text will do
         case JsonState(value=value):
             _check_json(value)
         case PartsState(parts=parts):
@@ -72,7 +72,7 @@ def check_state(request: DecisionRequest) -> None:
                     case JsonPart(value=value):
                         _check_json(value)
                     case TextPart() | ImagePart():
-                        pass
+                        pass  # hold no JSON
                     case _:
                         assert_never(part)
         case _:

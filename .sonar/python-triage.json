@@ -61,5 +61,68 @@
     "file": "python/tests/test_tck.py",
     "resolution": "falsepositive",
     "reason": "the AssertionError is not swallowed: the handler records the case in failed, and test_tck_conformance_100_percent ends with assert not failed, so a wrong result fails the test"
+  },
+  {
+    "key": "AaLHZTngL1-opehtxm83",
+    "rule": "python:S5886",
+    "file": "python/src/descoped_llm_client/adapters/_common.py",
+    "resolution": "falsepositive",
+    "reason": "dataclasses.replace is typed (obj: _DataclassT, /, **changes) -> _DataclassT in typeshed, so it returns the type it is given; ty check accepts it"
+  },
+  {
+    "key": "AaLHZTo3L1-opehtxm9L",
+    "rule": "python:S5886",
+    "file": "python/src/descoped_llm_client/types.py",
+    "resolution": "falsepositive",
+    "reason": "dataclasses.replace is typed (obj: _DataclassT, /, **changes) -> _DataclassT in typeshed, so it returns the type it is given; ty check accepts it"
+  },
+  {
+    "key": "AaLHZToIL1-opehtxm8-",
+    "rule": "python:S7503",
+    "file": "python/src/descoped_llm_client/egress.py",
+    "resolution": "falsepositive",
+    "reason": "httpcore awaits its trace extension and raises a TypeError when it is not a coroutine function, so it must be async though its body has no await"
+  },
+  {
+    "key": "AaLHZToPL1-opehtxm9A",
+    "rule": "python:S6353",
+    "file": "python/src/descoped_llm_client/profile.py",
+    "resolution": "falsepositive",
+    "reason": "In a Python str pattern \\d and \\w also match other scripts' digits and letters (re.fullmatch(r'\\d', '\\u0663') matches); the port, label and number of a host are ASCII only (spec section 2.3)"
+  },
+  {
+    "key": "AaLHZToPL1-opehtxm9B",
+    "rule": "python:S6353",
+    "file": "python/src/descoped_llm_client/profile.py",
+    "resolution": "falsepositive",
+    "reason": "In a Python str pattern \\d and \\w also match other scripts' digits and letters (re.fullmatch(r'\\d', '\\u0663') matches); the port, label and number of a host are ASCII only (spec section 2.3)"
+  },
+  {
+    "key": "AaLHZToPL1-opehtxm9C",
+    "rule": "python:S6353",
+    "file": "python/src/descoped_llm_client/profile.py",
+    "resolution": "falsepositive",
+    "reason": "In a Python str pattern \\d and \\w also match other scripts' digits and letters (re.fullmatch(r'\\d', '\\u0663') matches); the port, label and number of a host are ASCII only (spec section 2.3)"
+  },
+  {
+    "key": "AaLHZToPL1-opehtxm9D",
+    "rule": "python:S6353",
+    "file": "python/src/descoped_llm_client/profile.py",
+    "resolution": "falsepositive",
+    "reason": "In a Python str pattern \\d and \\w also match other scripts' digits and letters (re.fullmatch(r'\\d', '\\u0663') matches); the port, label and number of a host are ASCII only (spec section 2.3)"
+  },
+  {
+    "key": "AaLHZToPL1-opehtxm9E",
+    "rule": "python:S5852",
+    "file": "python/src/descoped_llm_client/profile.py",
+    "resolution": "falsepositive",
+    "reason": "The two alternatives cannot begin with the same character (the class has no %), so there is one way to match any text and no backtracking: 4 million characters that fail to match take a fraction of a second"
+  },
+  {
+    "key": "AaLHZTnwL1-opehtxm87",
+    "rule": "python:S5886",
+    "file": "python/src/descoped_llm_client/adapters/openai_chat.py",
+    "resolution": "falsepositive",
+    "reason": "dataclasses.replace is typed (obj: _DataclassT, /, **changes) -> _DataclassT in typeshed, so it returns the type it is given; ty check accepts it"
   }
 ]

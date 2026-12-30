@@ -42,7 +42,8 @@ class McpTokenPlaceTest {
                             .build();
             CompletableFuture<String> body =
                     CompletableFuture.supplyAsync(() -> answer(socket), Thread::startVirtualThread);
-            assertThrows(LlmProviderException.class, () -> provider.chat().orElseThrow().dispatch(request));
+            Chat chat = provider.chat().orElseThrow();
+            assertThrows(LlmProviderException.class, () -> chat.dispatch(request));
             String sent = body.get();
             assertTrue(sent.contains("\"text\":\"" + lookalike + "\""), sent);
             assertTrue(sent.contains("\"authorization_token\":\"mcp-secret\""), sent);

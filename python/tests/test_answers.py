@@ -2054,11 +2054,15 @@ async def test_an_error_names_the_unknown_type_and_quotes_nothing_else() -> None
         async def call(provider: Provider, stream: bool = stream) -> str:
             chat = provider.chat()
             assert chat is not None
-            with pytest.raises(LlmProviderError) as caught:
+
+            async def ask() -> None:
                 if stream:
                     await collect_stream(await chat.dispatch_stream(_REQUEST))
                 else:
                     await chat.dispatch(_REQUEST)
+
+            with pytest.raises(LlmProviderError) as caught:
+                await ask()
             assert isinstance(caught.value.detail, ParseErrorDetail)
             return caught.value.detail.detail
 

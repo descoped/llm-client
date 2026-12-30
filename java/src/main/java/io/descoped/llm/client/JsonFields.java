@@ -63,7 +63,7 @@ record JsonFields(JsonValue.JsonObject object, String context) {
 
     ProviderKind provider() {
         try {
-            return ProviderKind.fromWireValue(string("provider"));
+            return ProviderKind.fromWireValue(string(SharedKeys.PROVIDER));
         } catch (IllegalArgumentException ex) {
             throw refused(ex.getMessage());
         }
@@ -146,6 +146,12 @@ record JsonFields(JsonValue.JsonObject object, String context) {
     <T> @Nullable List<T> optionalMembers(String key, Function<String, T> read) {
         List<String> names = optionalStrings(key);
         return names == null ? null : names.stream().map(name -> member(name, read)).toList();
+    }
+
+    /** The members of a closed vocabulary; empty when {@code key} is absent or null. */
+    <T> List<T> membersOrEmpty(String key, Function<String, T> read) {
+        List<T> members = optionalMembers(key, read);
+        return members == null ? List.of() : members;
     }
 
     private static <T> T member(String name, Function<String, T> read) {

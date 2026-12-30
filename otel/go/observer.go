@@ -210,22 +210,8 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 		attributes = append(attributes,
 			attribute.Float64("gen_ai.response.time_to_first_chunk", seconds(*event.TTFTMs)))
 	}
-	if usage := event.Usage; usage != nil {
-		if usage.InputTokens != nil {
-			attributes = append(attributes, attribute.Int64("gen_ai.usage.input_tokens", int64(*usage.InputTokens)))
-		}
-		if usage.OutputTokens != nil {
-			attributes = append(attributes, attribute.Int64("gen_ai.usage.output_tokens", int64(*usage.OutputTokens)))
-		}
-		// The conventions want these two only above 0.
-		if usage.CachedTokens != nil && *usage.CachedTokens > 0 {
-			attributes = append(attributes,
-				attribute.Int64("gen_ai.usage.cache_read.input_tokens", int64(*usage.CachedTokens)))
-		}
-		if usage.CacheWriteTokens != nil && *usage.CacheWriteTokens > 0 {
-			attributes = append(attributes,
-				attribute.Int64("gen_ai.usage.cache_write.input_tokens", int64(*usage.CacheWriteTokens)))
-		}
+	if event.Usage != nil {
+		attributes = append(attributes, usageAttributes(event.Usage)...)
 	}
 	if event.AudioSeconds != nil {
 		attributes = append(attributes, attribute.Float64(own+"audio_seconds", *event.AudioSeconds))
@@ -248,6 +234,27 @@ func (o *Observer) span(ctx context.Context, event llmclient.CallEndEvent, commo
 		span.SetStatus(codes.Error, "")
 	}
 	span.End(trace.WithTimestamp(end))
+}
+
+// usageAttributes is the token counts of a call, without those its provider did not give.
+func usageAttributes(usage *llmclient.TokenUsage) []attribute.KeyValue {
+	var attributes []attribute.KeyValue
+	if usage.InputTokens != nil {
+		attributes = append(attributes, attribute.Int64("gen_ai.usage.input_tokens", int64(*usage.InputTokens)))
+	}
+	if usage.OutputTokens != nil {
+		attributes = append(attributes, attribute.Int64("gen_ai.usage.output_tokens", int64(*usage.OutputTokens)))
+	}
+	// The conventions want these two only above 0.
+	if usage.CachedTokens != nil && *usage.CachedTokens > 0 {
+		attributes = append(attributes,
+			attribute.Int64("gen_ai.usage.cache_read.input_tokens", int64(*usage.CachedTokens)))
+	}
+	if usage.CacheWriteTokens != nil && *usage.CacheWriteTokens > 0 {
+		attributes = append(attributes,
+			attribute.Int64("gen_ai.usage.cache_write.input_tokens", int64(*usage.CacheWriteTokens)))
+	}
+	return attributes
 }
 
 func (o *Observer) measureEmbeddings(ctx context.Context, event llmclient.CallEndEvent,

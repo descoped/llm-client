@@ -32,16 +32,20 @@ public record SpeechRequest(
     private static final String MODEL_KEY = "model";
     private static final String INPUT_KEY = "input";
     private static final String FORMAT_KEY = "format";
+    private static final String VOICE_KEY = "voice";
+    private static final String INSTRUCTIONS_KEY = "instructions";
+    private static final String SPEED_KEY = "speed";
+    private static final String PROVIDER_OPTIONS_KEY = "provider_options";
 
     private static final Set<String> KNOWN_FIELDS =
             Set.of(
                     MODEL_KEY,
                     INPUT_KEY,
                     FORMAT_KEY,
-                    "voice",
-                    "instructions",
-                    "speed",
-                    "provider_options");
+                    VOICE_KEY,
+                    INSTRUCTIONS_KEY,
+                    SPEED_KEY,
+                    PROVIDER_OPTIONS_KEY);
 
     /** Compact constructor checking for {@code null}. */
     public SpeechRequest {
@@ -174,10 +178,10 @@ public record SpeechRequest(
                 fields.string(MODEL_KEY),
                 fields.string(INPUT_KEY),
                 format,
-                fields.optionalString("voice"),
-                fields.optionalString("instructions"),
-                fields.optionalNumber("speed"),
-                fields.objectOrEmpty("provider_options"));
+                fields.optionalString(VOICE_KEY),
+                fields.optionalString(INSTRUCTIONS_KEY),
+                fields.optionalNumber(SPEED_KEY),
+                fields.objectOrEmpty(PROVIDER_OPTIONS_KEY));
     }
 
     /**
@@ -190,10 +194,10 @@ public record SpeechRequest(
                 .put(MODEL_KEY, model)
                 .put(INPUT_KEY, input)
                 .put(FORMAT_KEY, format.wireValue())
-                .put("voice", voice)
-                .put("instructions", instructions)
-                .put("speed", speed)
-                .nonEmpty("provider_options", providerOptions)
+                .put(VOICE_KEY, voice)
+                .put(INSTRUCTIONS_KEY, instructions)
+                .put(SPEED_KEY, speed)
+                .nonEmpty(PROVIDER_OPTIONS_KEY, providerOptions)
                 .build();
     }
 }

@@ -30,9 +30,12 @@ public record EmbeddingRequest(
         JsonValue.JsonObject providerOptions) {
     private static final String MODEL_KEY = "model";
     private static final String INPUTS_KEY = "inputs";
+    private static final String DIMENSIONS_KEY = "dimensions";
+    private static final String INPUT_TYPE_KEY = "input_type";
+    private static final String PROVIDER_OPTIONS_KEY = "provider_options";
 
     private static final Set<String> KNOWN_FIELDS =
-            Set.of(MODEL_KEY, INPUTS_KEY, "dimensions", "input_type", "provider_options");
+            Set.of(MODEL_KEY, INPUTS_KEY, DIMENSIONS_KEY, INPUT_TYPE_KEY, PROVIDER_OPTIONS_KEY);
 
     /** Compact constructor taking an immutable copy of the texts. */
     public EmbeddingRequest {
@@ -104,9 +107,9 @@ public record EmbeddingRequest(
         return new EmbeddingRequest(
                 fields.string(MODEL_KEY),
                 fields.strings(INPUTS_KEY),
-                fields.optionalInt("dimensions"),
-                fields.optionalString("input_type"),
-                fields.objectOrEmpty("provider_options"));
+                fields.optionalInt(DIMENSIONS_KEY),
+                fields.optionalString(INPUT_TYPE_KEY),
+                fields.objectOrEmpty(PROVIDER_OPTIONS_KEY));
     }
 
     /**
@@ -118,9 +121,9 @@ public record EmbeddingRequest(
         return new JsonWriter()
                 .put(MODEL_KEY, model)
                 .put(INPUTS_KEY, inputs)
-                .put("dimensions", dimensions)
-                .put("input_type", inputType)
-                .nonEmpty("provider_options", providerOptions)
+                .put(DIMENSIONS_KEY, dimensions)
+                .put(INPUT_TYPE_KEY, inputType)
+                .nonEmpty(PROVIDER_OPTIONS_KEY, providerOptions)
                 .build();
     }
 }

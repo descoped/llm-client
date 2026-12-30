@@ -93,6 +93,12 @@ public final class AnthropicProvider implements Provider {
     private static final String SIGNATURE = "signature";
     private static final String REDACTED_THINKING = "redacted_thinking";
     private static final String CONTAINER = "container";
+    private static final String CITATIONS_KEY = "citations";
+    private static final String STOP_REASON_KEY = "stop_reason";
+    private static final String CACHE_CREATION_INPUT_TOKENS_KEY = "cache_creation_input_tokens";
+    private static final String CACHE_READ_INPUT_TOKENS_KEY = "cache_read_input_tokens";
+    /** The vendor's name in an error. */
+    private static final String VENDOR = "Anthropic";
     private static final String A_BLOCK = "an Anthropic block";
     private static final String ENABLED = "enabled";
 
@@ -136,11 +142,6 @@ public final class AnthropicProvider implements Provider {
                         : DEFAULT_CAPABILITIES;
     }
 
-    private URI endpointUri() {
-        String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
-        return URI.create(base + "/v1/messages");
-    }
-
     private URI modelsUri(String afterId) {
         String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
         if (afterId == null) {
@@ -158,29 +159,6 @@ public final class AnthropicProvider implements Provider {
         authApplier.apply(rb);
         if (sendOauthBeta) {
             rb.header("anthropic-beta", ANTHROPIC_OAUTH_BETA);
-        }
-        return rb.build();
-    }
-
-    private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream, boolean mcp) {
-        HttpRequest.Builder rb =
-                HttpEgress.newRequestBuilder(uri)
-                        .header("content-type", "application/json")
-                        .header("anthropic-version", ANTHROPIC_VERSION)
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
-        authApplier.apply(rb);
-        List<String> betas = new ArrayList<>(2);
-        if (sendOauthBeta) {
-            betas.add(ANTHROPIC_OAUTH_BETA);
-        }
-        if (mcp) {
-            betas.add(ANTHROPIC_MCP_BETA);
-        }
-        if (!betas.isEmpty()) {
-            rb.header("anthropic-beta", String.join(",", betas));
-        }
-        if (stream) {
-            rb.header("accept", "text/event-stream");
         }
         return rb.build();
     }
@@ -228,7 +206,7 @@ public final class AnthropicProvider implements Provider {
                     // then (spec §6.2.1).
                     () -> buildHttpRequest(endpointUri(), tokens.encode(wire), false, mcp),
                     resp -> classifyError(resp, model),
-                    body -> parseBody(AdapterSupport.readAnswer(body, "Anthropic"), model),
+                    body -> parseBody(AdapterSupport.readAnswer(body, VENDOR), model),
                     LlmResponse::usage);
         }
 
@@ -252,6 +230,34 @@ public final class AnthropicProvider implements Provider {
             List<StreamingChunk> initial = List.of(new StreamingChunk.ModelId(request.model()));
             AnthropicStreamTranslator translator = new AnthropicStreamTranslator(request.model());
             return egress.openSseStream(head, initial, cancel, translator);
+        }
+
+        private URI endpointUri() {
+            String base = profile.baseUrl().orElse(DEFAULT_BASE_URL);
+            return URI.create(base + "/v1/messages");
+        }
+
+        private HttpRequest buildHttpRequest(URI uri, byte[] payload, boolean stream, boolean mcp) {
+            HttpRequest.Builder rb =
+                    HttpEgress.newRequestBuilder(uri)
+                            .header("content-type", "application/json")
+                            .header("anthropic-version", ANTHROPIC_VERSION)
+                            .POST(HttpRequest.BodyPublishers.ofByteArray(payload));
+            authApplier.apply(rb);
+            List<String> betas = new ArrayList<>(2);
+            if (sendOauthBeta) {
+                betas.add(ANTHROPIC_OAUTH_BETA);
+            }
+            if (mcp) {
+                betas.add(ANTHROPIC_MCP_BETA);
+            }
+            if (!betas.isEmpty()) {
+                rb.header("anthropic-beta", String.join(",", betas));
+            }
+            if (stream) {
+                rb.header("accept", "text/event-stream");
+            }
+            return rb.build();
         }
     }
 
@@ -682,7 +688,7 @@ public final class AnthropicProvider implements Provider {
                 List<JsonValue> wireCitations = wireCitations(citations);
                 // Anthropic refuses citations in a user message (spec §7).
                 if (role == Role.ASSISTANT && !wireCitations.isEmpty()) {
-                    wire.put("citations", JsonValue.array(wireCitations));
+                    wire.put(CITATIONS_KEY, JsonValue.array(wireCitations));
                 }
                 yield Optional.of(wire.build());
             }
@@ -837,8 +843,8 @@ public final class AnthropicProvider implements Provider {
                     Map.of(
                             "input_tokens", List.of(),
                             "output_tokens", List.of(),
-                            "cache_creation_input_tokens", List.of(),
-                            "cache_read_input_tokens", List.of(),
+                            CACHE_CREATION_INPUT_TOKENS_KEY, List.of(),
+                            CACHE_READ_INPUT_TOKENS_KEY, List.of(),
                             SERVICE_TIER, List.of(),
                             "server_tool_use", List.of("web_search_requests")));
 
@@ -853,11 +859,11 @@ public final class AnthropicProvider implements Provider {
                         AdapterSupport.sumOf(
                                 usage,
                                 "input_tokens",
-                                "cache_creation_input_tokens",
-                                "cache_read_input_tokens"),
+                                CACHE_CREATION_INPUT_TOKENS_KEY,
+                                CACHE_READ_INPUT_TOKENS_KEY),
                         AdapterSupport.tokenCount(usage, "output_tokens").orElse(null),
-                        AdapterSupport.tokenCount(usage, "cache_read_input_tokens").orElse(null),
-                        AdapterSupport.tokenCount(usage, "cache_creation_input_tokens").orElse(null),
+                        AdapterSupport.tokenCount(usage, CACHE_READ_INPUT_TOKENS_KEY).orElse(null),
+                        AdapterSupport.tokenCount(usage, CACHE_CREATION_INPUT_TOKENS_KEY).orElse(null),
                         AdapterSupport.countIn(usage, "server_tool_use", "web_search_requests"),
                         JsonValue.emptyObject()));
     }
@@ -915,7 +921,7 @@ public final class AnthropicProvider implements Provider {
         List<ContentBlock> content = new ArrayList<>();
         List<JsonValue> blocks =
                 obj.getArray(CONTENT)
-                        .orElseThrow(() -> AdapterSupport.noAnswer("Anthropic", CONTENT))
+                        .orElseThrow(() -> AdapterSupport.noAnswer(VENDOR, CONTENT))
                         .elements();
         for (JsonValue bVal : blocks) {
             parseBlock(AdapterSupport.jsonEntry(bVal, A_BLOCK)).ifPresent(content::add);
@@ -923,9 +929,9 @@ public final class AnthropicProvider implements Provider {
 
         FinishReason finishReason =
                 mapStopReason(
-                        AdapterSupport.nonEmpty(obj, "stop_reason")
+                        AdapterSupport.nonEmpty(obj, STOP_REASON_KEY)
                                 .orElseThrow(
-                                        () -> AdapterSupport.noAnswer("Anthropic", "stop_reason")),
+                                        () -> AdapterSupport.noAnswer(VENDOR, STOP_REASON_KEY)),
                         obj.getObject("stop_details"));
         // As the stream aggregator does (spec §4.2).
         if (finishReason instanceof FinishReason.EndTurn
@@ -959,7 +965,7 @@ public final class AnthropicProvider implements Provider {
     /** Whether a block is a call: a tool use, or one of a tool Anthropic runs, which has an input. */
     private static boolean isCall(JsonValue.JsonObject block) {
         return switch (block.getString("type").orElse("")) {
-            case "text", "thinking", "redacted_thinking" -> false;
+            case "text", THINKING, REDACTED_THINKING -> false;
             case TOOL_USE -> true;
             default -> block.containsKey(INPUT);
         };
@@ -976,21 +982,18 @@ public final class AnthropicProvider implements Provider {
                                 new ContentBlock.Text(
                                         t,
                                         AdapterSupport.citations(
-                                                b, "citations", AnthropicProvider::parseCitation),
+                                                b, CITATIONS_KEY, AnthropicProvider::parseCitation),
                                         null,
                                         null));
             }
             case THINKING -> {
                 String text = b.getString(THINKING).orElse("");
                 String sig = b.getString(SIGNATURE).filter(s -> !s.isEmpty()).orElse(null);
-                yield text.isEmpty() && sig == null
-                        ? Optional.empty()
-                        : Optional.of(
-                                new ContentBlock.Thinking(
-                                        text,
-                                        sig,
-                                        null,
-                                        sig == null ? null : ProviderKind.ANTHROPIC));
+                if (text.isEmpty() && sig == null) {
+                    yield Optional.empty();
+                }
+                ProviderKind signer = sig == null ? null : ProviderKind.ANTHROPIC;
+                yield Optional.of(new ContentBlock.Thinking(text, sig, null, signer));
             }
             case REDACTED_THINKING ->
                     b.getString("data").map(ContentBlock.RedactedThinking::new);
@@ -1058,7 +1061,7 @@ public final class AnthropicProvider implements Provider {
                 if ("input_json_delta".equals(kind)) {
                     input.append(AdapterSupport.toolArguments(delta.get("partial_json")));
                 } else if ("compaction_delta".equals(kind) && "compaction".equals(type)) {
-                    for (String name : List.of("content", "encrypted_content")) {
+                    for (String name : List.of(CONTENT, "encrypted_content")) {
                         JsonValue value = delta.get(name);
                         if (value != null && !value.isNull()) {
                             fields.put(name, value);
@@ -1130,7 +1133,7 @@ public final class AnthropicProvider implements Provider {
             if (data.isEmpty()) {
                 return List.of();
             }
-            JsonValue.JsonObject val = AdapterSupport.readEvent(data, "Anthropic");
+            JsonValue.JsonObject val = AdapterSupport.readEvent(data, VENDOR);
             HttpEgress.ErrorClassifier classify = resp -> classifyError(resp, requestedModel);
             VendorErrors.refuse(ProviderKind.ANTHROPIC, val, classify);
 
@@ -1184,7 +1187,7 @@ public final class AnthropicProvider implements Provider {
             sendCitations(chunks);
             // What the start already has comes before the deltas (spec §7).
             if ("text".equals(kind)) {
-                AdapterSupport.citations(cb, "citations", AnthropicProvider::parseCitation)
+                AdapterSupport.citations(cb, CITATIONS_KEY, AnthropicProvider::parseCitation)
                         .forEach(c -> citations.add(new HeldCitation(idx, c)));
                 AdapterSupport.nonEmpty(cb, "text")
                         .ifPresent(t -> blocks.push(chunks, idx, t));
@@ -1295,7 +1298,7 @@ public final class AnthropicProvider implements Provider {
                                     chunks.add(
                                             new StreamingChunk.ProviderTool(
                                                     ProviderKind.ANTHROPIC, container)));
-            Optional<String> stopReason = deltaOpt.flatMap(d -> AdapterSupport.nonEmpty(d, "stop_reason"));
+            Optional<String> stopReason = deltaOpt.flatMap(d -> AdapterSupport.nonEmpty(d, STOP_REASON_KEY));
             Optional<JsonValue.JsonObject> stopDetails =
                     deltaOpt.flatMap(d -> d.getObject("stop_details"));
             FinishReason fr = stopReason.map(sr -> mapStopReason(sr, stopDetails)).orElse(null);

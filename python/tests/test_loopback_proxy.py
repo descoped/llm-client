@@ -106,8 +106,9 @@ async def test_a_provider_without_base_url_calls_its_vendors_host(
             async with make() as provider:
                 chat = provider.chat()
                 if chat is not None:
+                    request = LlmRequest("m", [Message.user("hi")], 16)
                     with pytest.raises(LlmProviderError):
-                        await chat.dispatch(LlmRequest("m", [Message.user("hi")], 16))
+                        await chat.dispatch(request)
                 # On Vertex this is refused before the network.
                 with pytest.raises(LlmProviderError):
                     await provider.list_models()
@@ -136,9 +137,10 @@ async def test_connect_timeout_is_one_limit_for_the_tunnel_and_tls(
         async with openai_compatible(f"https://{host}", api_key="k", options=options) as provider:
             chat = provider.chat()
             assert chat is not None
+            request = LlmRequest("m", [Message.user("hi")], 16)
             started = time.monotonic()
             with pytest.raises(LlmProviderError) as ended:
-                await chat.dispatch(LlmRequest("m", [Message.user("hi")], 16))
+                await chat.dispatch(request)
             took = time.monotonic() - started
         phase = UpstreamTimeoutPhase.REQUEST_DEADLINE
         assert ended.value.detail == UpstreamTimeoutErrorDetail(phase)

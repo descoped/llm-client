@@ -9,6 +9,9 @@ import (
 // lastControl is the last of the controls U+0080 to U+009F: no host name holds one.
 const lastControl = 0x9F
 
+// maxPunycodeOffset is far above every offset a code point can have in a label, and far below an overflow.
+const maxPunycodeOffset = math.MaxInt32
+
 // isASCIIOrPunycode reports whether a host's label is what it says it is (spec §2.3): one that starts with xn-- in any
 // case holds the Punycode (RFC 3492) of code points beyond ASCII, none of them a control. Any other label is as it is.
 func isASCIIOrPunycode(label string) bool {
@@ -27,26 +30,14 @@ func isPunycode(encoded string) bool {
 	}
 	length, codePoint, offset, bias := int64(basicLength), int64(0x80), int64(0), int64(72)
 	for digits != "" {
-		before, weight := offset, int64(1)
-		for k := int64(36); ; k += 36 {
-			if digits == "" {
-				return false
-			}
-			digit, ok := punycodeDigit(digits[0])
-			digits = digits[1:]
-			offset += digit * weight
-			// Far above every offset a code point can have in a label, far below an overflow.
-			if !ok || offset > math.MaxInt32 {
-				return false
-			}
-			threshold := min(max(k-bias, 1), 26)
-			if digit < threshold {
-				break
-			}
-			weight *= 36 - threshold
+		delta, rest, ok := punycodeDelta(digits, bias)
+		digits = rest
+		offset += delta
+		if !ok || offset > maxPunycodeOffset {
+			return false
 		}
 		length++
-		bias = punycodeBias(offset-before, length, length == int64(basicLength)+1)
+		bias = punycodeBias(delta, length, length == int64(basicLength)+1)
 		codePoint += offset / length
 		offset = offset%length + 1
 		if codePoint <= lastControl || codePoint > utf8.MaxRune || !utf8.ValidRune(rune(codePoint)) {
@@ -54,6 +45,26 @@ func isPunycode(encoded string) bool {
 		}
 	}
 	return true
+}
+
+// punycodeDelta reads the variable-length integer that digits start with (RFC 3492 section 3.3) and returns the digits
+// after it; false when it does not end, holds a character that is no digit or is above maxPunycodeOffset.
+func punycodeDelta(digits string, bias int64) (delta int64, rest string, ok bool) {
+	weight := int64(1)
+	for k := int64(36); digits != ""; k += 36 {
+		digit, isDigit := punycodeDigit(digits[0])
+		digits = digits[1:]
+		delta += digit * weight
+		if !isDigit || delta > maxPunycodeOffset {
+			return 0, "", false
+		}
+		threshold := min(max(k-bias, 1), 26)
+		if digit < threshold {
+			return delta, digits, true
+		}
+		weight *= 36 - threshold
+	}
+	return 0, "", false
 }
 
 func punycodeDigit(b byte) (int64, bool) {

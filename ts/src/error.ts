@@ -65,12 +65,16 @@ export function formatLlmProviderError(err: LlmProviderError): string {
       const text = err.message !== undefined ? `: ${err.message}` : "";
       return `rate limited (${err.reason}${wait})${text}`;
     }
-    case "transient":
-      return `transient upstream error${err.status !== undefined ? ` (${err.status})` : ""}: ${err.detail}`;
+    case "transient": {
+      const status = err.status !== undefined ? ` (${err.status})` : "";
+      return `transient upstream error${status}: ${err.detail}`;
+    }
     case "upstream_timeout":
       return `upstream timeout during ${err.phase}`;
-    case "status":
-      return `${err.status !== undefined ? `unexpected HTTP status ${err.status}` : "upstream error"}: ${err.message}`;
+    case "status": {
+      const failure = err.status !== undefined ? `unexpected HTTP status ${err.status}` : "upstream error";
+      return `${failure}: ${err.message}`;
+    }
     case "parse":
       return `parse error: ${err.detail}`;
     case "http":

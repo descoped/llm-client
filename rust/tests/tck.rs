@@ -1881,10 +1881,11 @@ async fn trust_anchors_replace_the_default_roots() {
     let name = "trust_anchors_replace_the_default_roots";
     let authority = repo_root().join("tck/tls/authority.pem");
     if std::env::var_os("SSL_CERT_FILE").as_deref() != Some(authority.as_os_str()) {
-        let status = Command::new(std::env::current_exe().unwrap())
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name])
             .env("SSL_CERT_FILE", &authority)
             .status()
+            .await
             .unwrap();
         assert!(status.success());
         return;
@@ -3234,18 +3235,8 @@ async fn collect_stream_pushes_before_callback_and_drops_stream() {
     assert!(dropped.load(Ordering::SeqCst));
 }
 
-#[test]
-fn closed_vocabulary_exhaustive_canaries() {
-    for k in ProviderKind::ALL {
-        match k {
-            ProviderKind::Openai
-            | ProviderKind::OpenaiCompatible
-            | ProviderKind::Gemini
-            | ProviderKind::Anthropic
-            | ProviderKind::Openrouter
-            | ProviderKind::SystemOne => {}
-        }
-    }
+/// Matches every closed type of the decisions.
+fn match_decision_vocabulary() {
     for t in QuestionType::ALL {
         match t {
             QuestionType::YesNo | QuestionType::Choice | QuestionType::Score => {}
@@ -3294,6 +3285,21 @@ fn closed_vocabulary_exhaustive_canaries() {
             | Answer::Choice { .. }
             | Answer::Score { .. }
             | Answer::Refused { .. } => {}
+        }
+    }
+}
+
+#[test]
+fn closed_vocabulary_exhaustive_canaries() {
+    match_decision_vocabulary();
+    for k in ProviderKind::ALL {
+        match k {
+            ProviderKind::Openai
+            | ProviderKind::OpenaiCompatible
+            | ProviderKind::Gemini
+            | ProviderKind::Anthropic
+            | ProviderKind::Openrouter
+            | ProviderKind::SystemOne => {}
         }
     }
     for p in UpstreamTimeoutPhase::ALL {

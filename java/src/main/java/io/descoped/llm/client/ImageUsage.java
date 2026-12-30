@@ -12,7 +12,10 @@ import org.jspecify.annotations.Nullable;
  */
 @SuppressWarnings("exports") // @Nullable in the signature; JSpecify is not transitive on purpose
 public record ImageUsage(@Nullable Long inputTokens, @Nullable Long outputTokens) {
-    private static final Set<String> KNOWN_FIELDS = Set.of("input_tokens", "output_tokens");
+    private static final String INPUT_TOKENS_KEY = "input_tokens";
+    private static final String OUTPUT_TOKENS_KEY = "output_tokens";
+
+    private static final Set<String> KNOWN_FIELDS = Set.of(INPUT_TOKENS_KEY, OUTPUT_TOKENS_KEY);
 
     /**
      * Serializes this usage to its JSON form.
@@ -21,8 +24,8 @@ public record ImageUsage(@Nullable Long inputTokens, @Nullable Long outputTokens
      */
     public JsonValue.JsonObject toJson() {
         return new JsonWriter()
-                .put("input_tokens", inputTokens)
-                .put("output_tokens", outputTokens)
+                .put(INPUT_TOKENS_KEY, inputTokens)
+                .put(OUTPUT_TOKENS_KEY, outputTokens)
                 .build();
     }
 
@@ -36,8 +39,8 @@ public record ImageUsage(@Nullable Long inputTokens, @Nullable Long outputTokens
         JsonFields fields = JsonFields.of(value, "ImageUsage", KNOWN_FIELDS);
         ImageUsage usage =
                 new ImageUsage(
-                        fields.optionalCount("input_tokens"),
-                        fields.optionalCount("output_tokens"));
+                        fields.optionalCount(INPUT_TOKENS_KEY),
+                        fields.optionalCount(OUTPUT_TOKENS_KEY));
         if (usage.equals(new ImageUsage(null, null))) {
             throw JsonFields.refused("ImageUsage must have a count");
         }
