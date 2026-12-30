@@ -1034,14 +1034,7 @@ func (e *httpEgress) attempts(
 		if !failed {
 			reportAttempt(ctx, sent.resp.StatusCode, sent.resp.Header, sent.duration, nil, queued)
 			e.onSuccess(call)
-			if isContentEncoded(sent.resp.Header) {
-				_ = sent.resp.Body.Close()
-				cancelReq()
-				refused := NewParseError("response is content-encoded although identity was requested")
-				permit.release(refused, nil)
-				return nil, nil, nil, refused
-			}
-			return sent.resp, cancelReq, permit, nil
+			return acceptHead(sent.resp, cancelReq, permit)
 		}
 		// Classified from the vendor's own text; from here on nobody sees that text (spec §2.6).
 		f.err = secrets.clean(f.err)
@@ -1055,6 +1048,23 @@ func (e *httpEgress) attempts(
 			return nil, nil, nil, err
 		}
 	}
+}
+
+// acceptHead hands on the response with a 2xx head, its request's cancel function and its permit, or ends all three
+// when the response has a content coding.
+func acceptHead(
+	resp *http.Response,
+	cancelReq context.CancelFunc,
+	permit *permitGuard,
+) (*http.Response, context.CancelFunc, *permitGuard, error) {
+	if !isContentEncoded(resp.Header) {
+		return resp, cancelReq, permit, nil
+	}
+	_ = resp.Body.Close()
+	cancelReq()
+	refused := NewParseError("response is content-encoded although identity was requested")
+	permit.release(refused, nil)
+	return nil, nil, nil, refused
 }
 
 // stillAllowed is the time an admitted attempt may take, or why it may no longer be sent: the wait for the limiter used
