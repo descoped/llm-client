@@ -1,12 +1,12 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { onTestFinished } from "vitest";
 
 /**
- * The loopback `tck-server`, built and started for one test and stopped when that test finishes, also when it times
- * out (its own `finally` never runs while it is stuck). Call `start` only inside a test body.
+ * The loopback `tck-server`, started for one test and stopped when that test finishes, also when it times out (its own
+ * `finally` never runs while it is stuck). `tck-server-build.ts` built it. Call `start` only inside a test body.
  */
 export class TckServerGuard {
   readonly #child: ChildProcess;
@@ -18,13 +18,9 @@ export class TckServerGuard {
   }
 
   static async start(repoRoot: string, wireDir: string): Promise<TckServerGuard> {
-    const manifest = join(repoRoot, "tck/server/Cargo.toml");
     const bin = join(repoRoot, "tck/server/target/debug/llm-client-tck-server");
-    execFileSync("cargo", ["build", "--quiet", "--locked", "--manifest-path", manifest], {
-      stdio: "inherit",
-    });
     if (!existsSync(bin)) {
-      throw new Error(`cargo build left no tck-server binary at ${bin}`);
+      throw new Error(`no tck-server binary at ${bin}`);
     }
 
     // stderr is forwarded, never inherited: an inherited stderr is the vitest worker's pipe to the vitest main
