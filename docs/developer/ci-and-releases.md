@@ -38,7 +38,7 @@ its `tck-report-<lang>.json` against `tck/manifest.json`.
 
 | Language | Toolchain matrix in `ci.yml` | Verification steps |
 |---|---|---|
-| Rust | Pinned `1.100.1` (`rust/rust-toolchain.toml`, edition 2024, MSRV `1.100`) | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked` |
+| Rust | Pinned `1.101.0` (`rust/rust-toolchain.toml`, edition 2024, MSRV `1.100`) | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked` |
 | TypeScript | Node `24` (floor) and `26` (latest LTS), `pnpm` 12 | `pnpm install --frozen-lockfile`, `typecheck`, `build`, `test` |
 | Python | Python `3.11` (floor), `3.12`, `3.13`, `3.14`, `3.15`, `uv` | `uv sync --frozen`, `ruff check`, `ruff format --check`, `ty check`, `pytest` |
 | Java | Temurin JDK `25` (build release) and `27` (latest) | `./mvnw -B test javadoc:javadoc`, `./mvnw -B -Psafe-buffers test` |
