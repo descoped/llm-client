@@ -542,7 +542,7 @@ pub(crate) fn read_answer(
             let probabilities = take(&mut answer, "probabilities")
                 .map(|v| {
                     let names: Vec<&str> = options.iter().map(|o| o.name.as_str()).collect();
-                    let read = (form.by_name)(&v, &names).map_err(&parse)?;
+                    let read = (form.by_name)(&v, &names).map_err(parse)?;
                     Ok::<_, LlmProviderError>(
                         names
                             .into_iter()
@@ -570,7 +570,7 @@ pub(crate) fn read_answer(
             }
             let score = number(&mut answer, "score", levels.len().saturating_sub(1) as f64)?;
             let probabilities = take(&mut answer, "probabilities")
-                .map(|v| (form.by_level)(&v, levels.len()).map_err(&parse))
+                .map(|v| (form.by_level)(&v, levels.len()).map_err(parse))
                 .transpose()?;
             Ok(Answer::Score {
                 id: id.clone(),
